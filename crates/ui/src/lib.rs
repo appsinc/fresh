@@ -19,7 +19,11 @@
 
 #![forbid(unsafe_code)]
 
+pub mod control;
+pub mod icon;
 pub mod tokens;
+
+pub use control::Emphasis;
 
 pub use tokens::{Color, Palette};
 
@@ -39,6 +43,19 @@ const _: () = {
     assert!(tokens::space::S1 < tokens::space::S4);
     assert!(tokens::space::S4 < tokens::space::S9);
     assert!(tokens::radius::CONTROL < tokens::radius::MODAL);
+};
+
+// A surface colour that equals the page background is invisible. `raised` and
+// `bg` collide in the light palette, which is why selection uses `well` — this
+// stops the next person rediscovering it in a screenshot.
+const _: () = {
+    assert!(
+        Palette::LIGHT.well.r != Palette::LIGHT.bg.r
+            || Palette::LIGHT.well.g != Palette::LIGHT.bg.g
+    );
+    assert!(
+        Palette::DARK.well.r != Palette::DARK.bg.r || Palette::DARK.well.g != Palette::DARK.bg.g
+    );
 };
 
 #[cfg(test)]

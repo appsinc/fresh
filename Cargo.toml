@@ -21,6 +21,7 @@ publish = false
 
 # Rune. Not on crates.io; pinned to the commit verified on 2026-12-23
 # (docs/specs/0006-rune.md). Their rust-toolchain pins 1.99.1; we build on 1.100.0.
+ui = { path = "crates/ui" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
 # crates/canvas takes these three and never `rune` itself (D-006). Same rev; they
 # join this table when the renderer does, so an unused entry never warns:
