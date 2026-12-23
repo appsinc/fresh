@@ -26,10 +26,12 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1
 # join this table when the renderer does, so an unused entry never warns:
 #   rune-layout / rune-justify / rune-motion
 
+# Cloudflare Workers SDK. Spiked in 0014-rust-durable-objects-spike.
+worker = "0.9"
+
 # Third-party deps land here as they are introduced, never in a member Cargo.toml.
 # Seams waiting on their todos:
 #   wgpu                                          -> crates/canvas
-#   worker (workers-rs)                           -> 0014-rust-durable-objects-spike
 
 [workspace.lints.rust]
 unsafe_code = "deny"
