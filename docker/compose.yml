@@ -1,0 +1,23 @@
+# Local Postgres for development (D-029). Production is PlanetScale Postgres
+# reached through Hyperdrive; this is the same engine, locally.
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: canvas-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: canvas
+      POSTGRES_PASSWORD: canvas
+      POSTGRES_DB: canvas
+    ports:
+      - "5432:5432"
+    volumes:
+      - canvas-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U canvas"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  canvas-pgdata:

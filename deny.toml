@@ -1,0 +1,22 @@
+# cargo-deny: licences and security advisories.
+# Run with `just deny` (install: cargo install cargo-deny).
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+# Permissive only. A copyleft dependency is a decision, not an accident —
+# add it here deliberately or find another crate.
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "CC0-1.0", "MPL-2.0"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# Rune is not on crates.io. Allow it explicitly when the dependency lands,
+# and keep the fork-as-insurance patch (D-007) pointed here.
+allow-git = ["https://github.com/anomalyco/rune"]
