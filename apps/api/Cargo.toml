@@ -11,6 +11,11 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # Wired as code lands: crdt, doc, mcp, platform
+worker.workspace = true
 
 [lints]
 workspace = true
+
+# worker-build emits the shim wrangler loads. Spike only; revisit when the app is real.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
