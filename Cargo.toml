@@ -18,11 +18,16 @@ publish = false
 # Declare shared versions once here; members use `workspace = true` so nothing drifts.
 # Internal crates join this table at the moment something depends on them — an unused
 # entry is a cargo warning, not documentation. The graph lives in crates/README.md.
-platform = { path = "crates/platform" }
+
+# Rune. Not on crates.io; pinned to the commit verified on 2026-12-23
+# (docs/specs/0006-rune.md). Their rust-toolchain pins 1.99.1; we build on 1.100.0.
+rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
+# crates/canvas takes these three and never `rune` itself (D-006). Same rev; they
+# join this table when the renderer does, so an unused entry never warns:
+#   rune-layout / rune-justify / rune-motion
 
 # Third-party deps land here as they are introduced, never in a member Cargo.toml.
 # Seams waiting on their todos:
-#   rune, rune-layout, rune-justify, rune-motion  -> 0006-reverify-rune
 #   wgpu                                          -> crates/canvas
 #   worker (workers-rs)                           -> 0014-rust-durable-objects-spike
 
@@ -46,3 +51,12 @@ opt-level = 2
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
+
+# Fork as insurance, not as architecture (D-007). Point this at a local checkout to
+# test a patch before it is a fork; keep it commented on main.
+#
+# [patch."https://github.com/anomalyco/rune"]
+# rune = { path = "../rune" }
+# rune-layout = { path = "../rune/crates/rune-layout" }
+# rune-justify = { path = "../rune/crates/rune-justify" }
+# rune-motion = { path = "../rune/crates/rune-motion" }
