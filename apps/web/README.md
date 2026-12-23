@@ -1,36 +1,28 @@
 # apps/web
 
-One Worker, two hostnames, one deploy.
+The **browser editor shell**: Rune compiled to `wasm32`, painting one
+`<canvas data-rune-canvas>`.
 
-| Hostname | Serves | Cookie |
-|---|---|---|
-| `app.` | the editor — Rune compiled to `wasm32`, painting one `<canvas data-rune-canvas>` | **host-only** session cookie |
-| `view.` | public share pages — server-rendered HTML from `crates/doc` | none |
+The counterpart of [`desktop`](../desktop/) — same [`crates/client`](../../crates/client/),
+different host. Between them they are the only two client shells, and neither may fork the
+other: behaviour that exists in one and not the other is a prop, never a second copy.
 
-## Why these are one app
+## This is a build artifact, not a service
 
-Both parse the document with [`crates/doc`](../../crates/doc/). Separate deploys would let
-the share renderer drift onto an older parser than the editor — a share link that renders
-differently from the file. Merging them makes that skew impossible.
-
-The hostnames are split for **cookie isolation, not deployment** (D-031). Share pages
-render attacker-controlled content; serving them from the hostname that holds the session
-cookie would turn any renderer injection bug into session theft. The session cookie must
-be host-only — a `.canvas.design` domain cookie defeats the split entirely.
+It compiles to a wasm bundle. [`site`](../site/) is the Worker that serves it. Keeping
+those separate matters because they have different compile targets and entry points;
+keeping `site` and the share renderer *together* matters because both parse the document
+with `crates/doc` and must never drift apart.
 
 ## Rules
 
 - **No frontend framework** (D-030). Rune is the UI framework. React or Solid would mean
   two UI systems competing for the same chrome.
-- Rune for anything interactive, server-rendered HTML for anything public, **no third UI
-  system**. If a share page needs real interactivity, the answer is the wasm editor in
-  read-only mode.
-- "No framework" is not "no JS": the wasm boot shell, the share page's frame switcher and
-  *Open in app*, and the auth forms each need a little. Dozens of lines, vanilla.
-- Document data comes from `apps/api` over a **service binding**, never public HTTPS.
+- No app logic. Reaching for state means it belongs in `crates/client`.
+- Platform differences go through [`crates/platform`](../../crates/platform/).
 
 ## Status
 
 Rune grades its web GPU path **experimental** and falls back to the stable `CpuPainter`
-where WebGPU is absent, so the editor degrades rather than breaks. **Share pages carry no
-wasm and ship at v1 regardless of the browser editor's readiness** (D-025, D-026).
+where WebGPU is absent, so the editor degrades rather than breaks (D-025). Share pages
+carry no wasm and ship at v1 regardless of this shell's readiness (D-026).
