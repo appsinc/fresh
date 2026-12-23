@@ -273,6 +273,24 @@ git -C docs status      # the planning record
   the docs repo.
 - Do not push unless asked. Do not skip hooks or amend a pushed commit.
 
+### Pull requests
+
+- **A pull request that changes anything visible ships screenshots.** Before and after,
+  in **both themes**, for every screen it touches. Our E2E harness renders headless to
+  PNG, so this is a command, not a chore — if it is hard, that is a gap in the harness
+  worth fixing rather than skipping.
+- **When a screen has a design, put the Paper artboard beside it.** The artboard is the
+  source of truth (`docs/specs/0013-design-conventions.md`), and a side-by-side is the only
+  honest way to show a reviewer whether the port is faithful. Use `scale: 2` for anything
+  icon-sized — a black icon on a dark panel reads as merely dark at 1x.
+- A change that only moves pixels still needs them. "Minor visual tweak" is exactly the
+  kind of change that ships a regression nobody looked at.
+- Say what the screenshots do **not** cover — a state you could not reach, a platform you
+  could not run. An unstated gap reads as "verified".
+- Include the result of `just ci`, and name any test that is expected to fail and why.
+- A spike or an investigation PR says what was learned and what it changes, even when the
+  answer is "this does not work" — a negative result is the deliverable, not a failure.
+
 **In a worktree:** `docs/` is gitignored here and is its own repository, so a worktree gets
 none of it. `just worktree <branch>` symlinks it back. Every worktree therefore shares
 **one** docs checkout — so a docs commit from a worktree lands on the docs repo's single

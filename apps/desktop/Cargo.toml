@@ -8,8 +8,8 @@ publish.workspace = true
 
 
 [dependencies]
-# Wired as code lands: client
-platform.workspace = true
+# Wired as code lands: client, platform
+rune.workspace = true
 
 [lints]
 workspace = true
