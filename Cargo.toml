@@ -29,6 +29,10 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1
 # Cloudflare Workers SDK. Spiked in 0014-rust-durable-objects-spike.
 worker = "0.9"
 
+# Property testing. D-035 makes the convergence test the deliverable, not the
+# implementation, so this is a load-bearing dependency rather than a convenience.
+proptest = "1"
+
 # Third-party deps land here as they are introduced, never in a member Cargo.toml.
 # Seams waiting on their todos:
 #   wgpu                                          -> crates/canvas
