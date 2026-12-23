@@ -1,0 +1,14 @@
+[alias]
+xtask = "run --quiet --package xtask --"
+
+[build]
+# One target directory for the whole workspace — avoids recompiling shared deps per crate.
+target-dir = "target"
+
+# Faster linking. Uncomment once the linker is installed; left off so a fresh clone builds.
+# [target.aarch64-apple-darwin]
+# rustflags = ["-C", "link-arg=-fuse-ld=lld"]
+
+# Compiler caching. Uncomment after `cargo install sccache`.
+# [build]
+# rustc-wrapper = "sccache"

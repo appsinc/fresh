@@ -193,15 +193,30 @@ Before reporting *anything* done:
   they drew it when the editor switches between light and dark.
 - Every screen is designed in **both dark and light**, paired by name.
 
-## Commits and pull requests
+## Commits — two repositories
 
-Commit your own changes as soon as a change is done; do not wait to be asked. Make one
-focused commit per logical change, staging only the files you touched. Do not push unless
-asked.
+**This checkout contains two independent git repositories.** `canvas/` is the app repo,
+going open source. `canvas/docs/` is the private planning record, excluded from it via
+`.gitignore`. They have separate histories and are committed separately, always.
 
+```sh
+git -C .    status      # the app
+git -C docs status      # the planning record
+```
+
+- **Commit as you go.** One focused commit per logical change, staged file by file. Do not
+  batch a session's work into one commit at the end, and do not wait to be asked.
+- **A change that touches both repos is two commits**, one in each. Make them in the same
+  session so they do not drift — a spec update and the code it describes land together
+  even though they cannot share a commit.
+- **Never `git add` from the repo root expecting docs to come with it.** It is ignored by
+  design. If a doc changed, `cd docs` and commit it there.
+- When code changes what a spec says, update the spec — a spec that disagrees with the
+  code is a bug. That is a docs-repo commit, made alongside the app-repo one.
 - Conventional Commits: `feat(canvas): add instance buffer culling`. Imperative,
-  lowercase, no trailing period; body wrapped at 72 columns.
-- `docs/` is a separate repository — commit doc changes there, in their own commit.
+  lowercase, no trailing period; body wrapped at 72 columns. Use `docs:` for commits in
+  the docs repo.
+- Do not push unless asked. Do not skip hooks or amend a pushed commit.
 - Check a review bot's comment against the code before acting on it. When it's right, fix
   it; when it's wrong, reply with why instead of changing the code to please it.
 

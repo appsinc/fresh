@@ -1,0 +1,51 @@
+# CANVAS — one workspace, four deployables.
+# Design: docs/specs/0014-system-design.md
+
+[workspace]
+resolver = "3"
+members = ["apps/api", "apps/desktop", "apps/web", "crates/*", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "UNLICENSED"
+publish = false
+
+# Declare shared versions once here; members use `workspace = true` so nothing drifts.
+[workspace.dependencies]
+canvas = { path = "crates/canvas" }
+client = { path = "crates/client" }
+crdt = { path = "crates/crdt" }
+doc = { path = "crates/doc" }
+mcp = { path = "crates/mcp" }
+platform = { path = "crates/platform" }
+sync = { path = "crates/sync" }
+ui = { path = "crates/ui" }
+
+# Third-party deps land here as they are introduced, never in a member Cargo.toml.
+# Seams waiting on their todos:
+#   rune, rune-layout, rune-justify, rune-motion  -> 0006-reverify-rune
+#   wgpu                                          -> crates/canvas
+#   worker (workers-rs)                           -> 0014-rust-durable-objects-spike
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+todo = "warn"
+dbg_macro = "warn"
+
+[profile.dev]
+# The renderer is unusable in a debug build; optimise dependencies but not our own code.
+opt-level = 0
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
