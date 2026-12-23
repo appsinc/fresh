@@ -59,6 +59,34 @@ auth:
 auth-install:
     cd apps/auth && bun install
 
+# --- parallel work ----------------------------------------------------------
+
+# Create a worktree for parallel work: `just worktree spike/durable-objects`.
+#
+# docs/ is a separate nested repository and is gitignored here, so a worktree
+# gets none of it. We symlink it, which means every worktree reads and writes the
+# same single docs checkout — one planning record, no divergent copies.
+worktree branch:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name="$(echo '{{branch}}' | tr '/' '-')"
+    dir="../canvas-wt-${name}"
+    git worktree add -b '{{branch}}' "$dir"
+    ln -s "$(pwd)/docs" "$dir/docs"
+    echo "worktree: $dir  (docs/ symlinked to the main checkout)"
+
+worktree-list:
+    git worktree list
+
+# Remove a worktree: `just worktree-rm spike/durable-objects`
+worktree-rm branch:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name="$(echo '{{branch}}' | tr '/' '-')"
+    dir="../canvas-wt-${name}"
+    rm -f "$dir/docs"
+    git worktree remove "$dir"
+
 # --- local services ---------------------------------------------------------
 
 db-up:

@@ -217,6 +217,11 @@ git -C docs status      # the planning record
   lowercase, no trailing period; body wrapped at 72 columns. Use `docs:` for commits in
   the docs repo.
 - Do not push unless asked. Do not skip hooks or amend a pushed commit.
+
+**In a worktree:** `docs/` is gitignored here and is its own repository, so a worktree gets
+none of it. `just worktree <branch>` symlinks it back. Every worktree therefore shares
+**one** docs checkout — so a docs commit from a worktree lands on the docs repo's single
+branch, which is what we want: one planning record, never a divergent copy per branch.
 - Check a review bot's comment against the code before acting on it. When it's right, fix
   it; when it's wrong, reply with why instead of changing the code to please it.
 
