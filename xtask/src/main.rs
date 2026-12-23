@@ -1,0 +1,239 @@
+//! Repo automation and architecture guardrails.
+//!
+//! Rust rather than shell so one implementation runs on macOS, Windows, Linux and
+//! CI. v1.1 brings Windows (D-026); a `.sh`/`.ps1` pair per task is a tax we do
+//! not need to pay.
+//!
+//! Run with `cargo xtask <command>`.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+/// Crates that compile to native, browser wasm and Workers wasm (the three-target rule).
+const PORTABLE: [&str; 3] = ["doc", "crdt", "mcp"];
+
+/// Packages that must never appear in a portable crate's dependency graph.
+const NOT_PORTABLE: [&str; 5] = ["tokio", "async-std", "reqwest", "rune", "wgpu"];
+
+/// Items in a portable crate that imply a host.
+const HOST_ONLY: [&str; 4] = ["std::fs", "std::net", "std::process", "std::thread"];
+
+/// No `.rs` file may exceed this. A wide, shallow workspace compiles in parallel.
+const MAX_LINES: usize = 800;
+
+fn main() -> ExitCode {
+    let cmd = std::env::args().nth(1).unwrap_or_else(|| "help".into());
+    match cmd.as_str() {
+        "check" => run_checks(),
+        "help" | "--help" | "-h" => {
+            println!("cargo xtask check   run every architecture guardrail");
+            ExitCode::SUCCESS
+        }
+        other => {
+            eprintln!("unknown command: {other}\ntry: cargo xtask help");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_checks() -> ExitCode {
+    let root = repo_root();
+    let checks: [(&str, fn(&Path) -> Result<(), Vec<String>>); 5] = [
+        ("renderer does not depend on rune", check_renderer_rune),
+        ("portable crates stay portable", check_portable),
+        ("apps/auth is the only JS package", check_single_js_package),
+        ("docs/ is not tracked here", check_docs_untracked),
+        ("no .rs file over 800 lines", check_file_sizes),
+    ];
+
+    let mut failed = false;
+    for (name, f) in checks {
+        match f(&root) {
+            Ok(()) => println!("  ok    {name}"),
+            Err(problems) => {
+                failed = true;
+                println!("  FAIL  {name}");
+                for p in problems {
+                    println!("          {p}");
+                }
+            }
+        }
+    }
+    if failed {
+        eprintln!("\narchitecture guardrails failed — see docs/specs/0014-system-design.md");
+        return ExitCode::FAILURE;
+    }
+    println!("\nall guardrails pass");
+    ExitCode::SUCCESS
+}
+
+/// D-006: the renderer talks to `rune-layout`/`-justify`/`-motion`, never `rune`
+/// itself. This is what keeps Rune a swappable shell, and it is the easiest rule
+/// in the repo to break by autocomplete.
+fn check_renderer_rune(root: &Path) -> Result<(), Vec<String>> {
+    match deps_of(root, "canvas") {
+        Err(e) => Err(vec![e]),
+        Ok(deps) if deps.contains("rune") => Err(vec![
+            "crates/canvas depends on `rune` (D-006). Use rune-layout / rune-justify / rune-motion."
+                .into(),
+        ]),
+        Ok(_) => Ok(()),
+    }
+}
+
+/// The basis of one MCP tool surface: `doc`, `crdt` and `mcp` compile to all three
+/// targets, so they carry no host assumptions.
+fn check_portable(root: &Path) -> Result<(), Vec<String>> {
+    let mut problems = Vec::new();
+
+    for krate in PORTABLE {
+        match deps_of(root, krate) {
+            Err(e) => problems.push(e),
+            Ok(deps) => {
+                for bad in NOT_PORTABLE {
+                    if deps.contains(bad) {
+                        problems.push(format!("crates/{krate} depends on `{bad}` — not portable"));
+                    }
+                }
+            }
+        }
+        for file in rs_files(&root.join("crates").join(krate)) {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            for item in HOST_ONLY {
+                if text.contains(item) {
+                    problems.push(format!("{} uses `{item}`", rel(root, &file)));
+                }
+            }
+        }
+    }
+
+    // The check that actually proves it: do they build for Workers/browser wasm?
+    let out = Command::new("cargo")
+        .current_dir(root)
+        .args(["check", "--quiet", "--target", "wasm32-unknown-unknown"])
+        .args(PORTABLE.iter().flat_map(|k| ["-p", k]))
+        .output();
+    match out {
+        Ok(o) if !o.status.success() => problems.push(format!(
+            "wasm32 build failed:\n{}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        )),
+        Err(e) => problems.push(format!("could not run cargo check: {e}")),
+        Ok(_) => {}
+    }
+
+    if problems.is_empty() { Ok(()) } else { Err(problems) }
+}
+
+/// D-028: one JS package, and no monorepo tooling for one package.
+fn check_single_js_package(root: &Path) -> Result<(), Vec<String>> {
+    let mut found = Vec::new();
+    walk(root, &mut |p| {
+        if p.file_name().is_some_and(|n| n == "package.json") {
+            found.push(rel(root, p));
+        }
+    });
+    found.sort();
+    match found.as_slice() {
+        [] | [_] if found.first().is_none_or(|f| f == "apps/auth/package.json") => Ok(()),
+        _ => Err(found
+            .into_iter()
+            .filter(|f| f != "apps/auth/package.json")
+            .map(|f| format!("unexpected JS package: {f} — apps/auth is the only one"))
+            .collect()),
+    }
+}
+
+/// The planning record is a separate private repository. A root `git add` must
+/// never pull it in.
+fn check_docs_untracked(root: &Path) -> Result<(), Vec<String>> {
+    let out = Command::new("git")
+        .current_dir(root)
+        .args(["ls-files", "docs"])
+        .output();
+    match out {
+        Ok(o) if !o.stdout.is_empty() => Err(vec![
+            "docs/ is tracked in the app repo — it is the private planning record".into(),
+        ]),
+        _ => Ok(()),
+    }
+}
+
+fn check_file_sizes(root: &Path) -> Result<(), Vec<String>> {
+    let mut problems = Vec::new();
+    for dir in ["apps", "crates", "xtask"] {
+        for file in rs_files(&root.join(dir)) {
+            let lines = std::fs::read_to_string(&file)
+                .map(|t| t.lines().count())
+                .unwrap_or(0);
+            if lines > MAX_LINES {
+                problems.push(format!("{} is {lines} lines (max {MAX_LINES})", rel(root, &file)));
+            }
+        }
+    }
+    if problems.is_empty() { Ok(()) } else { Err(problems) }
+}
+
+// ---- helpers ---------------------------------------------------------------
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask lives one level below the root")
+        .to_path_buf()
+}
+
+/// Every package in `krate`'s dependency graph, by name.
+fn deps_of(root: &Path, krate: &str) -> Result<BTreeSet<String>, String> {
+    let out = Command::new("cargo")
+        .current_dir(root)
+        .args(["tree", "--quiet", "-p", krate, "--prefix", "none", "--format", "{p}"])
+        .output()
+        .map_err(|e| format!("could not run cargo tree: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "cargo tree failed for {krate}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|n| *n != krate)
+        .map(str::to_owned)
+        .collect())
+}
+
+fn rs_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    walk(dir, &mut |p| {
+        if p.extension().is_some_and(|e| e == "rs") {
+            out.push(p.to_path_buf());
+        }
+    });
+    out
+}
+
+fn walk(dir: &Path, f: &mut impl FnMut(&Path)) {
+    const SKIP: [&str; 5] = ["target", "node_modules", ".git", "docs", ".wrangler"];
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if SKIP.iter().any(|s| *s == name) {
+            continue;
+        }
+        if path.is_dir() {
+            walk(&path, f);
+        } else {
+            f(&path);
+        }
+    }
+}
+
+fn rel(root: &Path, p: &Path) -> String {
+    p.strip_prefix(root).unwrap_or(p).display().to_string()
+}

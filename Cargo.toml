@@ -3,7 +3,9 @@
 
 [workspace]
 resolver = "3"
-members = ["apps/api", "apps/desktop", "apps/web", "crates/*", "xtask"]
+members = ["apps/*", "crates/*", "xtask"]
+# apps/auth is the one TypeScript package (D-028); docs/ is a separate repository.
+exclude = ["apps/auth", "docs"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,16 +14,11 @@ rust-version = "1.100"
 license = "UNLICENSED"
 publish = false
 
-# Declare shared versions once here; members use `workspace = true` so nothing drifts.
 [workspace.dependencies]
-canvas = { path = "crates/canvas" }
-client = { path = "crates/client" }
-crdt = { path = "crates/crdt" }
-doc = { path = "crates/doc" }
-mcp = { path = "crates/mcp" }
+# Declare shared versions once here; members use `workspace = true` so nothing drifts.
+# Internal crates join this table at the moment something depends on them — an unused
+# entry is a cargo warning, not documentation. The graph lives in crates/README.md.
 platform = { path = "crates/platform" }
-sync = { path = "crates/sync" }
-ui = { path = "crates/ui" }
 
 # Third-party deps land here as they are introduced, never in a member Cargo.toml.
 # Seams waiting on their todos:

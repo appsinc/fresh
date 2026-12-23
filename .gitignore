@@ -13,3 +13,10 @@
 .env
 .env.*
 !.env.example
+
+# Rust
+/target/
+
+# apps/auth
+node_modules/
+.wrangler/
