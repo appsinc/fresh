@@ -1,0 +1,185 @@
+# AGENTS.md
+
+What every AI coding agent needs in every session. The rest is in the files below: open
+the one that matches your task first, because not every tool loads it for you. Paths are
+from the repo root.
+
+## Project
+
+**CANVAS** — a native, GPU-rendered, MCP-first design tool for web product teams. A Figma
+alternative where the design file *is* JSX + Tailwind CSS, so there is no handoff gap.
+Built in Rust on the [Rune](https://github.com/anomalyco/rune) UI framework, macOS first.
+Performance is the moat: native rendering, no browser, no GC. Local and personal use is
+free and unlimited including unlimited MCP; team collaboration is paid. The backend is
+entirely Cloudflare — Durable Objects for real-time collaboration, Artifacts for
+git-compatible version control, R2 for assets, Workers for the API and public share links.
+
+**Status as of 2026-12-23: design complete, pre-build. No code written yet.** All v1
+screens are drawn — 124 artboards, every screen in dark and light. The next move is the
+two subset specs, then code.
+
+| Before you | Read |
+| --- | --- |
+| do anything at all | `docs/todos/01-in-progress/`, and the spec each open todo links |
+| create, move, or edit a spec, todo, or any other doc | `docs/AGENTS.md` |
+| touch the document format, the compiler, or anything that parses a file | `docs/specs/0004-document-format.md`, and the two subset todos under `docs/todos/02-up-next/` |
+| work on the canvas renderer | `docs/specs/0005-canvas-renderer.md`, `docs/specs/0003-architecture.md` |
+| rely on anything about Rune | `docs/specs/0006-rune.md` — and re-verify first, see **Re-verify Rune** |
+| work on sync, the CRDT, or versioning | `docs/specs/0008-collaboration.md` |
+| add or change an MCP tool | `docs/specs/0009-mcp-surface.md`, `docs/braindump/0012-mcp-design-lessons.md` |
+| touch the backend | `docs/specs/0007-cloudflare.md` |
+| design, build or review a screen | `docs/specs/0013-design-conventions.md`, `docs/specs/0013-v1-screens.md`, `docs/specs/0013-figma-parity.md` |
+| argue about scope | `docs/specs/0001-product.md`, `docs/specs/0010-roadmap.md`, `docs/specs/0000-decisions.md` |
+
+## Docs and product workflow
+
+`docs/` is the project's planning record. It is **its own git repository, excluded from
+this one** — this repo is going open source and the planning record is not. Never add
+`docs/` to this repo's index.
+
+Every session, before starting meaningful work, read the active todos in
+`docs/todos/01-in-progress/` and the spec each one links. When the user asks for work that
+has no spec or todo, create them first; do not plan in chat or in scratch files.
+
+- Ask the user about every product decision a spec can't settle. Break an approved spec
+  into todos before writing code, and check off each task in the commit that implements it.
+- When code changes what a spec says, update the spec in the same commit. A spec that
+  disagrees with the code is a bug.
+- Never mark a todo shipped while any task is unchecked.
+- Record every cross-cutting decision in `docs/specs/0000-decisions.md` with a date and
+  the rationale. Append-only: supersede, never edit. A decision recorded only in chat does
+  not exist.
+
+## The six things that are expensive to get wrong
+
+1. **Canvas content is not Rune elements.** The canvas is a single Rune element owning a
+   custom GPU draw, with our own node store, layout, culling and instance buffer behind
+   it. Editor chrome is a normal Rune app. (`docs/specs/0003-architecture.md`, D-005)
+2. **Never write a CSS or JavaScript engine.** We compile a constrained, enumerable
+   Tailwind subset and a **declarative-only JSX subset** — no arbitrary expressions, no
+   `.map()`, no hooks. **Both subset specs must exist before the editor**
+   (`docs/todos/02-up-next/`). (`docs/specs/0004-document-format.md`, D-003, D-019)
+3. **CRDT the tree, not the text.** JSX source is what we write at commit time; the
+   runtime model is a node tree with stable IDs. Fractional indexing for child order from
+   day one. (`docs/specs/0008-collaboration.md`, D-010)
+4. **The canvas crate must not depend on `rune`.** Only `rune-layout`, `rune-justify` and
+   `rune-motion`, which are Rune-independent. This keeps Rune a swappable shell.
+   (`docs/specs/0006-rune.md`, D-006)
+5. **Fork Rune as insurance, not as architecture.** The `Compositor` / `El::effect` seam
+   already lets us embed our own renderer. Keep any patch set thin. (D-007)
+6. **Local and Remote MCP share one identical tool surface.** We are local-first; MCP is
+   not a cloud service with a local shim, and never a privileged path around the CRDT.
+   (D-020)
+
+## What v1 is not (D-024)
+
+Two things look obvious to design and are explicitly **out** of the first version. Read
+`docs/specs/0000-decisions.md` D-024 before adding either back.
+
+1. **No in-app agent chat.** Nobody types a prompt into our UI. The user's agent lives in
+   Claude Code, Cursor or another harness and reaches us over MCP. No prompt box, no send
+   button, no conversation thread, no "let an agent build it" affordance. What ships is
+   the MCP surface itself plus a connection indicator.
+2. **No git interface. `main` only.** No branch switcher, no branch chips, no commit
+   composer, no history, no visual diff, no merge resolution. Artifacts still stores the
+   file as a git repo and every change is still a commit — we just never show it.
+   Branching and diff land in v2, complete, as the thing that gets us ahead of Figma. A
+   thin version now spends that surprise for nothing.
+
+**v1 is judged on one question: can a designer build a robust, beautiful interface by hand
+in this tool?** Everything else is the agent's job, delivered through MCP.
+
+## Re-verify Rune
+
+Everything in `docs/specs/0006-rune.md` was verified against the source tree on
+**2026-12-22**, and Rune runs 250–800 commits a day. Facts decay fast. Re-verify before
+relying on any of them, and trust Rune's code over Rune's docs — its `ARCHITECTURE.md`
+still references dependencies that were removed.
+`docs/todos/02-up-next/0006-reverify-rune.md` tracks this.
+
+## Targets vs measurements
+
+Numbers in these docs are **budgets to design against** unless explicitly labelled as
+measured. Never restate a target as a measurement.
+
+Two more rules the performance work depends on:
+
+- **Two render paths stay separate.** The fast path (LOD, approximations) must never
+  silently converge with the exact path (export, CI pixel-diff against real Chrome).
+- **Measure input-to-photon latency, not FPS.** That is where the native advantage lives.
+
+## Quality control — non-negotiable
+
+**A tool call returning success is not evidence the work is right.** Three defects shipped
+in the Paper file because the write succeeded and nobody looked: an icon baked to black, a
+swapped chip mistaken for artwork, and a whole icon set left mid-grey. All three were
+visible in two seconds of looking. None were caught by the tool result.
+
+Before reporting *anything* done:
+
+1. **Look at it rendered.** Screenshot every region you touched. For anything icon-sized,
+   screenshot at `scale: 2` — a black icon on a dark panel reads as a merely dark icon at
+   1x and passes a glance. It is unmistakable at 2x.
+2. **Compare against the thing it should match.** When reusing an existing control, open
+   the original with `get_jsx` and match glyph, size, stroke weight and colour token. Never
+   redraw it from memory, and never substitute a similar-looking icon.
+3. **One defect means a class of defects.** Having found one, search the whole file for the
+   pattern before moving on. `docs/tools/paper-lightpass/qc.sh` does this for black-baked
+   paint; extend it rather than spot-checking.
+4. **Re-take a screenshot that looks wrong.** Paper serves cached tiles — a full-artboard
+   capture can lag a batch of edits by one generation. Rendering the node on its own is the
+   tiebreaker; `get_computed_styles` settles it outright.
+
+### Paper traps that have already cost time
+
+| Trap | Rule |
+|---|---|
+| `currentColor` in an SVG written on its own (`write_jsx` `replace` on the `<svg>`) has no parent `color` to resolve against — Paper bakes it to `#000000` | Write an explicit token: `stroke="var(--color-text)"`. Only rely on `currentColor` when the parent carrying `color` is in the *same* `write_jsx` call |
+| `find_nodes` silently caps at **200** results | Always compare `total` against `count`; re-query per value when they differ |
+| Concise arrow bodies `=> (` fail to parse | Use `=> { return (...); }` |
+| macOS `grep` has no `-P` | Use `awk` |
+| `get_basic_info` returns artboards in arbitrary order; sorting by `worldX` is a no-op inside a column | Pair dark↔light twins **by name**, never by list position. Doing it by position mislabelled two screens |
+| `write_jsx` accepts `left="690"` and silently drops it | Always give a unit: `690px` |
+| `create_artboard` wants `width`/`height` as strings inside `styles`, and ignores `left`/`top` entirely | Create, then position with `update_styles` |
+| Absolute overlays inside `Canvas` are measured from the canvas box, not the artboard | At standard chrome the canvas origin is `(240, 36)` and the box is `936 × 864` |
+| No clipping primitive works: `clipPath` polygons render as their bounds, SVG `<defs>`/`<clipPath>` are dropped, and `position: absolute` is rewritten to `relative` on overlays | Compose split or angled surfaces out of real sibling boxes instead |
+| Artboard-level CSS custom-property overrides do **not** cascade | Recolour per node |
+
+## Design
+
+- **The design file is the source of truth for screens**, not a screenshot in a doc. It is
+  the Paper file **CANVAS** (`01MAF9NR5FA5ZFV80RWX55VNGR`). Confirm with `get_basic_info`
+  that it is the active file before writing anything.
+- **All icons come from IconMCP.** Never hand-draw an SVG, use another icon library, or
+  use emoji or text glyphs. One icon per meaning, registered in the foundations record.
+  If nothing fits, ask the user.
+- **Tailwind never appears in the editor UI** (D-022). It is the serialisation, not the
+  interface. The Design panel matches Figma 1:1 — designers read `16`, not `p-4`.
+- **Artwork does not follow the app theme.** The user's design inside the canvas stays as
+  they drew it when the editor switches between light and dark.
+- Every screen is designed in **both dark and light**, paired by name.
+
+## Commits and pull requests
+
+Commit your own changes as soon as a change is done; do not wait to be asked. Make one
+focused commit per logical change, staging only the files you touched. Do not push unless
+asked.
+
+- Conventional Commits: `feat(canvas): add instance buffer culling`. Imperative,
+  lowercase, no trailing period; body wrapped at 72 columns.
+- `docs/` is a separate repository — commit doc changes there, in their own commit.
+- Check a review bot's comment against the code before acting on it. When it's right, fix
+  it; when it's wrong, reply with why instead of changing the code to please it.
+
+## Out of scope — permanently
+
+Native iOS/Android design, print, illustration/icon authoring, whiteboarding, slides, site
+publishing, marketing templating. We are the design tool for **web product teams**, not a
+Figma replacement. (`docs/specs/0001-product.md`, D-004)
+
+## What NOT to do
+
+- Do not add `docs/` to this repo's index, or move a planning doc into this repo.
+- Do not create planning, analysis or summary documents outside the `docs/` workflow.
+- Do not commit anything in `.gitignore`.
+- Do not skip hooks (`--no-verify`) or amend commits that have been pushed.

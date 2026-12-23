@@ -1,0 +1,15 @@
+# The planning record is its own private repository. This repo is going open source;
+# docs/ is not. See AGENTS.md -> "Docs and product workflow".
+/docs/
+
+# Rust
+/target/
+**/*.rs.bk
+
+# macOS
+.DS_Store
+
+# Env and secrets
+.env
+.env.*
+!.env.example
