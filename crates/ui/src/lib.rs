@@ -23,10 +23,28 @@ pub mod tokens;
 
 pub use tokens::{Color, Palette};
 
+// Invariants of the generated token set, checked when the crate compiles rather
+// than when a test runs. If a Paper export ever breaks one of these, the build
+// stops — which is the right moment, because every screen downstream assumes them.
+const _: () = {
+    // The line token carries alpha. A silently opaque hairline is the kind of
+    // defect that only shows at 2x.
+    assert!(Palette::DARK.line.a < 255);
+    assert!(Palette::LIGHT.line.a < 255);
+
+    // The scales have to stay ordered, or "smaller" and "larger" stop meaning
+    // anything at the call site.
+    assert!(tokens::text::MICRO < tokens::text::BODY);
+    assert!(tokens::text::BODY < tokens::text::DISPLAY);
+    assert!(tokens::space::S1 < tokens::space::S4);
+    assert!(tokens::space::S4 < tokens::space::S9);
+    assert!(tokens::radius::CONTROL < tokens::radius::MODAL);
+};
+
 #[cfg(test)]
 mod tests {
     use super::Color;
-    use super::tokens::{Palette, fixed, font, opacity, radius, space, text};
+    use super::tokens::{Palette, fixed, font, opacity, radius};
 
     // The whole point of the pairing: one call site, two themes. If these were
     // ever equal, a theme switch would be invisible until a screenshot looked
@@ -54,19 +72,15 @@ mod tests {
         assert_eq!(fixed::SELECT.a, 255);
     }
 
-    // The line token carries alpha, and it must survive the generator. A
-    // silently opaque hairline is the kind of defect that only shows at 2x.
+    // Ordering and alpha are asserted at compile time above. This pins the exact
+    // value, which the generator could get wrong without breaking an inequality.
     #[test]
     fn alpha_survives_generation() {
         assert_eq!(Palette::DARK.line.a, 0x14);
-        assert!(Palette::LIGHT.line.a < 255);
     }
 
     #[test]
-    fn scales_are_ordered_and_sane() {
-        assert!(text::MICRO < text::BODY && text::BODY < text::DISPLAY);
-        assert!(space::S1 < space::S4 && space::S4 < space::S9);
-        assert!(radius::CONTROL < radius::MODAL);
+    fn pill_radius_is_a_full_round() {
         assert_eq!(radius::PILL, 999.0);
     }
 

@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-pub fn generate(root: &Path) -> Result<String, String> {
+pub(crate) fn generate(root: &Path) -> Result<String, String> {
     let css = std::fs::read_to_string(root.join("crates/ui/tokens.css"))
         .map_err(|e| format!("cannot read crates/ui/tokens.css: {e}"))?;
 
