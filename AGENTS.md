@@ -266,6 +266,10 @@ git -C docs status      # the planning record
   even though they cannot share a commit.
 - **Never `git add` from the repo root expecting docs to come with it.** It is ignored by
   design. If a doc changed, `cd docs` and commit it there.
+- **Push the docs repo after every commit to it** — `git -C docs push`. It is the planning
+  record, it has no pull-request flow, and an unpushed commit is a decision that exists on
+  one machine. The app repo is the opposite: do not push it unless asked.
+  Its remote is `appsinc/canvas-docs`, **private**, and it stays private.
 - When code changes what a spec says, update the spec — a spec that disagrees with the
   code is a bug. That is a docs-repo commit, made alongside the app-repo one.
 - Conventional Commits: `feat(canvas): add instance buffer culling`. Imperative,
