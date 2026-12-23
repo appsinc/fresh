@@ -1,6 +1,9 @@
 # The planning record is its own private repository. This repo is going open source;
 # docs/ is not. See AGENTS.md -> "Docs and product workflow".
-/docs/
+#
+# No trailing slash on purpose: in the main checkout docs/ is a directory, but in a
+# worktree it is a symlink back to it, and "/docs/" would not match a symlink.
+/docs
 
 # Rust
 /target/
