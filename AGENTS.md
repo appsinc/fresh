@@ -14,20 +14,25 @@ free and unlimited including unlimited MCP; team collaboration is paid. The back
 entirely Cloudflare — Durable Objects for real-time collaboration, Artifacts for
 git-compatible version control, R2 for assets, Workers for the API and public share links.
 
-**Status as of 2026-12-23: design complete, pre-build. No code written yet.** All v1
-screens are drawn — 124 artboards, every screen in dark and light. The next move is the
-two subset specs, then code.
+**Status as of 2026-12-23: design and system design complete, pre-build.** All v1 screens
+are drawn — 124 artboards, dark and light. The workspace is scaffolded as directories with
+contracts in their READMEs. The next commits are the two spikes and the Cargo workspace;
+see `docs/todos/02-up-next/`.
+
+**v1 ships macOS + web. v1.1 adds Windows + Linux** (D-026).
 
 | Before you | Read |
 | --- | --- |
 | do anything at all | `docs/todos/01-in-progress/`, and the spec each open todo links |
 | create, move, or edit a spec, todo, or any other doc | `docs/AGENTS.md` |
+| write any code at all | `docs/specs/0014-system-design.md`, and the README of the `apps/` or `crates/` directory you are in |
 | touch the document format, the compiler, or anything that parses a file | `docs/specs/0004-document-format.md`, and the two subset todos under `docs/todos/02-up-next/` |
 | work on the canvas renderer | `docs/specs/0005-canvas-renderer.md`, `docs/specs/0003-architecture.md` |
 | rely on anything about Rune | `docs/specs/0006-rune.md` — and re-verify first, see **Re-verify Rune** |
 | work on sync, the CRDT, or versioning | `docs/specs/0008-collaboration.md` |
 | add or change an MCP tool | `docs/specs/0009-mcp-surface.md`, `docs/braindump/0012-mcp-design-lessons.md` |
-| touch the backend | `docs/specs/0007-cloudflare.md` |
+| touch the backend | `docs/specs/0007-cloudflare.md`, `docs/specs/0014-system-design.md` |
+| touch auth, teams, or tokens | `docs/specs/0014-system-design.md` (**The auth ↔ api contract**) |
 | design, build or review a screen | `docs/specs/0013-design-conventions.md`, `docs/specs/0013-v1-screens.md`, `docs/specs/0013-figma-parity.md` |
 | argue about scope | `docs/specs/0001-product.md`, `docs/specs/0010-roadmap.md`, `docs/specs/0000-decisions.md` |
 
@@ -70,6 +75,35 @@ has no spec or todo, create them first; do not plan in chat or in scratch files.
 6. **Local and Remote MCP share one identical tool surface.** We are local-first; MCP is
    not a cloud service with a local shim, and never a privileged path around the CRDT.
    (D-020)
+
+## The shape of the code
+
+Four deployables over one Cargo workspace. Full design in
+`docs/specs/0014-system-design.md`; every directory restates its own contract in its README.
+
+| App | Language | Target | Owns |
+|---|---|---|---|
+| `apps/desktop` | Rust | native | the editor; **local MCP** |
+| `apps/web` | Rust | Worker + `wasm32` | editor assets (`app.`), share pages (`view.`) |
+| `apps/auth` | TypeScript | Worker | identity, orgs, OAuth 2.1, MCP authorization |
+| `apps/api` | Rust | Worker | documents, DOs, **remote MCP**, Artifacts |
+
+Four rules that are expensive to break:
+
+1. **`crates/doc`, `crates/crdt` and `crates/mcp` compile to three targets** — native,
+   browser wasm, Workers wasm. So they are platform-agnostic: no filesystem, no `tokio`,
+   no ambient I/O. This is what makes one MCP tool surface a compile-time fact instead of a
+   promise (D-020, D-027).
+2. **Service bindings for every internal call.** Nothing we control reaches anything else
+   we control over the public internet. Public HTTPS is only for a browser, the desktop
+   app, or an agent harness (D-031).
+3. **Auth issues, Rust verifies.** `apps/auth` owns identity tables and every token;
+   `apps/api` owns product tables and never issues. Neither writes the other's tables
+   (D-027, D-028).
+4. **`apps/auth` is the only JavaScript package**, and there is no JS monorepo tooling for
+   one package. A second JS package is a decision, not a convenience (D-028).
+
+Apps are thin shells. An app accumulating logic belongs in `crates/`.
 
 ## What v1 is not (D-024)
 
