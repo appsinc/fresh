@@ -25,7 +25,7 @@ see `docs/todos/02-up-next/`.
 | --- | --- |
 | do anything at all | `docs/todos/01-in-progress/`, and the spec each open todo links |
 | create, move, or edit a spec, todo, or any other doc | `docs/AGENTS.md` |
-| write any code at all | `docs/specs/0014-system-design.md`, and the README of the `apps/` or `crates/` directory you are in |
+| write any code at all | `docs/specs/0014-system-design.md`, the README of the `apps/` or `crates/` directory you are in, and **Testing** below |
 | touch the document format, the compiler, or anything that parses a file | `docs/specs/0004-document-format.md`, and the two subset todos under `docs/todos/02-up-next/` |
 | work on the canvas renderer | `docs/specs/0005-canvas-renderer.md`, `docs/specs/0003-architecture.md` |
 | rely on anything about Rune | `docs/specs/0006-rune.md` — and re-verify first, see **Re-verify Rune** |
@@ -50,7 +50,8 @@ has no spec or todo, create them first; do not plan in chat or in scratch files.
   into todos before writing code, and check off each task in the commit that implements it.
 - When code changes what a spec says, update the spec in the same commit. A spec that
   disagrees with the code is a bug.
-- Never mark a todo shipped while any task is unchecked.
+- Never mark a todo shipped while any task is unchecked, or while a required test is
+  missing, skipped or failing. See **Testing**.
 - Record every cross-cutting decision in `docs/specs/0000-decisions.md` with a date and
   the rationale. Append-only: supersede, never edit. A decision recorded only in chat does
   not exist.
@@ -142,7 +143,61 @@ Two more rules the performance work depends on:
   silently converge with the exact path (export, CI pixel-diff against real Chrome).
 - **Measure input-to-photon latency, not FPS.** That is where the native advantage lives.
 
-## Quality control — non-negotiable
+## Testing — no feature is complete without it
+
+**No feature is complete until its tests are written, run, and passing.** Not "mostly
+working", not "tested manually", not "tests to follow". A feature whose tests do not exist
+is not a feature, and a todo with an unchecked test task is not finished.
+
+Three of our layers have a test that *is* the deliverable rather than a check on it. Those
+are called out below.
+
+### What each layer needs
+
+| Layer | Tests |
+|---|---|
+| `crates/doc` | Unit tests per rule in the subset. **A round-trip property test** — parse → serialise → parse must be identical. Fuzz the parser: malformed input errors, never panics |
+| `crates/crdt` | **The convergence property test** (D-035) — random concurrent op orderings must converge to the same document. This gates everything else in the crate |
+| `crates/mcp` | **One suite, run twice** — the same tests against the local transport and the remote one. That is how D-020's "byte-identical surface" becomes verified rather than asserted |
+| `crates/canvas` | Golden-image tests on the **exact** path, pixel-diffed against real Chrome through Browser Rendering. The fast path is tested for behaviour, never for pixels |
+| `crates/ui` | Headless render to PNG, plus element-tree assertions — Rune supports both, so a component test is cheap |
+| `crates/sync` | Offline queue, reconnect and merge, including the conflict case. Offline is normal operation and must be tested as such |
+| `apps/api` | Integration against **real** Postgres and a **real** Durable Object |
+| `apps/auth` | Integration against real Postgres. The OAuth 2.1 flow end to end, including a real agent harness completing MCP authorization |
+| `apps/desktop`, `apps/web` | End-to-end with scripted input through Rune's headless driver, covering one important failure or recovery path, not just the happy one |
+
+### Rules
+
+- **Do not mark a todo complete, claim a feature works, or make a completion commit** while
+  a required test is missing, skipped, or failing.
+- **`just ci` must be green before you say done.** Read its output; do not infer from a
+  command exiting quietly.
+- **A test category may be omitted only when it is technically inapplicable**, and the
+  specific reason goes in the todo *before* implementation. Scope, time, and "I tested it
+  by hand" are not reasons.
+- **Do not fake the thing that is the product.** `docker/compose.yml` runs real Postgres and
+  `wrangler` runs a real Durable Object, so neither gets mocked. A mocked DO proves nothing
+  about the system we are shipping.
+- **The portable crates are tested on every target they claim.** `doc`, `crdt` and `mcp`
+  compile to native, browser wasm and Workers wasm, so their tests run there too —
+  otherwise the three-target rule only proves they compile, not that they behave the same.
+- **Performance budgets are assertions, not notes.** Input-to-photon regressions fail the
+  build like any other bug (`docs/specs/0005-canvas-renderer.md`). Numbers recorded from a
+  test run are **measurements**; label them as such and never restate a budget as one.
+- **No test-only branches in production code.** If a test needs a seam, the seam is a real
+  injected dependency, not an `if cfg!(test)`.
+- **A bug fix starts with the failing test.** Write it, watch it fail, then fix it. A fix
+  without a regression test is an invitation to fix it again.
+- Unit tests live beside the code in `#[cfg(test)]`; integration tests live in the crate's
+  `tests/`. The 800-line cap applies to test files too — split by concern.
+
+### What a green suite does not prove
+
+`just ci` passing means the code does what the tests say. It does not mean the screen looks
+right, and our own history says that is the failure mode that actually bites us — see
+**Quality control** below. Both gates apply: the tests pass *and* someone looked at it.
+
+## Quality control — design work
 
 **A tool call returning success is not evidence the work is right.** Three defects shipped
 in the Paper file because the write succeeded and nobody looked: an icon baked to black, a
@@ -233,6 +288,10 @@ Figma replacement. (`docs/specs/0001-product.md`, D-004)
 
 ## What NOT to do
 
+- Do not say a feature is done while a test is missing, skipped or failing.
+- Do not add a test-only branch to production code to make a test pass.
+- Do not mock Postgres or a Durable Object — `docker/compose.yml` and `wrangler` run the
+  real thing.
 - Do not add `docs/` to this repo's index, or move a planning doc into this repo.
 - Do not create planning, analysis or summary documents outside the `docs/` workflow.
 - Do not commit anything in `.gitignore`.
