@@ -1,0 +1,95 @@
+/* Exported from the Paper file CANVAS (01MAF9NR5FA5ZFV80RWX55VNGR) on 2026-12-23
+ * with get_tokens(format: "tailwind").
+ *
+ * This file is the SOURCE. Do not hand-edit it and do not hand-edit the Rust it
+ * generates — re-export from Paper and run `cargo xtask tokens`.
+ *
+ * Tailwind v4 `@theme` is our variable system (D-032). A `-lt` suffix is the light
+ * twin of the token without it; a token with no twin is theme-independent.
+ */
+@theme {
+  --color-canvas: #0D0D0E;
+  --color-bg: #141416;
+  --color-panel: #1C1C1F;
+  --color-well: #262629;
+  --color-raised: #2E2E33;
+  --color-line: #FFFFFF14;
+  --color-line-strong: #3A3A40;
+  --color-text: #ECEDEE;
+  --color-text-dim: #A1A1AA;
+  --color-text-faint: #71717A;
+  --color-canvas-lt: #E4E4E6;
+  --color-bg-lt: #FFFFFF;
+  --color-panel-lt: #FAFAFA;
+  --color-well-lt: #F1F1F3;
+  --color-raised-lt: #FFFFFF;
+  --color-line-lt: #11111118;
+  --color-line-strong-lt: #D4D4D8;
+  --color-text-lt: #11181C;
+  --color-text-dim-lt: #52525B;
+  --color-text-faint-lt: #8E8E96;
+  --color-accent: #006FEE;
+  --color-accent-bright: #338EF7;
+  --color-accent-dim: #002E62;
+  --color-accent-wash: #E6F1FE;
+  --color-accent-lt: #006FEE;
+  --color-accept: #17C964;
+  --color-accept-bright: #45D483;
+  --color-accept-dim: #052E16;
+  --color-accept-lt: #0E793C;
+  --color-reject: #C20E4D;
+  --color-reject-bright: #F54180;
+  --color-reject-dim: #4C0519;
+  --color-reject-lt: #A3093D;
+  --color-caution: #F5A524;
+  --color-caution-dim: #451A03;
+  --color-caution-lt: #936316;
+  --color-agent: #A855F7;
+  --color-agent-dim: #2E1065;
+  --color-agent-lt: #7E22CE;
+  --color-select: #0D99FF;
+  --color-on-accent: #FFFFFF;
+  --font-ui: "Inter";
+  --font-mono: "JetBrains Mono";
+  --text-micro: 8px;
+  --text-label: 9px;
+  --text-body: 10px;
+  --text-ui: 11px;
+  --text-heading: 13px;
+  --text-title: 16px;
+  --text-display: 24px;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --tracking-tight: -0.01em;
+  --tracking-caps: 0.06em;
+  --leading-micro: 10px;
+  --leading-label: 12px;
+  --leading-ui: 14px;
+  --leading-heading: 18px;
+  --leading-title: 22px;
+  --leading-display: 30px;
+  --opacity-disabled: 40%;
+  --opacity-muted: 60%;
+  --breakpoint-sm: 390px;
+  --breakpoint-md: 768px;
+  --breakpoint-lg: 1440px;
+  --container-topbar: 48px;
+  --container-toolrail: 48px;
+  --container-rail: 240px;
+  --container-inspector: 264px;
+  --spacing-1: 2px;
+  --spacing-2: 4px;
+  --spacing-3: 6px;
+  --spacing-4: 8px;
+  --spacing-5: 12px;
+  --spacing-6: 16px;
+  --spacing-7: 20px;
+  --spacing-8: 24px;
+  --spacing-9: 32px;
+  --radius-control: 4px;
+  --radius-card: 8px;
+  --radius-panel: 10px;
+  --radius-modal: 14px;
+  --radius-pill: 999px;
+}

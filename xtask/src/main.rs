@@ -6,6 +6,8 @@
 //!
 //! Run with `cargo xtask <command>`.
 
+mod tokens;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -26,8 +28,10 @@ fn main() -> ExitCode {
     let cmd = std::env::args().nth(1).unwrap_or_else(|| "help".into());
     match cmd.as_str() {
         "check" => run_checks(),
+        "tokens" => generate_tokens(),
         "help" | "--help" | "-h" => {
-            println!("cargo xtask check   run every architecture guardrail");
+            println!("cargo xtask check    run every architecture guardrail");
+            println!("cargo xtask tokens   regenerate crates/ui/src/tokens.rs from tokens.css");
             ExitCode::SUCCESS
         }
         other => {
@@ -42,12 +46,14 @@ type Check = (&'static str, fn(&Path) -> Result<(), Vec<String>>);
 
 fn run_checks() -> ExitCode {
     let root = repo_root();
-    let checks: [Check; 5] = [
+    let checks: [Check; 7] = [
         ("renderer does not depend on rune", check_renderer_rune),
         ("portable crates stay portable", check_portable),
         ("apps/auth is the only JS package", check_single_js_package),
         ("docs/ is not tracked here", check_docs_untracked),
         ("no .rs file over 800 lines", check_file_sizes),
+        ("no literal colours in crates/ui", check_no_literal_colors),
+        ("generated tokens are up to date", check_tokens_current),
     ];
 
     let mut failed = false;
@@ -186,6 +192,82 @@ fn check_file_sizes(root: &Path) -> Result<(), Vec<String>> {
         Ok(())
     } else {
         Err(problems)
+    }
+}
+
+/// Everything in `crates/ui` paints through the token set (D-032). A literal
+/// colour there is a surface that will miss a theme.
+///
+/// The allowlist is for colours that are deliberately literal: a collaborator's
+/// presence colour is their identity, not chrome, so it must not flip (D-031).
+fn check_no_literal_colors(root: &Path) -> Result<(), Vec<String>> {
+    const ALLOWED: [&str; 0] = [];
+    let mut problems = Vec::new();
+    for file in rs_files(&root.join("crates/ui")) {
+        if file.ends_with("tokens.rs") {
+            continue; // generated: it is the one place colours are literal
+        }
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        for (n, line) in text.lines().enumerate() {
+            // A hex in a comment is prose, not paint.
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            let Some(at) = line.find('#') else { continue };
+            let hex: String = line[at + 1..]
+                .chars()
+                .take_while(char::is_ascii_hexdigit)
+                .collect();
+            if !matches!(hex.len(), 3 | 6 | 8) || ALLOWED.contains(&hex.as_str()) {
+                continue;
+            }
+            problems.push(format!(
+                "{}:{} literal colour #{hex} — paint through the token set",
+                rel(root, &file),
+                n + 1
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
+/// The generated module must match what `tokens.css` produces right now, or the
+/// design system and the code have quietly diverged.
+fn check_tokens_current(root: &Path) -> Result<(), Vec<String>> {
+    let generated = match tokens::generate(root) {
+        Ok(g) => g,
+        Err(e) => return Err(vec![e]),
+    };
+    let on_disk = std::fs::read_to_string(root.join("crates/ui/src/tokens.rs")).unwrap_or_default();
+    if on_disk == generated {
+        Ok(())
+    } else {
+        Err(vec![
+            "crates/ui/src/tokens.rs is stale — run `cargo xtask tokens`".into(),
+        ])
+    }
+}
+
+fn generate_tokens() -> ExitCode {
+    let root = repo_root();
+    match tokens::generate(&root) {
+        Ok(out) => {
+            let path = root.join("crates/ui/src/tokens.rs");
+            if let Err(e) = std::fs::write(&path, out) {
+                eprintln!("could not write {}: {e}", path.display());
+                return ExitCode::FAILURE;
+            }
+            println!("wrote {}", rel(&root, &path));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
     }
 }
 
