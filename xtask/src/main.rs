@@ -37,9 +37,12 @@ fn main() -> ExitCode {
     }
 }
 
+/// A guardrail: a name and a check that reports every problem it found.
+type Check = (&'static str, fn(&Path) -> Result<(), Vec<String>>);
+
 fn run_checks() -> ExitCode {
     let root = repo_root();
-    let checks: [(&str, fn(&Path) -> Result<(), Vec<String>>); 5] = [
+    let checks: [Check; 5] = [
         ("renderer does not depend on rune", check_renderer_rune),
         ("portable crates stay portable", check_portable),
         ("apps/auth is the only JS package", check_single_js_package),
@@ -123,7 +126,11 @@ fn check_portable(root: &Path) -> Result<(), Vec<String>> {
         Ok(_) => {}
     }
 
-    if problems.is_empty() { Ok(()) } else { Err(problems) }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
 }
 
 /// D-028: one JS package, and no monorepo tooling for one package.
@@ -168,11 +175,18 @@ fn check_file_sizes(root: &Path) -> Result<(), Vec<String>> {
                 .map(|t| t.lines().count())
                 .unwrap_or(0);
             if lines > MAX_LINES {
-                problems.push(format!("{} is {lines} lines (max {MAX_LINES})", rel(root, &file)));
+                problems.push(format!(
+                    "{} is {lines} lines (max {MAX_LINES})",
+                    rel(root, &file)
+                ));
             }
         }
     }
-    if problems.is_empty() { Ok(()) } else { Err(problems) }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
 }
 
 // ---- helpers ---------------------------------------------------------------
@@ -188,7 +202,9 @@ fn repo_root() -> PathBuf {
 fn deps_of(root: &Path, krate: &str) -> Result<BTreeSet<String>, String> {
     let out = Command::new("cargo")
         .current_dir(root)
-        .args(["tree", "--quiet", "-p", krate, "--prefix", "none", "--format", "{p}"])
+        .args([
+            "tree", "--quiet", "-p", krate, "--prefix", "none", "--format", "{p}",
+        ])
         .output()
         .map_err(|e| format!("could not run cargo tree: {e}"))?;
     if !out.status.success() {
