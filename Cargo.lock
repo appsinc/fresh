@@ -2579,6 +2579,12 @@ dependencies = [
 [[package]]
 name = "sync"
 version = "0.1.0"
+dependencies = [
+ "crdt",
+ "docwire",
+ "proptest",
+ "wasm-bindgen-test",
+]
 
 [[package]]
 name = "synstructure"
