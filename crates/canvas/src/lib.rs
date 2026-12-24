@@ -30,10 +30,13 @@ extern crate alloc;
 /// Measuring what an interaction costs us, against the budgets in
 /// `0005-canvas-renderer.md`.
 pub mod bench;
+/// The presentation half: input to the drawable actually reaching the screen.
+pub mod photon;
 mod render;
 pub mod scene;
 pub mod view;
 
+pub use photon::{Frame as TraceFrame, Missing, Report as PhotonReport};
 pub use render::{Renderer, Stats};
 pub use scene::{Node, Scene};
 pub use view::{Placement, View, ViewUniform};
