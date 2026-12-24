@@ -51,23 +51,21 @@ export async function handleStripeEvent(pool: Pool, event: Stripe.Event): Promis
   const { customerId, stripeSubscriptionId, status, periodStart, periodEnd, cancelAtPeriodEnd, quantity } =
     subscription;
 
-  // 3. Ordering. `last_event_at` is the high-water mark; an event older than
+  // 3. Ordering. `"lastEventAt"` is the high-water mark; an event older than
   //    it describes a past the database has already moved beyond.
   const result = await pool.query(
     `UPDATE subscription
-        SET status = COALESCE($2, status),
-            stripe_subscription_id = COALESCE($3, stripe_subscription_id),
-            stripe_customer_id = COALESCE($4, stripe_customer_id),
-            period_start = COALESCE($5, period_start),
-            period_end = COALESCE($6, period_end),
-            cancel_at_period_end = COALESCE($7, cancel_at_period_end),
-            seats = COALESCE($8, seats),
-            last_event_at = to_timestamp($9),
-            updated_at = now()
-      WHERE (stripe_subscription_id = $3 OR stripe_customer_id = $4)
-        AND (last_event_at IS NULL OR last_event_at <= to_timestamp($9))`,
+        SET status = COALESCE($1, status),
+            "stripeSubscriptionId" = COALESCE($2, "stripeSubscriptionId"),
+            "stripeCustomerId" = COALESCE($3, "stripeCustomerId"),
+            "periodStart" = COALESCE($4, "periodStart"),
+            "periodEnd" = COALESCE($5, "periodEnd"),
+            "cancelAtPeriodEnd" = COALESCE($6, "cancelAtPeriodEnd"),
+            seats = COALESCE($7, seats),
+            "lastEventAt" = to_timestamp($8)
+      WHERE ("stripeSubscriptionId" = $2 OR "stripeCustomerId" = $3)
+        AND ("lastEventAt" IS NULL OR "lastEventAt" <= to_timestamp($8))`,
     [
-      null,
       status,
       stripeSubscriptionId,
       customerId,
@@ -99,7 +97,7 @@ type Extracted = {
  *
  * Returns nulls rather than guesses: every column is written with COALESCE, so
  * an event that does not mention a field leaves it alone instead of clearing
- * it. An invoice event that blanked `period_end` would read as an expired
+ * it. An invoice event that blanked `"periodEnd"` would read as an expired
  * subscription.
  */
 function subscriptionFrom(event: Stripe.Event): Extracted | null {

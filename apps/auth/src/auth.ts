@@ -10,7 +10,7 @@
  */
 
 import { betterAuth } from "better-auth";
-import { organization } from "better-auth/plugins";
+import { jwt, organization } from "better-auth/plugins";
 import { ac, roles } from "./roles";
 import { mcp } from "@better-auth/mcp";
 import { stripe as stripePlugin } from "@better-auth/stripe";
@@ -147,6 +147,11 @@ export function createAuth(env: Env, deps: AuthDeps = {}) {
         },
       }),
 
+      // Signing keys for the tokens apps/api verifies locally (D-045). The
+      // MCP plugin requires it, and it is what makes "auth issues, Rust
+      // verifies" possible without a round trip per tool call.
+      jwt(),
+
       // The OAuth 2.1 authorization server for remote MCP. apps/api is the
       // protected resource and verifies locally (D-045).
       //
@@ -191,7 +196,7 @@ export function createAuth(env: Env, deps: AuthDeps = {}) {
           authorizeReference: async ({ user, referenceId }: { user: { id: string }; referenceId?: string }) => {
             // Only an owner may put a workspace on a card.
             const { rows } = await pool.query<{ role: string }>(
-              `SELECT role FROM member WHERE organization_id = $1 AND user_id = $2`,
+              `SELECT role FROM member WHERE "organizationId" = $1 AND "userId" = $2`,
               [referenceId, user.id],
             );
             return rows[0]?.role === "owner";
@@ -219,12 +224,12 @@ export async function ensurePersonalWorkspace(
   name: string | null | undefined,
   email: string,
 ): Promise<string> {
-  const existing = await pool.query<{ organization_id: string }>(
-    `SELECT organization_id FROM member WHERE user_id = $1 LIMIT 1`,
+  const existing = await pool.query<{ organizationId: string }>(
+    `SELECT "organizationId" FROM member WHERE "userId" = $1 LIMIT 1`,
     [userId],
   );
   const first = existing.rows[0];
-  if (first) return first.organization_id;
+  if (first) return first.organizationId;
 
   const orgId = crypto.randomUUID();
   const display = personalWorkspaceName(name, email);
@@ -232,11 +237,12 @@ export async function ensurePersonalWorkspace(
   try {
     await client.query("BEGIN");
     await client.query(
-      `INSERT INTO organization (id, name, slug) VALUES ($1, $2, $3)`,
+      `INSERT INTO organization (id, name, slug, "createdAt") VALUES ($1, $2, $3, now())`,
       [orgId, display, await uniqueSlug(client, slugFor(display))],
     );
     await client.query(
-      `INSERT INTO member (id, organization_id, user_id, role) VALUES ($1, $2, $3, 'owner')`,
+      `INSERT INTO member (id, "organizationId", "userId", role, "createdAt")
+       VALUES ($1, $2, $3, 'owner', now())`,
       [crypto.randomUUID(), orgId, userId],
     );
     await client.query("COMMIT");
@@ -270,20 +276,20 @@ async function onPaymentFailed(
   const customerId = typeof invoice.customer === "string" ? invoice.customer : invoice.customer?.id;
   if (!customerId) return;
 
-  const { rows } = await pool.query<{ reference_id: string; name: string; email: string }>(
-    `SELECT s.reference_id, o.name, u.email
+  const { rows } = await pool.query<{ referenceId: string; name: string; email: string }>(
+    `SELECT s."referenceId", o.name, u.email
        FROM subscription s
-       JOIN organization o ON o.id = s.reference_id
-       JOIN member m ON m.organization_id = o.id AND m.role = 'owner'
-       JOIN "user" u ON u.id = m.user_id
-      WHERE s.stripe_customer_id = $1
+       JOIN organization o ON o.id = s."referenceId"
+       JOIN member m ON m."organizationId" = o.id AND m.role = 'owner'
+       JOIN "user" u ON u.id = m."userId"
+      WHERE s."stripeCustomerId" = $1
       LIMIT 1`,
     [customerId],
   );
   const target = rows[0];
   if (!target) return;
 
-  const seats = await countSeats(pool, target.reference_id);
+  const seats = await countSeats(pool, target.referenceId);
   await sendQuietly(
     send,
     await paymentFailedEmail(target.email, {

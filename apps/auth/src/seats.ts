@@ -62,7 +62,7 @@ export async function countSeats(pool: Pool, organizationId: string): Promise<nu
   const { rows } = await pool.query<{ n: string }>(
     `SELECT count(*)::text AS n
        FROM member
-      WHERE organization_id = $1
+      WHERE "organizationId" = $1
         AND role = ANY($2::text[])`,
     [organizationId, [...BILLABLE]],
   );
@@ -72,7 +72,7 @@ export async function countSeats(pool: Pool, organizationId: string): Promise<nu
 /** Total members, billable or not. One member means the workspace is free. */
 export async function countMembers(pool: Pool, organizationId: string): Promise<number> {
   const { rows } = await pool.query<{ n: string }>(
-    `SELECT count(*)::text AS n FROM member WHERE organization_id = $1`,
+    `SELECT count(*)::text AS n FROM member WHERE "organizationId" = $1`,
     [organizationId],
   );
   return Number(rows[0]?.n ?? 0);

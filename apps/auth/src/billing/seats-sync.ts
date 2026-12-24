@@ -35,17 +35,17 @@ export async function syncSeats(
     return { changed: false, reason: "not-billable" };
   }
 
-  const { rows } = await pool.query<{ stripe_subscription_id: string | null; seats: number }>(
-    `SELECT stripe_subscription_id, seats FROM subscription WHERE reference_id = $1`,
+  const { rows } = await pool.query<{ stripeSubscriptionId: string | null; seats: number }>(
+    `SELECT "stripeSubscriptionId", seats FROM subscription WHERE "referenceId" = $1`,
     [organizationId],
   );
   const row = rows[0];
-  if (!row?.stripe_subscription_id) return { changed: false, reason: "no-subscription" };
+  if (!row?.stripeSubscriptionId) return { changed: false, reason: "no-subscription" };
 
   const seats = await countSeats(pool, organizationId);
   if (seats === row.seats) return { changed: false, reason: "already-correct" };
 
-  const subscription = await stripe.subscriptions.retrieve(row.stripe_subscription_id);
+  const subscription = await stripe.subscriptions.retrieve(row.stripeSubscriptionId);
   const item = subscription.items.data[0];
   if (!item) return { changed: false, reason: "no-subscription" };
 
@@ -57,7 +57,7 @@ export async function syncSeats(
   });
 
   await pool.query(
-    `UPDATE subscription SET seats = $2, updated_at = now() WHERE reference_id = $1`,
+    `UPDATE subscription SET seats = $2 WHERE "referenceId" = $1`,
     [organizationId, seats],
   );
 

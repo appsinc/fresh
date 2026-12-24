@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit",
     "migrate": "bun run scripts/migrate.ts",
     "test": "vitest run",
-    "email": "email dev --dir src/email/templates"
+    "email": "email dev --dir src/email/templates",
+    "schema:generate": "better-auth-cli generate --config auth.config.ts --output migrations/generated.sql -y"
   },
   "dependencies": {
     "@better-auth/mcp": "^1.7.31",

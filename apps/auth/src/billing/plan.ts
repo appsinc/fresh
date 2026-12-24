@@ -45,9 +45,9 @@ const WRITABLE: ReadonlySet<PlanStatus> = new Set<PlanStatus>([
 export async function planFor(pool: Pool, organizationId: string): Promise<PlanState> {
   const { rows } = await pool.query<{ status: PlanStatus; member_count: string }>(
     `SELECT COALESCE(s.status, 'none') AS status,
-            (SELECT count(*)::text FROM member m WHERE m.organization_id = $1) AS member_count
+            (SELECT count(*)::text FROM member m WHERE m."organizationId" = $1) AS member_count
        FROM organization o
-       LEFT JOIN subscription s ON s.reference_id = o.id
+       LEFT JOIN subscription s ON s."referenceId" = o.id
       WHERE o.id = $1`,
     [organizationId],
   );
