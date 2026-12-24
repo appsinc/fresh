@@ -1,0 +1,361 @@
+//! One test per rule in `docs/specs/0004-tailwind-subset.md`.
+//!
+//! The spec's acceptance bar is that a reader can place any class string without
+//! reading compiler source. These tests are the other direction: they pin the
+//! compiler to the spec, so a row changed in one and not the other fails here.
+
+use doc::{ClassList, Reject, Report, Theme, parse_classes};
+
+// The same suite, on every target the crate claims. Shadowing `test` with
+// `wasm_bindgen_test` is the documented idiom and means there is one suite rather
+// than two that drift.
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_node_experimental);
+
+/// A theme with one token per namespace the tests touch. Deliberately small: the
+/// subset is families and value forms, so a test theme is as valid as ours.
+const THEME: &str = r"
+@theme {
+  --color-accent: #006FEE;
+  --color-text: #ECEDEE;
+  --color-text-dim: #A1A1AA;
+  --color-bg: #141416;
+  --spacing-4: 8px;
+  --spacing-6: 16px;
+  --radius-card: 8px;
+  --text-ui: 11px;
+  --text-title: 16px;
+  --leading-ui: 14px;
+  --font-weight-semibold: 600;
+  --breakpoint-md: 768px;
+  --container-rail: 240px;
+  --shadow-card: 0 1px 2px #0003;
+  --blur-panel: 12px;
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+}
+";
+
+fn theme() -> Theme {
+    Theme::parse(THEME)
+}
+
+fn parse(input: &str) -> (ClassList, Report) {
+    parse_classes(input, &theme())
+}
+
+/// Every class a rejection test uses must land in `inert`, never be dropped
+/// (D-055). Asserted here once so each test below can be one line.
+fn rejected(input: &str) -> Reject {
+    let (classes, report) = parse(input);
+    assert_eq!(
+        classes.inert(),
+        [input],
+        "a refused class must be preserved"
+    );
+    assert!(
+        !report.is_authorable(),
+        "a refused class must block authoring"
+    );
+    report.rejects().first().cloned().expect("a reject")
+}
+
+#[test]
+fn accepts_a_plain_utility_set() {
+    let (classes, report) = parse("flex flex-col gap-4 p-6 bg-bg text-ui");
+    assert!(report.is_authorable());
+    assert_eq!(classes.accepted().len(), 6);
+    assert!(classes.inert().is_empty());
+}
+
+// --- value forms ----------------------------------------------------------
+
+#[test]
+fn theme_reference_resolves() {
+    assert!(parse("bg-accent").1.is_authorable());
+}
+
+/// "A reference to a name that is not in the theme is an error, not a fallback."
+#[test]
+fn unknown_token_errors_with_near_misses() {
+    match rejected("bg-accnt") {
+        Reject::UnknownToken { near, .. } => assert_eq!(near, ["accent"]),
+        other => panic!("expected UnknownToken, got {other:?}"),
+    }
+}
+
+#[test]
+fn scale_step_out_of_range_errors() {
+    assert!(matches!(
+        rejected("grid-cols-13"),
+        Reject::OutOfRange { max: 12, .. }
+    ));
+}
+
+/// D-022: typing `17` into a numeric field must work.
+#[test]
+fn static_arbitrary_values_are_accepted() {
+    for class in [
+        "w-[213px]",
+        "p-[17px]",
+        "text-[13px]",
+        "bg-[#0D99FF]",
+        "rounded-[7px]",
+        "gap-[18px]",
+        "rotate-[7deg]",
+        "duration-[220ms]",
+        "basis-[40%]",
+    ] {
+        assert!(parse(class).1.is_authorable(), "{class} should be accepted");
+    }
+}
+
+#[test]
+fn fractions_are_accepted_on_sizing() {
+    assert!(parse("w-1/2 basis-2/3").1.is_authorable());
+}
+
+// --- the arbitrary-value rule --------------------------------------------
+
+#[test]
+fn calc_over_mixed_units_is_refused() {
+    assert!(matches!(
+        rejected("w-[calc(100%-16px)]"),
+        Reject::BadArbitrary { .. }
+    ));
+}
+
+#[test]
+fn clamp_min_max_are_refused() {
+    for class in [
+        "w-[clamp(200px,50%,400px)]",
+        "w-[min(100%,400px)]",
+        "w-[max(50%,200px)]",
+    ] {
+        assert!(
+            matches!(rejected(class), Reject::BadArbitrary { .. }),
+            "{class} should be refused"
+        );
+    }
+}
+
+#[test]
+fn var_outside_theme_is_refused() {
+    assert!(matches!(
+        rejected("w-[var(--sidebar)]"),
+        Reject::BadArbitrary { .. }
+    ));
+}
+
+#[test]
+fn env_and_attr_are_refused() {
+    assert!(matches!(
+        rejected("p-[env(safe-area-inset-top)]"),
+        Reject::BadArbitrary { .. }
+    ));
+}
+
+/// The most tempting hole: an arbitrary property is an arbitrary CSS declaration.
+#[test]
+fn arbitrary_property_is_refused() {
+    assert!(matches!(
+        rejected("[mask-type:luminance]"),
+        Reject::BadArbitrary { .. }
+    ));
+}
+
+#[test]
+fn arbitrary_variant_is_refused() {
+    assert!(matches!(
+        rejected("[&>*]:mt-4"),
+        Reject::BadArbitrary { .. }
+    ));
+}
+
+#[test]
+fn important_is_refused_both_spellings() {
+    assert!(matches!(rejected("!p-4"), Reject::BadArbitrary { .. }));
+    assert!(matches!(rejected("p-4!"), Reject::BadArbitrary { .. }));
+}
+
+#[test]
+fn css_wide_keywords_are_refused() {
+    assert!(matches!(
+        rejected("w-[inherit]"),
+        Reject::BadArbitrary { .. }
+    ));
+}
+
+#[test]
+fn print_units_are_refused() {
+    assert!(matches!(rejected("p-[12pt]"), Reject::BadArbitrary { .. }));
+}
+
+// --- variants -------------------------------------------------------------
+
+#[test]
+fn accepted_variants_parse() {
+    for class in [
+        "md:p-6",
+        "dark:bg-bg",
+        "hover:bg-accent",
+        "focus-visible:ring-accent",
+        "disabled:opacity-40",
+        "group-hover:text-text",
+        "first:border-none",
+        "data-[state=open]:bg-bg",
+    ] {
+        assert!(parse(class).1.is_authorable(), "{class} should be accepted");
+    }
+}
+
+/// D-053's one casualty, and the reason it is refused rather than unknown.
+#[test]
+fn peer_is_out_of_scope_not_unknown() {
+    match rejected("peer-checked:text-accent") {
+        Reject::OutOfScope { decision, .. } => assert_eq!(decision, "D-053"),
+        other => panic!("expected OutOfScope, got {other:?}"),
+    }
+}
+
+/// D-034: rejected rather than dropped, and counted separately so a v2 revisit
+/// can measure real usage.
+#[test]
+fn container_queries_are_counted_separately() {
+    let reject = rejected("@md:flex");
+    assert!(reject.counted_separately());
+    assert!(matches!(
+        reject,
+        Reject::OutOfScope {
+            decision: "D-034",
+            ..
+        }
+    ));
+}
+
+#[test]
+fn has_and_supports_are_refused() {
+    assert!(matches!(
+        rejected("has-[a]:underline"),
+        Reject::OutOfScope { .. }
+    ));
+    assert!(matches!(
+        rejected("supports-grid:grid"),
+        Reject::OutOfScope { .. }
+    ));
+}
+
+#[test]
+fn a_colon_inside_brackets_is_not_a_variant_split() {
+    let (classes, report) = parse("data-[state=open]:bg-accent");
+    assert!(report.is_authorable());
+    assert_eq!(classes.accepted()[0].variants.len(), 1);
+}
+
+// --- out of scope, with a reason -----------------------------------------
+
+#[test]
+fn child_combinator_utilities_are_out_of_scope() {
+    for class in ["space-y-4", "space-x-2", "divide-y-2"] {
+        assert!(
+            matches!(rejected(class), Reject::OutOfScope { .. }),
+            "{class} should be out of scope with a reason"
+        );
+    }
+}
+
+#[test]
+fn grid_flow_dense_is_refused_by_d054() {
+    assert!(matches!(
+        rejected("grid-flow-dense"),
+        Reject::OutOfScope {
+            decision: "D-054",
+            ..
+        }
+    ));
+}
+
+#[test]
+fn unknown_utilities_are_unknown_not_out_of_scope() {
+    assert!(matches!(
+        rejected("backdrop-hue-rotate-15"),
+        Reject::UnknownUtility { .. }
+    ));
+}
+
+// --- the one permitted normalisation (D-055) ------------------------------
+
+#[test]
+fn v3_names_are_renamed_and_reported() {
+    let (classes, report) = parse("bg-gradient-to-r flex-shrink-0");
+    assert!(report.is_authorable(), "a renamed class is accepted");
+    assert_eq!(report.renamed().len(), 2);
+    assert_eq!(
+        report.renamed()[0],
+        ("bg-gradient-to-r".into(), "bg-linear-to-r")
+    );
+    assert!(classes.text().contains("bg-linear-to-r"));
+}
+
+// --- canonical serialisation ---------------------------------------------
+
+/// Utilities serialise in the section order of the spec, whatever order they
+/// arrived in. Without this, a file re-saved by a different code path shows up as
+/// a diff nobody made.
+#[test]
+fn utilities_serialise_in_section_order() {
+    let scrambled = parse("text-ui bg-accent p-4 absolute rounded-card").0;
+    let ordered = parse("absolute p-4 bg-accent rounded-card text-ui").0;
+    assert_eq!(scrambled.text(), ordered.text());
+}
+
+#[test]
+fn variants_serialise_in_canonical_order() {
+    let a = parse("focus-visible:group-hover:dark:md:bg-accent").0;
+    let b = parse("md:dark:group-hover:focus-visible:bg-accent").0;
+    assert_eq!(a.text(), b.text());
+    assert!(a.text().starts_with("md:dark:group-hover:focus-visible:"));
+}
+
+/// Inert classes keep their written order and come last — they are bytes we are
+/// holding for the user, not utilities we understand well enough to sort.
+#[test]
+fn inert_classes_are_preserved_in_order_and_last() {
+    let (classes, _) = parse("backdrop-hue-rotate-15 p-4 [mask-type:luminance]");
+    assert_eq!(
+        classes.text(),
+        "p-4 backdrop-hue-rotate-15 [mask-type:luminance]"
+    );
+}
+
+// --- malformed input errors, never panics --------------------------------
+
+#[test]
+fn malformed_input_does_not_panic() {
+    for input in [
+        "",
+        "   ",
+        ":",
+        "::",
+        "p-",
+        "-",
+        "[",
+        "]",
+        "[[[",
+        "p-[",
+        "p-]",
+        "md:",
+        "md::p-4",
+        "data-[state=open",
+        "w-[]",
+        "--",
+        "p-4::hover",
+    ] {
+        let (classes, _) = parse(input);
+        // The only contract is that it returns. Every token is either accepted or
+        // preserved inert; nothing is dropped and nothing panics.
+        assert_eq!(classes.len(), input.split_whitespace().count(), "{input:?}");
+    }
+}
