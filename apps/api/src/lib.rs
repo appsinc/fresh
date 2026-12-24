@@ -73,6 +73,10 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .post_async("/files", routes::create)
         .get_async("/files/:id", routes::get)
         .delete_async("/files/:id", routes::delete)
+        .post_async("/files/:id/share", routes::share)
+        // The public read path. No session, no bearer token — the share token
+        // in the URL is the whole credential (D-058).
+        .get_async("/view/:token", routes::view)
         // One Durable Object per document (0007-cloudflare.md). The document
         // id is the DO name, so routing is a lookup rather than a decision.
         //

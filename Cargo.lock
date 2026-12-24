@@ -16,6 +16,7 @@ dependencies = [
  "authz",
  "futures-util",
  "getrandom",
+ "ids",
  "serde_json",
  "store",
  "tokio-postgres",
@@ -688,6 +689,10 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
 ]
+
+[[package]]
+name = "ids"
+version = "0.1.0"
 
 [[package]]
 name = "indexmap"

@@ -45,6 +45,7 @@ wasm-bindgen-test = "0.3"
 # pulls C, so we use `jwt-compact`, which is pure Rust over `ed25519-dalek`.
 authz = { path = "crates/authz" }
 apiauth = { path = "crates/apiauth" }
+ids = { path = "crates/ids" }
 store = { path = "crates/store" }
 jwt-compact = { version = "0.8", default-features = false, features = ["ed25519-dalek"] }
 # The concrete key type jwt-compact verifies with; it does not re-export it.

@@ -132,8 +132,8 @@ pub(crate) async fn create(mut req: Request, ctx: RouteContext<()>) -> Result<Re
         return Ok(store_error(&e));
     }
 
-    let id = new_id();
-    let document_id = new_id();
+    let id = new_id(ids::Kind::File);
+    let document_id = new_id(ids::Kind::Document);
     match store::create_file(
         &client,
         &id,
@@ -197,16 +197,119 @@ pub(crate) async fn delete(req: Request, ctx: RouteContext<()>) -> Result<Respon
     }
 }
 
-/// A url-safe id. `crypto.randomUUID` is the host's, so this is the same
-/// randomness the rest of the platform uses.
-fn new_id() -> String {
-    worker::js_sys::Reflect::get(&worker::js_sys::global(), &"crypto".into())
-        .ok()
-        .and_then(|crypto| worker::js_sys::Reflect::get(&crypto, &"randomUUID".into()).ok())
-        .and_then(|f| f.dyn_into::<worker::js_sys::Function>().ok())
-        .and_then(|f| f.call0(&worker::js_sys::global()).ok())
-        .and_then(|v| v.as_string())
-        .unwrap_or_else(|| format!("id_{}", worker::Date::now().as_millis()))
+/// `POST /files/:id/share` — issue a public link.
+///
+/// Creating a link is an edit: it changes who can reach the file, so it needs
+/// `FileUpdate` rather than `FileRead`. A commenter being able to publish
+/// somebody else's work would be a quiet escalation.
+pub(crate) async fn share(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    let (authed, client) = match ready(&req, &ctx, Capability::FileUpdate).await {
+        Ok(pair) => pair,
+        Err(response) => return Ok(response),
+    };
+    let Some(file_id) = ctx.param("id") else {
+        return Ok(error_response(400, "missing file id"));
+    };
+
+    match store::get_file(&client, file_id).await {
+        Ok(file) if file.owner == owner_of(&authed) => {}
+        Ok(_) | Err(StoreError::NotFound | StoreError::Forbidden) => {
+            return Ok(error_response(404, "not found"));
+        }
+        Err(e) => return Ok(store_error(&e)),
+    }
+
+    let token = new_share_token();
+    match store::create_share_link(
+        &client,
+        &new_id(ids::Kind::ShareLink),
+        file_id,
+        &token,
+        &authed.caller.user_id,
+        None,
+    )
+    .await
+    {
+        Ok(link) => Response::from_json(&serde_json::json!({
+            "id": link.id,
+            // The only time the token is returned. It is a credential, so it
+            // is shown once and stored by whoever asked for it.
+            "token": link.token,
+            "fileId": link.file_id,
+        }))
+        .map(|r| r.with_status(201)),
+        Err(e) => Ok(store_error(&e)),
+    }
 }
 
-use worker::wasm_bindgen::JsCast;
+/// `GET /view/:token` — the public read path.
+///
+/// **Takes no token of its own and no session**: this is what a link recipient
+/// hits, and they have no account. The share token is the entire credential,
+/// which is why it is 128 bits and not an id (D-058).
+pub(crate) async fn view(_req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    let Some(token) = ctx.param("token") else {
+        return Ok(error_response(400, "missing token"));
+    };
+    let client = match db::connect(&ctx.env).await {
+        Ok(client) => client,
+        Err(e) => {
+            worker::console_error!("database unavailable: {e}");
+            return Ok(error_response(503, "the database is unavailable"));
+        }
+    };
+
+    let link = match store::resolve_share_link(&client, token).await {
+        Ok(link) => link,
+        // A revoked link, an expired one and one that never existed are the
+        // same answer. Telling them apart tells a stranger that a file is
+        // behind the link they have.
+        Err(StoreError::NotFound | StoreError::Forbidden) => {
+            return Ok(error_response(404, "not found"));
+        }
+        Err(e) => return Ok(store_error(&e)),
+    };
+
+    if link.has_password {
+        // D-66's password gate. The file is not described until the password
+        // is given — the name alone can be sensitive.
+        return Response::from_json(&serde_json::json!({ "passwordRequired": true }))
+            .map(|r| r.with_status(401));
+    }
+
+    match store::get_file(&client, &link.file_id).await {
+        Ok(file) => Response::from_json(&serde_json::json!({
+            "name": file.name,
+            "documentId": file.document_id,
+            "allowCopy": link.allow_copy,
+            "showComments": link.show_comments,
+        })),
+        Err(e) => Ok(store_error(&e)),
+    }
+}
+
+/// A resource id: type prefix, then a time-sortable UUIDv7 (D-058).
+fn new_id(kind: ids::Kind) -> String {
+    let mut random = [0u8; 10];
+    fill_random(&mut random);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let now = worker::Date::now().as_millis();
+    ids::resource_id(kind, now, random)
+}
+
+/// A share-link token: 128 bits, no prefix, no timestamp (D-058).
+///
+/// Not an id. `view.` takes no login, so this is the only thing protecting
+/// the file.
+fn new_share_token() -> String {
+    let mut random = [0u8; 16];
+    fill_random(&mut random);
+    ids::share_token(random)
+}
+
+/// The host's CSPRNG. `getrandom` is configured for the `wasm_js` backend,
+/// which is this same source — going through it keeps one path rather than
+/// two that could diverge.
+fn fill_random(buffer: &mut [u8]) {
+    getrandom::fill(buffer).expect("the Worker runtime always provides crypto");
+}
