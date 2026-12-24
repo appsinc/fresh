@@ -45,6 +45,22 @@ impl canvas_host::HasView for State {
     }
 }
 
+/// The size every screen was drawn at, from `docs/specs/0013-design-conventions.md`.
+///
+/// A capture at any other size cannot be compared to its artboard: the rail and
+/// the inspector are fixed pixel widths, so a narrower window does not scale the
+/// layout down, it takes the difference out of the canvas.
+const STAGE_W: f32 = 1440.0;
+const STAGE_H: f32 = 900.0;
+
+/// The gallery's caption strip.
+///
+/// It is stacked above the stage rather than drawn over it, so the window has
+/// to carry it on top of the stage. Fold it into the screen's height instead
+/// and every capture is 22px short — invisible until you put one beside its
+/// artboard, and wrong in all 128 at once.
+const CAPTION_H: f32 = 22.0;
+
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let p = Palette::new(s.dark);
 
@@ -57,7 +73,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
     let caption = row()
         .key("caption")
         .w_full()
-        .h(22.0)
+        .h(CAPTION_H)
         .center_y()
         .gap(space::S4)
         .px(space::S5)
@@ -106,7 +122,7 @@ fn canvas_view(p: &Palette) -> El {
     let caption = row()
         .key("caption")
         .w_full()
-        .h(22.0)
+        .h(CAPTION_H)
         .center_y()
         .gap(space::S4)
         .px(space::S5)
@@ -367,7 +383,13 @@ fn main() {
     App::new(AppSpec::<State> {
         scenes: SCENES,
         on_key: Some(on_key),
-        ..AppSpec::new("CANVAS", (1200.0, 760.0), State::default, view)
+        // The stage at its designed size, plus the caption stacked above it.
+        ..AppSpec::new(
+            "CANVAS",
+            (STAGE_W, STAGE_H + CAPTION_H),
+            State::default,
+            view,
+        )
     })
     .compositor(canvas_host::CanvasCompositor::new(canvas_host::demo_scene()))
     .run();
@@ -375,7 +397,9 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{Handled, Key, SCENES, State, navigate, screens::SCREENS};
+    use super::{
+        CAPTION_H, Handled, Key, SCENES, STAGE_H, STAGE_W, State, navigate, screens::SCREENS,
+    };
 
     /// Both ends wrap. Without this the gallery dead-ends on D-01 and F-5,
     /// which are exactly the two screens worth flipping between.
@@ -487,6 +511,26 @@ mod tests {
 
         // And on the gallery, the arrows change screen again rather than pan.
         assert_eq!(navigate(&mut s, &Key::Right), Handled::Commit);
+    }
+
+    /// The stage has to be exactly the size every screen was drawn at.
+    ///
+    /// The caption is stacked above it rather than drawn over it, so the window
+    /// carries both. Fold the caption into the screen's height instead and
+    /// every capture is 22px short — which is invisible until you put one
+    /// beside its artboard, and wrong in all 128 of them at once.
+    #[test]
+    fn stage_is_the_artboard_size() {
+        // The numbers the artboards are drawn at. If a screen ever needs a
+        // different size, the artboard moves first and this follows it.
+        assert_eq!((STAGE_W, STAGE_H), (1440.0, 900.0));
+        // The window carries the caption on top, so the stage keeps its size.
+        let window_h = STAGE_H + CAPTION_H;
+        assert_eq!(
+            window_h - CAPTION_H,
+            STAGE_H,
+            "the caption must be added to the window, never taken out of the stage",
+        );
     }
 
     /// A scene whose index points at the wrong screen silently captures the

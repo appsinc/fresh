@@ -133,7 +133,7 @@ pub(super) fn connect_agent(p: Palette) -> El {
         .w_full()
         .h_full()
         .center()
-        .fill(c(p.canvas))
+        .fill(c(p.bg))
         .child(card)
 }
 
@@ -278,7 +278,7 @@ pub(super) fn agent_connected(p: Palette) -> El {
         .w_full()
         .h_full()
         .center()
-        .fill(c(p.canvas))
+        .fill(c(p.bg))
         .child(card)
 }
 
@@ -349,6 +349,6 @@ pub(super) fn connect_repo(p: Palette) -> El {
         .w_full()
         .h_full()
         .center()
-        .fill(c(p.canvas))
+        .fill(c(p.bg))
         .child(card)
 }
