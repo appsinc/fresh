@@ -22,6 +22,7 @@ pub mod bare;
 pub mod class;
 pub mod error;
 pub mod family;
+pub mod jsx;
 pub mod scope;
 pub mod stems;
 pub mod theme;

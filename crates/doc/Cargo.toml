@@ -7,8 +7,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Nothing yet. oxc_parser joins the workspace table with the JSX front end
-# (D-019) — an unused entry is a cargo warning, not documentation.
+# The JSX front end (D-019). We accept a subset of what oxc parses and never
+# extend its grammar.
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_parser.workspace = true
+oxc_span.workspace = true
 
 # The round-trip property test is this crate's deliverable, not a check on it
 # (AGENTS.md, the crates/doc row). Native only: proptest's harness forks a process
