@@ -19,11 +19,12 @@
 
 #![forbid(unsafe_code)]
 
+pub mod chrome;
 pub mod control;
 pub mod icon;
 pub mod tokens;
 
-pub use control::Emphasis;
+pub use control::{Emphasis, c, clear};
 
 pub use tokens::{Color, Palette};
 

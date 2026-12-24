@@ -1,109 +1,141 @@
 //! The native editor shell. macOS at v1; Windows and Linux at v1.1 (D-026).
 //!
-//! A thin shell: entry point, allocator, native window. Everything else is
-//! `client`. It also hosts local MCP (stdio + localhost HTTP) against the
-//! in-memory document, serving the same `mcp` crate `api` serves remotely.
+//! A thin shell: entry point, allocator, native window, and the screen gallery
+//! that renders what is designed in the Paper file. Everything it draws comes
+//! from `crates/ui`; everything it will eventually *do* belongs in `client`.
 //!
-//! Right now it renders the component gallery, which is how the primitives in
-//! `crates/ui` get reviewed against their F-4 artboards. The real screens arrive
-//! with `0013-screen-gallery`.
-//!
-//! No app logic lands here — reaching for state means it belongs in `client`.
+//! The screens are static renders. Making them work is `0013-screen-gallery`'s
+//! successor — right now the point is to see them, in both themes, natively.
 
 #![forbid(unsafe_code)]
 
-use rune::{AppSpec, Cx, El, col, row, text};
-use ui::control::{Emphasis, button, chip, field, section, toggle, tree_row};
-use ui::tokens::{Palette, fixed, space};
+mod screens;
 
-/// Throwaway. The real one arrives with `crates/client`; this exists so the
-/// gallery has something to render while `doc` and `crdt` are still blocked.
+use rune::{AppSpec, Cx, El, col, row, text};
+use ui::c;
+use ui::control::{body_style, label_style};
+use ui::tokens::{Palette, space};
+
+/// Throwaway. Real state arrives with `crates/client`.
 #[derive(Default)]
 struct State {
     dark: bool,
-}
-
-fn swatch(p: Palette) -> rune::Color {
-    rune::Color::srgba_u8(p.bg.r, p.bg.g, p.bg.b, p.bg.a)
-}
-
-fn label(t: &str, p: Palette) -> El {
-    text(t)
-        .font(ui::control::label_style())
-        .color(rune::Color::srgba_u8(
-            p.text_faint.r,
-            p.text_faint.g,
-            p.text_faint.b,
-            p.text_faint.a,
-        ))
+    screen: usize,
 }
 
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let p = Palette::new(s.dark);
-    let accent = fixed::SELECT;
 
-    let buttons = row()
+    // A thin strip naming what you are looking at, so a screenshot is
+    // self-describing in a pull request.
+    let caption = row()
+        .key("caption")
+        .w_full()
+        .h(22.0)
+        .center_y()
         .gap(space::S4)
-        .center_y()
-        .child(button("b-primary", "New file", Emphasis::Primary, p))
-        .child(button("b-secondary", "Share", Emphasis::Secondary, p))
-        .child(button("b-ghost", "Cancel", Emphasis::Ghost, p));
-
-    let fields = row()
-        .gap(space::S4)
-        .center_y()
-        .child(field("f-empty", "", "Search", false, p))
-        .child(field("f-focus", "checkout", "Search", true, p));
-
-    let bits = row()
-        .gap(space::S5)
-        .center_y()
-        .child(chip("c-pro", "Pro", accent, p))
-        .child(toggle("t-on", true, "Snap to pixel", p))
-        .child(toggle("t-off", false, "Reduce motion", p));
-
-    let tree = col()
-        .gap(space::S1)
-        .child(tree_row("r-0", "Checkout page", 0, false, p))
-        .child(tree_row("r-1", "Header", 1, false, p))
-        .child(tree_row("r-2", "Order summary", 1, true, p))
-        .child(tree_row("r-3", "Totals", 2, false, p));
+        .px(space::S5)
+        .fill(c(p.canvas))
+        .child(
+            text(screens::title(s.screen))
+                .font(label_style())
+                .color(c(p.text_faint)),
+        )
+        .child(row().key("sp").grow(1.0))
+        .child(
+            text(if s.dark { "dark" } else { "light" })
+                .font(body_style())
+                .color(c(p.text_faint)),
+        );
 
     col()
+        .key("gallery")
         .w_full()
         .h_full()
-        .gap(space::S6)
-        .padding(space::S8)
-        .fill(swatch(p))
+        .fill(c(p.canvas))
+        .child(caption)
         .child(
-            text(if s.dark {
-                "CANVAS — components · dark"
-            } else {
-                "CANVAS — components · light"
-            })
-            .font(ui::control::title_style())
-            .color(rune::Color::srgba_u8(
-                p.text.r, p.text.g, p.text.b, p.text.a,
-            )),
+            row()
+                .key("stage")
+                .w_full()
+                .grow(1.0)
+                .child(screens::nth(s.screen, p)),
         )
-        .child(label("BUTTONS", p))
-        .child(buttons)
-        .child(label("FIELDS", p))
-        .child(fields)
-        .child(label("CHIP · TOGGLES", p))
-        .child(bits)
-        .child(label("LAYER ROWS", p))
-        .child(section("s-layers", "LAYERS", p, tree))
 }
 
 fn main() {
+    // One scene per screen per theme, so `--snap --scene <name>` captures any of
+    // them headlessly. This is what makes the pull-request screenshot rule a
+    // command rather than a chore.
+    const SCENES: &[(&str, fn(&mut State))] = &[
+        ("d16-dark", |s| {
+            s.screen = 0;
+            s.dark = true
+        }),
+        ("d16-light", |s| {
+            s.screen = 0;
+            s.dark = false
+        }),
+        ("d15-dark", |s| {
+            s.screen = 1;
+            s.dark = true
+        }),
+        ("d15-light", |s| {
+            s.screen = 1;
+            s.dark = false
+        }),
+        ("d16f-dark", |s| {
+            s.screen = 2;
+            s.dark = true
+        }),
+        ("d16f-light", |s| {
+            s.screen = 2;
+            s.dark = false
+        }),
+        ("d06-dark", |s| {
+            s.screen = 3;
+            s.dark = true
+        }),
+        ("d06-light", |s| {
+            s.screen = 3;
+            s.dark = false
+        }),
+        ("d07-dark", |s| {
+            s.screen = 4;
+            s.dark = true
+        }),
+        ("d07-light", |s| {
+            s.screen = 4;
+            s.dark = false
+        }),
+        ("d13-dark", |s| {
+            s.screen = 5;
+            s.dark = true
+        }),
+        ("d13-light", |s| {
+            s.screen = 5;
+            s.dark = false
+        }),
+        ("d01-dark", |s| {
+            s.screen = 6;
+            s.dark = true
+        }),
+        ("d01-light", |s| {
+            s.screen = 6;
+            s.dark = false
+        }),
+        ("d04-dark", |s| {
+            s.screen = 7;
+            s.dark = true
+        }),
+        ("d04-light", |s| {
+            s.screen = 7;
+            s.dark = false
+        }),
+    ];
+
     rune::run(AppSpec::<State> {
-        // --scene dark|light so headless --snap captures both themes, which is
-        // what the pull-request rule in AGENTS.md needs.
-        scenes: &[
-            ("dark", |s: &mut State| s.dark = true),
-            ("light", |s: &mut State| s.dark = false),
-        ],
-        ..AppSpec::new("CANVAS", (560.0, 520.0), State::default, view)
+        scenes: SCENES,
+        ..AppSpec::new("CANVAS", (1200.0, 760.0), State::default, view)
     });
 }
