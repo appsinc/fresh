@@ -14,16 +14,20 @@ free and unlimited including unlimited MCP; team collaboration is paid. The back
 entirely Cloudflare — Durable Objects for real-time collaboration, Artifacts for
 git-compatible version control, R2 for assets, Workers for the API and public share links.
 
-**Status as of 2026-12-23: design and system design complete, pre-build.** All v1 screens
-are drawn — 124 artboards, dark and light. The workspace is scaffolded as directories with
-contracts in their READMEs. The next commits are the two spikes and the Cargo workspace;
-see `docs/todos/02-up-next/`.
+**Status as of 2026-12-24: the client shell renders, the backend does not exist yet.** All
+64 v1 screens are drawn and render natively in both themes, over fixtures. `crates/ui` and
+`crates/crdt` are real; `crates/doc`, `crates/canvas`, `crates/mcp`, `crates/sync`,
+`apps/api` and `apps/auth` are scaffolded directories with contracts in their READMEs. The
+next big piece is **auth and identity** (`docs/specs/0028-auth-and-identity.md`); the
+critical path for the editor is the **document plane** (`crates/doc`). `docs/handoff.md`
+has the tracks.
 
 **v1 ships macOS + web. v1.1 adds Windows + Linux** (D-026).
 
 | Before you | Read |
 | --- | --- |
 | do anything at all | `docs/todos/01-in-progress/`, and the spec each open todo links |
+| start a session when others may be running | `docs/handoff.md` — which track is free, what it owns, and how to claim it |
 | create, move, or edit a spec, todo, or any other doc | `docs/AGENTS.md` |
 | write any code at all | `docs/specs/0014-system-design.md`, the README of the `apps/` or `crates/` directory you are in, and **Testing** below |
 | touch the document format, the compiler, or anything that parses a file | `docs/specs/0004-document-format.md`, and the two subset todos under `docs/todos/02-up-next/` |
@@ -46,6 +50,9 @@ Every session, before starting meaningful work, read the active todos in
 `docs/todos/01-in-progress/` and the spec each one links. When the user asks for work that
 has no spec or todo, create them first; do not plan in chat or in scratch files.
 
+- **Claim work by moving its todo to `docs/todos/01-in-progress/` and pushing the docs
+  repo straight away.** That push is the lock between parallel sessions; an unpushed claim
+  does not exist. `docs/handoff.md` lists the tracks and the files each one owns.
 - Ask the user about every product decision a spec can't settle. Break an approved spec
   into todos before writing code, and check off each task in the commit that implements it.
 - When code changes what a spec says, update the spec in the same commit. A spec that
