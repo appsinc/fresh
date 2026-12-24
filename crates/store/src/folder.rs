@@ -1,0 +1,110 @@
+//! Folders. A tree by parent pointer, owned the same way files are.
+
+use crate::{Result, StoreError, file::Owner};
+use tokio_postgres::{Client, Row};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    pub id: String,
+    pub owner: Owner,
+    pub parent_id: Option<String>,
+    pub name: String,
+}
+
+const COLUMNS: &str = r#"id, "workspaceId", "ownerId", "parentId", name"#;
+
+fn map(row: &Row) -> Folder {
+    let workspace: Option<String> = row.get("workspaceId");
+    let owner_id: Option<String> = row.get("ownerId");
+    Folder {
+        id: row.get("id"),
+        owner: match (workspace, owner_id) {
+            (Some(w), _) => Owner::Workspace(w),
+            (None, Some(o)) => Owner::Personal(o),
+            (None, None) => unreachable!("folder_one_owner constraint guarantees one owner"),
+        },
+        parent_id: row.get("parentId"),
+        name: row.get("name"),
+    }
+}
+
+/// # Errors
+/// [`StoreError::Database`].
+pub async fn create_folder(
+    client: &Client,
+    id: &str,
+    owner: &Owner,
+    name: &str,
+    parent_id: Option<&str>,
+) -> Result<Folder> {
+    let row = client
+        .query_one(
+            &format!(
+                r#"INSERT INTO folder (id, "workspaceId", "ownerId", "parentId", name)
+                   VALUES ($1, $2, $3, $4, $5) RETURNING {COLUMNS}"#
+            ),
+            &[
+                &id,
+                &owner.workspace_id(),
+                &owner.owner_id(),
+                &parent_id,
+                &name,
+            ],
+        )
+        .await?;
+    Ok(map(&row))
+}
+
+/// Folders directly inside `parent_id`, or at the root when it is `None`.
+///
+/// # Errors
+/// [`StoreError::Database`].
+pub async fn list_folders(
+    client: &Client,
+    owner: &Owner,
+    parent_id: Option<&str>,
+) -> Result<Vec<Folder>> {
+    let rows = client
+        .query(
+            &format!(
+                r#"SELECT {COLUMNS} FROM folder
+                    WHERE "deletedAt" IS NULL
+                      AND ($1::text IS NULL OR "workspaceId" = $1)
+                      AND ($2::text IS NULL OR "ownerId" = $2)
+                      AND "parentId" IS NOT DISTINCT FROM $3
+                    ORDER BY name ASC"#
+            ),
+            &[&owner.workspace_id(), &owner.owner_id(), &parent_id],
+        )
+        .await?;
+    Ok(rows.iter().map(map).collect())
+}
+
+/// Whether a folder belongs to this owner.
+///
+/// Used before a move: putting a file into somebody else's folder would be a
+/// cross-workspace write that every role check above it had already passed.
+///
+/// # Errors
+/// [`StoreError::NotFound`] when the folder does not exist at all.
+pub async fn folder_belongs_to(client: &Client, folder_id: &str, owner: &Owner) -> Result<()> {
+    let row = client
+        .query_opt(
+            r#"SELECT "workspaceId", "ownerId" FROM folder WHERE id = $1 AND "deletedAt" IS NULL"#,
+            &[&folder_id],
+        )
+        .await?
+        .ok_or(StoreError::NotFound)?;
+
+    let workspace: Option<String> = row.get("workspaceId");
+    let owner_id: Option<String> = row.get("ownerId");
+    let matches = match owner {
+        Owner::Workspace(id) => workspace.as_deref() == Some(id.as_str()),
+        Owner::Personal(id) => owner_id.as_deref() == Some(id.as_str()),
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(StoreError::Forbidden)
+    }
+}

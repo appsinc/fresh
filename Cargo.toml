@@ -56,6 +56,8 @@ wasm-bindgen-test = "0.3"
 # pulls C, so we use `jwt-compact`, which is pure Rust over `ed25519-dalek`.
 authz = { path = "crates/authz" }
 apiauth = { path = "crates/apiauth" }
+ids = { path = "crates/ids" }
+store = { path = "crates/store" }
 jwt-compact = { version = "0.8", default-features = false, features = ["ed25519-dalek"] }
 # The concrete key type jwt-compact verifies with; it does not re-export it.
 ed25519-dalek = { version = "2", default-features = false }
@@ -64,6 +66,15 @@ chrono = { version = "0.4", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64ct = { version = "1", features = ["alloc"] }
+
+# Postgres from the Worker. `worker::Socket` implements tokio's AsyncRead and
+# AsyncWrite, and Hyperdrive hands us a socket, so `connect_raw` takes it
+# directly — no runtime, no TLS stack, nothing that needs a thread.
+tokio-postgres = { version = "0.7", default-features = false }
+# Pulled in by tokio-postgres; declared here so the wasm backend is explicit
+# rather than inherited. Pairs with the rustflag in .cargo/config.toml.
+getrandom = { version = "0.4", features = ["wasm_js"] }
+futures-util = { version = "0.3", default-features = false }
 
 # Third-party deps land here as they are introduced, never in a member Cargo.toml.
 

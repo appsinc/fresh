@@ -7,6 +7,12 @@ xtask = "run --quiet --package xtask --"
 # Needs `cargo install wasm-bindgen-cli`.
 [target.wasm32-unknown-unknown]
 runner = "wasm-bindgen-test-runner"
+# getrandom 0.3+ refuses to build for wasm32-unknown-unknown without being told
+# which backend to use — there is no ambient entropy source on that target, so
+# guessing would be the wrong default. In a Worker it is the host's crypto,
+# which is what `wasm_js` selects. Needed by tokio-postgres (via its auth) and
+# by anything hashing or generating an id.
+rustflags = ['--cfg', 'getrandom_backend="wasm_js"']
 
 [build]
 # One target directory for the whole workspace — avoids recompiling shared deps per crate.
