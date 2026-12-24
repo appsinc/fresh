@@ -91,3 +91,33 @@ default or a careless config change can silently undo:
 have a committed `.example` with every key and **empty values**. The Worker validates its
 environment at startup and names everything missing at once — filling in twelve variables
 should not take twelve restarts.
+
+## Email
+
+Eighteen templates (`0032-billing.md`), built with **React Email + Tailwind** and sent
+through Resend. `bun run email` starts the preview server.
+
+**Tailwind, not inline styles.** Every template renders inside React Email's `<Tailwind>`,
+which compiles the classes and inlines the result — what ships is `style` attributes, not a
+stylesheet a client can strip. Three constraints the shell does not break, because email is
+not a browser:
+
+- **No `flex`, `grid`, `gap` or `space-*`.** Outlook renders through Word and ignores all of
+  them. Columns come from `<Row>`/`<Column>`, which are real tables.
+- **`pixelBasedPreset` is required.** Without it Tailwind emits `rem` and a client with no
+  root font size renders the email at a size nobody chose.
+- **No SVG.** Gmail, Outlook and Yahoo strip it, so the logo is a PNG.
+
+Tests in `tests/email.test.tsx` assert all three, so a regression fails the build rather
+than arriving in somebody's inbox.
+
+### The logo has to be hosted
+
+`assets/email/canvas-logo.png` and `canvas-logo-reversed.png` are the source files, exported
+from the design file at 2× and converted to sRGB — a mail client that ignores colour
+profiles would otherwise render the brand red as `#EA3E32` instead of `#FF2121`.
+
+They must be published at the base URL in `src/email/templates/layout.tsx`
+(`https://canvas.design/email/` by default) **before any of these emails are sent for real**.
+Until then every template arrives with a broken image where the logo is. A deployment that
+serves them from elsewhere calls `setAssetBase()` once at startup.
