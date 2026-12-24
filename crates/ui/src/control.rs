@@ -35,15 +35,18 @@ pub fn title_style() -> TextStyle {
     TextStyle::new(size::TITLE, f32::from(weight::SEMIBOLD)).lh(leading::TITLE)
 }
 
-/// Bridge our token colour into Rune's. Tokens stay framework-free (so
-/// `crates/canvas` could use them without breaking D-006); this is the only
-/// place that conversion happens.
-fn c(v: Color) -> rune::Color {
+/// Bridge a token colour into Rune's.
+///
+/// Tokens stay framework-free so `crates/canvas` could use them without
+/// breaking D-006, which means exactly one place performs this conversion.
+#[must_use]
+pub fn c(v: Color) -> rune::Color {
     rune::Color::srgba_u8(v.r, v.g, v.b, v.a)
 }
 
-/// Fully transparent — a ghost button's fill, and a tree row that is not selected.
-fn clear() -> rune::Color {
+/// Fully transparent — a ghost button's fill, and an unselected tree row.
+#[must_use]
+pub fn clear() -> rune::Color {
     rune::Color::srgba_u8(0, 0, 0, 0)
 }
 
