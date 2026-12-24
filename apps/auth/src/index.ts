@@ -2,34 +2,131 @@
  * The auth Worker. better-auth on Hono, on Cloudflare Workers.
  * The only JavaScript in this repository (D-028).
  *
- * Owns identity and organizations: user, session, account, verification,
- * organization, member, invitation, and the OAuth client and token tables.
- * It is also the OAuth 2.1 authorization server for remote MCP, through
- * @better-auth/mcp.
+ * Owns identity, workspaces and billing: user, session, account, verification,
+ * organization, member, invitation, the OAuth client and token tables, and the
+ * subscription tables. It is also the OAuth 2.1 authorization server for
+ * remote MCP.
  *
  * Issues tokens. Never verifies for anyone else — apps/api verifies its own,
  * locally, from claims carried in the token, so an MCP tool call costs no
- * round trip.
+ * round trip (D-045).
  *
  * Never writes a table apps/api owns. Two writers to one database collide the
  * first time nobody is watching.
- *
- * Unblocked by docs/todos/02-up-next/0028-better-auth-hyperdrive-spike.md —
- * clear better-auth#2274 (Hyperdrive connection string timeout) before building
- * on this.
  */
 
 import { Hono } from "hono";
-
-type Env = {
-  DB: Hyperdrive;
-};
+import { assertEnv, MissingEnvError, type Env } from "./env";
+import { createAuth, stripeFor } from "./auth";
+import { db } from "./db";
+import { planFor } from "./billing/plan";
+import { syncSeats } from "./billing/seats-sync";
+import { countMembers, countSeats } from "./seats";
+import { pendingFor } from "./invitations";
 
 const app = new Hono<{ Bindings: Env }>();
 
+/**
+ * Liveness only, and deliberately so: it must answer before the environment is
+ * complete, or a misconfigured deploy looks like a dead host instead of a
+ * missing variable.
+ */
 app.get("/health", (c) => c.json({ ok: true }));
 
-// better-auth mounts here once the spike clears.
-// app.on(["GET", "POST"], "/api/auth/*", (c) => auth(c.env).handler(c.req.raw));
+/**
+ * Readiness: environment present, database reachable.
+ *
+ * Separate from `/health` because they answer different questions, and
+ * conflating them is how a bad deploy passes its own check.
+ */
+app.get("/ready", async (c) => {
+  try {
+    assertEnv(c.env);
+  } catch (err) {
+    if (err instanceof MissingEnvError) {
+      return c.json({ ok: false, missing: err.missing }, 503);
+    }
+    throw err;
+  }
+  try {
+    await db(c.env).query("SELECT 1");
+  } catch (err) {
+    return c.json({ ok: false, database: (err as Error).message }, 503);
+  }
+  return c.json({ ok: true });
+});
+
+/**
+ * Everything better-auth serves: sign-in, sign-up, OAuth, the organization
+ * endpoints behind the workspace interface, Stripe checkout and the portal,
+ * and the MCP authorization server.
+ */
+app.on(["GET", "POST"], "/api/auth/*", async (c) => {
+  assertEnv(c.env);
+  return createAuth(c.env).handler(c.req.raw);
+});
+
+/**
+ * What a workspace may currently do.
+ *
+ * `apps/api` reads this over a service binding (D-031) rather than deciding
+ * for itself, so the read-only rule lives in exactly one place. Export is
+ * absent from the response on purpose: it is never gated (D-050), so there is
+ * no flag for a caller to get wrong.
+ */
+app.get("/internal/workspace/:id/plan", async (c) => {
+  assertEnv(c.env);
+  const pool = db(c.env);
+  const id = c.req.param("id");
+  const [plan, seats, members] = await Promise.all([
+    planFor(pool, id),
+    countSeats(pool, id),
+    countMembers(pool, id),
+  ]);
+  return c.json({ ...plan, seats, members, monthlyUsd: members > 1 ? seats * 5 : 0 });
+});
+
+/**
+ * Reconcile Stripe's quantity with the seat count.
+ *
+ * Called after a membership change. Idempotent, because the alternative is
+ * caring about delivery exactly once for something that is a comparison.
+ */
+app.post("/internal/workspace/:id/seats/sync", async (c) => {
+  assertEnv(c.env);
+  const result = await syncSeats(db(c.env), stripeFor(c.env), c.req.param("id"));
+  return c.json(result);
+});
+
+/**
+ * Invitations waiting for an address.
+ *
+ * The app asks after sign-in so somebody invited before they had an account
+ * is shown what is waiting rather than landing in an empty personal workspace
+ * wondering where the team went (D-046). Accepting stays an act — being
+ * placed inside somebody else's workspace by merely signing up would be a
+ * surprise in the wrong direction.
+ */
+app.get("/internal/invitations", async (c) => {
+  assertEnv(c.env);
+  const email = c.req.query("email");
+  if (!email) return c.json({ error: "email is required" }, 400);
+  return c.json({ invitations: await pendingFor(db(c.env), email) });
+});
+
+/**
+ * A missing variable should read as a missing variable.
+ *
+ * Without this it surfaces as a 500 with a stack trace, and the actual cause —
+ * an unfilled `.dev.vars` — is three layers down.
+ */
+app.onError((err, c) => {
+  if (err instanceof MissingEnvError) {
+    console.error(err.message);
+    return c.json({ error: "auth is not configured", missing: err.missing }, 503);
+  }
+  console.error(err);
+  return c.json({ error: "internal error" }, 500);
+});
 
 export default app;

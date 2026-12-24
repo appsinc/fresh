@@ -6,7 +6,7 @@
 
   // Postgres through Hyperdrive (D-029). Local dev points at docker/compose.yml.
   "hyperdrive": [
-    { "binding": "DB", "id": "<set-after-provisioning>", "localConnectionString": "postgresql://canvas:canvas@localhost:5432/canvas" }
+    { "binding": "DB", "id": "<set-after-provisioning>", "localConnectionString": "postgresql://canvas:canvas@localhost:5433/canvas" }
   ]
 
   // Reached from apps/api over a service binding, never public HTTPS (D-031).
