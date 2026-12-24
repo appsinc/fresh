@@ -17,7 +17,12 @@ use oxc_ast::ast;
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
 
+use alloc::collections::BTreeMap;
+
+use super::cva::Cva;
+use super::declare::Declarations;
 use super::node::{Node, Tree, key};
+use super::props::{Prop, Props};
 
 /// A rule in the subset. The discriminant is the `E-JSX-0NN` number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +41,8 @@ pub enum Rule {
     InlineStyle = 12,
     OneComponentPerFile = 13,
     ClassComponent = 14,
+    /// A `type` in `export const props` outside the four the spec names.
+    PropType = 15,
     /// Not a subset rule: `oxc` could not parse the text at all.
     Syntax = 0,
 }
@@ -74,6 +81,9 @@ impl Rule {
             Self::InlineStyle => "inline style bypasses the subset. Use p-[17px] (D-022).",
             Self::OneComponentPerFile => "one component per file, named for the file.",
             Self::ClassComponent => "function components only.",
+            Self::PropType => {
+                "a prop type is one of boolean, text, instance or variant. There is no fifth."
+            }
             Self::Syntax => "this file is not valid JSX.",
         }
     }
@@ -132,6 +142,7 @@ pub fn parse_frame(source: &str, name: &str) -> Result<Tree, Failure> {
     let mut cx = Cx {
         source,
         declared: Vec::new(),
+        cva: BTreeMap::new(),
         component: None,
     };
     cx.program(&parsed.program)?;
@@ -154,7 +165,8 @@ pub fn parse_frame(source: &str, name: &str) -> Result<Tree, Failure> {
 
     Ok(Tree {
         name: component_name,
-        declared: cx.declared,
+        props: Props::new(cx.declared),
+        cva: cx.cva,
         root,
     })
 }
@@ -175,14 +187,15 @@ fn fail(rule: Rule, source: &str, span: Span, found: &str) -> Failure {
     }
 }
 
-struct Cx<'s> {
-    source: &'s str,
-    declared: Vec<String>,
+pub(super) struct Cx<'s> {
+    pub(super) source: &'s str,
+    pub(super) declared: Vec<Prop>,
+    pub(super) cva: BTreeMap<String, Cva>,
     component: Option<(String, Node)>,
 }
 
 impl<'s> Cx<'s> {
-    fn reject(&self, rule: Rule, span: Span) -> Failure {
+    pub(super) fn reject(&self, rule: Rule, span: Span) -> Failure {
         let text = self
             .source
             .get(span.start as usize..span.end as usize)
@@ -228,7 +241,7 @@ impl<'s> Cx<'s> {
             ast::Statement::ExportDeclaration(decl) => self.export_declaration(decl),
             ast::Statement::ExportNamedDeclaration(_) => Ok(()),
             // A `const button = cva(...)` at the top level is the variant table.
-            ast::Statement::VariableDeclaration(_) => Ok(()),
+            ast::Statement::VariableDeclaration(var) => self.variable_declaration(var),
             ast::Statement::ClassDeclaration(class) => {
                 Err(self.reject(Rule::ClassComponent, class.span))
             }
@@ -257,20 +270,28 @@ impl<'s> Cx<'s> {
                     let ast::ObjectPropertyKind::ObjectProperty(p) = property else {
                         return Err(self.reject(Rule::Spread, object.span));
                     };
-                    if let Some(name) = p
+                    let Some(name) = p
                         .key
                         .static_name()
                         .as_ref()
                         .and_then(oxc_ast::StaticPropertyName::as_str)
-                    {
-                        self.declared.push(name.to_string());
-                    }
+                        .map(ToString::to_string)
+                    else {
+                        continue;
+                    };
+                    let prop = self.declared_prop(&name, &p.value)?;
+                    self.declared.push(prop);
                 }
             }
         }
         Ok(())
     }
 
+    /// One entry of `export const props`: `name: { type, values, default }`.
+    ///
+    /// A type outside the four is refused rather than skipped. Skipping it
+    /// would leave the prop declared with no type, the inspector with no
+    /// control to draw, and nobody with a reason why.
     fn export_default(&mut self, decl: &ast::ExportDefaultDeclaration<'_>) -> Result<(), Failure> {
         let function = match &decl.declaration {
             ast::ExportDefaultDeclarationKind::FunctionDeclaration(f) => f,
@@ -564,7 +585,7 @@ impl<'s> Cx<'s> {
     }
 }
 
-fn is_cva(call: &ast::CallExpression<'_>) -> bool {
+pub(super) fn is_cva(call: &ast::CallExpression<'_>) -> bool {
     matches!(&call.callee, ast::Expression::Identifier(id) if id.name != "useState")
 }
 
@@ -623,7 +644,7 @@ fn expression_span(expression: &ast::JSXExpression<'_>) -> Option<Span> {
 
 /// JSON-encode a string so `3`, `"3"` and `true` stay distinct across the
 /// stringly-typed property store.
-fn json_string(value: &str) -> String {
+pub(super) fn json_string(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     for c in value.chars() {

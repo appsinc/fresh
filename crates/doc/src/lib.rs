@@ -5,10 +5,15 @@
 //! `docs/specs/0004-tailwind-subset.md` and `docs/specs/0004-jsx-subset.md`.
 //! Where this crate disagrees with them, the spec is right and the code is a bug.
 //!
-//! What is implemented here so far is the **class string**: parse, validate,
+//! Three things are implemented. The **class string**: parse, validate,
 //! canonicalise, serialise, with classes outside the subset preserved inert
-//! rather than dropped (D-055). The JSX front end over `oxc_parser` is the next
-//! slice and is specified but not written.
+//! rather than dropped (D-055). The **JSX front end** over `oxc_parser`: source
+//! to a node tree and back. And **component expansion**: instances resolved
+//! against a library, props bound, slots filled, class conflicts settled by
+//! `tailwind-merge` semantics.
+//!
+//! Expansion is a *view*. The CRDT owns the authored tree and
+//! [`jsx::expand`] cannot reach it — which keeps a round trip a round trip.
 //!
 //! Compiles to native, browser wasm and Workers wasm. Keep it that way: no
 //! filesystem, no `tokio`, no ambient I/O, no threads. I/O is injected by the
@@ -20,6 +25,7 @@ extern crate alloc;
 
 pub mod bare;
 pub mod class;
+pub mod conflict;
 pub mod error;
 pub mod family;
 pub mod jsx;
@@ -28,6 +34,7 @@ pub mod stems;
 pub mod theme;
 
 pub use class::{Class, ClassList, Report, Variant, VariantKind, parse as parse_classes};
+pub use conflict::{Group, merge as merge_classes};
 pub use error::Reject;
 pub use family::Section;
 pub use theme::{Namespace, Theme};

@@ -10,6 +10,9 @@
 //! one question the CRDT exists to answer.
 
 use alloc::collections::BTreeMap;
+
+use super::cva::Cva;
+use super::props::Props;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -105,6 +108,18 @@ impl Node {
         self.children.push(child);
     }
 
+    /// Drop a property. Used by expansion, which consumes a `cva` binding once
+    /// it has turned it into classes.
+    pub fn remove(&mut self, key: &str) {
+        self.props.remove(key);
+    }
+
+    /// Drop every child, keeping the properties. Expansion rebuilds a node's
+    /// children from their expansions rather than editing them in place.
+    pub fn clear_children(&mut self) {
+        self.children.clear();
+    }
+
     #[must_use]
     pub fn children(&self) -> &[Self] {
         &self.children
@@ -142,10 +157,20 @@ impl Node {
 pub struct Tree {
     /// The component's name, which must match the file name.
     pub name: String,
-    /// Props declared in `export const props`, in declaration order. This is the
-    /// type system (D-019 rules out TypeScript), and the order is also the
-    /// canonical attribute order on serialise.
-    pub declared: Vec<String>,
+    /// Props declared in `export const props`, in declaration order.
+    ///
+    /// This is the type system (D-019 rules out TypeScript), and the order is
+    /// also the canonical attribute order on serialise. It carries the types,
+    /// the defaults and a variant's values — all three are what the inspector
+    /// draws a control from and what expansion validates against, and all three
+    /// used to be dropped on the floor the moment the file was printed back.
+    pub props: Props,
+    /// The `cva()` tables declared at the top level, by binding name.
+    ///
+    /// On the tree rather than on a node because one table is usually shared by
+    /// several elements, and because a table that is declared and unused still
+    /// has to survive a round trip.
+    pub cva: BTreeMap<String, Cva>,
     /// What the component returns.
     pub root: Node,
 }
@@ -155,9 +180,16 @@ impl Tree {
     pub fn new(name: &str, root: Node) -> Self {
         Self {
             name: name.to_string(),
-            declared: Vec::new(),
+            props: Props::default(),
+            cva: BTreeMap::new(),
             root,
         }
+    }
+
+    /// The declared prop names, in declaration order.
+    #[must_use]
+    pub fn declared(&self) -> Vec<String> {
+        self.props.names()
     }
 }
 
