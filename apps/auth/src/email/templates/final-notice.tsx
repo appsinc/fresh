@@ -39,7 +39,7 @@ export function FinalNotice({
       tone="quiet"
       eyebrow={`${workspaceName} · Final notice`}
       claim={`Editing stops in ${daysLeft} days.`}
-      reason="because you handle billing for a CANVAS workspace"
+      reason="because you handle billing for a Fresh workspace"
     >
       <Paragraph>
         We have tried your card for three weeks and every attempt was declined. On{" "}
@@ -89,14 +89,14 @@ export function finalNoticeText({
     ],
     action: { label: "Update payment method", href: url },
     note: "One successful payment stops this immediately. Your work is never deleted or locked, and export always works.",
-    reason: "because you handle billing for a CANVAS workspace",
+    reason: "because you handle billing for a Fresh workspace",
   });
 }
 
 export default function Preview() {
   return (
     <FinalNotice
-      url="https://app.canvas.design/billing"
+      url="https://fresh.new/billing"
       workspaceName="Northbound"
       amount="$15.00"
       daysLeft={3}

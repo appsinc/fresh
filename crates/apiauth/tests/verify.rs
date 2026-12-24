@@ -13,7 +13,7 @@ use jwt_compact::alg::Ed25519;
 use jwt_compact::{AlgorithmExt, Claims as JwtClaims, Header};
 use serde::Serialize;
 
-const AUDIENCE: &str = "https://api.canvas.design/mcp";
+const AUDIENCE: &str = "https://api.fresh.new/mcp";
 const NOW: i64 = 1_767_000_000;
 
 #[derive(Debug, Serialize)]

@@ -25,7 +25,7 @@ export function PaymentRecovered({
       tone="quiet"
       eyebrow={workspaceName}
       claim="Editing is back on."
-      reason="because you handle billing for a CANVAS workspace"
+      reason="because you handle billing for a Fresh workspace"
     >
       <Paragraph>
         The payment went through and {workspaceName} is a normal workspace again.
@@ -70,14 +70,14 @@ export function paymentRecoveredText({
       ...(nextInvoice ? [{ label: "Next invoice", value: nextInvoice }] : []),
     ],
     action: { label: `Open ${workspaceName}`, href: url },
-    reason: "because you handle billing for a CANVAS workspace",
+    reason: "because you handle billing for a Fresh workspace",
   });
 }
 
 export default function Preview() {
   return (
     <PaymentRecovered
-      url="https://app.canvas.design/w/northbound"
+      url="https://fresh.new/w/northbound"
       workspaceName="Northbound"
       amount="$15.00"
       cardLabel="Mastercard ending 8801"

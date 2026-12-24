@@ -32,7 +32,7 @@ import {
 } from "../src/email/mail";
 import { redact, sendQuietly, type Email, type SendResult } from "../src/email/send";
 
-const URL_ = "https://app.canvas.design/x/abc123";
+const URL_ = "https://fresh.new/x/abc123";
 
 /**
  * What a reader actually sees, out of what React actually emits.
@@ -291,8 +291,8 @@ describe("workspace templates", () => {
       roleLabel: "Can edit",
       hasAccount: false,
     });
-    expect(email.text).toMatch(/do not have a CANVAS account/i);
-    expect(readable(email.html)).toMatch(/do not have a CANVAS account/i);
+    expect(email.text).toMatch(/do not have a Fresh account/i);
+    expect(readable(email.html)).toMatch(/do not have a Fresh account/i);
     expect(readable(email.html)).toMatch(/create an account and join/i);
   });
 

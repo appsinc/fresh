@@ -261,7 +261,7 @@ fn konst(name: &str) -> String {
 
 const HEADER: &str = r#"//! Design tokens. **Generated — do not edit.**
 //!
-//! Source: `crates/ui/tokens.css`, exported from the Paper file CANVAS with
+//! Source: `crates/ui/tokens.css`, exported from the Paper file Fresh with
 //! `get_tokens(format: "tailwind")`. Regenerate with `cargo xtask tokens`.
 //!
 //! Tailwind v4 `@theme` is our variable system (D-032), so this file and the

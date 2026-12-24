@@ -270,7 +270,7 @@ pub(super) fn share_modal(p: Palette) -> El {
                 .center_y()
                 .gap(space::S3)
                 .child(
-                    text("view.canvas.design/f/checkout-flow/9MKQ2XV7NPR4ST8WY1ZB3CJNHD")
+                    text("view.fresh.new/f/checkout-flow/9MKQ2XV7NPR4ST8WY1ZB3CJNHD")
                         .font(label_style())
                         .color(c(p.text_dim)),
                 )
@@ -319,7 +319,7 @@ pub(super) fn public_link(p: Palette) -> El {
                         .key("tx")
                         .gap(1.0)
                         .child(
-                            text("view.canvas.design")
+                            text("view.fresh.new")
                                 .font(label_style())
                                 .color(c(p.text_faint)),
                         )

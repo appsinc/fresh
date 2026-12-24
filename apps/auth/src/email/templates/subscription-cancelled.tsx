@@ -34,7 +34,7 @@ export function SubscriptionCancelled({
       tone="quiet"
       eyebrow={workspaceName}
       claim="Your subscription is cancelled."
-      reason="because you handle billing for a CANVAS workspace"
+      reason="because you handle billing for a Fresh workspace"
     >
       <Paragraph>
         {cancelledOn ? `You cancelled on ${cancelledOn}. ` : ""}
@@ -83,14 +83,14 @@ export function subscriptionCancelledText({
     ],
     action: { label: "Export my files", href: url },
     note: "Or resubscribe any time — nothing is deleted in the meantime. Your work is never deleted or locked, and export always works.",
-    reason: "because you handle billing for a CANVAS workspace",
+    reason: "because you handle billing for a Fresh workspace",
   });
 }
 
 export default function Preview() {
   return (
     <SubscriptionCancelled
-      url="https://app.canvas.design/settings/billing"
+      url="https://fresh.new/settings/billing"
       workspaceName="Northbound"
       editableUntil="24 January 2027"
       cancelledOn="24 December"

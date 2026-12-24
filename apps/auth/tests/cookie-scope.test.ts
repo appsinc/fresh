@@ -1,7 +1,7 @@
 /**
  * The session cookie must be host-only.
  *
- * `view.` renders attacker-controlled artwork. A `.canvas.design` domain
+ * `view.` renders attacker-controlled artwork. A `.fresh.new` domain
  * cookie would turn any renderer injection bug into session theft, so the
  * hostname split in 0014-system-design.md only buys anything if the cookie
  * stays on `app.`.
@@ -27,7 +27,7 @@ describe("session cookie scope", () => {
   });
 
   it("never sets a leading-dot cookie domain", () => {
-    // A domain written as ".canvas.design" is the same bug by another route.
+    // A domain written as ".fresh.new" is the same bug by another route.
     expect(authSource).not.toMatch(/domain:\s*["'`]\./);
   });
 

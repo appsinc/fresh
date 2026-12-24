@@ -12,7 +12,7 @@ import { createAuth } from "./src/auth";
 import type { Env } from "./src/env";
 
 const env = {
-  DB: { connectionString: process.env.DATABASE_URL ?? "postgresql://canvas:canvas@localhost:5433/canvas" },
+  DB: { connectionString: process.env.DATABASE_URL ?? "postgresql://fresh:fresh@localhost:5433/fresh" },
   BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET ?? "cli-placeholder-secret-32-characters",
   BETTER_AUTH_URL: "http://localhost:8787",
   GITHUB_CLIENT_ID: "cli",
@@ -23,7 +23,7 @@ const env = {
   STRIPE_WEBHOOK_SECRET: "whsec_cli",
   STRIPE_SEAT_PRICE_ID: "price_cli",
   RESEND_API_KEY: "re_cli",
-  EMAIL_FROM: "CANVAS <hello@example.test>",
+  EMAIL_FROM: "Fresh <hello@example.test>",
   APP_URL: "http://localhost:5173",
   API_URL: "http://localhost:8788",
 } satisfies Env;

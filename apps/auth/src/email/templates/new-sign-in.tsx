@@ -20,11 +20,11 @@ export function NewSignIn({ url, when, device, near, ip }: NewSignInProps) {
 
   return (
     <Layout
-      preview="Your CANVAS account was signed in to from a new device."
+      preview="Your Fresh account was signed in to from a new device."
       tone="ink"
       eyebrow="Security"
       claim="New sign-in to your account."
-      reason="because your CANVAS account was signed in to on a new device"
+      reason="because your Fresh account was signed in to on a new device"
     >
       <Paragraph>
         Your account was signed in to from a device we have not seen before. If that was you,
@@ -44,7 +44,7 @@ export function newSignInText({ url, when, device, near, ip }: NewSignInProps): 
   return plain({
     claim: "New sign-in to your account.",
     body: [
-      "Your CANVAS account was signed in to from a device we have not seen before. If that was you, nothing to do.",
+      "Your Fresh account was signed in to from a device we have not seen before. If that was you, nothing to do.",
     ],
     facts: [
       { label: "When", value: when },
@@ -54,14 +54,14 @@ export function newSignInText({ url, when, device, near, ip }: NewSignInProps): 
     ],
     action: { label: "Review active sessions", href: url },
     note: "Don't recognise this? Sign out every device and change your password.",
-    reason: "because your CANVAS account was signed in to on a new device",
+    reason: "because your Fresh account was signed in to on a new device",
   });
 }
 
 export default function Preview() {
   return (
     <NewSignIn
-      url="https://auth.canvas.design/sessions"
+      url="https://auth.fresh.new/sessions"
       when="24 Dec 2026, 09:41 GMT"
       device="Chrome 141 · Windows"
       near="Frankfurt, DE"

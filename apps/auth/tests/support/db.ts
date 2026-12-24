@@ -15,7 +15,7 @@ import { Pool } from "pg";
 const DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "migrations");
 
 export const DATABASE_URL =
-  process.env.DATABASE_URL ?? "postgresql://canvas:canvas@localhost:5433/canvas";
+  process.env.DATABASE_URL ?? "postgresql://fresh:fresh@localhost:5433/fresh";
 
 export type TestDb = { pool: Pool; schema: string; drop: () => Promise<void> };
 

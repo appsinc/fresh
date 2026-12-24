@@ -26,11 +26,11 @@ export function AgentAuthorized({
 }: AgentAuthorizedProps) {
   return (
     <Layout
-      preview={`${agentName} can now read and edit your CANVAS files over MCP.`}
+      preview={`${agentName} can now read and edit your Fresh files over MCP.`}
       tone="ink"
       eyebrow="Security"
       claim="An agent was given access."
-      reason="because an agent was authorized on your CANVAS account"
+      reason="because an agent was authorized on your Fresh account"
     >
       <Paragraph>
         {agentName} completed authorization and can now read and edit your files over MCP. It acts
@@ -64,7 +64,7 @@ export function agentAuthorizedText({
   return plain({
     claim: "An agent was given access.",
     body: [
-      `${agentName} completed authorization and can now read and edit your CANVAS files over MCP. It acts as you, so we tell you every time one connects.`,
+      `${agentName} completed authorization and can now read and edit your Fresh files over MCP. It acts as you, so we tell you every time one connects.`,
     ],
     facts: [
       { label: "Agent", value: agentName },
@@ -74,14 +74,14 @@ export function agentAuthorizedText({
     ],
     action: { label: "Review connected agents", href: url },
     note: "Didn't authorize this? Revoke it now — an agent with write access can change any file you can change.",
-    reason: "because an agent was authorized on your CANVAS account",
+    reason: "because an agent was authorized on your Fresh account",
   });
 }
 
 export default function Preview() {
   return (
     <AgentAuthorized
-      url="https://app.canvas.design/settings/agents"
+      url="https://fresh.new/settings/agents"
       agentName="Claude Code"
       authorizedAt="24 Dec 2026, 16:22 GMT"
       reaches="Personal · Northbound"

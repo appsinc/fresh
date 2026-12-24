@@ -385,7 +385,7 @@ fn main() {
         on_key: Some(on_key),
         // The stage at its designed size, plus the caption stacked above it.
         ..AppSpec::new(
-            "CANVAS",
+            "Fresh",
             (STAGE_W, STAGE_H + CAPTION_H),
             State::default,
             view,

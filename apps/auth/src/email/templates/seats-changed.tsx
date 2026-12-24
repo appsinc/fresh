@@ -37,7 +37,7 @@ export function SeatsChanged({
       tone="quiet"
       eyebrow={workspaceName}
       claim="Your next invoice changes."
-      reason="because you handle billing for a CANVAS workspace"
+      reason="because you handle billing for a Fresh workspace"
     >
       <Paragraph>
         {added ? "An editor was added to" : "An editor was removed from"} {workspaceName}, so the
@@ -89,14 +89,14 @@ export function seatsChangedText({
     ],
     action: { label: "See billing", href: url },
     note: "Stripe prorates mid-cycle, so this invoice charges only for the days that remain. Only owners and editors are seats — people who can comment or view are free and unlimited.",
-    reason: "because you handle billing for a CANVAS workspace",
+    reason: "because you handle billing for a Fresh workspace",
   });
 }
 
 export default function Preview() {
   return (
     <SeatsChanged
-      url="https://app.canvas.design/settings/billing"
+      url="https://fresh.new/settings/billing"
       workspaceName="Northbound"
       change="Dan Okafor · now Can edit"
       seatsNow={3}

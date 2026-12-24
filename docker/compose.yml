@@ -8,24 +8,24 @@
 services:
   postgres:
     image: postgres:18-alpine
-    container_name: canvas-postgres
+    container_name: fresh-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: canvas
-      POSTGRES_PASSWORD: canvas
-      POSTGRES_DB: canvas
+      POSTGRES_USER: fresh
+      POSTGRES_PASSWORD: fresh
+      POSTGRES_DB: fresh
     ports:
       - "5433:5432"
     volumes:
       # Mounted at /var/lib/postgresql, not .../data: Postgres 18's image
       # stores data in a major-version subdirectory and refuses to start if
       # the old path is mounted directly.
-      - canvas-pgdata:/var/lib/postgresql
+      - fresh-pgdata:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U canvas"]
+      test: ["CMD-SHELL", "pg_isready -U fresh"]
       interval: 5s
       timeout: 3s
       retries: 10
 
 volumes:
-  canvas-pgdata:
+  fresh-pgdata:

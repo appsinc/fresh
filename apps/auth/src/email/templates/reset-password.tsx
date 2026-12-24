@@ -7,7 +7,7 @@ export type ResetPasswordProps = { url: string; expiresInMinutes?: number; addre
 export function ResetPassword({ url, expiresInMinutes = 60, address }: ResetPasswordProps) {
   return (
     <Layout
-      preview="Choose a new password for your CANVAS account."
+      preview="Choose a new password for your Fresh account."
       tone="ink"
       claim="Reset your password."
       reason="because a password reset was requested for your account"
@@ -37,7 +37,7 @@ export function resetPasswordText({
   return plain({
     claim: "Reset your password.",
     body: [
-      `Somebody asked to reset the password${address ? ` for ${address}` : ""} on your CANVAS account. If that was you, choose a new one now.`,
+      `Somebody asked to reset the password${address ? ` for ${address}` : ""} on your Fresh account. If that was you, choose a new one now.`,
     ],
     action: { label: "Choose a new password", href: url },
     note: `This link expires in ${expiresInMinutes} minutes and works once. Didn't ask for this? Your password has not changed and no action is needed.`,
@@ -46,5 +46,5 @@ export function resetPasswordText({
 }
 
 export default function Preview() {
-  return <ResetPassword url="https://auth.canvas.design/reset?token=example" address="puru@dahal.me" />;
+  return <ResetPassword url="https://auth.fresh.new/reset?token=example" address="puru@dahal.me" />;
 }

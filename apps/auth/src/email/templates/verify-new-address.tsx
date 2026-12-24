@@ -17,13 +17,13 @@ export type VerifyNewAddressProps = {
 export function VerifyNewAddress({ url, currentAddress, newAddress }: VerifyNewAddressProps) {
   return (
     <Layout
-      preview="Confirm your new email address for CANVAS."
+      preview="Confirm your new email address for Fresh."
       tone="ink"
       claim="Confirm your new address."
-      reason="because it was added to a CANVAS account"
+      reason="because it was added to a Fresh account"
     >
       <Paragraph>
-        You asked to move your CANVAS account to this address. Confirm it here and the change takes
+        You asked to move your Fresh account to this address. Confirm it here and the change takes
         effect — until then, the old address still signs you in.
       </Paragraph>
       <Facts
@@ -51,7 +51,7 @@ export function verifyNewAddressText({
   return plain({
     claim: "Confirm your new address.",
     body: [
-      "You asked to move your CANVAS account to this address. Confirm it here and the change takes effect — until then, the old address still signs you in.",
+      "You asked to move your Fresh account to this address. Confirm it here and the change takes effect — until then, the old address still signs you in.",
     ],
     facts: [
       { label: "Current address", value: currentAddress },
@@ -59,14 +59,14 @@ export function verifyNewAddressText({
     ],
     action: { label: "Confirm this address", href: url },
     note: "This link expires in 24 hours. Didn't request this? Ignore it — we also told the old address, so the change cannot happen quietly.",
-    reason: "because it was added to a CANVAS account",
+    reason: "because it was added to a Fresh account",
   });
 }
 
 export default function Preview() {
   return (
     <VerifyNewAddress
-      url="https://auth.canvas.design/verify-change?token=example"
+      url="https://auth.fresh.new/verify-change?token=example"
       currentAddress="puru@dahal.me"
       newAddress="puru@appsinc.dev"
     />

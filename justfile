@@ -1,4 +1,4 @@
-# CANVAS — task entry points. Logic lives in `cargo xtask` so it runs identically
+# Fresh — task entry points. Logic lives in `cargo xtask` so it runs identically
 # on macOS, Windows, Linux and CI. Install: `brew install just` (or `cargo install just`).
 #
 # Nothing here is required: every recipe is a cargo or bun command you can type.
@@ -116,7 +116,7 @@ worktree branch:
     #!/usr/bin/env bash
     set -euo pipefail
     name="$(echo '{{branch}}' | tr '/' '-')"
-    dir="../canvas-wt-${name}"
+    dir="../fresh-wt-${name}"
     git worktree add -b '{{branch}}' "$dir"
     ln -s "$(pwd)/docs" "$dir/docs"
     echo "worktree: $dir  (docs/ symlinked to the main checkout)"
@@ -129,7 +129,7 @@ worktree-rm branch:
     #!/usr/bin/env bash
     set -euo pipefail
     name="$(echo '{{branch}}' | tr '/' '-')"
-    dir="../canvas-wt-${name}"
+    dir="../fresh-wt-${name}"
     rm -f "$dir/docs"
     git worktree remove "$dir"
 
