@@ -1,5 +1,10 @@
 # Local Postgres for development (D-029). Production is PlanetScale Postgres
 # reached through Hyperdrive; this is the same engine, locally.
+#
+# Port 5433, not 5432. A developer machine very often already runs Postgres —
+# Postgres.app, Homebrew, another project's container — and a silent collision
+# on 5432 does not fail, it connects you to the wrong database. That is a much
+# worse afternoon than a non-default port.
 services:
   postgres:
     image: postgres:18-alpine
@@ -10,9 +15,12 @@ services:
       POSTGRES_PASSWORD: canvas
       POSTGRES_DB: canvas
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
-      - canvas-pgdata:/var/lib/postgresql/data
+      # Mounted at /var/lib/postgresql, not .../data: Postgres 18's image
+      # stores data in a major-version subdirectory and refuses to start if
+      # the old path is mounted directly.
+      - canvas-pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U canvas"]
       interval: 5s

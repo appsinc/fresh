@@ -1,0 +1,21 @@
+# Worker secrets for local development. Copy to .dev.vars and fill in.
+# Every key here is required: the Worker refuses to start naming the ones
+# that are missing, rather than failing later on whichever request needs one.
+
+BETTER_AUTH_SECRET=
+BETTER_AUTH_URL=
+
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+
+# Stripe test mode. STRIPE_SEAT_PRICE_ID is the $5/editor/month price (D-049).
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
+STRIPE_SEAT_PRICE_ID=
+
+RESEND_API_KEY=
+EMAIL_FROM=
+
+APP_URL=
