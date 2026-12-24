@@ -1,0 +1,455 @@
+//! Which class wins when two set the same thing.
+//!
+//! `0004-document-format.md`: *"Class conflict resolution uses `tailwind-merge`
+//! semantics: an instance setting `p-6` over a base `p-4` resolves the way every
+//! Tailwind developer already expects."*
+//!
+//! This is that rule as data. Three things decide it, and all three matter:
+//!
+//! 1. **The group.** Two classes conflict when they write the same property.
+//!    For a stem that is the stem itself — `p-4` and `p-6` are both `p`.
+//!    [`family::Section`] is far too coarse to use: it puts `absolute` and
+//!    `top-4` in the same bucket, and those do not conflict at all.
+//! 2. **Shorthands.** `p` also writes what `px` and `pt` write, so `p-6` after
+//!    `px-2` replaces it. The relation is one-way: `px-2` after `p-6` narrows
+//!    the sides it names and leaves the rest of `p-6` standing, which is why
+//!    [`Group::overrides`] is directional.
+//! 3. **The variants.** `hover:p-4` and `p-4` do not conflict. Different states
+//!    are different declarations, and merging across them would silently drop a
+//!    hover style — the exact bug tailwind-merge exists to avoid.
+//!
+//! Inert classes never take part. A class outside the subset is preserved as
+//! written (D-055) and we do not know what it sets, so claiming it conflicts
+//! with something would be a guess that deletes an author's class.
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use crate::class::Class;
+use crate::family::{self, Match};
+
+/// Bare utilities that write the same property, so the last one wins.
+///
+/// A stem's group is its own name, which needs no table. Bare keywords do: no
+/// part of `flex-row` says it is a flex-direction, and nothing in `absolute`
+/// says it is a position.
+const BARE_GROUPS: &[(&str, &[&str])] = &[
+    (
+        "position",
+        &["static", "relative", "absolute", "fixed", "sticky"],
+    ),
+    (
+        "display",
+        &[
+            "flex",
+            "inline-flex",
+            "block",
+            "inline-block",
+            "inline",
+            "grid",
+            "inline-grid",
+            "hidden",
+            "contents",
+        ],
+    ),
+    (
+        "flex-direction",
+        &[
+            "flex-row",
+            "flex-row-reverse",
+            "flex-col",
+            "flex-col-reverse",
+        ],
+    ),
+    (
+        "flex-wrap",
+        &["flex-wrap", "flex-wrap-reverse", "flex-nowrap"],
+    ),
+    (
+        "justify-content",
+        &[
+            "justify-start",
+            "justify-end",
+            "justify-center",
+            "justify-between",
+            "justify-around",
+            "justify-evenly",
+        ],
+    ),
+    (
+        "align-items",
+        &[
+            "items-start",
+            "items-end",
+            "items-center",
+            "items-baseline",
+            "items-stretch",
+        ],
+    ),
+    (
+        "align-self",
+        &[
+            "self-auto",
+            "self-start",
+            "self-end",
+            "self-center",
+            "self-stretch",
+            "self-baseline",
+        ],
+    ),
+    (
+        "text-align",
+        &["text-left", "text-center", "text-right", "text-justify"],
+    ),
+    ("font-style", &["italic", "not-italic"]),
+    (
+        "text-decoration",
+        &["underline", "overline", "line-through", "no-underline"],
+    ),
+    (
+        "text-transform",
+        &["uppercase", "lowercase", "capitalize", "normal-case"],
+    ),
+    (
+        "white-space",
+        &[
+            "whitespace-normal",
+            "whitespace-nowrap",
+            "whitespace-pre",
+            "whitespace-pre-line",
+            "whitespace-pre-wrap",
+        ],
+    ),
+    (
+        "overflow",
+        &[
+            "overflow-auto",
+            "overflow-hidden",
+            "overflow-visible",
+            "overflow-scroll",
+            "overflow-clip",
+        ],
+    ),
+    (
+        "overflow-x",
+        &[
+            "overflow-x-auto",
+            "overflow-x-hidden",
+            "overflow-x-visible",
+            "overflow-x-scroll",
+            "overflow-x-clip",
+        ],
+    ),
+    (
+        "overflow-y",
+        &[
+            "overflow-y-auto",
+            "overflow-y-hidden",
+            "overflow-y-visible",
+            "overflow-y-scroll",
+            "overflow-y-clip",
+        ],
+    ),
+    ("visibility", &["visible", "invisible", "collapse"]),
+    (
+        "object-fit",
+        &[
+            "object-contain",
+            "object-cover",
+            "object-fill",
+            "object-none",
+            "object-scale-down",
+        ],
+    ),
+];
+
+/// Shorthand stems, and the stems each one also writes.
+///
+/// Directional on purpose: `p` overrides `px`, and `px` does **not** override
+/// `p`. Writing `p-4 px-2` means "4 all round, except 2 on the sides", and a
+/// merge that dropped `p-4` there would change the design.
+const SHORTHANDS: &[(&str, &[&str])] = &[
+    ("p", &["px", "py", "pt", "pr", "pb", "pl", "ps", "pe"]),
+    ("px", &["pl", "pr", "ps", "pe"]),
+    ("py", &["pt", "pb"]),
+    ("m", &["mx", "my", "mt", "mr", "mb", "ml", "ms", "me"]),
+    ("mx", &["ml", "mr", "ms", "me"]),
+    ("my", &["mt", "mb"]),
+    (
+        "inset",
+        &[
+            "inset-x", "inset-y", "top", "right", "bottom", "left", "start", "end",
+        ],
+    ),
+    ("inset-x", &["left", "right", "start", "end"]),
+    ("inset-y", &["top", "bottom"]),
+    ("gap", &["gap-x", "gap-y"]),
+    (
+        "rounded",
+        &[
+            "rounded-t",
+            "rounded-r",
+            "rounded-b",
+            "rounded-l",
+            "rounded-tl",
+            "rounded-tr",
+            "rounded-br",
+            "rounded-bl",
+            "rounded-s",
+            "rounded-e",
+        ],
+    ),
+    ("rounded-t", &["rounded-tl", "rounded-tr"]),
+    ("rounded-r", &["rounded-tr", "rounded-br"]),
+    ("rounded-b", &["rounded-bl", "rounded-br"]),
+    ("rounded-l", &["rounded-tl", "rounded-bl"]),
+    (
+        "border",
+        &[
+            "border-x", "border-y", "border-t", "border-r", "border-b", "border-l",
+        ],
+    ),
+    ("border-x", &["border-l", "border-r"]),
+    ("border-y", &["border-t", "border-b"]),
+    ("size", &["w", "h"]),
+    (
+        "scroll-m",
+        &[
+            "scroll-mx",
+            "scroll-my",
+            "scroll-mt",
+            "scroll-mr",
+            "scroll-mb",
+            "scroll-ml",
+        ],
+    ),
+    (
+        "scroll-p",
+        &[
+            "scroll-px",
+            "scroll-py",
+            "scroll-pt",
+            "scroll-pr",
+            "scroll-pb",
+            "scroll-pl",
+        ],
+    ),
+];
+
+/// What a class writes, for the purpose of deciding conflicts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    /// The group name — a stem name, or a bare utility's property.
+    pub name: String,
+    /// The variants the class is under, canonically ordered. A class only
+    /// conflicts with another carrying exactly these.
+    pub variants: Vec<String>,
+}
+
+impl Group {
+    /// Whether a class in this group replaces one in `other` when it comes
+    /// after it.
+    ///
+    /// Directional: a shorthand replaces the longhands it covers, never the
+    /// reverse.
+    #[must_use]
+    pub fn overrides(&self, other: &Self) -> bool {
+        if self.variants != other.variants {
+            return false;
+        }
+        if self.name == other.name {
+            return true;
+        }
+        SHORTHANDS
+            .iter()
+            .any(|(short, covered)| *short == self.name && covered.contains(&other.name.as_str()))
+    }
+}
+
+/// The group a class writes, or `None` when we cannot tell.
+///
+/// `None` means "never merge this": an arbitrary-value class or anything whose
+/// stem we do not recognise keeps its place rather than being dropped on a
+/// guess.
+#[must_use]
+pub fn group_of(class: &Class) -> Option<Group> {
+    let variants = {
+        let mut v: Vec<String> = class.variants.iter().map(|x| x.text.clone()).collect();
+        v.sort();
+        v
+    };
+    let name = match family::lookup(&class.utility)? {
+        Match::Stem { stem, .. } => stem.name.to_string(),
+        Match::Bare { name, .. } => BARE_GROUPS
+            .iter()
+            .find(|(_, members)| members.contains(&name))
+            .map(|(group, _)| (*group).to_string())
+            // A bare utility in no group conflicts only with itself — which is
+            // harmless, and better than inventing a grouping for it.
+            .unwrap_or_else(|| name.to_string()),
+    };
+    Some(Group { name, variants })
+}
+
+/// Merge `over` on top of `base`, tailwind-merge style.
+///
+/// Returns the surviving classes in order: whatever of `base` was not replaced,
+/// keeping its position, then everything in `over`. Position is preserved
+/// because `ClassList` canonicalises on serialise anyway, and a stable order
+/// here makes the result diffable.
+///
+/// Inert classes are carried through untouched on both sides. We do not know
+/// what an inert class sets, so it can neither override nor be overridden
+/// (D-055).
+#[must_use]
+pub fn merge(base: &[Class], over: &[Class]) -> Vec<Class> {
+    let over_groups: Vec<Option<Group>> = over.iter().map(group_of).collect();
+
+    let mut out: Vec<Class> = Vec::with_capacity(base.len() + over.len());
+    for class in base {
+        let replaced = group_of(class).is_some_and(|mine| {
+            over_groups
+                .iter()
+                .flatten()
+                .any(|theirs| theirs.overrides(&mine))
+        });
+        if !replaced {
+            out.push(class.clone());
+        }
+    }
+    out.extend(over.iter().cloned());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::class::parse;
+    use crate::theme::Theme;
+    use alloc::vec;
+
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    /// A theme carrying the tokens these tests name. Without one, `p-4` is not
+    /// in the subset at all and every merge below would be comparing two empty
+    /// lists and passing for the wrong reason.
+    fn theme() -> Theme {
+        Theme::parse(
+            r"
+@theme {
+  --color-accent: #006FEE;
+  --color-panel: #1C1C1F;
+  --spacing-1: 2px;
+  --spacing-2: 4px;
+  --spacing-4: 8px;
+  --spacing-6: 16px;
+  --radius-card: 8px;
+}
+",
+        )
+    }
+
+    fn classes(input: &str) -> Vec<Class> {
+        let theme = theme();
+        let (list, report) = parse(input, &theme);
+        assert!(
+            report.rejects().is_empty(),
+            "the fixture itself must be in the subset: {input} -> {:?}",
+            report.rejects()
+        );
+        list.accepted().to_vec()
+    }
+
+    fn text(classes: &[Class]) -> Vec<String> {
+        classes.iter().map(Class::text).collect()
+    }
+
+    /// The sentence from `0004-document-format.md`, as a test.
+    #[test]
+    fn an_instance_setting_p6_over_a_base_p4_wins() {
+        let merged = merge(&classes("p-4 flex"), &classes("p-6"));
+        assert_eq!(text(&merged), ["flex", "p-6"]);
+    }
+
+    #[test]
+    fn a_shorthand_replaces_the_longhands_it_covers() {
+        // p-6 writes every side, so it replaces px-2 entirely.
+        let merged = merge(&classes("px-2 pt-1"), &classes("p-6"));
+        assert_eq!(text(&merged), ["p-6"]);
+    }
+
+    #[test]
+    fn a_longhand_does_not_replace_the_shorthand() {
+        // "4 all round, except 2 on the sides" — dropping p-4 here would change
+        // the design, which is the whole reason the relation is directional.
+        let merged = merge(&classes("p-4"), &classes("px-2"));
+        assert_eq!(text(&merged), ["p-4", "px-2"]);
+    }
+
+    #[test]
+    fn variants_do_not_merge_across_each_other() {
+        // Merging these would silently delete the hover style.
+        let merged = merge(&classes("hover:p-4"), &classes("p-6"));
+        assert_eq!(text(&merged), ["hover:p-4", "p-6"]);
+
+        let merged = merge(&classes("hover:p-4"), &classes("hover:p-6"));
+        assert_eq!(text(&merged), ["hover:p-6"]);
+    }
+
+    #[test]
+    fn bare_utilities_conflict_by_property_not_by_spelling() {
+        // Nothing in the text of either says "position".
+        let merged = merge(&classes("absolute"), &classes("relative"));
+        assert_eq!(text(&merged), ["relative"]);
+        // ... and these two do not conflict at all, though Section puts both in
+        // Position.
+        let merged = merge(&classes("absolute"), &classes("top-4"));
+        assert_eq!(text(&merged), ["absolute", "top-4"]);
+    }
+
+    #[test]
+    fn a_colour_and_a_size_on_the_same_stem_still_conflict() {
+        // Both are `bg`, and the last one is what the element gets.
+        let merged = merge(&classes("bg-accent"), &classes("bg-panel"));
+        assert_eq!(text(&merged), ["bg-panel"]);
+    }
+
+    #[test]
+    fn unrelated_classes_all_survive() {
+        // Sorted, because `parse` canonicalises by section and the claim here is
+        // survival rather than order.
+        let merged = merge(&classes("flex gap-4"), &classes("rounded-card"));
+        let mut got = text(&merged);
+        got.sort();
+        assert_eq!(got, ["flex", "gap-4", "rounded-card"]);
+    }
+
+    #[test]
+    fn merging_nothing_over_a_base_changes_nothing() {
+        let base = classes("flex gap-4 p-4");
+        assert_eq!(merge(&base, &[]), base);
+    }
+
+    #[test]
+    fn rounded_corners_narrow_correctly() {
+        let merged = merge(&classes("rounded-card"), &classes("rounded-t-none"));
+        assert_eq!(text(&merged), ["rounded-card", "rounded-t-none"]);
+        let merged = merge(&classes("rounded-t-none"), &classes("rounded-card"));
+        assert_eq!(text(&merged), ["rounded-card"]);
+    }
+
+    #[test]
+    fn a_group_never_overrides_across_different_variants() {
+        let a = Group {
+            name: "p".to_string(),
+            variants: vec!["hover".to_string()],
+        };
+        let b = Group {
+            name: "p".to_string(),
+            variants: Vec::new(),
+        };
+        assert!(!a.overrides(&b));
+        assert!(!b.overrides(&a));
+    }
+}

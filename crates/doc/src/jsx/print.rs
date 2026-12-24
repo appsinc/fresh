@@ -15,6 +15,7 @@ use alloc::vec::Vec;
 
 use super::node::{Node, Tree, key};
 use super::parse::json_unstring;
+use super::props::PropType;
 
 /// Two spaces, as the spec says.
 const INDENT: &str = "  ";
@@ -24,20 +25,123 @@ const INDENT: &str = "  ";
 pub fn print_frame(tree: &Tree) -> String {
     let mut out = String::new();
 
-    if !tree.declared.is_empty() {
-        out.push_str("export const props = {\n");
-        for name in &tree.declared {
-            out.push_str(&format!("{INDENT}{name}: {{}},\n"));
-        }
-        out.push_str("};\n\n");
-    }
+    print_props(tree, &mut out);
+    print_cva(tree, &mut out);
 
-    out.push_str(&format!("export default function {}() {{\n", tree.name));
+    out.push_str(&format!(
+        "export default function {}({}) {{\n",
+        tree.name,
+        destructured(tree)
+    ));
     out.push_str(&format!("{INDENT}return (\n"));
     print_node(&tree.root, 2, &mut out);
     out.push_str(&format!("{INDENT});\n"));
     out.push_str("}\n");
     out
+}
+
+/// The destructured props parameter, rebuilt from the declarations.
+///
+/// Omitting it was not cosmetic. The body refers to props by bare name —
+/// `{label}` — so a signature of `()` leaves those identifiers bound to nothing
+/// and the printed file is broken JavaScript. It round-tripped through *our*
+/// parser because the tree never held the parameter, which is exactly the kind
+/// of loss a tree-level property test cannot see.
+fn destructured(tree: &Tree) -> String {
+    if tree.props.is_empty() {
+        return String::new();
+    }
+    let parts: Vec<String> = tree
+        .props
+        .iter()
+        .map(|prop| match &prop.default {
+            Some(default) => format!("{} = {default}", prop.name),
+            None => prop.name.clone(),
+        })
+        .collect();
+    format!("{{ {} }}", parts.join(", "))
+}
+
+/// `export const props = { … }`, with the types, the values and the defaults.
+///
+/// This used to print `name: {}` for every prop. That round-tripped — the tree
+/// only held names, so parsing the reduced form gave the same tree back — while
+/// deleting the component's type system from the file. The property test was
+/// green the whole time, because it tests tree stability and this was a loss of
+/// *file* fidelity.
+fn print_props(tree: &Tree, out: &mut String) {
+    if tree.props.is_empty() {
+        return;
+    }
+    out.push_str("export const props = {\n");
+    for prop in tree.props.iter() {
+        out.push_str(&format!(
+            "{INDENT}{}: {{ type: \"{}\"",
+            prop.name,
+            prop.ty.name()
+        ));
+        if let PropType::Variant { values } = &prop.ty
+            && !values.is_empty()
+        {
+            let list: Vec<String> = values.iter().map(|v| format!("\"{v}\"")).collect();
+            out.push_str(&format!(", values: [{}]", list.join(", ")));
+        }
+        if let Some(default) = &prop.default {
+            out.push_str(&format!(", default: {default}"));
+        }
+        out.push_str(" },\n");
+    }
+    out.push_str("};\n\n");
+}
+
+/// The `cva()` tables, one `const` each.
+///
+/// Printed before the component because that is where they are declared and a
+/// `const` has to precede its use.
+fn print_cva(tree: &Tree, out: &mut String) {
+    for (name, table) in &tree.cva {
+        out.push_str(&format!("const {name} = cva(\"{}\", {{\n", table.base));
+        if !table.variants.is_empty() {
+            out.push_str(&format!("{INDENT}variants: {{\n"));
+            for (variant, values) in &table.variants {
+                out.push_str(&format!("{}{variant}: {{\n", INDENT.repeat(2)));
+                for (value, classes) in values {
+                    out.push_str(&format!("{}{value}: \"{classes}\",\n", INDENT.repeat(3)));
+                }
+                out.push_str(&format!("{}}},\n", INDENT.repeat(2)));
+            }
+            out.push_str(&format!("{INDENT}}},\n"));
+        }
+        if !table.defaults.is_empty() {
+            let pairs: Vec<String> = table
+                .defaults
+                .iter()
+                .map(|(k, v)| format!("{k}: \"{v}\""))
+                .collect();
+            out.push_str(&format!(
+                "{INDENT}defaultVariants: {{ {} }},\n",
+                pairs.join(", ")
+            ));
+        }
+        if !table.compound.is_empty() {
+            out.push_str(&format!("{INDENT}compoundVariants: [\n"));
+            for entry in &table.compound {
+                let mut pairs: Vec<String> = entry
+                    .when
+                    .iter()
+                    .map(|(k, v)| format!("{k}: \"{v}\""))
+                    .collect();
+                pairs.push(format!("class: \"{}\"", entry.class));
+                out.push_str(&format!(
+                    "{}{{ {} }},\n",
+                    INDENT.repeat(2),
+                    pairs.join(", ")
+                ));
+            }
+            out.push_str(&format!("{INDENT}],\n"));
+        }
+        out.push_str("});\n\n");
+    }
 }
 
 fn print_node(node: &Node, depth: usize, out: &mut String) {

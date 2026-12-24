@@ -8,14 +8,21 @@
 //! spec names, because an error reading only "unsupported" sends the reader to
 //! compiler source — which these specs exist to prevent.
 
+pub mod cva;
+mod declare;
+pub mod expand;
 pub mod frame;
 pub mod ids;
 pub mod node;
 pub mod parse;
 pub mod print;
+pub mod props;
 
+pub use cva::{Binding, Compound, Cva};
+pub use expand::{Expansion, Library, expand};
 pub use frame::{Frame, load_document, load_frame};
 pub use ids::{Ids, Reconciliation};
 pub use node::{Node, Tree};
 pub use parse::{Failure, Rule, parse_frame};
 pub use print::print_frame;
+pub use props::{Prop, PropType, Props};

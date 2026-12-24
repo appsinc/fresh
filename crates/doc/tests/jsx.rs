@@ -248,7 +248,77 @@ fn export_const_props_is_the_type_system() {
         "export default function Button() { return (<button />); }\n"
     );
     let tree = parse_frame(source, "Button").expect("in the subset");
-    assert_eq!(tree.declared, ["variant", "label"]);
+    assert_eq!(tree.declared(), ["variant", "label"]);
+
+    // The names were all this kept until expansion needed more. The types and
+    // the values are the type system; dropping them left the inspector with no
+    // control to draw and `print_frame` writing `variant: {}` over the author's
+    // declaration.
+    let variant = tree.props.get("variant").expect("declared");
+    assert_eq!(
+        variant.ty,
+        doc::jsx::PropType::Variant {
+            values: alloc_vec(["primary"])
+        }
+    );
+    assert_eq!(tree.props.get("label").map(|p| p.ty.name()), Some("text"));
+}
+
+fn alloc_vec<const N: usize>(items: [&str; N]) -> Vec<String> {
+    items.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn a_prop_type_outside_the_four_is_refused() {
+    // The spec is explicit that there are four and no fifth. Skipping an
+    // unknown one would leave the prop declared with no type and nobody able to
+    // tell why its control is missing.
+    let source = concat!(
+        "export const props = {\n",
+        "  count: { type: \"number\" },\n",
+        "};\n",
+        "export default function Button() { return (<button />); }\n"
+    );
+    let failure = parse_frame(source, "Button").expect_err("not in the subset");
+    assert_eq!(failure.rule.code(), "E-JSX-015");
+}
+
+#[test]
+fn a_declaration_with_no_type_is_read_as_text() {
+    // `name: {}` is what this crate's own printer used to emit for every prop.
+    // Refusing it now would make every file we have already written unreadable.
+    let source = concat!(
+        "export const props = { label: {} };\n",
+        "export default function Button() { return (<button />); }\n"
+    );
+    let tree = parse_frame(source, "Button").expect("in the subset");
+    assert_eq!(tree.props.get("label").map(|p| p.ty.name()), Some("text"));
+}
+
+#[test]
+fn a_cva_table_is_read_from_the_top_level() {
+    let source = concat!(
+        "const button = cva(\"flex\", {\n",
+        "  variants: { variant: { primary: \"bg-accent\" } },\n",
+        "  defaultVariants: { variant: \"primary\" },\n",
+        "});\n",
+        "export default function Button() { return (<button className={button({ variant })} />); }\n"
+    );
+    let tree = parse_frame(source, "Button").expect("in the subset");
+    let table = tree.cva.get("button").expect("the table is read");
+    assert_eq!(table.base, "flex");
+    assert_eq!(
+        table
+            .variants
+            .get("variant")
+            .and_then(|v| v.get("primary"))
+            .map(String::as_str),
+        Some("bg-accent")
+    );
+    assert_eq!(
+        table.defaults.get("variant").map(String::as_str),
+        Some("primary")
+    );
 }
 
 // --- printing -------------------------------------------------------------
