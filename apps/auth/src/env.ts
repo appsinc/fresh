@@ -29,6 +29,8 @@ export type Env = {
 
   /** Where a user lands after checkout or an accepted invitation. */
   APP_URL: string;
+  /** apps/api's origin. The RFC 8707 resource indicator agent tokens are bound to. */
+  API_URL: string;
 };
 
 /** Every key that must be present and non-empty for the Worker to serve. */
@@ -45,6 +47,7 @@ const REQUIRED = [
   "RESEND_API_KEY",
   "EMAIL_FROM",
   "APP_URL",
+  "API_URL",
 ] as const satisfies readonly (keyof Env)[];
 
 export class MissingEnvError extends Error {
@@ -66,7 +69,7 @@ export class MissingEnvError extends Error {
  * restarts.
  */
 export function assertEnv(env: Partial<Env>): asserts env is Env {
-  const missing = REQUIRED.filter((k) => {
+  const missing: string[] = REQUIRED.filter((k) => {
     const v = env[k];
     return typeof v !== "string" || v.trim() === "";
   });

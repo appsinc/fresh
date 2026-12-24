@@ -11,6 +11,7 @@
     "email": "email dev --dir src/email/templates"
   },
   "dependencies": {
+    "@better-auth/mcp": "^1.7.31",
     "@better-auth/stripe": "^1.7.31",
     "@react-email/components": "^1.0.12",
     "better-auth": "^1.7.31",

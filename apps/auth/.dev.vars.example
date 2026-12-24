@@ -19,3 +19,6 @@ RESEND_API_KEY=
 EMAIL_FROM=
 
 APP_URL=
+
+# apps/api's origin. Agent tokens are audience-bound to it (RFC 8707).
+API_URL=

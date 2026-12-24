@@ -1,0 +1,296 @@
+/**
+ * The better-auth instance: identity, workspaces, MCP authorization, billing.
+ *
+ * A factory rather than a module-level constant, because a Worker gets its
+ * configuration from the request's `env` rather than from `process`.
+ *
+ * Vocabulary note that matters throughout this file: the plugin and the schema
+ * say "organization". The product says **workspace** (D-048), and that word
+ * belongs in every string a person can read.
+ */
+
+import { betterAuth } from "better-auth";
+import { organization } from "better-auth/plugins";
+import { ac, roles } from "./roles";
+import { mcp } from "@better-auth/mcp";
+import { stripe as stripePlugin } from "@better-auth/stripe";
+import Stripe from "stripe";
+import type { Pool } from "pg";
+import type { Env } from "./env";
+import { db } from "./db";
+import { countSeats, roleLabel } from "./seats";
+import {
+  paymentFailedEmail,
+  resetPasswordEmail,
+  verifyAddressEmail,
+  workspaceInvitationEmail,
+  sendQuietly,
+} from "./email/mail";
+import { resendSender, type Sender } from "./email/send";
+import { personalWorkspaceName, slugFor } from "./workspace";
+
+export type AuthDeps = {
+  pool?: Pool;
+  sender?: Sender;
+  stripeClient?: Stripe;
+};
+
+export function stripeFor(env: Env): Stripe {
+  return new Stripe(env.STRIPE_SECRET_KEY, {
+    // Workers have fetch, not Node's http. Without this the SDK reaches for
+    // `node:http` and fails at the first call rather than at construction.
+    httpClient: Stripe.createFetchHttpClient(),
+  });
+}
+
+export function createAuth(env: Env, deps: AuthDeps = {}) {
+  const pool = deps.pool ?? db(env);
+  const send = deps.sender ?? resendSender(env.RESEND_API_KEY, env.EMAIL_FROM);
+  const stripeClient = deps.stripeClient ?? stripeFor(env);
+
+  return betterAuth({
+    database: pool,
+    secret: env.BETTER_AUTH_SECRET,
+    baseURL: env.BETTER_AUTH_URL,
+    trustedOrigins: [env.APP_URL],
+
+    emailAndPassword: {
+      enabled: true,
+      // Password, not magic link (D-041): the desktop app has to work for
+      // somebody on a plane with no reachable mail client.
+      requireEmailVerification: false,
+      sendResetPassword: async ({ user, url }) => {
+        await sendQuietly(send, await resetPasswordEmail(user.email, { url }), "reset-password");
+      },
+    },
+
+    emailVerification: {
+      sendOnSignUp: true,
+      autoSignInAfterVerification: true,
+      sendVerificationEmail: async ({ user, url }) => {
+        await sendQuietly(send, await verifyAddressEmail(user.email, { url, name: user.name }), "verify-address");
+      },
+    },
+
+    socialProviders: {
+      // GitHub first, as the designs show (D-02). We are git-native and most
+      // of our users already have one.
+      github: {
+        clientId: env.GITHUB_CLIENT_ID,
+        clientSecret: env.GITHUB_CLIENT_SECRET,
+      },
+      google: {
+        clientId: env.GOOGLE_CLIENT_ID,
+        clientSecret: env.GOOGLE_CLIENT_SECRET,
+      },
+    },
+
+    account: {
+      accountLinking: {
+        // The same verified email through a second provider is the same user,
+        // not a duplicate. Both providers below verify addresses themselves.
+        enabled: true,
+        trustedProviders: ["github", "google"],
+      },
+    },
+
+    session: {
+      cookieCache: { enabled: true, maxAge: 60 },
+    },
+
+    advanced: {
+      // **Host-only, never a domain cookie.** `view.` renders
+      // attacker-controlled artwork; a `.canvas.design` cookie would turn any
+      // renderer bug into session theft (0014-system-design.md). This is the
+      // single most dangerous default in the whole config, which is why
+      // tests/cookie-scope.test.ts asserts it rather than trusting review.
+      crossSubDomainCookies: { enabled: false },
+      useSecureCookies: true,
+      defaultCookieAttributes: { sameSite: "lax", httpOnly: true },
+    },
+
+    databaseHooks: {
+      user: {
+        create: {
+          after: async (user) => {
+            // A user without a workspace is a broken state, not a transient
+            // one (D-046). Creating it here means every path that can make a
+            // user — email, GitHub, Google, an accepted invitation — gets one.
+            await ensurePersonalWorkspace(pool, user.id, user.name, user.email);
+          },
+        },
+      },
+    },
+
+    plugins: [
+      organization({
+        // Four fixed roles (D-043), as a capability matrix in `roles.ts`.
+        // `viewer` is ours; the rest are the plugin's names. `roleLabel` maps
+        // all four to what a person actually reads (D-048).
+        ac,
+        roles,
+        allowUserToCreateOrganization: true,
+        organizationLimit: 20,
+        invitationExpiresIn: 60 * 60 * 24 * 7,
+        sendInvitationEmail: async (data) => {
+          const url = `${env.APP_URL}/invite/${data.id}`;
+          await sendQuietly(
+            send,
+            await workspaceInvitationEmail(data.email, {
+              url,
+              workspaceName: data.organization.name,
+              inviterName: data.inviter.user.name || data.inviter.user.email,
+              roleLabel: roleLabel(String(data.role ?? "member")),
+            }),
+            "workspace-invitation",
+          );
+        },
+      }),
+
+      // The OAuth 2.1 authorization server for remote MCP. apps/api is the
+      // protected resource and verifies locally (D-045).
+      //
+      // `resource` is the RFC 8707 resource indicator the spec requires:
+      // tokens are audience-bound to our API, so one minted here cannot be
+      // replayed at somebody else's MCP server.
+      //
+      // The consent page is ours rather than a generic OAuth screen, because
+      // it has to say which *workspace* and which *role* is being granted, in
+      // the product's language rather than OAuth's.
+      mcp({
+        resource: `${env.API_URL}/mcp`,
+        loginPage: `${env.APP_URL}/sign-in`,
+        consentPage: `${env.APP_URL}/agent/consent`,
+      }),
+
+      stripePlugin({
+        stripeClient,
+        stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET,
+        createCustomerOnSignUp: false,
+        subscription: {
+          enabled: true,
+          plans: [
+            {
+              name: "team",
+              priceId: env.STRIPE_SEAT_PRICE_ID,
+            },
+          ],
+          // The quantity *is* the seat count (D-049): derived from members
+          // rather than stored, so Stripe does the proration for us and there
+          // is no number of our own to drift.
+          getCheckoutSessionParams: async ({ subscription }) => {
+            const workspace = subscription.referenceId;
+            const seats = await countSeats(pool, workspace);
+            return {
+              params: {
+                line_items: [{ price: env.STRIPE_SEAT_PRICE_ID, quantity: Math.max(seats, 1) }],
+                subscription_data: { metadata: { workspace } },
+              },
+            };
+          },
+          authorizeReference: async ({ user, referenceId }: { user: { id: string }; referenceId?: string }) => {
+            // Only an owner may put a workspace on a card.
+            const { rows } = await pool.query<{ role: string }>(
+              `SELECT role FROM member WHERE organization_id = $1 AND user_id = $2`,
+              [referenceId, user.id],
+            );
+            return rows[0]?.role === "owner";
+          },
+        },
+        onEvent: async (event) => {
+          if (event.type === "invoice.payment_failed") {
+            await onPaymentFailed(pool, send, env, event);
+          }
+        },
+      }),
+    ],
+  });
+}
+
+/**
+ * Signup creates a personal workspace, in the same path that creates the user.
+ *
+ * Idempotent: an accepted invitation and a fresh sign-up can both land here for
+ * the same user, and a second workspace would be a second thing to explain.
+ */
+export async function ensurePersonalWorkspace(
+  pool: Pool,
+  userId: string,
+  name: string | null | undefined,
+  email: string,
+): Promise<string> {
+  const existing = await pool.query<{ organization_id: string }>(
+    `SELECT organization_id FROM member WHERE user_id = $1 LIMIT 1`,
+    [userId],
+  );
+  const first = existing.rows[0];
+  if (first) return first.organization_id;
+
+  const orgId = crypto.randomUUID();
+  const display = personalWorkspaceName(name, email);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `INSERT INTO organization (id, name, slug) VALUES ($1, $2, $3)`,
+      [orgId, display, await uniqueSlug(client, slugFor(display))],
+    );
+    await client.query(
+      `INSERT INTO member (id, organization_id, user_id, role) VALUES ($1, $2, $3, 'owner')`,
+      [crypto.randomUUID(), orgId, userId],
+    );
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+  return orgId;
+}
+
+type Queryable = { query: Pool["query"] };
+
+async function uniqueSlug(client: Queryable, base: string): Promise<string> {
+  for (let i = 0; i < 50; i++) {
+    const candidate = i === 0 ? base : `${base}-${i + 1}`;
+    const { rows } = await client.query(`SELECT 1 FROM organization WHERE slug = $1`, [candidate]);
+    if (rows.length === 0) return candidate;
+  }
+  return `${base}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+async function onPaymentFailed(
+  pool: Pool,
+  send: Sender,
+  env: Env,
+  event: Stripe.Event,
+): Promise<void> {
+  const invoice = event.data.object as Stripe.Invoice;
+  const customerId = typeof invoice.customer === "string" ? invoice.customer : invoice.customer?.id;
+  if (!customerId) return;
+
+  const { rows } = await pool.query<{ reference_id: string; name: string; email: string }>(
+    `SELECT s.reference_id, o.name, u.email
+       FROM subscription s
+       JOIN organization o ON o.id = s.reference_id
+       JOIN member m ON m.organization_id = o.id AND m.role = 'owner'
+       JOIN "user" u ON u.id = m.user_id
+      WHERE s.stripe_customer_id = $1
+      LIMIT 1`,
+    [customerId],
+  );
+  const target = rows[0];
+  if (!target) return;
+
+  const seats = await countSeats(pool, target.reference_id);
+  await sendQuietly(
+    send,
+    await paymentFailedEmail(target.email, {
+      url: `${env.APP_URL}/billing`,
+      workspaceName: target.name,
+      amount: `$${seats * 5}`,
+    }),
+    "payment-failed",
+  );
+}
