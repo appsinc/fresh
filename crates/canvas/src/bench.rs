@@ -25,7 +25,10 @@ use crate::{Node, Placement, Scene, View};
 use std::time::{Duration, Instant};
 
 /// A measured distribution. Every number here is **measured**, not a budget.
-#[derive(Debug, Clone, Copy)]
+///
+/// `PartialEq` so `photon.rs`, which shares this definition rather than
+/// inventing a second one, can assert on a whole report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Percentiles {
     pub p50: Duration,
     pub p95: Duration,

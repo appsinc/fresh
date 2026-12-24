@@ -16,6 +16,9 @@ use rune::compose::{Compositor, DeviceKey, Frame};
 pub(crate) const SLOT: u32 = 1;
 /// The key the slot is laid out under, which is how we find its rect.
 pub(crate) const KEY: &str = "canvas";
+/// The canvas screen's root, which fills the window. Its presented rect is in
+/// points, so against `Frame::size` in device pixels it yields the scale.
+pub(crate) const ROOT_KEY: &str = "canvas-screen";
 
 /// A scene big enough to be a real test of the seam rather than a clear colour.
 ///
@@ -140,11 +143,21 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
         // `Tx::live_only()`. The compositor never owns it.
         let view = f.rt.state.canvas_view();
 
+        // **Everything in `Placement` is device pixels.** A presented rect is in
+        // points, and `Frame::size` is in pixels, so mixing them silently draws
+        // the canvas into a fraction of its slot — which is exactly what
+        // happened, and stayed invisible until `--snap` began working.
+        let scale =
+            f.rt.presented(ROOT_KEY)
+                .map(|p| p.0[2])
+                .filter(|w| *w > 0.0)
+                .map_or(1.0, |w| f.size.0 as f32 / w);
+
         let at = Placement {
-            origin: [rect[0], rect[1]],
-            size: [rect[2], rect[3]],
+            origin: [rect[0] * scale, rect[1] * scale],
+            size: [rect[2] * scale, rect[3] * scale],
             viewport: [f.size.0 as f32, f.size.1 as f32],
-            scale: 1.0,
+            scale,
             // Whether the target encodes sRGB on write. Taken from the frame's
             // format because the uniform is written before the pass opens, and
             // the per-site flag only arrives once it is already too late to

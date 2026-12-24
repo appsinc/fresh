@@ -84,6 +84,20 @@ auth-check:
 bench iterations="20000" nodes="10000":
     cargo run --release -q -p canvas --example bench -- {{iterations}} {{nodes}}
 
+# The presentation half: input to the drawable actually reaching the screen.
+#
+# **Opens a real window and needs it visible and frontmost.** Photon latency is
+# when light leaves the display, so a drawable that never reaches a screen has
+# no such moment — macOS reports presentedTime == 0.0 and the harness refuses to
+# report the submit half in its place. It cannot run headless or in CI.
+bench-photon:
+    cargo build -q -p desktop --release
+    cargo run --release -q -p desktop --example photon
+
+# Both halves together, so neither can be quoted as the whole number.
+bench-all iterations="20000" nodes="10000": (bench iterations nodes)
+    @just bench-photon
+
 # Regenerate apps/auth's schema from its better-auth config.
 auth-schema:
     cd apps/auth && bun run schema:generate

@@ -23,7 +23,12 @@ publish = false
 # (docs/specs/0006-rune.md). Their rust-toolchain pins 1.99.1; we build on 1.100.0.
 canvas = { path = "crates/canvas" }
 ui = { path = "crates/ui" }
-rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
+# `tooling` is **not** a default feature, and without it every tooling flag is
+# inert: `--snap`, `--scene`, `--trace`, `--script` and `--window-script` are all
+# accepted and silently do nothing, so the app just opens a window. That is how
+# the screenshot rule and the latency harness both quietly had no floor under
+# them. Discovered by 0005-input-to-photon; see its shipped record.
+rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", features = ["tooling"] }
 # crates/canvas takes these and never `rune` itself (D-006). Same rev. Verified
 # rune-free by reading each Cargo.toml at the pinned rev: rune-gpu needs
 # rune-core, rune-alloc, procwatch, raw-window-handle and bytemuck; rune-paint

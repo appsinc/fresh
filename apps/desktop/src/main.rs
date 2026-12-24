@@ -352,9 +352,9 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
         Key::End => s.screen = last,
         Key::Text(c) if c.eq_ignore_ascii_case("t") => s.dark = !s.dark,
         // The canvas is not one of the 64 designed screens, so an arrow walk
-        // never reaches it. Without a key it is reachable only by `--scene`,
-        // which is honoured only alongside `--snap` — so in a normal window it
-        // would not be reachable at all.
+        // never reaches it and a window opens on the default state. `--scene`
+        // does reach it, now that the `tooling` feature is on, but only for a
+        // capture — this key is how you look at it by hand.
         Key::Text(c) if c.eq_ignore_ascii_case("c") => s.canvas = !s.canvas,
         _ => return Handled::No,
     }
