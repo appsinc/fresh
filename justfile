@@ -27,7 +27,7 @@ test:
     @if command -v cargo-nextest >/dev/null 2>&1; then cargo nextest run --workspace; else cargo test --workspace; fi
 
 # Everything CI runs. Run before you push.
-ci: fmt-check lint test guard wasm
+ci: fmt-check lint test guard wasm auth-check
     @echo "ci clean"
 
 fmt-check:
@@ -55,6 +55,29 @@ desktop:
 # The TypeScript Worker — the only JS package in the repo.
 auth:
     cd apps/auth && bun run dev
+
+# Typecheck and test apps/auth. Part of `just ci`.
+#
+# The tests talk to real Postgres because docker/compose.yml runs the real
+# thing and a mocked database proves nothing about the system we ship
+# (AGENTS.md, Testing). If it is not up this FAILS and says so, rather than
+# skipping quietly — a silently skipped suite reads as a passing one.
+auth-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd apps/auth
+    [ -d node_modules ] || bun install
+    bun run typecheck
+    if ! (exec 3<>/dev/tcp/127.0.0.1/5433) 2>/dev/null; then
+      echo "apps/auth tests need Postgres on 5433. Run: just db-up" >&2
+      exit 1
+    fi
+    bun run migrate
+    bun run test
+
+# Regenerate apps/auth's schema from its better-auth config.
+auth-schema:
+    cd apps/auth && bun run schema:generate
 
 auth-install:
     cd apps/auth && bun install
