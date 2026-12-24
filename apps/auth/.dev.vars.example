@@ -20,5 +20,6 @@ EMAIL_FROM=
 
 APP_URL=
 
-# apps/api's origin. Agent tokens are audience-bound to it (RFC 8707).
+# apps/api's origin. The `aud` of the token the web editor exchanges its
+# session for, and what apps/api checks (RFC 8707).
 API_URL=

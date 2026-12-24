@@ -29,11 +29,17 @@
   ],
 
   "vars": {
-    // The RFC 8707 resource indicator agent tokens are audience-bound to. A
-    // token minted for anything else is refused (specs/0033-api.md).
-    "API_RESOURCE": "http://localhost:8788/mcp",
-    // Advertised in /.well-known/oauth-protected-resource so a harness can
-    // discover where to authorize.
+    // The RFC 8707 resource identifiers this Worker answers to, comma
+    // separated. Two, because one server is two resources: the REST origin a
+    // browser's token names, and the MCP endpoint an agent harness discovers.
+    // A token for anything not on this list is refused (specs/0033-api.md).
+    "API_RESOURCE": "http://localhost:8788,http://localhost:8788/mcp",
+    // The single identifier advertised in /.well-known/oauth-protected-resource.
+    // RFC 9728 says `resource` is one value, so it cannot be the accept list
+    // above: it is the MCP endpoint, which is what a harness discovers and
+    // then asks for a token against.
+    "MCP_RESOURCE": "http://localhost:8788/mcp",
+    // Where that metadata points a harness to authorize.
     "AUTH_URL": "http://localhost:8787"
   }
 }

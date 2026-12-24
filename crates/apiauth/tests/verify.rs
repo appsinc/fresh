@@ -87,7 +87,7 @@ fn verify_with(jwks: &Jwks, revocations: &Revocations, token: &str) -> Result<Ca
     Verifier {
         jwks,
         revocations,
-        audience: AUDIENCE,
+        audiences: &[AUDIENCE],
         now_secs: NOW,
     }
     .verify(token)
@@ -363,4 +363,77 @@ fn a_malformed_jwks_is_an_error_rather_than_an_empty_key_set() {
     assert!(Jwks::from_json("not json").is_err());
     assert!(Jwks::from_json(r#"{"no_keys": true}"#).is_err());
     assert!(Jwks::from_json(r#"{"keys": []}"#).is_ok());
+}
+
+/// One Worker answers to two resource identifiers: its REST origin, which a
+/// browser's token names, and its MCP endpoint, which an agent harness
+/// discovers and names. Both are this server; neither is anybody else's.
+mod audiences {
+    use super::{Issuer, NOW, custom, jwks_with};
+    use apiauth::{AuthError, Revocations, Verifier};
+
+    const REST: &str = "https://api.canvas.design";
+    const MCP: &str = "https://api.canvas.design/mcp";
+
+    fn verify(token: &str) -> Result<apiauth::Caller, AuthError> {
+        Verifier {
+            jwks: &jwks_with(&Issuer::new("key-1", 7)),
+            revocations: &Revocations::new(),
+            audiences: &[REST, MCP],
+            now_secs: NOW,
+        }
+        .verify(token)
+    }
+
+    fn token_for(audience: &str) -> String {
+        let issuer = Issuer::new("key-1", 7);
+        let mut claims = custom("u", Some("w"), Some("admin"));
+        claims.custom.aud = Some(audience.to_owned());
+        issuer.token(claims)
+    }
+
+    #[test]
+    fn a_browser_token_naming_the_rest_origin_is_accepted() {
+        assert!(verify(&token_for(REST)).is_ok());
+    }
+
+    #[test]
+    fn an_agent_token_naming_the_mcp_endpoint_is_accepted() {
+        // D-044: accepting both does not widen anyone's access. A token
+        // carries the user's role, and the tools authorize against the same
+        // table a browser request does — there is no scope to escalate.
+        assert!(verify(&token_for(MCP)).is_ok());
+    }
+
+    #[test]
+    fn a_token_for_somebody_elses_server_is_still_refused() {
+        // The property RFC 8707 exists to give us, and the reason the list is
+        // an allow-list rather than "any audience we recognise".
+        for foreign in [
+            "https://api.someone-else.example",
+            "https://api.canvas.design.evil.example",
+            "https://auth.canvas.design",
+            "",
+        ] {
+            assert_eq!(
+                verify(&token_for(foreign)),
+                Err(AuthError::WrongAudience),
+                "{foreign:?} must be refused",
+            );
+        }
+    }
+
+    #[test]
+    fn a_prefix_of_a_real_audience_is_not_a_real_audience() {
+        // Matching is equality, never `starts_with`. `https://api.canvas.de`
+        // is a different host somebody could own.
+        assert_eq!(
+            verify(&token_for("https://api.canvas.de")).unwrap_err(),
+            AuthError::WrongAudience
+        );
+        assert_eq!(
+            verify(&token_for("https://api.canvas.design/mc")).unwrap_err(),
+            AuthError::WrongAudience
+        );
+    }
 }

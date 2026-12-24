@@ -34,7 +34,10 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         // that has no token yet has to be able to read it.
         .get("/.well-known/oauth-protected-resource", |_, ctx| {
             let auth_server = ctx.env.var("AUTH_URL").map(|v| v.to_string()).unwrap_or_default();
-            let resource = ctx.env.var("API_RESOURCE").map(|v| v.to_string()).unwrap_or_default();
+            // MCP_RESOURCE, not API_RESOURCE: the metadata names one
+            // resource (RFC 9728), while API_RESOURCE is the list of
+            // identifiers this Worker accepts tokens for.
+            let resource = ctx.env.var("MCP_RESOURCE").map(|v| v.to_string()).unwrap_or_default();
             Response::from_json(&serde_json::json!({
                 "resource": resource,
                 "authorization_servers": [auth_server],

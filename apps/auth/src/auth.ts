@@ -177,10 +177,29 @@ export function createAuth(env: Env, deps: AuthDeps = {}) {
         },
       }),
 
-      // Signing keys for the tokens apps/api verifies locally (D-045). The
-      // MCP plugin requires it, and it is what makes "auth issues, Rust
-      // verifies" possible without a round trip per tool call.
-      jwt(),
+      // Signing keys for the tokens apps/api verifies locally (D-045), and
+      // the `/token` endpoint the web editor exchanges its session for.
+      //
+      // **The audience is what makes the token usable.** apps/api refuses a
+      // token whose `aud` is not one of its resource identifiers (RFC 8707),
+      // so without this a session JWT carries `aud = BETTER_AUTH_URL` and
+      // every API route is unreachable — which is exactly what happened until
+      // somebody tried to write an end-to-end test.
+      //
+      // The REST origin rather than the MCP endpoint: this is the token a
+      // browser gets, and a browser calls routes. Agents get the MCP resource
+      // through OAuth, and apps/api accepts both because both name the same
+      // server.
+      jwt({
+        jwt: {
+          audience: env.API_URL,
+          issuer: env.BETTER_AUTH_URL,
+          // 15 minutes, matching D-045. The cost of local verification is
+          // that a role change waits for expiry, so this stays short and the
+          // revocation record covers what cannot wait.
+          expirationTime: "15m",
+        },
+      }),
 
       // The OAuth 2.1 authorization server for remote MCP. apps/api is the
       // protected resource and verifies locally (D-045).
