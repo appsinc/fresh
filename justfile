@@ -27,7 +27,7 @@ test:
     @if command -v cargo-nextest >/dev/null 2>&1; then cargo nextest run --workspace; else cargo test --workspace; fi
 
 # Everything CI runs. Run before you push.
-ci: fmt-check lint test guard wasm
+ci: fmt-check lint test guard wasm test-wasm
     @echo "ci clean"
 
 fmt-check:
@@ -94,3 +94,14 @@ db-up:
 
 db-down:
     docker compose -f docker/compose.yml down
+
+# The portable crates' tests on wasm32. `just wasm` proves they compile; this
+# proves they behave (AGENTS.md). Needs `cargo install wasm-bindgen-cli`.
+#
+# `doc` only, for now, and the reason matters: `crdt`'s whole suite is the
+# proptest convergence property, and proptest forks a process and writes a
+# failure-persistence file, so it cannot build for wasm32 at all. Adding `-p crdt`
+# here would run zero tests and exit 0 — green and meaningless. `mcp` has no tests
+# yet. Both are follow-ups in 0014-test-harness.
+test-wasm:
+    cargo test --target wasm32-unknown-unknown -p doc
