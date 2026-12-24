@@ -273,6 +273,19 @@ Before reporting *anything* done:
 4. **Re-take a screenshot that looks wrong.** Paper serves cached tiles — a full-artboard
    capture can lag a batch of edits by one generation. Rendering the node on its own is the
    tiebreaker; `get_computed_styles` settles it outright.
+5. **Check the frame before you trust what is inside it.** Looking is not enough on its
+   own: 128 native captures were reviewed and reported correct while every one of them was
+   rendered in a 1200×760 window against artboards drawn at 1440×900. Fixed-width rails do
+   not shrink, so that window produced a *different layout* rather than a smaller one —
+   each image was a faithful picture of something that does not exist. Confirm the size,
+   theme and scale a capture was taken at **against the spec**, not against what looks
+   plausible.
+
+**Where this leaves the rule.** Rules 1 to 4 all assume the thing in front of you is the
+thing you meant to look at, and rule 5 is the one that fails silently when it is not. So
+prefer a scripted comparison to a careful one wherever a reference exists: a pixel diff
+against the artboard, an assertion on the capture's dimensions, a guardrail. Reviewing
+harder does not catch a wrong frame, because a wrong frame looks fine.
 
 ### Paper traps that have already cost time
 
