@@ -1,16 +1,36 @@
-//! The GPU renderer for canvas content: node store, layout, culling, instance buffer.
+//! The GPU renderer for canvas content: node store, culling, instance buffer.
 //!
 //! # The one rule
 //!
-//! This crate must not depend on `rune` (D-006) — only `rune-layout`,
-//! `rune-justify` and `rune-motion`, which are Rune-independent. That is what
-//! keeps Rune a swappable shell, and `cargo xtask check` enforces it.
+//! This crate must not depend on `rune` (D-006) — only Rune-independent crates.
+//! Here that is `rune-gpu` for the device and `rune-paint` for the instance ABI,
+//! both verified `rune`-free at the pinned rev, and `cargo xtask check` enforces
+//! it on every run.
 //!
-//! Canvas content is not Rune elements (D-005): the canvas is a single Rune
-//! element owning a custom GPU draw, with our own node store behind it. Editor
-//! chrome is a normal Rune app and lives in `ui`.
+//! The consequence worth stating: the `Compositor` trait and the `El::effect`
+//! element are `rune` types, so **the adapter lives in `apps/desktop`** and this
+//! crate is handed a live `rune_gpu::RenderPass` to draw into. Canvas content is
+//! not Rune elements (D-005); the canvas is one Rune element owning this draw.
 //!
-//! The two render paths stay separate — the fast path must never silently
-//! converge with the exact path that export and the CI pixel-diff measure.
+//! # The pipeline stage this implements
+//!
+//! `0005-canvas-renderer.md` has five stages and the performance story is which
+//! ones an interaction touches. This crate owns the last two:
+//!
+//! - [`Scene`] holds nodes and emits [`rune_paint::Instance`] — the edit path.
+//! - [`View`] is pan and zoom, and resolves to one uniform — the frame path.
+//!
+//! **A pan writes the uniform and nothing else.** [`render::Stats`] counts both
+//! so that claim is measured rather than asserted.
 
 #![forbid(unsafe_code)]
+
+extern crate alloc;
+
+pub mod render;
+pub mod scene;
+pub mod view;
+
+pub use render::{Renderer, Stats};
+pub use scene::{Node, Scene};
+pub use view::{Placement, View, ViewUniform};

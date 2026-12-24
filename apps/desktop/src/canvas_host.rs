@@ -1,0 +1,399 @@
+//! The adapter between Rune and our renderer.
+//!
+//! This file exists because of D-006. `crates/canvas` may not name a `rune` type,
+//! and both `Compositor` and `El::effect` are `rune` types — so the translation
+//! has to live somewhere, and "somewhere" is an app, which is meant to be a thin
+//! shell. Everything here is forwarding; no drawing decisions are made.
+//!
+//! The seam itself is `rune::effect(SLOT)` in the view plus a `Compositor` that
+//! paints at that slot inside Rune's own pass (`Renderer::draw_with`). Verified
+//! working at the pinned rev by `examples/gpu-compute`, which this mirrors.
+
+use canvas::{Node, Placement, Renderer, Scene, View};
+use rune::compose::{Compositor, DeviceKey, Frame};
+
+/// The effect slot's mark. One canvas, so one slot.
+pub(crate) const SLOT: u32 = 1;
+/// The key the slot is laid out under, which is how we find its rect.
+pub(crate) const KEY: &str = "canvas";
+
+/// A scene big enough to be a real test of the seam rather than a clear colour.
+///
+/// `0005-canvas-gpu-seam` asks for "a few thousand instances", and the sizing
+/// here is chosen so three things happen at once on the first frame rather than
+/// one of them being hypothetical:
+///
+/// - **19,200 nodes** in the scene, so culling has real work to do;
+/// - **~4,200 visible** at the default view, which is the "few thousand" drawn;
+/// - and that visible count **crosses the renderer's initial 4,096 capacity**, so
+///   the buffer-growth path runs here instead of waiting for a real file.
+const COLUMNS: usize = 160;
+const ROWS: usize = 120;
+const CELL: f32 = 14.0;
+
+#[must_use]
+pub(crate) fn demo_scene() -> Scene {
+    let mut scene = Scene::new();
+    for row in 0..ROWS {
+        for column in 0..COLUMNS {
+            // A hue ramp across the grid, so a wrong instance index is visible
+            // as a break in the gradient rather than as nothing at all.
+            let u = column as f32 / COLUMNS as f32;
+            let v = row as f32 / ROWS as f32;
+            scene.push(Node {
+                rect: [
+                    column as f32 * CELL + 1.5,
+                    row as f32 * CELL + 1.5,
+                    CELL - 3.0,
+                    CELL - 3.0,
+                ],
+                radius: 3.0,
+                fill: [0.12 + 0.5 * u, 0.22 + 0.4 * v, 0.85 - 0.4 * u, 1.0],
+                border_width: 1.0,
+                border: [1.0, 1.0, 1.0, 0.25],
+            });
+        }
+    }
+    scene
+}
+
+/// Holds the renderer across frames, rebuilding it when Rune hands us a new
+/// device.
+pub(crate) struct CanvasCompositor {
+    scene: Scene,
+    /// The view the last frame drew, so an actual change can be told from a
+    /// repeat. The *authoritative* view lives in app state — see `State::view`
+    /// in `main.rs` for why it cannot live here.
+    last_view: Option<View>,
+    /// `None` until the first frame, and again after a device change. Rune can
+    /// swap the device between frames, and comparing devices by identity is
+    /// explicitly wrong — `f.device_key()` is the supported way.
+    renderer: Option<(DeviceKey, Renderer)>,
+    uploaded: bool,
+}
+
+impl CanvasCompositor {
+    #[must_use]
+    pub(crate) fn new(scene: Scene) -> Self {
+        Self {
+            scene,
+            last_view: None,
+            renderer: None,
+            uploaded: false,
+        }
+    }
+
+    /// What the last frame touched.
+    ///
+    /// `canvas::Renderer::stats` is real, public telemetry that
+    /// `0005-latency-benchmark` will read. **This accessor** is only reached by
+    /// the tests below today, so it is `cfg(test)` rather than carrying a
+    /// dead-code allow that would still be there after the benchmark lands.
+    /// Un-gate it then. It reads existing state and changes no behaviour.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn stats(&self) -> Option<canvas::Stats> {
+        self.renderer.as_ref().map(|(_, r)| r.stats())
+    }
+}
+
+/// How the compositor reads the viewport out of whatever state the app keeps.
+///
+/// A trait rather than a concrete type because `crates/canvas` must not know
+/// about `apps/desktop`'s `State`, and the `Compositor` impl is generic over it.
+pub(crate) trait HasView {
+    fn canvas_view(&self) -> View;
+}
+
+impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
+    fn render(&mut self, f: &mut Frame<'_, S>) {
+        let key = f.device_key();
+        if self.renderer.as_ref().is_none_or(|(k, _)| *k != key) {
+            // **Required before any WGSL reaches Rune's native Metal backend**, and
+            // it is a `rune` function — so `crates/canvas` cannot do it for itself
+            // without breaking D-006. `App::compositor()` calls this too, which is
+            // why the windowed path worked before the test did: a compositor built
+            // directly, as a headless test must, bypasses that call entirely.
+            // Idempotent, so calling it per device change is safe.
+            rune::gpu::register_wgsl_compiler();
+            self.renderer = Some((key, Renderer::new(f.device)));
+            // A new device means a new buffer, so the instances go again.
+            self.uploaded = false;
+        }
+        let Some((_, renderer)) = self.renderer.as_mut() else {
+            return f.draw_ui();
+        };
+
+        // Where Rune laid the slot out. Most scenes are gallery screens with no
+        // canvas in them at all, so this is the common path, not the error path.
+        //
+        // **It must still draw the UI.** A compositor owns the whole frame: a
+        // bare `return` here draws *nothing* — not our instances and not Rune's
+        // chrome — and the window comes up magenta while `--snap` waits forever
+        // for a frame that never arrives. Every exit from `render` draws
+        // something.
+        let Some(rect) = f.rt.presented(KEY).map(|p| p.0) else {
+            return f.draw_ui();
+        };
+
+        // The view comes from app state, written by a handler that marked itself
+        // `Tx::live_only()`. The compositor never owns it.
+        let view = f.rt.state.canvas_view();
+
+        let at = Placement {
+            origin: [rect[0], rect[1]],
+            size: [rect[2], rect[3]],
+            viewport: [f.size.0 as f32, f.size.1 as f32],
+            scale: 1.0,
+            // Whether the target encodes sRGB on write. Taken from the frame's
+            // format because the uniform is written before the pass opens, and
+            // the per-site flag only arrives once it is already too late to
+            // write a buffer.
+            srgb_blend: f.format.is_srgb(),
+        };
+
+        // Stages one to four, once. An edit re-runs this; a pan must not.
+        if !self.uploaded {
+            let instances = self.scene.visible_instances(&view, at);
+            renderer.upload(f.device, f.queue, &instances);
+            self.uploaded = true;
+        }
+
+        // Stage five, every frame. This is the whole of a pan.
+        renderer.set_view(f.queue, &view, at);
+        self.last_view = Some(view);
+
+        // **Required, and silent when missing.** Without `prepare_ui` the pass
+        // draws nothing at all — not our instances and not Rune's own chrome —
+        // and no effect hook fires. The frame simply comes back empty.
+        f.prepare_ui();
+
+        let clear = f.rt.clear_color();
+        let device = f.device;
+        f.ui.draw_with(f.encoder, f.target, clear, &mut |pass, site| {
+            if site.mark == SLOT {
+                renderer.draw(device, pass, site.format);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer as UiRenderer};
+    use rune::{Env, Runtime};
+
+    use crate::{State, view};
+
+    /// Draws one frame through the compositor and returns the window's pixels.
+    ///
+    /// Modelled on `examples/gpu-compute`'s own test, which is the only
+    /// documented way to drive a compositor headlessly.
+    fn frame(
+        compositor: &mut CanvasCompositor,
+        rt: &mut Runtime<State>,
+        gpu: &Gpu,
+        ui: &mut UiRenderer,
+        off: &Offscreen,
+        dt: f64,
+    ) -> Vec<u8> {
+        rt.frame(dt);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let mut f = rune::compose::Frame {
+            device: &gpu.device,
+            queue: &gpu.queue,
+            encoder: &mut encoder,
+            target: &off.view,
+            format: OFFSCREEN_FORMAT,
+            size: (off.width, off.height),
+            dt,
+            update_ms: 0.0,
+            rt,
+            ui,
+        };
+        compositor.render(&mut f);
+        off.copy(&mut encoder);
+        ui.submit(&gpu.queue, encoder);
+        off.read(&gpu.device)
+    }
+
+    /// **D-005 and D-006, proven by a running program rather than by reading
+    /// source.** Our own instance buffer, our own pipeline, drawn inside Rune's
+    /// pass at an effect slot — and a pan that writes one uniform and no
+    /// instances.
+    ///
+    /// Returns early without a GPU, because CI runners do not all have one. That
+    /// is a skip, not a pass: the pull request says so rather than implying the
+    /// assertions ran.
+    #[test]
+    fn the_canvas_paints_the_slot_and_pans_without_re_uploading() {
+        let Ok(gpu) = Gpu::try_with_features(Gpu::instance(), None, Default::default()) else {
+            eprintln!("skipped: no GPU adapter on this machine");
+            return;
+        };
+        let (w, h) = (1200u32, 760u32);
+        let mut rt = Runtime::new(
+            State {
+                canvas: true,
+                dark: true,
+                screen: 0,
+                view: View::default(),
+            },
+            view,
+            (w as f32, h as f32),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        let mut ui = UiRenderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        ui.attach_text(&mut rt.text.atlas);
+        let off = Offscreen::new(&gpu.device, w, h);
+
+        let mut compositor = CanvasCompositor::new(demo_scene());
+        let shown = frame(&mut compositor, &mut rt, &gpu, &mut ui, &off, 0.0);
+
+        let rect = rt.presented(KEY).expect("the slot is laid out").0;
+        eprintln!(
+            "slot {rect:?} · {:?}",
+            compositor.stats().expect("the renderer exists")
+        );
+
+        // Count pixels inside the slot that differ from the window background,
+        // rather than sampling one. A single sample is not a weaker test, it is a
+        // *wrong* one: at 14px cells with 3px gaps a quarter-point can land in a
+        // gap, which reads as "nothing rendered" when 4,000 rectangles did.
+        let background = [13u8, 13, 13, 255];
+        let near = |a: &[u8], b: [u8; 4]| a.iter().zip(b.iter()).all(|(x, y)| x.abs_diff(*y) <= 2);
+        let painted = |px: &[u8]| {
+            let mut n = 0usize;
+            let (x0, y0) = (rect[0] as u32, rect[1] as u32);
+            let (x1, y1) = (x0 + rect[2] as u32, y0 + rect[3] as u32);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = ((y * w + x) * 4) as usize;
+                    if !near(&px[i..i + 4], background) {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        };
+
+        let slot_area = (rect[2] * rect[3]) as usize;
+        let drew = painted(&shown);
+        assert!(
+            drew > slot_area / 10,
+            "our instances cover the slot: {drew} of {slot_area} pixels differ from the background"
+        );
+
+        let stats = compositor.stats().expect("the renderer exists");
+        assert_eq!(stats.uploads, 1, "one upload for the first frame");
+        assert_eq!(stats.view_writes, 1, "and one view write");
+        // Three claims, because each is a different thing going wrong if it
+        // fails: the draw is non-trivial, culling is actually culling, and the
+        // buffer grew past its initial capacity rather than silently truncating.
+        assert!(
+            stats.drawn > 4096,
+            "a few thousand instances, past the initial 4,096 capacity: {}",
+            stats.drawn
+        );
+        assert!(
+            (stats.drawn as usize) < demo_scene().len(),
+            "culling dropped the offscreen nodes: drew {} of {}",
+            stats.drawn,
+            demo_scene().len()
+        );
+
+        // **The claim the whole performance story rests on.** A pan is a view
+        // change: it must reach the uniform and nothing else.
+        //
+        // Driven through the same path a key press takes — `navigate` moves app
+        // state and reports `LiveOnly` — rather than by poking the compositor,
+        // so what is tested is the path that actually runs.
+        for _ in 0..2 {
+            assert_eq!(
+                crate::navigate(&mut rt.state, &rune::Key::Right),
+                crate::Handled::LiveOnly,
+                "panning the canvas must not ask for a commit"
+            );
+        }
+        let panned = frame(&mut compositor, &mut rt, &gpu, &mut ui, &off, 0.016);
+        let after = compositor.stats().expect("the renderer exists");
+        assert_eq!(
+            after.uploads, 1,
+            "a pan must not touch the instance buffer — it stayed at one upload"
+        );
+        assert_eq!(
+            after.view_writes, 2,
+            "a pan is exactly one more uniform write"
+        );
+        // The pan must actually move pixels. Comparing whole frames rather than
+        // one sample, for the same reason as above.
+        let moved = shown
+            .chunks(4)
+            .zip(panned.chunks(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            moved > slot_area / 10,
+            "the picture moved: {moved} pixels changed"
+        );
+    }
+
+    /// **Regression.** A compositor owns the whole frame, so a scene with no
+    /// canvas in it must still draw Rune's chrome.
+    ///
+    /// The first version of `render` returned early when the slot was not laid
+    /// out. That is the common case — 64 of the 65 scenes are gallery screens —
+    /// and it drew *nothing*: the window came up solid magenta and `--snap`
+    /// waited forever for a frame that never arrived. It compiled, it exited 0,
+    /// and every existing test still passed, because none of them rendered a
+    /// gallery screen through a compositor.
+    #[test]
+    fn a_scene_without_a_canvas_still_draws_the_ui() {
+        let Ok(gpu) = Gpu::try_with_features(Gpu::instance(), None, Default::default()) else {
+            eprintln!("skipped: no GPU adapter on this machine");
+            return;
+        };
+        let (w, h) = (600u32, 400u32);
+        let mut rt = Runtime::new(
+            // canvas: false — a gallery screen, which is what 64 of 65 scenes are.
+            State {
+                canvas: false,
+                dark: true,
+                screen: 0,
+                view: View::default(),
+            },
+            view,
+            (w as f32, h as f32),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        let mut ui = UiRenderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        ui.attach_text(&mut rt.text.atlas);
+        let off = Offscreen::new(&gpu.device, w, h);
+
+        let mut compositor = CanvasCompositor::new(demo_scene());
+        let pixels = frame(&mut compositor, &mut rt, &gpu, &mut ui, &off, 0.0);
+
+        assert!(
+            rt.presented(KEY).is_none(),
+            "this scene has no canvas slot, which is the point"
+        );
+        let painted = pixels.chunks(4).filter(|p| p[3] != 0).count();
+        assert!(
+            painted > (w * h) as usize / 2,
+            "the gallery screen rendered: {painted} of {} pixels have coverage",
+            w * h
+        );
+        assert_eq!(
+            compositor.stats().map(|s| s.drawn),
+            Some(0),
+            "and the canvas drew nothing, because there is no canvas here"
+        );
+    }
+}

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 # Wired as code lands: client, platform
+canvas.workspace = true
 rune.workspace = true
 ui.workspace = true
 

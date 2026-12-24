@@ -301,6 +301,11 @@ all were caught by looking at the render.
 | Artwork ink `#161618` is within a shade of the dark canvas, so an unbordered artwork plate has no edge and the page reads as bars floating on nothing | Use `ui::chrome::artwork_plate`, never a bare literal fill. The fill is literal because artwork does not flip; the *edge* comes from the palette because it is chrome |
 | `radius` is uniform and there is no clip builder, so two rounded rects cannot make a hard seam — the upper one's corners let the lower one show through | Split at a radius small enough that the seam is a hairline, or redraw the shape |
 | A scene table of non-capturing `fn` pointers cannot be built in a loop | Generate it with a macro over `(index, key)` literals, and test that scene *n* really selects screen *n* |
+| **A `Compositor` owns the whole frame.** Return early from `render` without drawing and you get *nothing* — not your content, not Rune's chrome. The window comes up solid magenta and `--snap` waits forever for a frame that never arrives | Every exit path calls `f.draw_ui()`. The common case is a screen with no custom content in it, so this is the normal path, not the error path |
+| `f.prepare_ui()` must be called before `f.ui.draw_with(..)`. Without it the pass draws nothing and **no effect hook fires**, silently | Call `prepare_ui`, then `draw_with` with `f.rt.clear_color()` — not a hardcoded clear |
+| `register_wgsl_compiler()` is a **`rune`** function, so a crate that may not depend on `rune` (D-006) cannot register its own shaders. `App::compositor()` calls it, which hides the problem until a headless test builds a compositor directly | Call it in the app-side adapter before building any pipeline |
+| `--scene <key>` is honoured **only alongside `--snap`**. In a normal window the app always opens on the default state | Anything not in the arrow walk needs its own key, or it is unreachable outside a capture |
+| `App::compositor()` takes the compositor **by value and returns no handle**, so no handler can reach it | Keep the state the compositor needs in app state and read it through `f.rt.state`; that is also what makes a viewport change a `Tx::live_only()` change |
 
 
 ## Design
