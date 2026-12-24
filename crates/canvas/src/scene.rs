@@ -1,0 +1,230 @@
+//! The node store, and the instances it emits.
+//!
+//! Deliberately small for the spike: a flat list of rounded rectangles. What it
+//! establishes is the *shape* of the pipeline stage — nodes are ours, instances
+//! are Rune's ABI, and culling happens between them.
+//!
+//! The instance format is `rune_paint::Instance`, the **128-byte ABI**, because
+//! `0005-canvas-renderer.md` puts T1 at *"emit `rune-paint::Instance` quads"* and
+//! T3 at an own primitive format. Emitting Rune's ABI from the start keeps the
+//! T1 → T3 door open: the same buffer can be handed to Rune's own pipeline later
+//! without re-emitting it.
+
+use alloc::vec::Vec;
+
+use rune_paint::Instance;
+
+use crate::view::{Placement, View};
+
+/// One canvas node. Rounded rectangle, optional border — which is most of what
+/// HTML and Tailwind content actually is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Node {
+    /// `[x, y, w, h]` in canvas space.
+    pub rect: [f32; 4],
+    /// Uniform corner radius in canvas units.
+    pub radius: f32,
+    /// Straight (non-premultiplied) RGBA, 0..=1.
+    pub fill: [f32; 4],
+    /// Border width in canvas units. Zero draws no border.
+    pub border_width: f32,
+    pub border: [f32; 4],
+}
+
+impl Node {
+    /// `[x0, y0, x1, y1]` — the node's bounds, for culling.
+    #[must_use]
+    pub const fn bounds(&self) -> [f32; 4] {
+        [
+            self.rect[0],
+            self.rect[1],
+            self.rect[0] + self.rect[2],
+            self.rect[1] + self.rect[3],
+        ]
+    }
+
+    /// This node as a Rune instance.
+    ///
+    /// Only the words our shader reads are filled. `uv`, `clip` and `fade` stay
+    /// zero: a layer record may leave them zero, and writing a fade word we do
+    /// not understand would be worse than leaving it blank.
+    #[must_use]
+    pub fn instance(&self) -> Instance {
+        Instance {
+            rect: self.rect,
+            radii: [self.radius; 4],
+            fill: self.fill,
+            border: self.border,
+            // border width, kind, shadow sigma, glyph coverage exponent
+            params: [self.border_width, 0.0, 0.0, 0.0],
+            uv: [0.0; 4],
+            clip: [0.0; 4],
+            fade: [0; 4],
+        }
+    }
+}
+
+/// The canvas's nodes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Scene {
+    nodes: Vec<Node>,
+}
+
+impl Scene {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { nodes: Vec::new() }
+    }
+
+    pub fn push(&mut self, node: Node) {
+        self.nodes.push(node);
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    #[must_use]
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
+    }
+
+    /// Every node as an instance, unculled. The exact path.
+    #[must_use]
+    pub fn instances(&self) -> Vec<Instance> {
+        self.nodes.iter().map(Node::instance).collect()
+    }
+
+    /// Instances for the nodes the view can see.
+    ///
+    /// A linear scan, and that is a deliberate starting point rather than an
+    /// oversight: `0005-canvas-renderer.md` puts a spatial index first in its
+    /// list of techniques, and the point of measuring before building it is that
+    /// the index has to beat *something*. This is the something.
+    #[must_use]
+    pub fn visible_instances(&self, view: &View, at: Placement) -> Vec<Instance> {
+        let [vx, vy, vw, vh] = view.visible(at);
+        let visible = [vx, vy, vx + vw, vy + vh];
+        self.nodes
+            .iter()
+            .filter(|n| overlaps(n.bounds(), visible))
+            .map(Node::instance)
+            .collect()
+    }
+}
+
+/// Half-open overlap on both axes. A node exactly at the right or bottom edge is
+/// out, which keeps a node from being drawn by two adjacent tiles later.
+fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AT: Placement = Placement {
+        origin: [0.0, 0.0],
+        size: [100.0, 100.0],
+        viewport: [100.0, 100.0],
+        scale: 1.0,
+        srgb_blend: false,
+    };
+
+    fn node(x: f32, y: f32) -> Node {
+        Node {
+            rect: [x, y, 10.0, 10.0],
+            radius: 2.0,
+            fill: [1.0, 0.0, 0.0, 1.0],
+            border_width: 1.0,
+            border: [0.0, 0.0, 0.0, 1.0],
+        }
+    }
+
+    /// The claim D-005 and the seam both rest on. If this ever fails, the
+    /// instance buffer is no longer Rune's and T1 is gone.
+    #[test]
+    fn the_instance_abi_is_still_128_bytes() {
+        assert_eq!(core::mem::size_of::<Instance>(), 128);
+    }
+
+    #[test]
+    fn a_node_fills_only_the_words_the_shader_reads() {
+        let i = node(1.0, 2.0).instance();
+        assert_eq!(i.rect, [1.0, 2.0, 10.0, 10.0]);
+        assert_eq!(i.radii, [2.0; 4]);
+        assert_eq!(i.params[0], 1.0, "border width");
+        assert_eq!(i.uv, [0.0; 4], "uv is not ours yet");
+        assert_eq!(
+            i.fade, [0; 4],
+            "never write a fade word we do not understand"
+        );
+    }
+
+    #[test]
+    fn culling_keeps_what_the_view_can_see() {
+        let mut scene = Scene::new();
+        scene.push(node(0.0, 0.0));
+        scene.push(node(50.0, 50.0));
+        scene.push(node(500.0, 500.0));
+
+        let view = View::default();
+        assert_eq!(
+            scene.instances().len(),
+            3,
+            "the exact path draws everything"
+        );
+        assert_eq!(
+            scene.visible_instances(&view, AT).len(),
+            2,
+            "the far node is offscreen"
+        );
+    }
+
+    /// Panning must change *which* nodes are visible without changing the scene.
+    #[test]
+    fn panning_changes_the_visible_set_and_not_the_scene() {
+        let mut scene = Scene::new();
+        scene.push(node(0.0, 0.0));
+        scene.push(node(500.0, 500.0));
+        let before = scene.clone();
+
+        let panned = View {
+            pan: [495.0, 495.0],
+            zoom: 1.0,
+        };
+        let visible = scene.visible_instances(&panned, AT);
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].rect[0], 500.0, "the far node, now near");
+        assert_eq!(scene, before, "culling must not mutate the scene");
+    }
+
+    /// A node touching the view's edge from outside is out, so two adjacent
+    /// views never both claim it.
+    #[test]
+    fn the_overlap_test_is_half_open() {
+        let mut scene = Scene::new();
+        scene.push(Node {
+            rect: [100.0, 0.0, 10.0, 10.0],
+            ..node(0.0, 0.0)
+        });
+        assert_eq!(
+            scene.visible_instances(&View::default(), AT).len(),
+            0,
+            "a node starting exactly at the right edge is out"
+        );
+    }
+
+    #[test]
+    fn an_empty_scene_emits_nothing() {
+        let scene = Scene::new();
+        assert!(scene.is_empty());
+        assert!(scene.visible_instances(&View::default(), AT).is_empty());
+    }
+}

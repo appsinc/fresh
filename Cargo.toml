@@ -21,10 +21,21 @@ publish = false
 
 # Rune. Not on crates.io; pinned to the commit verified on 2026-12-23
 # (docs/specs/0006-rune.md). Their rust-toolchain pins 1.99.1; we build on 1.100.0.
+canvas = { path = "crates/canvas" }
 ui = { path = "crates/ui" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
-# crates/canvas takes these three and never `rune` itself (D-006). Same rev; they
-# join this table when the renderer does, so an unused entry never warns:
+# crates/canvas takes these and never `rune` itself (D-006). Same rev. Verified
+# rune-free by reading each Cargo.toml at the pinned rev: rune-gpu needs
+# rune-core, rune-alloc, procwatch, raw-window-handle and bytemuck; rune-paint
+# needs rune-core, rune-motion and bytemuck. `cargo xtask check` enforces it.
+#
+# rune-gpu, not wgpu. The renderer spec argues against reintroducing wgpu
+# because it fights Rune's first-party backends, and the seam agrees: every GPU
+# type crossing it is a `rune_gpu::` one.
+rune-gpu = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
+rune-paint = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
+bytemuck = { version = "1", features = ["derive"] }
+# Still unused, joining when layout does:
 #   rune-layout / rune-justify / rune-motion
 
 # Cloudflare Workers SDK. Spiked in 0014-rust-durable-objects-spike.
@@ -40,8 +51,6 @@ proptest = "1"
 wasm-bindgen-test = "0.3"
 
 # Third-party deps land here as they are introduced, never in a member Cargo.toml.
-# Seams waiting on their todos:
-#   wgpu                                          -> crates/canvas
 
 [workspace.lints.rust]
 unsafe_code = "deny"

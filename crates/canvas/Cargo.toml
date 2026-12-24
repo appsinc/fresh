@@ -7,6 +7,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Never `rune` itself (D-006). These three are Rune-independent.
+rune-gpu.workspace = true
+rune-paint.workspace = true
+bytemuck.workspace = true
 
 
 [lints]
