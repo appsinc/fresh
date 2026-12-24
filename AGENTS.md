@@ -126,11 +126,16 @@ in this tool?** Everything else is the agent's job, delivered through MCP.
 
 ## Re-verify Rune
 
-Everything in `docs/specs/0006-rune.md` was verified against the source tree on
-**2026-12-22**, and Rune runs 250–800 commits a day. Facts decay fast. Re-verify before
-relying on any of them, and trust Rune's code over Rune's docs — its `ARCHITECTURE.md`
-still references dependencies that were removed.
-`docs/todos/02-up-next/0006-reverify-rune.md` tracks this.
+Everything in `docs/specs/0006-rune.md` was verified against the source tree, most
+recently on **2026-12-23** at the pinned rev, and Rune runs 250–800 commits a day. Facts
+decay fast. Re-verify before relying on any of them, and trust Rune's code over Rune's
+docs — its `ARCHITECTURE.md` still references dependencies that were removed.
+`docs/shipped/0006-rune-verified.md` records what was checked and how.
+
+Two things that cost time here and are not in Rune's docs: `rune::run` resolves to the
+**full runtime** (its default features), which is why `AppSpec::scenes` and
+`AppSpec::on_key` work at all — the lean `flat-core` runner silently discards both. And
+`El::wrap()` is *text* wrapping; a wrapping row or column wants `flex_wrap()`.
 
 ## Targets vs measurements
 
