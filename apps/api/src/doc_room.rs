@@ -1,34 +1,32 @@
 //! One Durable Object per document. Holds the live CRDT and serves editors.
 //!
-//! Spike scope: prove that DO storage, the WebSocket Hibernation API, and a
-//! `crdt`-shaped merge all work from Rust. Not the real implementation.
+//! The merge is `crates/crdt`'s (D-035) — this object owns persistence,
+//! fan-out and actor assignment, and no merge logic of its own. That split is
+//! what makes the convergence property suite in `crates/crdt` mean something
+//! here: if the DO had its own merge, the suite would be testing a different
+//! implementation from the one running.
 //!
-//! The op shape mirrors D-035 deliberately — last-writer-wins per property, with
-//! a fractional index for child order — so that what this proves is what we will
-//! actually run, rather than a toy that happens to compile.
+//! **State is the op log, not the materialised document.** Replaying is cheap
+//! at design-file sizes and the log is what a late-joining editor needs
+//! anyway; keeping only the materialised form would mean a new client could
+//! never be told how the document got there, and a tombstone that is permanent
+//! (D-035) has to survive a restart to stay permanent.
+//!
+//! Each connection gets an actor id, assigned here and never taken from the
+//! message. A client that could name its own actor could forge another
+//! editor's writes and win a last-writer-wins tie-break on purpose.
 
+use crdt::{Document, Op};
+use docwire::{ClientMessage, ServerMessage, WireOp};
 use worker::*;
 
-/// Mirrors the closed op set in D-035. A fifth variant is a decision, not a
-/// convenience.
-enum Op<'a> {
-    SetProperty {
-        node: &'a str,
-        key: &'a str,
-        value: &'a str,
-        lamport: u64,
-    },
-}
+/// Where the op log lives in DO storage.
+const LOG_KEY: &str = "ops";
+/// The next actor id to hand out.
+const ACTOR_KEY: &str = "next-actor";
 
-/// Last-writer-wins by (lamport, actor), which is the tie-break D-035 says must be
-/// written down rather than emergent. Ties break on actor id so every replica
-/// resolves them identically.
-fn wins(incoming: (u64, &str), existing: (u64, &str)) -> bool {
-    incoming.0 > existing.0 || (incoming.0 == existing.0 && incoming.1 > existing.1)
-}
-
-// worker's State and Env are opaque handles with no Debug, so the workspace lint
-// cannot be satisfied here.
+// worker's State and Env are opaque handles with no Debug, so the workspace
+// lint cannot be satisfied here.
 #[allow(missing_debug_implementations)]
 #[durable_object]
 pub struct DocRoom {
@@ -41,14 +39,24 @@ impl DurableObject for DocRoom {
         Self { state, _env: env }
     }
 
-    async fn fetch(&self, _req: Request) -> Result<Response> {
+    async fn fetch(&self, req: Request) -> Result<Response> {
+        // The caller is already authorized by `apps/api` before the request
+        // reaches here (0033-api.md). The DO trusts the header because nothing
+        // but the Worker can address it — a Durable Object has no public
+        // route of its own.
+        let actor = self.assign_actor().await?;
+
         let pair = WebSocketPair::new()?;
         let server = pair.server;
 
-        // Hibernation: the DO sleeps while the socket stays open, so an idle file
-        // costs nothing but resumes instantly (0007-cloudflare.md).
+        // Hibernation: the DO sleeps while the socket stays open, so an idle
+        // file costs nothing but resumes instantly (0007-cloudflare.md). The
+        // actor is attached to the socket rather than held in memory, because
+        // memory does not survive hibernation and the actor must.
         self.state.accept_web_socket(&server);
+        server.serialize_attachment(actor)?;
 
+        let _ = req;
         Response::from_websocket(pair.client)
     }
 
@@ -58,40 +66,37 @@ impl DurableObject for DocRoom {
         message: WebSocketIncomingMessage,
     ) -> Result<()> {
         let WebSocketIncomingMessage::String(text) = message else {
-            return Ok(());
+            // Binary frames are not part of the protocol yet. Saying so beats
+            // ignoring them, which reads as a dropped message.
+            return send(
+                &ws,
+                &ServerMessage::Error {
+                    reason: "expected a text frame".to_owned(),
+                },
+            );
         };
 
-        // Wire format is throwaway: "node.key=value@lamport.actor".
-        let Some(op) = parse(&text) else {
-            return ws.send_with_str("err:unparsed");
+        let actor: u32 = ws.deserialize_attachment()?.unwrap_or(0);
+
+        let incoming: ClientMessage = match serde_json::from_str(&text) {
+            Ok(message) => message,
+            Err(e) => {
+                return send(
+                    &ws,
+                    &ServerMessage::Error {
+                        reason: e.to_string(),
+                    },
+                );
+            }
         };
 
-        let Op::SetProperty {
-            node,
-            key,
-            value,
-            lamport,
-        } = op;
-        let slot = format!("{node}.{key}");
-        let actor = "spike";
-
-        // DO storage is the CRDT's home. Read, compare, write — the whole point of
-        // the spike is that this round-trips from Rust.
-        let prior: Option<String> = self.state.storage().get(&slot).await.ok().flatten();
-        let keep = match prior.as_deref().and_then(split_stamp) {
-            Some((_, l, a)) => wins((lamport, actor), (l, a)),
-            None => true,
-        };
-
-        if keep {
-            self.state
-                .storage()
-                .put(&slot, format!("{value}@{lamport}.{actor}"))
-                .await?;
+        match incoming {
+            ClientMessage::Sync => {
+                let log = self.load_log().await?;
+                send(&ws, &ServerMessage::Snapshot { ops: log })
+            }
+            ClientMessage::Ops { ops } => self.apply(&ws, actor, ops).await,
         }
-
-        let count = self.state.get_websockets().len();
-        ws.send_with_str(format!("ok:{slot}={value} kept={keep} peers={count}"))
     }
 
     async fn websocket_close(
@@ -105,63 +110,106 @@ impl DurableObject for DocRoom {
     }
 }
 
-fn parse(text: &str) -> Option<Op<'_>> {
-    let (path, stamp) = text.split_once('@')?;
-    let (node, rest) = path.split_once('.')?;
-    let (key, value) = rest.split_once('=')?;
-    let lamport = stamp.split('.').next()?.parse().ok()?;
-    Some(Op::SetProperty {
-        node,
-        key,
-        value,
-        lamport,
-    })
-}
+impl DocRoom {
+    /// Validate, apply, persist, broadcast — in that order.
+    ///
+    /// Persisting before broadcasting matters: an editor told its op was
+    /// accepted, by a room that then forgets it, has a document nobody else
+    /// will ever agree with.
+    async fn apply(&self, ws: &WebSocket, actor: u32, wire: Vec<WireOp>) -> Result<()> {
+        let mut accepted: Vec<WireOp> = Vec::with_capacity(wire.len());
+        let mut ops: Vec<Op> = Vec::with_capacity(wire.len());
 
-fn split_stamp(stored: &str) -> Option<(&str, u64, &str)> {
-    let (value, stamp) = stored.split_once('@')?;
-    let (l, actor) = stamp.split_once('.')?;
-    Some((value, l.parse().ok()?, actor))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // D-035: the tie-break must be deterministic across replicas, or two peers
-    // converge to different documents and neither notices.
-    #[test]
-    fn higher_lamport_wins() {
-        assert!(wins((2, "a"), (1, "b")));
-        assert!(!wins((1, "a"), (2, "b")));
-    }
-
-    #[test]
-    fn equal_lamport_breaks_on_actor_deterministically() {
-        assert!(wins((1, "b"), (1, "a")));
-        assert!(!wins((1, "a"), (1, "b")));
-        // Not reflexive: an identical op must not flap between replicas.
-        assert!(!wins((1, "a"), (1, "a")));
-    }
-
-    #[test]
-    fn parses_the_wire_format() {
-        let Some(Op::SetProperty {
-            node,
-            key,
-            value,
-            lamport,
-        }) = parse("btn.fill=blue@7.me")
-        else {
-            panic!("should parse");
-        };
-        assert_eq!((node, key, value, lamport), ("btn", "fill", "blue", 7));
-    }
-
-    #[test]
-    fn rejects_malformed_input_without_panicking() {
-        for bad in ["", "no-at-sign", "a.b=c@notanumber", "@@@"] {
-            assert!(parse(bad).is_none(), "{bad} should not parse");
+        for op in wire {
+            // The actor comes from the connection, never from the message.
+            match op.into_op(actor) {
+                Ok(op) => {
+                    accepted.push(WireOp::of(&op));
+                    ops.push(op);
+                }
+                Err(e) => {
+                    // One bad op rejects the batch rather than applying half
+                    // of it: a partially applied batch is a document state no
+                    // client asked for and none can reproduce.
+                    return send(
+                        &ws.clone(),
+                        &ServerMessage::Error {
+                            reason: e.to_string(),
+                        },
+                    );
+                }
+            }
         }
+
+        if accepted.is_empty() {
+            return Ok(());
+        }
+
+        let mut log = self.load_log().await?;
+        log.extend(accepted.iter().cloned());
+        self.state.storage().put(LOG_KEY, &log).await?;
+
+        // Everyone, including the sender: the sender's own op comes back with
+        // the actor the server assigned, which is the only way it learns what
+        // its stamps actually are.
+        let payload = serde_json::to_string(&ServerMessage::Ops { ops: accepted })
+            .map_err(|e| Error::RustError(e.to_string()))?;
+        for peer in self.state.get_websockets() {
+            let _ = peer.send_with_str(&payload);
+        }
+        Ok(())
     }
+
+    /// The op log, oldest first.
+    async fn load_log(&self) -> Result<Vec<WireOp>> {
+        Ok(self
+            .state
+            .storage()
+            .get(LOG_KEY)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default())
+    }
+
+    /// A fresh actor id for a connection, persisted so two live connections
+    /// never share one across a hibernation.
+    async fn assign_actor(&self) -> Result<u32> {
+        let next: u32 = self
+            .state
+            .storage()
+            .get(ACTOR_KEY)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(1);
+        self.state
+            .storage()
+            .put(ACTOR_KEY, next.saturating_add(1))
+            .await?;
+        Ok(next)
+    }
+
+    /// The document as the room currently sees it, by replaying the log.
+    ///
+    /// Used by the tests and by anything that needs materialised state; the
+    /// socket protocol ships ops rather than documents.
+    #[allow(dead_code)]
+    async fn document(&self) -> Result<Document> {
+        let mut doc = Document::new();
+        for wire in self.load_log().await? {
+            // Already validated on the way in, so a failure here is a storage
+            // corruption rather than a client error, and skipping is the only
+            // sane response.
+            if let Ok(op) = wire.clone().into_op(wire.actor) {
+                doc.apply(&op);
+            }
+        }
+        Ok(doc)
+    }
+}
+
+fn send(ws: &WebSocket, message: &ServerMessage) -> Result<()> {
+    let text = serde_json::to_string(message).map_err(|e| Error::RustError(e.to_string()))?;
+    ws.send_with_str(text)
 }

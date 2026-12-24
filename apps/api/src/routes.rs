@@ -6,10 +6,10 @@
 //! authorize itself wrongly, and the wrong version looks exactly like the
 //! right one.
 
+use crate::access::Route;
 use crate::auth::{Authenticated, authenticate, refusal};
 use crate::db;
 use apiauth::{Denied, authorize};
-use authz::Capability;
 use store::{Owner, StoreError};
 use worker::{Request, Response, Result, RouteContext};
 
@@ -20,8 +20,9 @@ use worker::{Request, Response, Result, RouteContext};
 async fn ready(
     req: &Request,
     ctx: &RouteContext<()>,
-    capability: Capability,
+    route: Route,
 ) -> std::result::Result<(Authenticated, tokio_postgres::Client), Response> {
+    let capability = route.capability();
     let authed = match authenticate(req, &ctx.env).await {
         Ok(authed) => authed,
         Err(err) => {
@@ -91,7 +92,7 @@ fn file_json(file: &store::File) -> serde_json::Value {
 
 /// `GET /files` — everything the caller can see where they are acting.
 pub(crate) async fn list(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Capability::FileRead).await {
+    let (authed, client) = match ready(&req, &ctx, Route::ListFiles).await {
         Ok(pair) => pair,
         Err(response) => return Ok(response),
     };
@@ -111,7 +112,7 @@ pub(crate) async fn list(req: Request, ctx: RouteContext<()>) -> Result<Response
 
 /// `POST /files` — create one, and the document id its DO will be named by.
 pub(crate) async fn create(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Capability::FileCreate).await {
+    let (authed, client) = match ready(&req, &ctx, Route::CreateFile).await {
         Ok(pair) => pair,
         Err(response) => return Ok(response),
     };
@@ -152,7 +153,7 @@ pub(crate) async fn create(mut req: Request, ctx: RouteContext<()>) -> Result<Re
 
 /// `GET /files/:id`
 pub(crate) async fn get(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Capability::FileRead).await {
+    let (authed, client) = match ready(&req, &ctx, Route::GetFile).await {
         Ok(pair) => pair,
         Err(response) => return Ok(response),
     };
@@ -173,7 +174,7 @@ pub(crate) async fn get(req: Request, ctx: RouteContext<()>) -> Result<Response>
 
 /// `DELETE /files/:id` — to the trash, never destroyed.
 pub(crate) async fn delete(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Capability::FileDelete).await {
+    let (authed, client) = match ready(&req, &ctx, Route::DeleteFile).await {
         Ok(pair) => pair,
         Err(response) => return Ok(response),
     };
@@ -203,7 +204,7 @@ pub(crate) async fn delete(req: Request, ctx: RouteContext<()>) -> Result<Respon
 /// `FileUpdate` rather than `FileRead`. A commenter being able to publish
 /// somebody else's work would be a quiet escalation.
 pub(crate) async fn share(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Capability::FileUpdate).await {
+    let (authed, client) = match ready(&req, &ctx, Route::ShareFile).await {
         Ok(pair) => pair,
         Err(response) => return Ok(response),
     };
@@ -284,6 +285,151 @@ pub(crate) async fn view(_req: Request, ctx: RouteContext<()>) -> Result<Respons
             "allowCopy": link.allow_copy,
             "showComments": link.show_comments,
         })),
+        Err(e) => Ok(store_error(&e)),
+    }
+}
+
+/// `GET /files/:id/document` — open the document socket for a file.
+///
+/// **This is where a file row becomes a Durable Object.** The route takes a
+/// *file* id, loads the row, checks the caller owns it, and then addresses the
+/// DO by the row's `documentId` — which is stable for the file's life, so
+/// renaming or moving never strands the document behind it.
+///
+/// The spike addressed the DO by whatever string was in the URL, which meant
+/// any caller could open any room by guessing a name, and a renamed file would
+/// have pointed at a different one.
+pub(crate) async fn document(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    // A socket that can send ops is a write, even though opening it looks like
+    // a read. `?mode=read` is how a viewer follows along.
+    let read_only = req
+        .url()?
+        .query_pairs()
+        .any(|(k, v)| k == "mode" && v == "read");
+    let route = if read_only {
+        Route::OpenDocumentRead
+    } else {
+        Route::OpenDocumentWrite
+    };
+
+    let (authed, client) = match ready(&req, &ctx, route).await {
+        Ok(pair) => pair,
+        Err(response) => return Ok(response),
+    };
+    let Some(id) = ctx.param("id") else {
+        return Ok(error_response(400, "missing file id"));
+    };
+
+    let file = match store::get_file(&client, id).await {
+        Ok(file) if file.owner == owner_of(&authed) => file,
+        Ok(_) | Err(StoreError::NotFound | StoreError::Forbidden) => {
+            return Ok(error_response(404, "not found"));
+        }
+        Err(e) => return Ok(store_error(&e)),
+    };
+
+    // Addressed by documentId, never by the file id and never by user input.
+    let stub = ctx
+        .env
+        .durable_object("DOC_ROOM")?
+        .id_from_name(&file.document_id)?
+        .get_stub()?;
+    stub.fetch_with_request(req).await
+}
+
+/// `GET /folders` — folders at the root, or inside `?parent=`.
+pub(crate) async fn list_folders(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    let (authed, client) = match ready(&req, &ctx, Route::ListFolders).await {
+        Ok(pair) => pair,
+        Err(response) => return Ok(response),
+    };
+    let parent = req
+        .url()?
+        .query_pairs()
+        .find(|(k, _)| k == "parent")
+        .map(|(_, v)| v.into_owned());
+
+    match store::list_folders(&client, &owner_of(&authed), parent.as_deref()).await {
+        Ok(folders) => Response::from_json(&serde_json::json!({
+            "folders": folders.iter().map(|f| serde_json::json!({
+                "id": f.id,
+                "name": f.name,
+                "parentId": f.parent_id,
+            })).collect::<Vec<_>>(),
+        })),
+        Err(e) => Ok(store_error(&e)),
+    }
+}
+
+/// `POST /folders`
+pub(crate) async fn create_folder(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    let (authed, client) = match ready(&req, &ctx, Route::CreateFolder).await {
+        Ok(pair) => pair,
+        Err(response) => return Ok(response),
+    };
+    let body: serde_json::Value = req.json().await.unwrap_or(serde_json::Value::Null);
+    let name = body
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("Untitled folder");
+    let parent = body.get("parentId").and_then(serde_json::Value::as_str);
+    let owner = owner_of(&authed);
+
+    // A parent from another workspace would put this folder somewhere the
+    // caller cannot see, which every role check above here already passed.
+    if let Some(parent_id) = parent
+        && let Err(e) = store::folder_belongs_to(&client, parent_id, &owner).await
+    {
+        return Ok(store_error(&e));
+    }
+
+    match store::create_folder(&client, &new_id(ids::Kind::Folder), &owner, name, parent).await {
+        Ok(folder) => Response::from_json(&serde_json::json!({
+            "id": folder.id,
+            "name": folder.name,
+            "parentId": folder.parent_id,
+        }))
+        .map(|r| r.with_status(201)),
+        Err(e) => Ok(store_error(&e)),
+    }
+}
+
+/// `POST /files/:id/move` — between folders, and possibly between owners.
+///
+/// Changing owner is a column write and nothing else, which is what D-046
+/// bought: the document id does not move, so no share link breaks and the
+/// Durable Object behind the file is untouched.
+pub(crate) async fn move_file(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    let (authed, client) = match ready(&req, &ctx, Route::MoveFile).await {
+        Ok(pair) => pair,
+        Err(response) => return Ok(response),
+    };
+    let Some(id) = ctx.param("id") else {
+        return Ok(error_response(400, "missing file id"));
+    };
+
+    // The caller must already own the file where it is...
+    match store::get_file(&client, id).await {
+        Ok(file) if file.owner == owner_of(&authed) => {}
+        Ok(_) | Err(StoreError::NotFound | StoreError::Forbidden) => {
+            return Ok(error_response(404, "not found"));
+        }
+        Err(e) => return Ok(store_error(&e)),
+    }
+
+    let body: serde_json::Value = req.json().await.unwrap_or(serde_json::Value::Null);
+    let folder = body.get("folderId").and_then(serde_json::Value::as_str);
+    // ...and the destination must be somewhere they may put it. Without this,
+    // a legitimate caller could file somebody else'"'"'s work into their own tree.
+    let destination = owner_of(&authed);
+    if let Some(folder_id) = folder
+        && let Err(e) = store::folder_belongs_to(&client, folder_id, &destination).await
+    {
+        return Ok(store_error(&e));
+    }
+
+    match store::move_file(&client, id, &destination, folder).await {
+        Ok(file) => Response::from_json(&file_json(&file)),
         Err(e) => Ok(store_error(&e)),
     }
 }

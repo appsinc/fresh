@@ -12,8 +12,11 @@
 
 #![forbid(unsafe_code)]
 
+use ::apiauth::authorize;
+use ::authz::Capability;
 use worker::*;
 
+mod access;
 mod auth;
 mod db;
 mod routes;
@@ -21,9 +24,6 @@ mod routes;
 mod doc_room;
 
 pub use doc_room::DocRoom;
-
-use ::apiauth::{Denied, authorize};
-use ::authz::Capability;
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
@@ -77,50 +77,15 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         // The public read path. No session, no bearer token — the share token
         // in the URL is the whole credential (D-058).
         .get_async("/view/:token", routes::view)
-        // One Durable Object per document (0007-cloudflare.md). The document
-        // id is the DO name, so routing is a lookup rather than a decision.
-        //
-        // Authorized before the stub is reached: a DO that authorizes itself
-        // would be a second place the rules live.
-        .on_async("/doc/:id", |req, ctx| async move {
-            let Some(id) = ctx.param("id").cloned() else {
-                return Response::error("missing document id", 400);
-            };
-
-            let authed = match auth::authenticate(&req, &ctx.env).await {
-                Ok(authed) => authed,
-                Err(err) => {
-                    let (status, message) = auth::refusal(&err);
-                    return Response::from_json(&serde_json::json!({ "error": message }))
-                        .map(|r| r.with_status(status));
-                }
-            };
-
-            // A read or a write, decided by method rather than by guesswork.
-            let capability = match req.method() {
-                Method::Get | Method::Head => Capability::FileRead,
-                _ => Capability::FileUpdate,
-            };
-
-            if let Err(denied) = authorize(&authed.caller, authed.plan, capability) {
-                let (status, message) = match denied {
-                    // "You may not", regardless of the bill.
-                    Denied::Role => (403, "your role does not allow this".to_owned()),
-                    // "You may, but the workspace currently may not." A
-                    // different problem, for a different person, with a
-                    // different fix — so it reads differently (D-050).
-                    Denied::Plan(plan) => (
-                        402,
-                        plan.refusal().unwrap_or("this workspace is read-only").to_owned(),
-                    ),
-                };
-                return Response::from_json(&serde_json::json!({ "error": message }))
-                    .map(|r| r.with_status(status));
-            }
-
-            let stub = ctx.env.durable_object("DOC_ROOM")?.id_from_name(&id)?.get_stub()?;
-            stub.fetch_with_request(req).await
-        })
+        .get_async("/files/:id/move", routes::move_file)
+        .post_async("/files/:id/move", routes::move_file)
+        .get_async("/folders", routes::list_folders)
+        .post_async("/folders", routes::create_folder)
+        // One Durable Object per document (0007-cloudflare.md), addressed by
+        // the file row's documentId rather than by anything in the URL. The
+        // route authorizes before the stub is reached: a DO that authorized
+        // itself would be a second place the rules live.
+        .on_async("/files/:id/document", routes::document)
         .run(req, env)
         .await
 }

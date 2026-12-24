@@ -20,6 +20,8 @@ version = "0.1.0"
 dependencies = [
  "apiauth",
  "authz",
+ "crdt",
+ "docwire",
  "futures-util",
  "getrandom",
  "ids",
@@ -428,6 +430,15 @@ dependencies = [
  "oxc_span",
  "proptest",
  "wasm-bindgen-test",
+]
+
+[[package]]
+name = "docwire"
+version = "0.1.0"
+dependencies = [
+ "crdt",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
