@@ -117,7 +117,23 @@ than arriving in somebody's inbox.
 from the design file at 2× and converted to sRGB — a mail client that ignores colour
 profiles would otherwise render the brand red as `#EA3E32` instead of `#FF2121`.
 
-They must be published at the base URL in `src/email/templates/layout.tsx`
-(`https://canvas.design/email/` by default) **before any of these emails are sent for real**.
-Until then every template arrives with a broken image where the logo is. A deployment that
-serves them from elsewhere calls `setAssetBase()` once at startup.
+They are served from the **`canvas-cdn` R2 bucket** under `emails/`, which is the base URL
+in `src/email/templates/layout.tsx`. Re-upload after changing either file:
+
+```sh
+export CLOUDFLARE_ACCOUNT_ID=42f6743a8ea4dc218759e4a0d8e57871
+wrangler r2 object put canvas-cdn/emails/canvas-logo.png \
+  --file assets/email/canvas-logo.png --ct image/png \
+  --cc "public,max-age=31536000,immutable" --remote
+```
+
+They are published **immutable for a year**, so a changed logo wants a new filename rather
+than an overwrite — otherwise already-delivered mail keeps showing the old one for as long
+as the recipient's client caches it.
+
+> **The current base is an `r2.dev` development URL.** Cloudflare rate-limits those and does
+> not intend them for production traffic, so the bucket needs a custom domain before launch.
+> Email is the worst place to meet a rate limit: the image fails for the recipient, silently,
+> long after we sent it and with no way for us to notice.
+
+A deployment serving assets from elsewhere calls `setAssetBase()` once at startup.

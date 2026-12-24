@@ -46,18 +46,26 @@ import type { ReactNode } from "react";
  * absolute, publicly reachable URL — the recipient's client fetches it from
  * wherever they are, with no session and no headers from us.
  *
- * The source PNGs are committed at `apps/auth/assets/email/` and have to be
- * published at this base before any of these emails are sent for real;
- * otherwise every one of them arrives with a broken image where the logo is.
+ * The source PNGs are committed at `apps/auth/assets/email/` and are served
+ * from the `canvas-cdn` R2 bucket under `emails/`. Re-upload after changing
+ * either file, or the mail keeps serving the old one — they are published with
+ * a one-year immutable cache, so a changed logo wants a new filename rather
+ * than an overwrite.
+ *
+ * **This is an `r2.dev` development URL.** Cloudflare rate-limits those and
+ * does not intend them for production traffic, so this has to move to a custom
+ * domain on the bucket before launch. Email is the worst place to discover a
+ * rate limit: the image fails for the recipient, silently, long after we sent
+ * it.
  *
  * Deliberately **not** `process.env`. This Worker takes a validated `Env`
  * object (`src/env.ts`) rather than reading ambient globals, and `process.env`
  * inside a Worker is a nodejs_compat shim that skips that validation. The
- * default is the production host, so templates render standalone in tests and
- * in the preview server; a deployment that serves assets from somewhere else
- * calls `setAssetBase` once at startup.
+ * default is the real host, so templates render standalone in tests and in the
+ * preview server; a deployment serving assets from somewhere else calls
+ * `setAssetBase` once at startup.
  */
-const DEFAULT_ASSET_BASE = "https://canvas.design/email";
+const DEFAULT_ASSET_BASE = "https://pub-bdbf0583b5734e44acab414dbb803248.r2.dev/emails";
 
 let assetBase = DEFAULT_ASSET_BASE;
 
