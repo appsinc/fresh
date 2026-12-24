@@ -1,6 +1,13 @@
 [alias]
 xtask = "run --quiet --package xtask --"
 
+# The portable crates (doc, crdt, mcp) claim three targets, so their tests run on
+# all three (AGENTS.md). Without a runner, `cargo test --target wasm32-…` builds a
+# binary nothing executes and exits 0 — the exact shape of green-but-untested.
+# Needs `cargo install wasm-bindgen-cli`.
+[target.wasm32-unknown-unknown]
+runner = "wasm-bindgen-test-runner"
+
 [build]
 # One target directory for the whole workspace — avoids recompiling shared deps per crate.
 target-dir = "target"

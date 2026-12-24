@@ -34,6 +34,11 @@ worker = "0.9"
 # implementation, so this is a load-bearing dependency rather than a convenience.
 proptest = "1"
 
+# The wasm32 test runner. AGENTS.md: "the portable crates are tested on every
+# target they claim" — without this, the three-target rule only proves they
+# compile, not that they behave the same. Needs `cargo install wasm-bindgen-cli`.
+wasm-bindgen-test = "0.3"
+
 # Third-party deps land here as they are introduced, never in a member Cargo.toml.
 # Seams waiting on their todos:
 #   wgpu                                          -> crates/canvas

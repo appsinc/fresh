@@ -15,15 +15,26 @@ one written and why it is platform-agnostic.
 - The round-trip guarantee is this crate's job: parse to tree, serialise back, and what is
   allowed to differ is specified, not discovered.
 
-## Blocked on
+## The specs are normative
 
-The two subset specs, which `AGENTS.md` makes a gate before the editor:
-`docs/todos/02-up-next/0004-tailwind-subset.md` and `0004-jsx-subset.md`. Do not start
-guessing the grammar here — the subset decides what the compiler, the inspector and the
-MCP write surface can each represent.
+`docs/specs/0004-tailwind-subset.md` and `docs/specs/0004-jsx-subset.md`. Where this crate
+disagrees with them, the spec is right and the code is a bug. Do not widen the subset here;
+widen the spec, then the code.
 
-## Also lands here
+## What exists
 
-The **tree-aware merge driver**. Merging two JSX files line-by-line produces nonsense, so
-Artifacts gets a structural merge registered through `.gitattributes`
-(`docs/specs/0007-cloudflare.md`).
+The **class string**: `theme.rs` reads `@theme`, `family.rs` is the utility table as data,
+`class.rs` parses, validates, canonicalises and serialises. A class outside the subset is
+**preserved inert**, never dropped (D-055).
+
+`parse_classes` returns two values on purpose — document state and a report. Keeping them
+apart is not tidiness: a v3 → v4 rename is reported once on import and never again, so a
+list carrying its own report cannot equal its re-parse. The round-trip property test found
+that on its first run.
+
+## What does not exist yet
+
+The JSX front end over `oxc_parser`, and the **tree-aware merge driver** — merging two JSX
+files line-by-line produces nonsense, so Artifacts gets a structural merge registered
+through `.gitattributes` (`docs/specs/0007-cloudflare.md`). Both are specified.
+
