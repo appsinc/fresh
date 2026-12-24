@@ -1,0 +1,263 @@
+//! One test per rule in `docs/specs/0004-jsx-subset.md`.
+//!
+//! The spec lists 14 rejections with the error each produces. These pin the
+//! compiler to that list, so a row changed in one and not the other fails here.
+
+use doc::jsx::{Rule, parse_frame, print_frame};
+
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen_test::wasm_bindgen_test as test;
+
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_node_experimental);
+
+/// Wrap a return expression in the one component form the subset accepts.
+fn frame(body: &str) -> String {
+    format!("export default function Home() {{\n  return (\n{body}\n  );\n}}\n")
+}
+
+fn rejected(body: &str) -> Rule {
+    let source = frame(body);
+    parse_frame(&source, "Home")
+        .expect_err("should be refused")
+        .rule
+}
+
+#[test]
+fn a_plain_frame_parses() {
+    let source = frame(r#"    <div className="flex flex-col gap-6 p-8 bg-bg" />"#);
+    let tree = parse_frame(&source, "Home").expect("in the subset");
+    assert_eq!(tree.name, "Home");
+    assert_eq!(tree.root.tag(), "div");
+    assert_eq!(
+        tree.root.get("class"),
+        Some("flex flex-col gap-6 p-8 bg-bg")
+    );
+}
+
+#[test]
+fn children_and_text_become_nodes() {
+    let source = frame("    <div>\n      <h1>Projects</h1>\n    </div>");
+    let tree = parse_frame(&source, "Home").expect("in the subset");
+    assert_eq!(tree.root.children().len(), 1);
+    let h1 = &tree.root.children()[0];
+    assert_eq!(h1.tag(), "h1");
+    assert!(h1.children()[0].is_text());
+    assert_eq!(h1.children()[0].get("text"), Some("Projects"));
+}
+
+/// `prop:` values are JSON-encoded so the three stay distinct through a
+/// stringly-typed store.
+#[test]
+fn literal_props_keep_their_type() {
+    let source = frame(r#"    <Card title="CANVAS" count={3} open={true} />"#);
+    let tree = parse_frame(&source, "Home").expect("in the subset");
+    let card = &tree.root;
+    assert_eq!(card.get("prop:title"), Some("\"CANVAS\""));
+    assert_eq!(card.get("prop:count"), Some("3"));
+    assert_eq!(card.get("prop:open"), Some("true"));
+    assert!(card.is_component(), "a capitalised tag is a component");
+}
+
+#[test]
+fn a_prop_reference_is_a_binding_not_a_value() {
+    let source = frame(r#"    <Card title={title} subtitle={props.subtitle} />"#);
+    let tree = parse_frame(&source, "Home").expect("in the subset");
+    assert_eq!(tree.root.get("bind:title"), Some("title"));
+    assert_eq!(tree.root.get("bind:subtitle"), Some("subtitle"));
+}
+
+/// Accepted and inert: it round-trips and carries no behaviour, which is what
+/// lets an exported component wire up unchanged in a real codebase.
+#[test]
+fn a_bare_handler_identifier_is_accepted() {
+    let source = frame(r#"    <button onClick={save} />"#);
+    let tree = parse_frame(&source, "Home").expect("in the subset");
+    assert_eq!(tree.root.get("bind:onClick"), Some("save"));
+}
+
+#[test]
+fn the_absolute_escape_hatch_is_just_a_class_string() {
+    // D-033: an absolute child inside a flow parent must be cheap to express,
+    // because that is what the one-gesture escape hatch serialises to.
+    let source = frame(
+        "    <div className=\"flex flex-col gap-4\">\n      <div className=\"absolute left-[615px] top-[180px] w-[190px]\" />\n    </div>",
+    );
+    let tree = parse_frame(&source, "Home").expect("in the subset");
+    let child = &tree.root.children()[0];
+    assert!(child.get("class").unwrap().starts_with("absolute left-"));
+}
+
+// --- the 14 rejections ----------------------------------------------------
+
+#[test]
+fn e001_a_call_is_not_declarative() {
+    assert_eq!(rejected("    <div>{formatDate(d)}</div>"), Rule::Call);
+}
+
+#[test]
+fn e002_iteration_is_refused() {
+    assert_eq!(
+        rejected("    <div>{items.map(i => <Row />)}</div>"),
+        Rule::Iteration
+    );
+}
+
+#[test]
+fn e003_a_conditional_is_a_variant() {
+    assert_eq!(
+        rejected("    <div>{open ? <A /> : <B />}</div>"),
+        Rule::Conditional
+    );
+    assert_eq!(rejected("    <div>{x && <A />}</div>"), Rule::Conditional);
+}
+
+#[test]
+fn e004_a_class_string_must_be_literal() {
+    assert_eq!(
+        rejected("    <div className={`p-${n}`} />"),
+        Rule::TemplateLiteral
+    );
+}
+
+#[test]
+fn e005_computed_values_are_refused() {
+    assert_eq!(rejected("    <div>{a + b}</div>"), Rule::Computed);
+}
+
+#[test]
+fn e006_member_access_beyond_props_is_refused() {
+    assert_eq!(
+        rejected("    <div>{user.profile.name}</div>"),
+        Rule::MemberAccess
+    );
+}
+
+#[test]
+fn e008_an_inline_handler_body_is_refused() {
+    assert_eq!(
+        rejected("    <button onClick={() => save()} />"),
+        Rule::HandlerBody
+    );
+}
+
+#[test]
+fn e010_a_spread_hides_which_props_exist() {
+    assert_eq!(rejected("    <Card {...rest} />"), Rule::Spread);
+}
+
+#[test]
+fn e011_raw_html_is_a_second_document_format() {
+    assert_eq!(
+        rejected(r#"    <div dangerouslySetInnerHTML={html} />"#),
+        Rule::RawHtml
+    );
+}
+
+/// The most tempting hole: valid JSX, reached for constantly, and it would
+/// reintroduce the CSS engine through the one door the Tailwind subset does not
+/// guard.
+#[test]
+fn e012_inline_style_is_refused() {
+    assert_eq!(
+        rejected("    <div style={{ padding: 17 }} />"),
+        Rule::InlineStyle
+    );
+}
+
+#[test]
+fn e014_a_class_component_is_refused() {
+    let source = "export default class Home extends Component {}\n";
+    assert_eq!(
+        parse_frame(source, "Home").expect_err("refused").rule,
+        Rule::ClassComponent
+    );
+}
+
+#[test]
+fn e013_one_component_per_file() {
+    let source = concat!(
+        "function Helper() { return (<div />); }\n",
+        "export default function Home() { return (<div />); }\n"
+    );
+    assert_eq!(
+        parse_frame(source, "Home").expect_err("refused").rule,
+        Rule::OneComponentPerFile
+    );
+}
+
+#[test]
+fn e013_the_component_must_match_the_file_name() {
+    let source = frame("    <div />");
+    assert_eq!(
+        parse_frame(&source, "Settings").expect_err("refused").rule,
+        Rule::OneComponentPerFile
+    );
+}
+
+#[test]
+fn e009_an_arbitrary_import_is_refused() {
+    let source = format!("import {{ x }} from \"lodash\";\n{}", frame("    <div />"));
+    assert_eq!(
+        parse_frame(&source, "Home").expect_err("refused").rule,
+        Rule::Import
+    );
+}
+
+#[test]
+fn component_and_cva_imports_are_allowed() {
+    let source = format!(
+        "import {{ cva }} from \"class-variance-authority\";\nimport Card from \"./Card\";\n{}",
+        frame("    <div />")
+    );
+    assert!(parse_frame(&source, "Home").is_ok());
+}
+
+// --- errors name the rule, and the place ---------------------------------
+
+#[test]
+fn an_error_carries_a_code_a_line_and_a_column() {
+    let source = frame("    <div>{a + b}</div>");
+    let failure = parse_frame(&source, "Home").expect_err("refused");
+    assert_eq!(failure.rule.code(), "E-JSX-005");
+    assert_eq!(failure.line, 3, "the line the expression is on");
+    assert!(failure.column > 1);
+    let rendered = failure.to_string();
+    assert!(rendered.contains("E-JSX-005"), "{rendered}");
+    assert!(rendered.contains("JavaScript engine"), "{rendered}");
+}
+
+/// Not a subset rule — the text is not JSX at all. It must still be a clean
+/// error rather than a panic.
+#[test]
+fn unparseable_text_is_a_failure_not_a_panic() {
+    let failure = parse_frame("export default function Home( {{{", "Home").expect_err("refused");
+    assert_eq!(failure.rule, Rule::Syntax);
+    assert!(failure.to_string().contains("E-JSX-SYNTAX"));
+}
+
+// --- the declared props block --------------------------------------------
+
+#[test]
+fn export_const_props_is_the_type_system() {
+    let source = concat!(
+        "export const props = {\n",
+        "  variant: { type: \"variant\", values: [\"primary\"] },\n",
+        "  label: { type: \"text\" },\n",
+        "};\n",
+        "export default function Button() { return (<button />); }\n"
+    );
+    let tree = parse_frame(source, "Button").expect("in the subset");
+    assert_eq!(tree.declared, ["variant", "label"]);
+}
+
+// --- printing -------------------------------------------------------------
+
+#[test]
+fn a_parsed_frame_prints_back() {
+    let source = frame(r#"    <div className="flex gap-4" />"#);
+    let tree = parse_frame(&source, "Home").expect("in the subset");
+    let printed = print_frame(&tree);
+    assert!(printed.contains("export default function Home()"));
+    assert!(printed.contains(r#"<div className="flex gap-4" />"#));
+}
