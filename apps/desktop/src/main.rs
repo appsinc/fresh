@@ -384,7 +384,12 @@ fn main() {
         scenes: SCENES,
         on_key: Some(on_key),
         // The stage at its designed size, plus the caption stacked above it.
-        ..AppSpec::new("CANVAS", (STAGE_W, STAGE_H + CAPTION_H), State::default, view)
+        ..AppSpec::new(
+            "CANVAS",
+            (STAGE_W, STAGE_H + CAPTION_H),
+            State::default,
+            view,
+        )
     })
     .compositor(canvas_host::CanvasCompositor::new(canvas_host::demo_scene()))
     .run();
@@ -392,7 +397,9 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{CAPTION_H, Handled, Key, SCENES, STAGE_H, STAGE_W, State, navigate, screens::SCREENS};
+    use super::{
+        CAPTION_H, Handled, Key, SCENES, STAGE_H, STAGE_W, State, navigate, screens::SCREENS,
+    };
 
     /// Both ends wrap. Without this the gallery dead-ends on D-01 and F-5,
     /// which are exactly the two screens worth flipping between.
