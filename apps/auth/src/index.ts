@@ -23,6 +23,7 @@ import { planFor } from "./billing/plan";
 import { syncSeats } from "./billing/seats-sync";
 import { countMembers, countSeats } from "./seats";
 import { pendingFor } from "./invitations";
+import { liveRevocations } from "./revocations";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -96,6 +97,18 @@ app.post("/internal/workspace/:id/seats/sync", async (c) => {
   assertEnv(c.env);
   const result = await syncSeats(db(c.env), stripeFor(c.env), c.req.param("id"));
   return c.json(result);
+});
+
+/**
+ * Subjects whose tokens `apps/api` must refuse before they expire (D-045).
+ *
+ * Read over a service binding alongside the signing keys, not per request.
+ * Bounded to the longest possible token life: anything older is dead weight,
+ * because every token it could refuse has already expired on its own.
+ */
+app.get("/internal/revocations", async (c) => {
+  assertEnv(c.env);
+  return c.json({ revocations: await liveRevocations(db(c.env)) });
 });
 
 /**

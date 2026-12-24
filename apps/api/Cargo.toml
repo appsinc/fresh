@@ -11,6 +11,9 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # Wired as code lands: crdt, doc, mcp, platform
+apiauth.workspace = true
+authz.workspace = true
+serde_json.workspace = true
 worker.workspace = true
 
 [lints]

@@ -46,7 +46,7 @@ type Check = (&'static str, fn(&Path) -> Result<(), Vec<String>>);
 
 fn run_checks() -> ExitCode {
     let root = repo_root();
-    let checks: [Check; 7] = [
+    let checks: [Check; 8] = [
         ("renderer does not depend on rune", check_renderer_rune),
         ("portable crates stay portable", check_portable),
         ("apps/auth is the only JS package", check_single_js_package),
@@ -54,6 +54,7 @@ fn run_checks() -> ExitCode {
         ("no .rs file over 800 lines", check_file_sizes),
         ("no literal colours in crates/ui", check_no_literal_colors),
         ("generated tokens are up to date", check_tokens_current),
+        ("the capability matrix does not overlap", check_matrix_split),
     ];
 
     let mut failed = false;
@@ -334,4 +335,61 @@ fn walk(dir: &Path, f: &mut impl FnMut(&Path)) {
 
 fn rel(root: &Path, p: &Path) -> String {
     p.strip_prefix(root).unwrap_or(p).display().to_string()
+}
+
+/// **D-057: one definition per capability, split by enforcer.**
+///
+/// `apps/auth` enforces `workspace`, `member` and `billing`; `apps/api`
+/// enforces `file` and `comment`. Neither may declare what the other enforces.
+///
+/// This exists because the alternative to a guardrail is noticing. D-044
+/// rejected OAuth scopes as a second permission system because two sources of
+/// truth for one question drift, and permission drift fails **open** — a
+/// viewer quietly gaining the ability to edit is not a build failure, it is a
+/// support ticket six months later. The first version of `roles.ts` did
+/// declare `file` and `comment` permissions it could never enforce, which is
+/// how we know the mistake is easy to make.
+fn check_matrix_split(root: &Path) -> Result<(), Vec<String>> {
+    let path = root.join("apps/auth/src/roles.ts");
+    let Ok(source) = std::fs::read_to_string(&path) else {
+        // The file moving is a refactor, not a licence to stop checking.
+        return Err(vec![format!("{} is missing", path.display())]);
+    };
+
+    // The statement block is the declaration; a mention in prose is not.
+    let Some(block) = source
+        .split_once("export const statement = {")
+        .and_then(|(_, rest)| rest.split_once("} as const"))
+        .map(|(block, _)| block)
+    else {
+        return Err(vec![format!(
+            "{} has no `export const statement = {{ ... }} as const` block to check",
+            path.display()
+        )]);
+    };
+
+    let mut problems = Vec::new();
+    for owned_by_api in ["file", "comment"] {
+        for line in block.lines() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            if trimmed.starts_with(owned_by_api)
+                && trimmed[owned_by_api.len()..].trim_start().starts_with(':')
+            {
+                problems.push(format!(
+                    "apps/auth/src/roles.ts declares `{owned_by_api}`, which apps/api enforces \
+                     (D-057). Two definitions of one capability drift, and permission drift \
+                     fails open — put it in crates/authz instead."
+                ));
+            }
+        }
+    }
+
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
 }

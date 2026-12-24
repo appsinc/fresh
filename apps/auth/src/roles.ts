@@ -9,6 +9,12 @@
  * Stored names are better-auth's (`owner`, `admin`, `member`) plus our
  * `viewer`. The product labels live in `seats.ts`; neither reaches a user
  * (D-048).
+ *
+ * **Only what this deployable enforces** (D-057). `file` and `comment` belong
+ * to `apps/api` and are defined once, in `crates/authz`. They were declared
+ * here first and could never have been enforced — files do not exist in this
+ * Worker — which is exactly the drift D-057 exists to prevent, so
+ * `cargo xtask check` now fails the build if they come back.
  */
 
 import { createAccessControl } from "better-auth/plugins/access";
@@ -20,10 +26,6 @@ export const statement = {
   member: ["invite", "update", "remove"],
   /** Billing: the card, the plan, the portal. */
   billing: ["read", "manage"],
-  /** Design files. `export` is deliberately separate from `read`. */
-  file: ["create", "read", "update", "delete", "export"],
-  /** Comments on a file. */
-  comment: ["create", "read", "resolve"],
 } as const;
 
 export const ac = createAccessControl(statement);
@@ -33,8 +35,6 @@ export const owner = ac.newRole({
   workspace: ["update", "delete"],
   member: ["invite", "update", "remove"],
   billing: ["read", "manage"],
-  file: ["create", "read", "update", "delete", "export"],
-  comment: ["create", "read", "resolve"],
 });
 
 /**
@@ -47,21 +47,18 @@ export const owner = ac.newRole({
 export const admin = ac.newRole({
   member: ["invite"],
   billing: ["read"],
-  file: ["create", "read", "update", "delete", "export"],
-  comment: ["create", "read", "resolve"],
 });
 
-/** **Can comment.** Reads everything, writes comments. Free (D-047). */
-export const member = ac.newRole({
-  file: ["read", "export"],
-  comment: ["create", "read", "resolve"],
-});
+/**
+ * **Can comment.** Free (D-047).
+ *
+ * Empty here on purpose: everything a commenter may do is a `file` or
+ * `comment` capability, and those are `apps/api`'s (D-057).
+ */
+export const member = ac.newRole({});
 
-/** **Can view.** Reads everything. Free (D-047). */
-export const viewer = ac.newRole({
-  file: ["read", "export"],
-  comment: ["read"],
-});
+/** **Can view.** Free (D-047), and likewise empty here — see `member`. */
+export const viewer = ac.newRole({});
 
 export const roles = { owner, admin, member, viewer } as const;
 

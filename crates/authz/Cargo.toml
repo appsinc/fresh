@@ -1,0 +1,14 @@
+[package]
+name = "authz"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Deliberately none. This crate is a decision table: it must compile to every
+# target apps/api does, and a dependency here is a dependency in the auth path.
+
+[lints]
+workspace = true
