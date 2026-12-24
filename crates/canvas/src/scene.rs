@@ -91,6 +91,12 @@ impl Scene {
     }
 
     #[must_use]
+    pub fn nodes_mut(&mut self) -> &mut [Node] {
+        &mut self.nodes
+    }
+
+    /// The nodes, for reading.
+    #[must_use]
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
     }

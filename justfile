@@ -75,6 +75,15 @@ auth-check:
     bun run migrate
     bun run test
 
+# What an interaction costs us, measured against the budgets in
+# 0005-canvas-renderer.md. Exits non-zero when anything is over, because a
+# budget that does not fail anything is a note (AGENTS.md).
+#
+#   just bench            20k iterations, a 10k-node scene
+#   just bench 5000 1000  quicker, smaller
+bench iterations="20000" nodes="10000":
+    cargo run --release -q -p canvas --example bench -- {{iterations}} {{nodes}}
+
 # Regenerate apps/auth's schema from its better-auth config.
 auth-schema:
     cd apps/auth && bun run schema:generate
