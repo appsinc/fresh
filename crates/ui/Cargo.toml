@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 # Wired as code lands: canvas
+rune.workspace = true
 
 [lints]
 workspace = true

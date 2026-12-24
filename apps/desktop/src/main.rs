@@ -4,59 +4,106 @@
 //! `client`. It also hosts local MCP (stdio + localhost HTTP) against the
 //! in-memory document, serving the same `mcp` crate `api` serves remotely.
 //!
-//! Right now it proves one thing: Rune opens our window and renders our tokens.
-//! The chrome itself arrives with `0013-component-library` and the screens with
-//! `0013-screen-gallery`. No app logic lands here — reaching for state means it
-//! belongs in `client`.
+//! Right now it renders the component gallery, which is how the primitives in
+//! `crates/ui` get reviewed against their F-4 artboards. The real screens arrive
+//! with `0013-screen-gallery`.
+//!
+//! No app logic lands here — reaching for state means it belongs in `client`.
 
 #![forbid(unsafe_code)]
 
-use rune::tok::{self, type_};
-use rune::{AppSpec, Cx, El, col, el, row, text};
+use rune::{AppSpec, Cx, El, col, row, text};
+use ui::control::{Emphasis, button, chip, field, section, toggle, tree_row};
+use ui::tokens::{Palette, fixed, space};
 
-/// Throwaway. The real one arrives with `crates/client`; this exists so the shell
-/// has something to render while `doc` and `crdt` are still blocked on their specs.
+/// Throwaway. The real one arrives with `crates/client`; this exists so the
+/// gallery has something to render while `doc` and `crdt` are still blocked.
 #[derive(Default)]
 struct State {
     dark: bool,
 }
 
+fn swatch(p: Palette) -> rune::Color {
+    rune::Color::srgba_u8(p.bg.r, p.bg.g, p.bg.b, p.bg.a)
+}
+
+fn label(t: &str, p: Palette) -> El {
+    text(t)
+        .font(ui::control::label_style())
+        .color(rune::Color::srgba_u8(
+            p.text_faint.r,
+            p.text_faint.g,
+            p.text_faint.b,
+            p.text_faint.a,
+        ))
+}
+
 fn view(s: &State, _: &mut Cx<State>) -> El {
-    let t = tok::theme(s.dark);
+    let p = Palette::new(s.dark);
+    let accent = fixed::SELECT;
 
-    let title = text("CANVAS").font(type_::TITLE).color(t.text);
-    let sub = text(if s.dark { "dark" } else { "light" })
-        .font(type_::BODY)
-        .color(t.text_secondary);
+    let buttons = row()
+        .gap(space::S4)
+        .center_y()
+        .child(button("b-primary", "New file", Emphasis::Primary, p))
+        .child(button("b-secondary", "Share", Emphasis::Secondary, p))
+        .child(button("b-ghost", "Cancel", Emphasis::Ghost, p));
 
-    // Three panes, the shape every editor screen uses: rail, canvas, inspector
-    // (docs/specs/0013-design-conventions.md). Proportions only — not the chrome.
-    let pane = |w: f32, fill| el().size(w, 180.0).radius(8.0).fill(fill);
-    let frame = row()
-        .gap(8.0)
-        .child(pane(60.0, t.card))
-        .child(pane(200.0, t.control_track))
-        .child(pane(70.0, t.card));
+    let fields = row()
+        .gap(space::S4)
+        .center_y()
+        .child(field("f-empty", "", "Search", false, p))
+        .child(field("f-focus", "checkout", "Search", true, p));
+
+    let bits = row()
+        .gap(space::S5)
+        .center_y()
+        .child(chip("c-pro", "Pro", accent, p))
+        .child(toggle("t-on", true, "Snap to pixel", p))
+        .child(toggle("t-off", false, "Reduce motion", p));
+
+    let tree = col()
+        .gap(space::S1)
+        .child(tree_row("r-0", "Checkout page", 0, false, p))
+        .child(tree_row("r-1", "Header", 1, false, p))
+        .child(tree_row("r-2", "Order summary", 1, true, p))
+        .child(tree_row("r-3", "Totals", 2, false, p));
 
     col()
         .w_full()
         .h_full()
-        .center()
-        .gap(14.0)
-        .fill(t.bg)
-        .child(title)
-        .child(sub)
-        .child(frame)
+        .gap(space::S6)
+        .padding(space::S8)
+        .fill(swatch(p))
+        .child(
+            text(if s.dark {
+                "CANVAS — components · dark"
+            } else {
+                "CANVAS — components · light"
+            })
+            .font(ui::control::title_style())
+            .color(rune::Color::srgba_u8(
+                p.text.r, p.text.g, p.text.b, p.text.a,
+            )),
+        )
+        .child(label("BUTTONS", p))
+        .child(buttons)
+        .child(label("FIELDS", p))
+        .child(fields)
+        .child(label("CHIP · TOGGLES", p))
+        .child(bits)
+        .child(label("LAYER ROWS", p))
+        .child(section("s-layers", "LAYERS", p, tree))
 }
 
 fn main() {
     rune::run(AppSpec::<State> {
-        // `--scene dark` / `--scene light` so headless --snap can capture both
-        // themes, which is what the pull-request rule in AGENTS.md needs.
+        // --scene dark|light so headless --snap captures both themes, which is
+        // what the pull-request rule in AGENTS.md needs.
         scenes: &[
             ("dark", |s: &mut State| s.dark = true),
             ("light", |s: &mut State| s.dark = false),
         ],
-        ..AppSpec::new("CANVAS", (420.0, 320.0), State::default, view)
+        ..AppSpec::new("CANVAS", (560.0, 520.0), State::default, view)
     });
 }

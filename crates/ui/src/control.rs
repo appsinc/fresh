@@ -1,0 +1,190 @@
+//! The primitives every screen is assembled from.
+//!
+//! **These draw. They do not decide.** A component reaching for application
+//! state is a bug — the caller owns the state and passes in what to render.
+//! That is what keeps `crates/client` the only place behaviour lives.
+//!
+//! Every surface takes a [`Palette`], so both themes come from one call site and
+//! neither can be forgotten. `cargo xtask check` fails on a literal colour in
+//! this crate for the same reason.
+
+use rune::{El, TextStyle, col, el, row, text};
+
+use crate::tokens::{Color, Palette, fixed, leading, radius, space, text as size, weight};
+
+/// Our type scale, not Rune's. The token work exists so that every glyph on
+/// screen traces back to the Paper export — using `rune::tok::type_` here would
+/// quietly reintroduce a second scale.
+#[must_use]
+pub fn label_style() -> TextStyle {
+    TextStyle::new(size::LABEL, f32::from(weight::MEDIUM)).lh(leading::LABEL)
+}
+
+#[must_use]
+pub fn body_style() -> TextStyle {
+    TextStyle::new(size::BODY, f32::from(weight::REGULAR)).lh(leading::UI)
+}
+
+#[must_use]
+pub fn ui_style() -> TextStyle {
+    TextStyle::new(size::UI, f32::from(weight::MEDIUM)).lh(leading::UI)
+}
+
+#[must_use]
+pub fn title_style() -> TextStyle {
+    TextStyle::new(size::TITLE, f32::from(weight::SEMIBOLD)).lh(leading::TITLE)
+}
+
+/// Bridge our token colour into Rune's. Tokens stay framework-free (so
+/// `crates/canvas` could use them without breaking D-006); this is the only
+/// place that conversion happens.
+fn c(v: Color) -> rune::Color {
+    rune::Color::srgba_u8(v.r, v.g, v.b, v.a)
+}
+
+/// Fully transparent — a ghost button's fill, and a tree row that is not selected.
+fn clear() -> rune::Color {
+    rune::Color::srgba_u8(0, 0, 0, 0)
+}
+
+/// How much weight a button carries. Figma's vocabulary, not Tailwind's (D-022).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Emphasis {
+    /// The one action a screen wants you to take.
+    Primary,
+    /// Available, not urged.
+    Secondary,
+    /// Present but quiet — toolbar and menu actions.
+    Ghost,
+}
+
+/// A button. `key` is required because Rune needs stable identity across frames
+/// for motion and accessibility to work.
+#[must_use]
+pub fn button(key: &str, label: &str, emphasis: Emphasis, p: Palette) -> El {
+    let (fill, fg, border) = match emphasis {
+        Emphasis::Primary => (c(p.accent), c(fixed::ON_ACCENT), None),
+        Emphasis::Secondary => (c(p.panel), c(p.text), Some(c(p.line_strong))),
+        Emphasis::Ghost => (clear(), c(p.text_dim), None),
+    };
+
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .center()
+        .h(28.0)
+        .px(space::S5)
+        .radius(radius::CONTROL)
+        .fill(fill)
+        .child(text(label).font(body_style()).color(fg));
+
+    if let Some(stroke) = border {
+        b = b.border(1.0, stroke);
+    }
+    b
+}
+
+/// A text field. `value` empty means the placeholder shows — the caller decides
+/// which, because only the caller knows whether the field is really empty.
+#[must_use]
+pub fn field(key: &str, value: &str, placeholder: &str, focused: bool, p: Palette) -> El {
+    let showing_placeholder = value.is_empty();
+    let shown = if showing_placeholder {
+        placeholder
+    } else {
+        value
+    };
+    let fg = if showing_placeholder {
+        p.text_faint
+    } else {
+        p.text
+    };
+    let stroke = if focused { p.accent } else { p.line_strong };
+
+    row()
+        .key(key)
+        .role("textbox")
+        .label(placeholder)
+        .focusable(true)
+        .center_y()
+        .h(28.0)
+        .px(space::S4)
+        .w(160.0)
+        .radius(radius::CONTROL)
+        .fill(c(p.well))
+        .border(1.0, c(stroke))
+        .child(text(shown).font(body_style()).color(c(fg)))
+}
+
+/// A small status or metadata pill.
+#[must_use]
+pub fn chip(key: &str, label: &str, tone: Color, p: Palette) -> El {
+    row()
+        .key(key)
+        .center()
+        .h(18.0)
+        .px(space::S3)
+        .radius(radius::PILL)
+        .fill(c(p.well))
+        .child(text(label).font(label_style()).color(c(tone)))
+}
+
+/// An on/off switch. The knob sits at one end or the other; Rune springs it.
+#[must_use]
+pub fn toggle(key: &str, on: bool, label: &str, p: Palette) -> El {
+    let track = if on { c(p.accent) } else { c(p.line_strong) };
+    let knob = el()
+        .key("knob")
+        .size(14.0, 14.0)
+        .radius(7.0)
+        .fill(c(fixed::ON_ACCENT))
+        .absolute(if on { 17.0 } else { 3.0 }, 3.0);
+
+    el().key(key)
+        .role("switch")
+        .label(label)
+        .checked(on)
+        .focusable(true)
+        .size(34.0, 20.0)
+        .radius(radius::PILL)
+        .fill(track)
+        .child(knob)
+}
+
+/// A labelled section inside a panel. The inspector is made of these.
+#[must_use]
+pub fn section(key: &str, title: &str, p: Palette, body: El) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .gap(space::S4)
+        .padding(space::S5)
+        .child(text(title).font(label_style()).color(c(p.text_faint)))
+        .child(body)
+}
+
+/// One row in the layer tree. `depth` indents; `selected` is the caller's state.
+#[must_use]
+pub fn tree_row(key: &str, label: &str, depth: u8, selected: bool, p: Palette) -> El {
+    let fg = if selected { p.text } else { p.text_dim };
+    // `well`, not `raised`: in the light palette `raised` is #FFFFFF, the same as
+    // `bg`, so a selected row would be invisible. Caught by rendering both themes.
+    let fill = if selected { c(p.well) } else { clear() };
+
+    row()
+        .key(key)
+        .role("treeitem")
+        .label(label)
+        .focusable(true)
+        .center_y()
+        .w_full()
+        .h(24.0)
+        .gap(space::S3)
+        .radius(radius::CONTROL)
+        .fill(fill)
+        .child(el().key("indent").size(f32::from(depth) * 12.0, 1.0))
+        .child(rune::icon(&crate::icon::FRAME, size::UI).color(c(fg)))
+        .child(text(label).font(body_style()).color(c(fg)))
+}
