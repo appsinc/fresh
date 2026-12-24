@@ -1,5 +1,5 @@
 {
-  "name": "canvas-api-spike",
+  "name": "canvas-api",
   "main": "build/worker/shim.mjs",
   "compatibility_date": "2026-12-01",
   "build": { "command": "cargo install -q worker-build --version 0.9.0 && worker-build --release" },
@@ -11,5 +11,22 @@
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["DocRoom"] }
-  ]
+  ],
+
+  // apps/auth, reached over a service binding and never over public HTTPS
+  // (D-031). Declared on the caller, which is why it lives here and not in
+  // apps/auth's config. Used for the JWKS, the revocation list and plan state
+  // — never per request.
+  "services": [
+    { "binding": "AUTH", "service": "canvas-auth" }
+  ],
+
+  "vars": {
+    // The RFC 8707 resource indicator agent tokens are audience-bound to. A
+    // token minted for anything else is refused (specs/0033-api.md).
+    "API_RESOURCE": "http://localhost:8788/mcp",
+    // Advertised in /.well-known/oauth-protected-resource so a harness can
+    // discover where to authorize.
+    "AUTH_URL": "http://localhost:8787"
+  }
 }

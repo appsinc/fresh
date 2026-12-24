@@ -39,6 +39,21 @@ proptest = "1"
 # compile, not that they behave the same. Needs `cargo install wasm-bindgen-cli`.
 wasm-bindgen-test = "0.3"
 
+# JWT verification in apps/api. "Auth issues, Rust verifies" (D-045) is a
+# signature check on the hot path, so this must work on wasm32 without the
+# Node or OpenSSL backends: `jsonwebtoken` 10 verifies with `ring`/`aws-lc` and
+# pulls C, so we use `jwt-compact`, which is pure Rust over `ed25519-dalek`.
+authz = { path = "crates/authz" }
+apiauth = { path = "crates/apiauth" }
+jwt-compact = { version = "0.8", default-features = false, features = ["ed25519-dalek"] }
+# The concrete key type jwt-compact verifies with; it does not re-export it.
+ed25519-dalek = { version = "2", default-features = false }
+# jwt-compact parses exp/iat into chrono types; the tests mint tokens with them.
+chrono = { version = "0.4", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64ct = { version = "1", features = ["alloc"] }
+
 # Third-party deps land here as they are introduced, never in a member Cargo.toml.
 # Seams waiting on their todos:
 #   wgpu                                          -> crates/canvas

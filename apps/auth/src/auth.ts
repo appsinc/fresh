@@ -20,6 +20,7 @@ import type { Env } from "./env";
 import { db } from "./db";
 import { countSeats, roleLabel } from "./seats";
 import { syncSeats } from "./billing/seats-sync";
+import { revoke, unrevoke } from "./revocations";
 import {
   paymentFailedEmail,
   resetPasswordEmail,
@@ -140,13 +141,22 @@ export function createAuth(env: Env, deps: AuthDeps = {}) {
           afterAddMember: async ({ member }) => {
             await syncSeatsQuietly(pool, stripeClient, member.organizationId);
           },
-          afterRemoveMember: async ({ member }) => {
+          afterRemoveMember: async ({ member, user }) => {
+            // The one case local verification cannot wait out: a removed
+            // person holds a valid token for up to fifteen more minutes
+            // (D-045). Written before the seat sync, because losing access is
+            // the part that matters and billing can be reconciled later.
+            await revoke(pool, "user", user.id, "removed from workspace");
             await syncSeatsQuietly(pool, stripeClient, member.organizationId);
           },
           afterUpdateMemberRole: async ({ member }) => {
             await syncSeatsQuietly(pool, stripeClient, member.organizationId);
           },
-          afterAcceptInvitation: async ({ invitation }) => {
+          afterAcceptInvitation: async ({ invitation, member }) => {
+            // Re-invited after being removed. Clearing the revocation here
+            // means they work immediately rather than waiting out a lockout
+            // nobody could explain to them.
+            await unrevoke(pool, "user", member.userId);
             await syncSeatsQuietly(pool, stripeClient, invitation.organizationId);
           },
         },
