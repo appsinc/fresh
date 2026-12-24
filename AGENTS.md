@@ -56,6 +56,49 @@ has no spec or todo, create them first; do not plan in chat or in scratch files.
   the rationale. Append-only: supersede, never edit. A decision recorded only in chat does
   not exist.
 
+### Asking the user — never ask a bare question
+
+A question with no recommendation hands the work back. Three options with no opinion is
+worse than one recommendation with its cost named: the user has to reconstruct the research
+you already did in order to answer, and the thing they are best placed to judge — whether
+the tradeoff is worth it — is the one thing a bare question does not put in front of them.
+
+**Do the research first.** Most apparently-open questions are already settled: by a decision
+in `0000-decisions.md` whose consequences nobody traced forward, by a spec in another
+directory, by a dependency's actual source, or by what already shipped. Ask only what
+research cannot settle, and say what you checked.
+
+**Then try to dissolve the question.** The best outcome is not a well-presented dilemma, it
+is discovering the dilemma was false — two options that looked exclusive turn out to be the
+same thing serialised differently, or one of them was already decided under another name.
+Reach for a question only once the dilemma survives being attacked.
+
+When a question does survive, it carries four things:
+
+1. **A recommended answer**, named as the recommendation. Not a lean, not a slight
+   preference — the answer you would ship if nobody replied.
+2. **The reasoning, anchored to something already recorded** — a decision, a spec, a
+   measurement, a verified fact about a dependency. "It seems cleaner" is not a reason, and
+   neither is a general principle with no path to this specific choice.
+3. **What each alternative actually costs**, not merely what it is. The reader should be
+   able to disagree with you about the cost rather than guess at it.
+4. **What the recommendation gives up.** Every real decision loses something. A
+   recommendation that appears to lose nothing has not been thought about hard enough.
+
+Keep the question itself short and put the research in the message around it, not buried
+inside the options — an option label is not the place to hide a paragraph.
+
+**This rule exists because it was broken.** A session asked whether `group-hover:` and
+`peer-*` should stay in the Tailwind subset given that no inspector control names them —
+three options, no recommendation, no research. The question was false. A hover state that
+changes a descendant is a **variant**, which D-33's variant matrix and D-36's state
+switcher already author; `group-hover:` is how that variant *serialises*, not something a
+designer ever types. The real question underneath was much narrower, and only visible after
+the research the question should have contained.
+
+When the user answers, record it as a decision in `0000-decisions.md` in the same session.
+An answer that lives only in chat is an answer nobody can find.
+
 ## The six things that are expensive to get wrong
 
 1. **Canvas content is not Rune elements.** The canvas is a single Rune element owning a
