@@ -22,6 +22,7 @@ import { db } from "./db";
 import { planFor } from "./billing/plan";
 import { syncSeats } from "./billing/seats-sync";
 import { countMembers, countSeats } from "./seats";
+import { pendingFor } from "./invitations";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -95,6 +96,22 @@ app.post("/internal/workspace/:id/seats/sync", async (c) => {
   assertEnv(c.env);
   const result = await syncSeats(db(c.env), stripeFor(c.env), c.req.param("id"));
   return c.json(result);
+});
+
+/**
+ * Invitations waiting for an address.
+ *
+ * The app asks after sign-in so somebody invited before they had an account
+ * is shown what is waiting rather than landing in an empty personal workspace
+ * wondering where the team went (D-046). Accepting stays an act — being
+ * placed inside somebody else's workspace by merely signing up would be a
+ * surprise in the wrong direction.
+ */
+app.get("/internal/invitations", async (c) => {
+  assertEnv(c.env);
+  const email = c.req.query("email");
+  if (!email) return c.json({ error: "email is required" }, 400);
+  return c.json({ invitations: await pendingFor(db(c.env), email) });
 });
 
 /**

@@ -19,6 +19,7 @@ import type { Pool } from "pg";
 import type { Env } from "./env";
 import { db } from "./db";
 import { countSeats, roleLabel } from "./seats";
+import { syncSeats } from "./billing/seats-sync";
 import {
   paymentFailedEmail,
   resetPasswordEmail,
@@ -130,6 +131,25 @@ export function createAuth(env: Env, deps: AuthDeps = {}) {
         ac,
         roles,
         allowUserToCreateOrganization: true,
+
+        // Stripe's quantity follows the seat count on every membership
+        // change, including the ones that *lower* it. Hanging this off hooks
+        // rather than off each endpoint means a path added later cannot
+        // forget to bill, or forget to stop billing.
+        organizationHooks: {
+          afterAddMember: async ({ member }) => {
+            await syncSeatsQuietly(pool, stripeClient, member.organizationId);
+          },
+          afterRemoveMember: async ({ member }) => {
+            await syncSeatsQuietly(pool, stripeClient, member.organizationId);
+          },
+          afterUpdateMemberRole: async ({ member }) => {
+            await syncSeatsQuietly(pool, stripeClient, member.organizationId);
+          },
+          afterAcceptInvitation: async ({ invitation }) => {
+            await syncSeatsQuietly(pool, stripeClient, invitation.organizationId);
+          },
+        },
         organizationLimit: 20,
         invitationExpiresIn: 60 * 60 * 24 * 7,
         sendInvitationEmail: async (data) => {
@@ -210,6 +230,22 @@ export function createAuth(env: Env, deps: AuthDeps = {}) {
       }),
     ],
   });
+}
+
+/**
+ * Reconcile seats without letting a billing hiccup fail a membership change.
+ *
+ * Removing somebody from a workspace must succeed even if Stripe is
+ * unreachable — the alternative is a person who cannot be removed because a
+ * third party is down. The quantity is reconciled from the member table, so a
+ * missed sync is corrected by the next change or a replay, never lost.
+ */
+async function syncSeatsQuietly(pool: Pool, stripe: Stripe, organizationId: string): Promise<void> {
+  try {
+    await syncSeats(pool, stripe, organizationId);
+  } catch (err) {
+    console.error(`seat sync failed for workspace ${organizationId}: ${(err as Error).message}`);
+  }
 }
 
 /**
