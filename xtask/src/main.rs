@@ -46,7 +46,7 @@ type Check = (&'static str, fn(&Path) -> Result<(), Vec<String>>);
 
 fn run_checks() -> ExitCode {
     let root = repo_root();
-    let checks: [Check; 8] = [
+    let checks: [Check; 9] = [
         ("renderer does not depend on rune", check_renderer_rune),
         ("portable crates stay portable", check_portable),
         ("apps/auth is the only JS package", check_single_js_package),
@@ -55,6 +55,7 @@ fn run_checks() -> ExitCode {
         ("no literal colours in crates/ui", check_no_literal_colors),
         ("generated tokens are up to date", check_tokens_current),
         ("the capability matrix does not overlap", check_matrix_split),
+        ("apps/api writes no auth table", check_no_cross_writes),
     ];
 
     let mut failed = false;
@@ -392,4 +393,100 @@ fn check_matrix_split(root: &Path) -> Result<(), Vec<String>> {
     } else {
         Err(problems)
     }
+}
+
+/// **apps/api reads the auth tables and writes none of them.**
+///
+/// One Postgres, two owners (`0014-system-design.md`). `apps/auth` owns
+/// identity and workspaces; `apps/api` owns files, folders, links and
+/// comments. Each runs its own migrations.
+///
+/// Two writers to one table collide the first time nobody is watching, and the
+/// collision is silent — the loser's write simply is not there, discovered
+/// later as "my invitation disappeared". A convention does not survive the
+/// afternoon somebody needs one quick update; this does.
+///
+/// Reads are deliberately fine: `apps/api` must join against `member` on every
+/// authorization query.
+fn check_no_cross_writes(root: &Path) -> Result<(), Vec<String>> {
+    /// Owned by `apps/auth`. `revocation` and `stripe_event` are its own too,
+    /// and are written only there.
+    const AUTH_TABLES: [&str; 9] = [
+        "user",
+        "session",
+        "account",
+        "verification",
+        "organization",
+        "member",
+        "invitation",
+        "subscription",
+        "revocation",
+    ];
+    const WRITES: [&str; 3] = ["insert into", "update ", "delete from"];
+
+    let mut problems = Vec::new();
+    for dir in ["apps/api/src", "apps/api/migrations", "crates/store/src"] {
+        let base = root.join(dir);
+        if !base.exists() {
+            continue;
+        }
+        for path in rust_and_sql_files(&base) {
+            let Ok(source) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            // Tests set up fixtures in auth tables on purpose; they are not
+            // the running Worker, and forbidding them would mean no
+            // integration test could seed a workspace.
+            if path.components().any(|c| c.as_os_str() == "tests") {
+                continue;
+            }
+            let lowered = source.to_lowercase();
+            for table in AUTH_TABLES {
+                for verb in WRITES {
+                    for pattern in [
+                        format!("{verb}{table} "),
+                        format!("{verb}\"{table}\""),
+                        format!("{verb}{table}("),
+                    ] {
+                        if lowered.contains(&pattern) {
+                            problems.push(format!(
+                                "{} writes `{table}`, which apps/auth owns \
+                                 (0014-system-design.md). Two writers to one table collide \
+                                 silently — ask apps/auth over the service binding instead.",
+                                path.display()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    problems.sort();
+    problems.dedup();
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
+/// Every `.rs` and `.sql` under `base`, recursively.
+fn rust_and_sql_files(base: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![base.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs" || e == "sql") {
+                out.push(path);
+            }
+        }
+    }
+    out
 }

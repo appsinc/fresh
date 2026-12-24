@@ -1,0 +1,24 @@
+[package]
+name = "store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# No `worker`. This crate is the product tables and the queries against them,
+# and it compiles natively so the SQL can be tested against real Postgres
+# without a Worker in the way.
+tokio-postgres.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+# `runtime` brings `tokio_postgres::connect`, which opens its own TCP socket.
+# The Worker build cannot have it — there is no socket to open on wasm32, which
+# is why Hyperdrive hands us one — but the tests connect normally. A
+# dev-dependency is exactly the right scope: it never reaches the cdylib.
+tokio-postgres = { version = "0.7", features = ["runtime"] }
+
+[lints]
+workspace = true

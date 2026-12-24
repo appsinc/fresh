@@ -17,6 +17,13 @@
   // (D-031). Declared on the caller, which is why it lives here and not in
   // apps/auth's config. Used for the JWKS, the revocation list and plan state
   // — never per request.
+  // Postgres through Hyperdrive (D-029). apps/api owns the product tables and
+  // its own migrations; it reads apps/auth's membership tables and writes none
+  // of them, which `cargo xtask check` enforces.
+  "hyperdrive": [
+    { "binding": "DB", "id": "<set-after-provisioning>", "localConnectionString": "postgresql://canvas:canvas@localhost:5433/canvas" }
+  ],
+
   "services": [
     { "binding": "AUTH", "service": "canvas-auth" }
   ],

@@ -14,6 +14,11 @@ crate-type = ["cdylib", "rlib"]
 apiauth.workspace = true
 authz.workspace = true
 serde_json.workspace = true
+getrandom.workspace = true
+tokio-postgres.workspace = true
+futures-util.workspace = true
+store.workspace = true
+wasm-bindgen-futures = "0.4"
 worker.workspace = true
 
 [lints]
