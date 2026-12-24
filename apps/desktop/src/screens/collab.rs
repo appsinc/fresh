@@ -270,7 +270,7 @@ pub(super) fn share_modal(p: Palette) -> El {
                 .center_y()
                 .gap(space::S3)
                 .child(
-                    text("view.canvas.design/f/checkout-flow/k3Xm9Q")
+                    text("view.canvas.design/f/checkout-flow/9MKQ2XV7NPR4ST8WY1ZB3CJNHD")
                         .font(label_style())
                         .color(c(p.text_dim)),
                 )

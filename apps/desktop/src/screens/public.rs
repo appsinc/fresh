@@ -105,7 +105,7 @@ pub(super) fn password_gate(p: Palette) -> El {
         .h_full()
         .center()
         .gap(space::S6)
-        .fill(c(p.canvas))
+        .fill(c(p.bg))
         .child(rune::icon(&ui::icon::LOCK, 28.0).color(c(p.text_faint)))
         .child(
             text("This link needs a password")
