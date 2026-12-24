@@ -9,9 +9,10 @@
 
 #![forbid(unsafe_code)]
 
+mod canvas_host;
 mod screens;
 
-use rune::{AppSpec, Cx, El, Key, KeyEvent, Tx, col, row, text};
+use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, row, text};
 use ui::c;
 use ui::control::{body_style, label_style};
 use ui::tokens::{Palette, space};
@@ -24,10 +25,32 @@ type Scene = (&'static str, fn(&mut State));
 struct State {
     dark: bool,
     screen: usize,
+    /// Show the GPU canvas instead of the gallery. Not a product mode — it is
+    /// the spike surface for `0005-canvas-gpu-seam`.
+    canvas: bool,
+    /// The canvas viewport.
+    ///
+    /// **This lives in app state rather than in the compositor, and it has to.**
+    /// `App::compositor` takes the compositor by value and hands back no handle,
+    /// so a key or drag handler has no way to reach it. The supported path is the
+    /// other direction: the handler moves state, and the compositor reads it
+    /// through `f.rt.state`. That is also what makes a pan a `Tx::live_only`
+    /// change — it moves state the *canvas* reads, not state the view reads.
+    view: canvas::View,
+}
+
+impl canvas_host::HasView for State {
+    fn canvas_view(&self) -> canvas::View {
+        self.view
+    }
 }
 
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let p = Palette::new(s.dark);
+
+    if s.canvas {
+        return canvas_view(&p);
+    }
 
     // A thin strip naming what you are looking at, so a screenshot is
     // self-describing in a pull request.
@@ -51,7 +74,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         )
         .child(row().key("sp").grow(1.0))
         .child(
-            text("←/→ screen · T theme")
+            text("←/→ screen · T theme · C canvas")
                 .font(label_style())
                 .color(c(p.text_faint)),
         )
@@ -76,13 +99,64 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         )
 }
 
+/// The canvas surface. Editor chrome is a normal Rune app; the canvas itself is
+/// **one Rune element owning a custom GPU draw** (D-005), which is the effect
+/// slot below. Nothing inside it is a Rune element.
+fn canvas_view(p: &Palette) -> El {
+    let caption = row()
+        .key("caption")
+        .w_full()
+        .h(22.0)
+        .center_y()
+        .gap(space::S4)
+        .px(space::S5)
+        .fill(c(p.canvas))
+        .child(
+            text("canvas / gpu seam")
+                .font(label_style())
+                .color(c(p.text)),
+        )
+        .child(
+            text("19,200 nodes · ~4,300 drawn after culling · rune-paint Instance ABI")
+                .font(label_style())
+                .color(c(p.text_faint)),
+        )
+        .child(row().key("sp").grow(1.0))
+        .child(
+            text("←/→/↑/↓ pan · +/− zoom · C gallery · T theme")
+                .font(label_style())
+                .color(c(p.text_faint)),
+        );
+
+    col()
+        .key("canvas-screen")
+        .w_full()
+        .h_full()
+        .fill(c(p.canvas))
+        .child(caption)
+        .child(
+            row()
+                .key("stage")
+                .w_full()
+                .grow(1.0)
+                .px(space::S6)
+                .py(space::S6)
+                .child(
+                    rune::effect(canvas_host::SLOT)
+                        .key(canvas_host::KEY)
+                        .w_full()
+                        .h_full(),
+                ),
+        )
+}
+
 /// Expands `(index, key)` into a dark and a light scene per screen.
 ///
 /// `scenes` wants `fn(&mut State)`, so every entry must be a *non-capturing*
 /// closure — the index has to be substituted literally, which is why this is a
 /// macro and not a loop. `concat!` builds the key at compile time.
 macro_rules! scenes {
-    ($(($i:expr, $k:literal)),* $(,)?) => {
+    ($(($i:expr, $k:literal)),* $(,)? ; $($ck:literal),* $(,)?) => {
         &[$(
             (
                 concat!($k, "-dark"),
@@ -95,6 +169,21 @@ macro_rules! scenes {
                 concat!($k, "-light"),
                 (|s: &mut State| {
                     s.screen = $i;
+                    s.dark = false;
+                }) as fn(&mut State),
+            ),
+        )* $(
+            (
+                concat!($ck, "-dark"),
+                (|s: &mut State| {
+                    s.canvas = true;
+                    s.dark = true;
+                }) as fn(&mut State),
+            ),
+            (
+                concat!($ck, "-light"),
+                (|s: &mut State| {
+                    s.canvas = true;
                     s.dark = false;
                 }) as fn(&mut State),
             ),
@@ -173,7 +262,21 @@ const SCENES: &[Scene] = scenes![
     (61, "f3"),
     (62, "f4"),
     (63, "f5"),
+    // Scenes past the gallery's 64 screens. **Appended, never inserted** —
+    // `0013-screen-fidelity` diffs `--scene <key>` captures against artboards, so
+    // a shifted index turns a harness bug into what looks like a design
+    // regression. Indices 0..=63 are unchanged.
+    ;
+    "canvas",
 ];
+
+/// Scenes that are not gallery screens. Kept as a count rather than a second
+/// table so `scenes_match_screens` can state exactly what it is allowing for.
+///
+/// `cfg(test)` because only that assertion reads it. It is a constant, not a
+/// branch: nothing about the built program changes.
+#[cfg(test)]
+const EXTRA_SCENES: usize = 2;
 
 /// Gallery navigation. Nothing here is product behaviour — it exists so the
 /// 64 screens can be browsed without rebuilding, and goes away with the
@@ -182,9 +285,47 @@ const SCENES: &[Scene] = scenes![
 /// Split from [`on_key`] so it can be tested: `Tx` needs a live runtime, and
 /// a seam that exists only for a test is worse than no test at all.
 ///
-/// Returns true when the key was ours, which is what consumes it.
-fn navigate(s: &mut State, key: &Key) -> bool {
+/// What a key did, which decides whether the frame has to commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Handled {
+    /// Not ours; the key passes through.
+    No,
+    /// Rebuild the view — a different screen, a different theme.
+    Commit,
+    /// Only the canvas viewport moved. **No commit, no relayout, no instance
+    /// rebuild** — the whole of `0005-canvas-renderer.md`'s "a pan must reach
+    /// stage five and nothing else".
+    LiveOnly,
+}
+
+/// Returns what the key did, which is what consumes it.
+pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
     let last = screens::SCREENS.len() - 1;
+
+    // On the canvas, the arrows pan instead of changing screen. A pan is a
+    // viewport change, so it never commits.
+    if s.canvas {
+        let step = 64.0;
+        match key {
+            Key::Right => s.view.pan[0] += step,
+            Key::Left => s.view.pan[0] -= step,
+            Key::Down => s.view.pan[1] += step,
+            Key::Up => s.view.pan[1] -= step,
+            Key::Text(c) if c == "+" || c == "=" => s.view.zoom *= 1.25,
+            Key::Text(c) if c == "-" => s.view.zoom /= 1.25,
+            Key::Text(c) if c.eq_ignore_ascii_case("t") => {
+                s.dark = !s.dark;
+                return Handled::Commit;
+            }
+            Key::Text(c) if c.eq_ignore_ascii_case("c") => {
+                s.canvas = false;
+                return Handled::Commit;
+            }
+            _ => return Handled::No,
+        }
+        return Handled::LiveOnly;
+    }
+
     match key {
         // Wrapping at both ends matters more than it sounds: F-5 is the last
         // screen and D-01 the first, and they are the two you most want to
@@ -194,27 +335,47 @@ fn navigate(s: &mut State, key: &Key) -> bool {
         Key::Home => s.screen = 0,
         Key::End => s.screen = last,
         Key::Text(c) if c.eq_ignore_ascii_case("t") => s.dark = !s.dark,
-        _ => return false,
+        // The canvas is not one of the 64 designed screens, so an arrow walk
+        // never reaches it. Without a key it is reachable only by `--scene`,
+        // which is honoured only alongside `--snap` — so in a normal window it
+        // would not be reachable at all.
+        Key::Text(c) if c.eq_ignore_ascii_case("c") => s.canvas = !s.canvas,
+        _ => return Handled::No,
     }
-    true
+    Handled::Commit
 }
 
 /// Nothing in the gallery takes focus, so every key arrives here.
-fn on_key(s: &mut State, k: &KeyEvent, _: &mut Tx) -> bool {
-    navigate(s, &k.key)
+fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
+    match navigate(s, &k.key) {
+        Handled::No => false,
+        Handled::Commit => true,
+        Handled::LiveOnly => {
+            // The canvas is not built from Rune elements (D-005), so a viewport
+            // change moves nothing the *view* reads. Committing would rebuild
+            // and relayout the whole shell to draw an identical tree.
+            tx.live_only();
+            true
+        }
+    }
 }
 
 fn main() {
-    rune::run(AppSpec::<State> {
+    // `App::new(..).compositor(..)` rather than `rune::run(..)`: the compositor is
+    // how our own GPU draw gets into Rune's pass, and `rune::run` has no seam for
+    // one. Everything else about the spec is unchanged.
+    App::new(AppSpec::<State> {
         scenes: SCENES,
         on_key: Some(on_key),
         ..AppSpec::new("CANVAS", (1200.0, 760.0), State::default, view)
-    });
+    })
+    .compositor(canvas_host::CanvasCompositor::new(canvas_host::demo_scene()))
+    .run();
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Key, SCENES, State, navigate, screens::SCREENS};
+    use super::{Handled, Key, SCENES, State, navigate, screens::SCREENS};
 
     /// Both ends wrap. Without this the gallery dead-ends on D-01 and F-5,
     /// which are exactly the two screens worth flipping between.
@@ -223,12 +384,12 @@ mod tests {
         let last = SCREENS.len() - 1;
         let mut s = State::default();
 
-        assert!(navigate(&mut s, &Key::Left), "left is ours");
+        assert_ne!(navigate(&mut s, &Key::Left), Handled::No, "left is ours");
         assert_eq!(
             s.screen, last,
             "back from the first screen reaches the last"
         );
-        assert!(navigate(&mut s, &Key::Right));
+        assert_ne!(navigate(&mut s, &Key::Right), Handled::No);
         assert_eq!(
             s.screen, 0,
             "forward from the last screen reaches the first"
@@ -254,21 +415,78 @@ mod tests {
         assert_eq!(s.screen, 0, "the walk came back around");
     }
 
+    /// The canvas is not in the arrow walk, so `C` is the only way to reach it
+    /// in a window: `--scene` is honoured only alongside `--snap`.
+    #[test]
+    fn c_toggles_the_canvas_surface() {
+        let mut s = State::default();
+        assert!(!s.canvas, "the gallery is the default");
+        assert_ne!(
+            navigate(&mut s, &Key::Text("c".into())),
+            Handled::No,
+            "c is ours"
+        );
+        assert!(s.canvas, "and reaches the canvas");
+        assert_ne!(
+            navigate(&mut s, &Key::Text("C".into())),
+            Handled::No,
+            "upper case too"
+        );
+        assert!(!s.canvas, "and back to the gallery");
+    }
+
     #[test]
     fn t_toggles_the_theme_and_unknown_keys_pass_through() {
         let mut s = State::default();
         let dark = s.dark;
-        assert!(navigate(&mut s, &Key::Text("T".into())), "upper case too");
+        assert_ne!(
+            navigate(&mut s, &Key::Text("T".into())),
+            Handled::No,
+            "upper case too"
+        );
         assert_ne!(s.dark, dark);
-        assert!(navigate(&mut s, &Key::Text("t".into())));
+        assert_ne!(navigate(&mut s, &Key::Text("t".into())), Handled::No);
         assert_eq!(s.dark, dark, "and back");
 
         let before = (s.screen, s.dark);
-        assert!(
-            !navigate(&mut s, &Key::Text("q".into())),
+        assert_eq!(
+            navigate(&mut s, &Key::Text("q".into())),
+            Handled::No,
             "a key we do not bind must not be consumed"
         );
         assert_eq!((s.screen, s.dark), before, "and must change nothing");
+    }
+
+    /// **Panning the canvas must not ask for a commit.** The canvas is not built
+    /// from Rune elements, so a viewport change moves nothing the view reads —
+    /// committing would rebuild and relayout the whole shell to draw an
+    /// identical tree. This is `Tx::live_only()`'s reason to exist, and the one
+    /// claim `0005-canvas-renderer.md` puts a 1 ms budget on.
+    #[test]
+    fn panning_the_canvas_is_live_only_and_changing_screen_is_not() {
+        let mut s = State {
+            canvas: true,
+            ..State::default()
+        };
+
+        for key in [Key::Right, Key::Left, Key::Up, Key::Down] {
+            assert_eq!(navigate(&mut s, &key), Handled::LiveOnly, "{key:?} pans");
+        }
+        assert_eq!(
+            navigate(&mut s, &Key::Text("+".into())),
+            Handled::LiveOnly,
+            "zoom is a viewport change too"
+        );
+        assert_eq!(s.view.pan, [0.0, 0.0], "equal and opposite pans cancel");
+        assert!(s.view.zoom > 1.0, "and the zoom took");
+
+        // Leaving the canvas changes what the view builds, so it must commit.
+        assert_eq!(navigate(&mut s, &Key::Text("t".into())), Handled::Commit);
+        assert_eq!(navigate(&mut s, &Key::Text("c".into())), Handled::Commit);
+        assert!(!s.canvas);
+
+        // And on the gallery, the arrows change screen again rather than pan.
+        assert_eq!(navigate(&mut s, &Key::Right), Handled::Commit);
     }
 
     /// A scene whose index points at the wrong screen silently captures the
@@ -277,8 +495,8 @@ mod tests {
     fn scenes_match_screens() {
         assert_eq!(
             SCENES.len(),
-            SCREENS.len() * 2,
-            "one dark and one light each"
+            SCREENS.len() * 2 + super::EXTRA_SCENES,
+            "one dark and one light each, plus the non-gallery scenes"
         );
         for (i, screen) in SCREENS.iter().enumerate() {
             let (dark, light) = (&SCENES[i * 2], &SCENES[i * 2 + 1]);
