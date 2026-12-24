@@ -11,7 +11,7 @@
 
 mod screens;
 
-use rune::{AppSpec, Cx, El, col, row, text};
+use rune::{AppSpec, Cx, El, Key, KeyEvent, Tx, col, row, text};
 use ui::c;
 use ui::control::{body_style, label_style};
 use ui::tokens::{Palette, space};
@@ -40,11 +40,21 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .px(space::S5)
         .fill(c(p.canvas))
         .child(
-            text(screens::title(s.screen))
+            text(format!("{} / {}", s.screen + 1, screens::SCREENS.len()))
                 .font(label_style())
                 .color(c(p.text_faint)),
         )
+        .child(
+            text(screens::title(s.screen))
+                .font(label_style())
+                .color(c(p.text)),
+        )
         .child(row().key("sp").grow(1.0))
+        .child(
+            text("←/→ screen · T theme")
+                .font(label_style())
+                .color(c(p.text_faint)),
+        )
         .child(
             text(if s.dark { "dark" } else { "light" })
                 .font(body_style())
@@ -165,16 +175,101 @@ const SCENES: &[Scene] = scenes![
     (63, "f5"),
 ];
 
+/// Gallery navigation. Nothing here is product behaviour — it exists so the
+/// 64 screens can be browsed without rebuilding, and goes away with the
+/// gallery itself.
+///
+/// Split from [`on_key`] so it can be tested: `Tx` needs a live runtime, and
+/// a seam that exists only for a test is worse than no test at all.
+///
+/// Returns true when the key was ours, which is what consumes it.
+fn navigate(s: &mut State, key: &Key) -> bool {
+    let last = screens::SCREENS.len() - 1;
+    match key {
+        // Wrapping at both ends matters more than it sounds: F-5 is the last
+        // screen and D-01 the first, and they are the two you most want to
+        // flip between when checking a token against its use.
+        Key::Right | Key::Down => s.screen = if s.screen == last { 0 } else { s.screen + 1 },
+        Key::Left | Key::Up => s.screen = if s.screen == 0 { last } else { s.screen - 1 },
+        Key::Home => s.screen = 0,
+        Key::End => s.screen = last,
+        Key::Text(c) if c.eq_ignore_ascii_case("t") => s.dark = !s.dark,
+        _ => return false,
+    }
+    true
+}
+
+/// Nothing in the gallery takes focus, so every key arrives here.
+fn on_key(s: &mut State, k: &KeyEvent, _: &mut Tx) -> bool {
+    navigate(s, &k.key)
+}
+
 fn main() {
     rune::run(AppSpec::<State> {
         scenes: SCENES,
+        on_key: Some(on_key),
         ..AppSpec::new("CANVAS", (1200.0, 760.0), State::default, view)
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SCENES, State, screens::SCREENS};
+    use super::{Key, SCENES, State, navigate, screens::SCREENS};
+
+    /// Both ends wrap. Without this the gallery dead-ends on D-01 and F-5,
+    /// which are exactly the two screens worth flipping between.
+    #[test]
+    fn navigation_wraps_at_both_ends() {
+        let last = SCREENS.len() - 1;
+        let mut s = State::default();
+
+        assert!(navigate(&mut s, &Key::Left), "left is ours");
+        assert_eq!(
+            s.screen, last,
+            "back from the first screen reaches the last"
+        );
+        assert!(navigate(&mut s, &Key::Right));
+        assert_eq!(
+            s.screen, 0,
+            "forward from the last screen reaches the first"
+        );
+
+        navigate(&mut s, &Key::End);
+        assert_eq!(s.screen, last);
+        navigate(&mut s, &Key::Home);
+        assert_eq!(s.screen, 0);
+    }
+
+    /// Every screen is reachable by holding one arrow, and the walk returns
+    /// to where it started — an off-by-one in the wrap would strand a screen.
+    #[test]
+    fn one_arrow_reaches_every_screen() {
+        let mut s = State::default();
+        let mut seen = vec![false; SCREENS.len()];
+        for _ in 0..SCREENS.len() {
+            seen[s.screen] = true;
+            navigate(&mut s, &Key::Right);
+        }
+        assert!(seen.iter().all(|&v| v), "an arrow walk missed a screen");
+        assert_eq!(s.screen, 0, "the walk came back around");
+    }
+
+    #[test]
+    fn t_toggles_the_theme_and_unknown_keys_pass_through() {
+        let mut s = State::default();
+        let dark = s.dark;
+        assert!(navigate(&mut s, &Key::Text("T".into())), "upper case too");
+        assert_ne!(s.dark, dark);
+        assert!(navigate(&mut s, &Key::Text("t".into())));
+        assert_eq!(s.dark, dark, "and back");
+
+        let before = (s.screen, s.dark);
+        assert!(
+            !navigate(&mut s, &Key::Text("q".into())),
+            "a key we do not bind must not be consumed"
+        );
+        assert_eq!((s.screen, s.dark), before, "and must change nothing");
+    }
 
     /// A scene whose index points at the wrong screen silently captures the
     /// wrong screenshot, which is worse than capturing none.
