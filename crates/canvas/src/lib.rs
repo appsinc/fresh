@@ -27,7 +27,10 @@
 
 extern crate alloc;
 
-pub mod render;
+/// Measuring what an interaction costs us, against the budgets in
+/// `0005-canvas-renderer.md`.
+pub mod bench;
+mod render;
 pub mod scene;
 pub mod view;
 
