@@ -234,6 +234,20 @@ Before reporting *anything* done:
 | No clipping primitive works: `clipPath` polygons render as their bounds, SVG `<defs>`/`<clipPath>` are dropped, and `position: absolute` is rewritten to `relative` on overlays | Compose split or angled surfaces out of real sibling boxes instead |
 | Artboard-level CSS custom-property overrides do **not** cascade | Recolour per node |
 
+### Rune traps that have already cost time
+
+Every one of these **compiles, exits 0, and is wrong**. None were caught by a tool result;
+all were caught by looking at the render.
+
+| Trap | Rule |
+|---|---|
+| `El::wrap()` is **text** wrapping. On a `row()` of items it compiles, does nothing, and the overflow runs off-screen — F-3 showed 14 of 54 icons and D-23 showed 5 of 12 frames | Use `.flex_wrap()` for a wrapping row or column. Keep `.wrap()` for `text()` only |
+| The headless flag is `--scene <key> --snap <path>`. `--out` is a frames **directory** — `--snap --scene k --out shot.png` exits 0 and creates a *directory* named `shot.png` | Check that the file exists and that the images differ: `md5 -q *.png \| sort -u \| wc -l` should equal the scene count |
+| Artwork ink `#161618` is within a shade of the dark canvas, so an unbordered artwork plate has no edge and the page reads as bars floating on nothing | Use `ui::chrome::artwork_plate`, never a bare literal fill. The fill is literal because artwork does not flip; the *edge* comes from the palette because it is chrome |
+| `radius` is uniform and there is no clip builder, so two rounded rects cannot make a hard seam — the upper one's corners let the lower one show through | Split at a radius small enough that the seam is a hairline, or redraw the shape |
+| A scene table of non-capturing `fn` pointers cannot be built in a loop | Generate it with a macro over `(index, key)` literals, and test that scene *n* really selects screen *n* |
+
+
 ## Design
 
 - **The design file is the source of truth for screens**, not a screenshot in a doc. It is

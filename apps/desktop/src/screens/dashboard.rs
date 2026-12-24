@@ -16,7 +16,7 @@ const FILES: &[(&str, &str)] = &[
     ("Pricing page", "Edited 22 days ago"),
 ];
 
-fn side(p: Palette, active: &str) -> El {
+pub(super) fn side(p: Palette, active: &str) -> El {
     let item = |k: &'static str, label: &'static str| tree_row(k, label, 0, label == active, p);
     rail(
         p,
@@ -63,7 +63,7 @@ fn side(p: Palette, active: &str) -> El {
     )
 }
 
-fn header(p: Palette, title: &str) -> El {
+pub(super) fn header(p: Palette, title: &str) -> El {
     row()
         .key("hdr")
         .w_full()
@@ -76,17 +76,20 @@ fn header(p: Palette, title: &str) -> El {
         .child(button("new", "New file", Emphasis::Primary, p))
 }
 
-fn card(key: &'static str, name: &'static str, meta: &'static str, accent: bool, p: Palette) -> El {
+pub(super) fn card(
+    key: &'static str,
+    name: &'static str,
+    meta: &'static str,
+    accent: bool,
+    p: Palette,
+) -> El {
     // Artwork does not follow the app theme — a thumbnail is the user's design.
     let ink = |r: u8, g: u8, b: u8| rune::Color::srgba_u8(r, g, b, 255);
-    let thumb = col()
-        .key("th")
+    let thumb = ui::chrome::artwork_plate("th", p)
         .w_full()
         .h(104.0)
         .gap(space::S3)
         .padding(space::S5)
-        .radius(radius::CARD)
-        .fill(ink(0x16, 0x16, 0x18))
         .child(
             el().key("b1")
                 .size(70.0, 8.0)
@@ -118,7 +121,7 @@ fn card(key: &'static str, name: &'static str, meta: &'static str, accent: bool,
         .child(text(meta).font(label_style()).color(c(p.text_faint)))
 }
 
-fn frame(p: Palette, content: El, active: &str) -> El {
+pub(super) fn frame(p: Palette, content: El, active: &str) -> El {
     col()
         .key("dash")
         .w_full()
@@ -143,7 +146,7 @@ pub(super) fn recents(p: Palette) -> El {
         .key("grid")
         .w(620.0)
         .gap(space::S6)
-        .wrap()
+        .flex_wrap()
         .padding(space::S8);
     for (i, (name, meta)) in FILES.iter().enumerate() {
         grid = grid.child(card(

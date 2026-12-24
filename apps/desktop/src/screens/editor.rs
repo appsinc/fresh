@@ -22,7 +22,7 @@ const LAYERS: &[(&str, u8, bool)] = &[
     ("Trust badges", 1, false),
 ];
 
-fn left_rail(p: Palette) -> El {
+pub(super) fn left_rail(p: Palette) -> El {
     let mut layers = col().key("layers").w_full().gap(1.0).px(space::S3);
     for (i, (label, depth, sel)) in LAYERS.iter().enumerate() {
         layers = layers.child(tree_row(
@@ -59,7 +59,7 @@ fn left_rail(p: Palette) -> El {
     )
 }
 
-fn right_inspector(p: Palette, node: Option<&str>) -> El {
+pub(super) fn right_inspector(p: Palette, node: Option<&str>) -> El {
     let Some(name) = node else {
         return inspector(
             p,
@@ -141,7 +141,7 @@ fn right_inspector(p: Palette, node: Option<&str>) -> El {
     )
 }
 
-fn canvas(p: Palette, selected: bool) -> El {
+pub(super) fn canvas(p: Palette, selected: bool) -> El {
     col()
         .key("canvas")
         .grow(1.0)
@@ -179,7 +179,7 @@ fn canvas(p: Palette, selected: bool) -> El {
         )
 }
 
-fn status_bar(p: Palette, text_left: &str) -> El {
+pub(super) fn status_bar(p: Palette, text_left: &str) -> El {
     row()
         .key("status")
         .w_full()
@@ -250,4 +250,38 @@ pub(super) fn focus_mode(p: Palette) -> El {
         .child(tab_bar(p, vec![tab("t1", "Checkout flow", true, p)]))
         .child(row().key("body").w_full().grow(1.0).child(canvas(p, true)))
         .child(status_bar(p, "Focus mode · ⇧⌘\\ to exit"))
+}
+
+/// The editor shell with an arbitrary panel swapped in. Every remaining editor
+/// screen in the design file is this plus one difference, which is why the
+/// shell is built once rather than per screen.
+pub(super) fn with_panels(
+    p: Palette,
+    key: &'static str,
+    rail_override: Option<El>,
+    inspector_override: Option<El>,
+    status: &str,
+    overlay: Option<El>,
+) -> El {
+    let body = row()
+        .key("body")
+        .w_full()
+        .grow(1.0)
+        .child(rail_override.unwrap_or_else(|| left_rail(p)))
+        .child(canvas(p, true))
+        .child(inspector_override.unwrap_or_else(|| right_inspector(p, Some("Button · Primary"))));
+
+    let mut stack = col()
+        .key(key)
+        .w_full()
+        .h_full()
+        .fill(c(p.bg))
+        .child(tab_bar(p, vec![tab("t1", "Checkout flow", true, p)]))
+        .child(body)
+        .child(status_bar(p, status));
+
+    if let Some(o) = overlay {
+        stack = stack.child(o);
+    }
+    stack
 }
