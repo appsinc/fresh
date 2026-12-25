@@ -24,6 +24,18 @@ env:
   CARGO_TERM_COLOR: always
   # A failing build should say which crate, not scroll.
   RUST_BACKTRACE: 1
+  # **Debug info off, because the linker died without it off.**
+  #
+  # Measured on the first run: linking `desktop` killed `cc` with
+  # `ld terminated with signal 7 [Bus error], core dumped`. That link line
+  # carries ~120 rlibs — Rune is most of them — and with full debug info the
+  # artefacts and the linker's own memory exceed what a runner has.
+  #
+  # `debug = 0` keeps every assertion and every test behaviour identical; it
+  # only removes the DWARF a human would need at a breakpoint, which nothing in
+  # CI does. `RUST_BACKTRACE` still names the function that panicked.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
   ci:
@@ -57,6 +69,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # A runner ships ~25 GB of toolchains this build never touches, and the
+      # debug target directory for this workspace is large enough that the
+      # difference matters. Paired with `debug = 0` above: together they are
+      # why the link completes.
+      - name: Reclaim runner disk
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          df -h / | tail -1
 
       - name: Rust toolchain
         run: |
