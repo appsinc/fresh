@@ -89,7 +89,10 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, _: &mut Tx) -> bool {
 /// `ws://127.0.0.1:8810` is all scheme and loopback; what distinguishes one
 /// development room from another is the port, and that is what a reader needs
 /// to compare two tabs.
+/// The browser normalises `ws://host:port` to a trailing slash, which is noise
+/// in a strip whose job is to be read at a glance.
 fn room_of(url: &str) -> String {
+    let url = url.trim_end_matches('/');
     url.rsplit_once(':')
         .map_or_else(|| url.to_string(), |(_, port)| format!("room :{port}"))
 }
@@ -190,4 +193,20 @@ fn document(s: &State, p: Palette) -> El {
                 .font(label_style())
                 .color(c(p.text_faint)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::room_of;
+
+    #[test]
+    fn a_room_is_named_by_its_port() {
+        assert_eq!(room_of("ws://127.0.0.1:8810/"), "room :8810");
+        assert_eq!(room_of("ws://127.0.0.1:9000"), "room :9000");
+    }
+
+    #[test]
+    fn something_with_no_port_is_shown_as_it_is() {
+        assert_eq!(room_of("loopback"), "loopback");
+    }
 }
