@@ -222,6 +222,12 @@ impl<T: Transport> SyncClient<T> {
                 }
                 applied
             }
+            // An MCP reply is addressed to whoever made the call, not to the
+            // sync client. The *edits* an agent makes arrive separately as
+            // `Ops`, exactly as a person's do — so ignoring this frame loses
+            // nothing, and treating it as an error would surface a working
+            // agent call as a sync failure.
+            ServerMessage::Mcp { .. } => 0,
             ServerMessage::Error { reason } => {
                 // The room refused a batch. The document is still usable, so
                 // this is a state to show, not a panic.
@@ -254,4 +260,30 @@ fn same_edit(a: &WireOp, b: &WireOp) -> bool {
         && a.value == b.value
         && a.parent == b.parent
         && a.index == b.index
+}
+
+#[cfg(test)]
+mod mcp_frames {
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    use super::*;
+
+    /// An agent's MCP reply travels the same socket as sync traffic. The sync
+    /// client must let it pass: the edits themselves arrive as `Ops`, and
+    /// treating the reply as an error would show a working agent call as a
+    /// sync failure.
+    #[test]
+    fn an_mcp_reply_is_ignored_rather_than_treated_as_an_error() {
+        let mut client = SyncClient::new(crate::transport::Loopback::open());
+        let before = client.status();
+
+        let applied = client.handle(ServerMessage::Mcp {
+            response: r#"{"jsonrpc":"2.0","id":1,"result":{}}"#.to_owned(),
+        });
+
+        assert_eq!(applied, 0, "an MCP reply applies no ops");
+        assert_eq!(client.status(), before, "and does not move the sync status");
+        assert!(client.last_error().is_none(), "and is not an error");
+    }
 }

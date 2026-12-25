@@ -24,6 +24,7 @@
 #![forbid(unsafe_code)]
 
 pub mod diff;
+pub mod log_host;
 pub mod memory;
 pub mod protocol;
 pub mod server;
@@ -31,6 +32,7 @@ pub mod tool;
 pub mod tools;
 
 pub use diff::{Change, Diff};
+pub use log_host::LogHost;
 pub use memory::MemoryHost;
 pub use protocol::{Request, Response, RpcError};
 pub use server::Server;

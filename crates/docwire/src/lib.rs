@@ -30,6 +30,12 @@ pub enum ClientMessage {
     Ops { ops: Vec<WireOp> },
     /// Everything the room has, for a client that just joined.
     Sync,
+    /// A JSON-RPC frame for the MCP server, carried verbatim.
+    ///
+    /// Opaque on purpose: the wire format must not learn the tool surface, or
+    /// adding a tool would mean changing the protocol both transports speak.
+    #[serde(rename_all = "camelCase")]
+    Mcp { request: String },
 }
 
 /// A message from the room to an editor.
@@ -43,6 +49,9 @@ pub enum ServerMessage {
     /// The message could not be read. Carries why, because a sync bug that
     /// says only "error" costs a day.
     Error { reason: String },
+    /// The MCP server's reply, carried verbatim.
+    #[serde(rename_all = "camelCase")]
+    Mcp { response: String },
 }
 
 /// One op on the wire.

@@ -26,6 +26,10 @@ pub(crate) enum Route {
     OpenDocumentRead,
     /// Opening it to edit.
     OpenDocumentWrite,
+    /// An MCP call that only reads.
+    McpRead,
+    /// An MCP call that changes the document.
+    McpWrite,
 }
 
 impl Route {
@@ -39,7 +43,8 @@ impl Route {
             // an escalation a commenter could reach.
             Self::MoveFile | Self::ShareFile | Self::OpenDocumentWrite => Capability::FileUpdate,
             Self::DeleteFile => Capability::FileDelete,
-            Self::ListFolders => Capability::FileRead,
+            Self::ListFolders | Self::McpRead => Capability::FileRead,
+            Self::McpWrite => Capability::FileUpdate,
         }
     }
 
@@ -48,7 +53,7 @@ impl Route {
     /// is that adding a variant and forgetting this list is caught, and a
     /// `cfg(test)` list is one more thing to forget.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::ListFiles,
         Self::CreateFile,
         Self::GetFile,
@@ -59,6 +64,8 @@ impl Route {
         Self::CreateFolder,
         Self::OpenDocumentRead,
         Self::OpenDocumentWrite,
+        Self::McpRead,
+        Self::McpWrite,
     ];
 }
 
@@ -84,7 +91,11 @@ mod tests {
         for route in Route::ALL {
             let reads = matches!(
                 route,
-                Route::ListFiles | Route::GetFile | Route::ListFolders | Route::OpenDocumentRead
+                Route::ListFiles
+                    | Route::GetFile
+                    | Route::ListFolders
+                    | Route::OpenDocumentRead
+                    | Route::McpRead
             );
             assert_eq!(
                 !route.capability().is_write(),
@@ -178,5 +189,54 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod mcp_tests {
+    use super::Route;
+    use apiauth::{Caller, Denied, Plan, authorize};
+    use authz::Role;
+
+    fn caller(role: Role) -> Caller {
+        Caller {
+            user_id: "u".to_owned(),
+            workspace_id: Some("w".to_owned()),
+            role: Some(role),
+            issued_at: 0,
+        }
+    }
+
+    /// An agent gets exactly the role its token carries, and no more (D-044).
+    /// There is no scope that widens it.
+    #[test]
+    fn an_agent_may_read_with_any_role_and_write_with_none_a_person_could_not() {
+        for role in Role::ALL {
+            assert_eq!(
+                authorize(&caller(role), Plan::Active, Route::McpRead.capability()),
+                Ok(()),
+                "{role:?} must be able to read through MCP",
+            );
+            assert_eq!(
+                authorize(&caller(role), Plan::Active, Route::McpWrite.capability()).is_ok(),
+                authz::allows(role, authz::Capability::FileUpdate),
+                "{role:?} must have exactly the same write access through MCP as through the API",
+            );
+        }
+    }
+
+    /// A lapsed workspace stops an agent exactly as it stops a person: reads
+    /// continue, writes do not (D-050).
+    #[test]
+    fn a_read_only_workspace_stops_agent_writes_but_not_agent_reads() {
+        let editor = caller(Role::Editor);
+        assert_eq!(
+            authorize(&editor, Plan::ReadOnly, Route::McpRead.capability()),
+            Ok(())
+        );
+        assert_eq!(
+            authorize(&editor, Plan::ReadOnly, Route::McpWrite.capability()),
+            Err(Denied::Plan(Plan::ReadOnly)),
+        );
     }
 }

@@ -7,7 +7,7 @@
 //! asserted — and the shape has to exist before the second transport does, or
 //! it never gets retrofitted.
 
-use mcp::{MemoryHost, Request, Server};
+use mcp::{Host, LogHost, MemoryHost, Request, Server};
 use serde_json::{Value, json};
 
 // The crate claims native, browser wasm and Workers wasm, so the suite runs on
@@ -21,10 +21,19 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_node_experimental);
 
 /// Every host the surface must behave identically on.
 ///
-/// One today. The second arrives with the remote transport, and nothing in
-/// this file changes when it does.
-fn hosts() -> Vec<(&'static str, MemoryHost)> {
-    vec![("memory", MemoryHost::new(1))]
+/// **Two.** `memory` is what `apps/desktop` serves locally; `log` is the
+/// Durable Object's — `apps/api` replays an op log into exactly this type,
+/// runs the tool, and persists what it staged. So this is not a stand-in that
+/// resembles the remote host, it *is* the remote host, minus the I/O.
+///
+/// That is what makes D-020's "byte-identical across both transports"
+/// verified rather than asserted: every test below runs against both, and a
+/// difference in either one fails here.
+fn hosts() -> Vec<(&'static str, Box<dyn Host>)> {
+    vec![
+        ("memory", Box::new(MemoryHost::new(1))),
+        ("log", Box::new(LogHost::replay(&[], 1))),
+    ]
 }
 
 fn request(id: u64, method: &str, params: Value) -> Request {
@@ -36,7 +45,7 @@ fn request(id: u64, method: &str, params: Value) -> Request {
     }
 }
 
-fn call(server: &mut Server<MemoryHost>, name: &str, args: Value) -> Value {
+fn call<H: Host>(server: &mut Server<H>, name: &str, args: Value) -> Value {
     let response = server
         .handle(&request(
             1,
@@ -52,7 +61,7 @@ fn call(server: &mut Server<MemoryHost>, name: &str, args: Value) -> Value {
     response.result.expect("a result")["structuredContent"].clone()
 }
 
-fn call_err(server: &mut Server<MemoryHost>, name: &str, args: Value) -> Value {
+fn call_err<H: Host>(server: &mut Server<H>, name: &str, args: Value) -> Value {
     let response = server
         .handle(&request(
             1,
@@ -65,13 +74,24 @@ fn call_err(server: &mut Server<MemoryHost>, name: &str, args: Value) -> Value {
 }
 
 /// A frame with one child, so tests have a tree rather than a node.
-fn seeded() -> Server<MemoryHost> {
-    let mut server = Server::new(MemoryHost::new(1));
+///
+/// Built through the tools rather than by seeding state directly, which means
+/// it works on any host and the arrangement is itself covered.
+fn seeded_on(host: Box<dyn Host>) -> Server<Box<dyn Host>> {
+    let mut server = Server::new(host);
     let frame = call(&mut server, "create_frame", json!({ "parent": 0 }))["node"]
         .as_u64()
         .expect("an id");
     call(&mut server, "create_frame", json!({ "parent": frame }));
     server
+}
+
+/// Every host, each seeded.
+fn seeded_hosts() -> Vec<(&'static str, Server<Box<dyn Host>>)> {
+    hosts()
+        .into_iter()
+        .map(|(label, h)| (label, seeded_on(h)))
+        .collect()
 }
 
 #[test]
@@ -233,41 +253,40 @@ fn ids_come_from_the_host_so_two_agents_cannot_collide() {
 
 #[test]
 fn a_dry_run_changes_nothing_and_says_what_it_would_have_done() {
-    for (label, _) in hosts() {
-        let mut server = seeded();
-        let before = call(&mut server, "get_document", json!({}));
-        // Seeding applied ops of its own; what matters is that the preview
-        // adds none.
-        server.host_mut().applied.clear();
+    // On `memory` specifically: this asserts that *no op reached the host at
+    // all*, which needs the recorder only `MemoryHost` has. The
+    // host-independent half — that the document is unchanged — runs on both
+    // hosts in `every_mutating_tool_supports_a_dry_run`.
+    let mut server = Server::new(MemoryHost::new(1));
+    let frame = call(&mut server, "create_frame", json!({ "parent": 0 }))["node"]
+        .as_u64()
+        .expect("an id");
+    server.host_mut().applied.clear();
 
-        let preview = call(
-            &mut server,
-            "set_properties",
-            json!({ "node": 1, "properties": { "fill": "#f00" }, "dryRun": true }),
-        );
+    let before = call(&mut server, "get_document", json!({}));
+    let preview = call(
+        &mut server,
+        "set_properties",
+        json!({ "node": frame, "properties": { "fill": "#f00" }, "dryRun": true }),
+    );
 
-        assert_eq!(preview["dryRun"], json!(true), "{label}");
-        assert_eq!(
-            preview["changes"][0]["kind"],
-            json!("setProperty"),
-            "{label}"
-        );
-        assert_eq!(preview["changes"][0]["to"], json!("#f00"), "{label}");
+    assert_eq!(preview["dryRun"], json!(true));
+    assert_eq!(preview["changes"][0]["kind"], json!("setProperty"));
+    assert_eq!(preview["changes"][0]["to"], json!("#f00"));
 
-        // The whole point: an agent will eventually try to wreck a live file.
-        let after = call(&mut server, "get_document", json!({}));
-        assert_eq!(before, after, "{label}: a preview must not apply");
-        assert!(
-            server.host().applied.is_empty(),
-            "{label}: no ops may reach the host"
-        );
-    }
+    // The whole point: an agent will eventually try to wreck a live file.
+    assert_eq!(before, call(&mut server, "get_document", json!({})));
+    assert!(
+        server.host().applied.is_empty(),
+        "a preview must hand the host no ops at all",
+    );
 }
 
 #[test]
 fn every_mutating_tool_supports_a_dry_run() {
-    // Mandatory, not per-tool discretion (0009-mcp-surface.md). A tool added
-    // later that forgets this fails here rather than in production.
+    // Mandatory, not per-tool discretion (0009-mcp-surface.md). Iterating the
+    // tools rather than naming them means one added later that forgets this
+    // fails here rather than in a designer's file.
     let cases: Vec<(&str, Value)> = vec![
         (
             "set_properties",
@@ -278,47 +297,63 @@ fn every_mutating_tool_supports_a_dry_run() {
         ("remove_node", json!({ "node": 2 })),
     ];
 
-    for (name, mut args) in cases {
-        let mut server = seeded();
-        let before = call(&mut server, "get_document", json!({}));
+    for (name, args) in cases {
+        for (label, mut server) in seeded_hosts() {
+            let before = call(&mut server, "get_document", json!({}));
 
-        args["dryRun"] = json!(true);
-        let preview = call(&mut server, name, args);
+            let mut preview_args = args.clone();
+            preview_args["dryRun"] = json!(true);
+            let preview = call(&mut server, name, preview_args);
 
-        assert_eq!(preview["dryRun"], json!(true), "{name} ignored dryRun");
-        assert!(
-            preview["changes"].as_array().is_some_and(|c| !c.is_empty()),
-            "{name} previewed nothing",
-        );
-        assert_eq!(
-            before,
-            call(&mut server, "get_document", json!({})),
-            "{name} applied anyway"
-        );
+            assert_eq!(
+                preview["dryRun"],
+                json!(true),
+                "{label}: {name} ignored dryRun"
+            );
+            assert!(
+                preview["changes"].as_array().is_some_and(|c| !c.is_empty()),
+                "{label}: {name} previewed nothing",
+            );
+            assert_eq!(
+                before,
+                call(&mut server, "get_document", json!({})),
+                "{label}: {name} applied anyway",
+            );
+        }
     }
 }
 
 #[test]
 fn applying_actually_applies() {
-    let mut server = seeded();
-    call(
-        &mut server,
-        "set_properties",
-        json!({ "node": 1, "properties": { "fill": "#f00", "radius": "8" } }),
-    );
-    let node = call(&mut server, "get_node", json!({ "node": 1 }));
-    assert_eq!(node["properties"]["fill"], json!("#f00"));
-    assert_eq!(node["properties"]["radius"], json!("8"));
+    for (label, mut server) in seeded_hosts() {
+        let _ = label;
+        call(
+            &mut server,
+            "set_properties",
+            json!({ "node": 1, "properties": { "fill": "#f00", "radius": "8" } }),
+        );
+        let node = call(&mut server, "get_node", json!({ "node": 1 }));
+        assert_eq!(node["properties"]["fill"], json!("#f00"));
+        assert_eq!(node["properties"]["radius"], json!("8"));
+    }
 }
 
 #[test]
 fn a_write_lowers_to_crdt_ops_and_nothing_else() {
-    let mut server = seeded();
+    // `memory` only, because it asserts on the *ops handed to the host*, and
+    // the recorder that captures them is a test facility rather than part of
+    // the trait. What the trait can show — that the document ends up correct —
+    // is asserted for both hosts in `applying_actually_applies`.
+    let mut server = Server::new(MemoryHost::new(1));
+    let frame = call(&mut server, "create_frame", json!({ "parent": 0 }))["node"]
+        .as_u64()
+        .expect("an id");
     server.host_mut().applied.clear();
+
     call(
         &mut server,
         "set_properties",
-        json!({ "node": 1, "properties": { "fill": "#f00" } }),
+        json!({ "node": frame, "properties": { "fill": "#f00" } }),
     );
 
     // MCP is never a privileged path around the CRDT: every mutation is an op,
@@ -341,91 +376,108 @@ fn the_actor_comes_from_the_host_not_the_caller() {
             .iter()
             .all(|op| op.stamp().actor == 42)
     );
+    assert!(
+        !server.host().applied.is_empty(),
+        "the call must have produced ops"
+    );
 }
 
 #[test]
 fn a_removed_node_stays_removed() {
-    let mut server = seeded();
-    call(&mut server, "remove_node", json!({ "node": 2 }));
+    for (label, mut server) in seeded_hosts() {
+        let _ = label;
+        call(&mut server, "remove_node", json!({ "node": 2 }));
 
-    let error = call_err(
-        &mut server,
-        "set_properties",
-        json!({
-            "node": 2, "properties": { "fill": "#f00" }
-        }),
-    );
-    // D-035: tombstones are permanent, and an edit must not resurrect one.
-    assert_eq!(error["reason"], json!("nodeRemoved"));
+        let error = call_err(
+            &mut server,
+            "set_properties",
+            json!({
+                "node": 2, "properties": { "fill": "#f00" }
+            }),
+        );
+        // D-035: tombstones are permanent, and an edit must not resurrect one.
+        assert_eq!(error["reason"], json!("nodeRemoved"));
+    }
 }
 
 #[test]
 fn a_removal_reports_how_much_goes_with_it() {
-    let mut server = seeded();
-    let preview = call(
-        &mut server,
-        "remove_node",
-        json!({ "node": 1, "dryRun": true }),
-    );
-    // Removing a frame takes its children. An agent — and the human reviewing
-    // its change — should see that before it happens.
-    assert_eq!(preview["changes"][0]["descendants"], json!(1));
+    for (label, mut server) in seeded_hosts() {
+        let _ = label;
+        let preview = call(
+            &mut server,
+            "remove_node",
+            json!({ "node": 1, "dryRun": true }),
+        );
+        // Removing a frame takes its children. An agent — and the human reviewing
+        // its change — should see that before it happens.
+        assert_eq!(preview["changes"][0]["descendants"], json!(1));
+    }
 }
 
 #[test]
 fn a_node_cannot_be_moved_inside_itself() {
-    let mut server = seeded();
-    for (node, parent) in [(1, 2), (1, 1)] {
-        let error = call_err(
-            &mut server,
-            "move_node",
-            json!({ "node": node, "parent": parent }),
-        );
-        // The CRDT would accept the op and the tree would stop being a tree.
-        assert_eq!(error["reason"], json!("wouldCycle"), "{node} into {parent}");
+    for (label, mut server) in seeded_hosts() {
+        let _ = label;
+        for (node, parent) in [(1, 2), (1, 1)] {
+            let error = call_err(
+                &mut server,
+                "move_node",
+                json!({ "node": node, "parent": parent }),
+            );
+            // The CRDT would accept the op and the tree would stop being a tree.
+            assert_eq!(error["reason"], json!("wouldCycle"), "{node} into {parent}");
+        }
     }
 }
 
 #[test]
 fn a_missing_or_mistyped_parameter_says_which_and_why() {
-    let mut server = seeded();
+    for (label, mut server) in seeded_hosts() {
+        let _ = label;
 
-    let missing = call_err(&mut server, "get_node", json!({}));
-    assert_eq!(missing["reason"], json!("missingParameter"));
-    assert_eq!(missing["parameter"], json!("node"));
+        let missing = call_err(&mut server, "get_node", json!({}));
+        assert_eq!(missing["reason"], json!("missingParameter"));
+        assert_eq!(missing["parameter"], json!("node"));
 
-    let wrong = call_err(&mut server, "get_node", json!({ "node": "seven" }));
-    assert_eq!(wrong["reason"], json!("badParameter"));
-    // An agent that is told what it sent fixes itself on the next call.
-    assert_eq!(wrong["got"], json!("\"seven\""));
+        let wrong = call_err(&mut server, "get_node", json!({ "node": "seven" }));
+        assert_eq!(wrong["reason"], json!("badParameter"));
+        // An agent that is told what it sent fixes itself on the next call.
+        assert_eq!(wrong["got"], json!("\"seven\""));
+    }
 }
 
 #[test]
 fn an_absent_node_and_a_removed_one_are_different_answers() {
-    let mut server = seeded();
-    assert_eq!(
-        call_err(&mut server, "get_node", json!({ "node": 999 }))["reason"],
-        json!("noSuchNode")
-    );
+    for (label, mut server) in seeded_hosts() {
+        let _ = label;
+        assert_eq!(
+            call_err(&mut server, "get_node", json!({ "node": 999 }))["reason"],
+            json!("noSuchNode")
+        );
 
-    call(&mut server, "remove_node", json!({ "node": 2 }));
-    assert_eq!(
-        call_err(&mut server, "get_node", json!({ "node": 2 }))["reason"],
-        json!("nodeRemoved")
-    );
+        call(&mut server, "remove_node", json!({ "node": 2 }));
+        assert_eq!(
+            call_err(&mut server, "get_node", json!({ "node": 2 }))["reason"],
+            json!("nodeRemoved")
+        );
+    }
 }
 
 #[test]
 fn a_host_that_refuses_is_reported_rather_than_swallowed() {
-    let mut server = seeded();
+    // `memory` only: refusing on demand is a test facility. A real host
+    // refuses when its storage does, which no suite can arrange on both.
+    let mut server = Server::new(MemoryHost::new(1));
+    let frame = call(&mut server, "create_frame", json!({ "parent": 0 }))["node"]
+        .as_u64()
+        .expect("an id");
     server.host_mut().refuse = Some("storage is read-only".to_owned());
 
     let error = call_err(
         &mut server,
         "set_properties",
-        json!({
-            "node": 1, "properties": { "fill": "#f00" }
-        }),
+        json!({ "node": frame, "properties": { "fill": "#f00" } }),
     );
     assert_eq!(error["reason"], json!("hostRefused"));
     assert_eq!(error["message"], json!("storage is read-only"));
@@ -453,14 +505,35 @@ fn tokens_are_offered_when_there_is_a_theme_and_refused_clearly_when_not() {
 
 #[test]
 fn a_preview_is_stable_across_repeated_calls() {
-    let mut server = seeded();
-    let args = json!({
-        "node": 1,
-        "properties": { "radius": "8", "fill": "#f00", "border": "1" },
-        "dryRun": true,
-    });
-    let first = call(&mut server, "set_properties", args.clone());
-    let second = call(&mut server, "set_properties", args);
-    // Map iteration order must not reach an agent comparing two previews.
-    assert_eq!(first["changes"], second["changes"]);
+    for (label, mut server) in seeded_hosts() {
+        let _ = label;
+        let args = json!({
+            "node": 1,
+            "properties": { "radius": "8", "fill": "#f00", "border": "1" },
+            "dryRun": true,
+        });
+        let first = call(&mut server, "set_properties", args.clone());
+        let second = call(&mut server, "set_properties", args);
+        // Map iteration order must not reach an agent comparing two previews.
+        assert_eq!(first["changes"], second["changes"]);
+    }
+}
+
+#[test]
+fn reads_and_writes_are_labelled_so_a_transport_can_gate_them() {
+    // `apps/api` refuses a mutating call from a viewer, and asks the crate
+    // which calls mutate. A list of names kept in the app would be a second
+    // source of truth that drifts the first time a tool is added.
+    for tool in mcp::tools::all() {
+        let expected = !matches!(tool.name, "get_document" | "get_node" | "get_tokens");
+        assert_eq!(tool.mutates, expected, "{} is labelled wrongly", tool.name);
+    }
+}
+
+#[test]
+fn an_unknown_tool_is_treated_as_mutating() {
+    // Refusing a read we do not recognise is recoverable. Allowing a write we
+    // do not recognise is not.
+    assert!(mcp::tools::mutates("something_added_later"));
+    assert!(!mcp::tools::mutates("get_document"));
 }

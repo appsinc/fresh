@@ -11,7 +11,7 @@ use crate::auth::{Authenticated, authenticate, refusal};
 use crate::db;
 use apiauth::{Denied, authorize};
 use store::{Owner, StoreError};
-use worker::{Request, Response, Result, RouteContext};
+use worker::{Method, Request, RequestInit, Response, Result, RouteContext};
 
 /// Authenticate, authorize, and connect — the three things every route does.
 ///
@@ -335,6 +335,73 @@ pub(crate) async fn document(req: Request, ctx: RouteContext<()>) -> Result<Resp
         .id_from_name(&file.document_id)?
         .get_stub()?;
     stub.fetch_with_request(req).await
+}
+
+/// `POST /files/:id/mcp` — one MCP call against a file's document.
+///
+/// The transport, and only the transport. It decides **who** may call and
+/// **whether this call may write**; the tool surface itself is `crates/mcp`,
+/// identical to the one `apps/desktop` serves locally (D-020).
+///
+/// The role gate reads `mcp::tools::mutates` rather than a list of names kept
+/// here. A list here would be a second source of truth, and it would drift
+/// the first time a tool is added — silently, in the direction of allowing
+/// writes.
+pub(crate) async fn mcp_call(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    let body: serde_json::Value = match req.json().await {
+        Ok(body) => body,
+        Err(e) => {
+            return Ok(error_response(
+                400,
+                &format!("expected a JSON-RPC body: {e}"),
+            ));
+        }
+    };
+
+    // Which capability this call needs, decided before the caller is even
+    // looked at, so the answer cannot depend on who is asking.
+    let tool = body
+        .get("params")
+        .and_then(|p| p.get("name"))
+        .and_then(serde_json::Value::as_str);
+    let route = match (body.get("method").and_then(serde_json::Value::as_str), tool) {
+        (Some("tools/call"), Some(name)) if mcp::tools::mutates(name) => Route::McpWrite,
+        (Some("tools/call"), None) => Route::McpWrite,
+        // initialize, tools/list, ping and every read tool.
+        _ => Route::McpRead,
+    };
+
+    let (authed, client) = match ready(&req, &ctx, route).await {
+        Ok(pair) => pair,
+        Err(response) => return Ok(response),
+    };
+    let Some(id) = ctx.param("id") else {
+        return Ok(error_response(400, "missing file id"));
+    };
+
+    let file = match store::get_file(&client, id).await {
+        Ok(file) if file.owner == owner_of(&authed) => file,
+        Ok(_) | Err(StoreError::NotFound | StoreError::Forbidden) => {
+            return Ok(error_response(404, "not found"));
+        }
+        Err(e) => return Ok(store_error(&e)),
+    };
+
+    // Addressed by documentId, never by anything in the URL, exactly as the
+    // document socket is.
+    let stub = ctx
+        .env
+        .durable_object("DOC_ROOM")?
+        .id_from_name(&file.document_id)?
+        .get_stub()?;
+
+    let forwarded = Request::new_with_init(
+        "https://do/mcp",
+        RequestInit::new()
+            .with_method(Method::Post)
+            .with_body(Some(body.to_string().into())),
+    )?;
+    stub.fetch_with_request(forwarded).await
 }
 
 /// `GET /folders` — folders at the root, or inside `?parent=`.

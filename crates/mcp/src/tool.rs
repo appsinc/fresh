@@ -11,6 +11,14 @@ pub struct Tool {
     pub description: &'static str,
     #[serde(rename = "inputSchema")]
     pub input_schema: Value,
+    /// Whether calling this changes the document.
+    ///
+    /// Not part of the MCP wire format — it is here because **the transport
+    /// has to gate on it**. `apps/api` refuses a mutating call from a viewer,
+    /// and deriving that from a list of names kept in the app would be a
+    /// second source of truth that drifts the first time a tool is added.
+    #[serde(skip)]
+    pub mutates: bool,
 }
 
 /// What a tool call produced.
@@ -241,6 +249,7 @@ mod tests {
             name: "get_node",
             description: "d",
             input_schema: json!({ "type": "object", "properties": { "node": { "type": "integer" } } }),
+            mutates: false,
         };
         let text = serde_json::to_string(&tool).expect("serialises");
         // The harness looks for `inputSchema`, not `input_schema`.
