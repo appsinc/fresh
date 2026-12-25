@@ -29,6 +29,7 @@
 
 mod document;
 mod live;
+mod peers;
 mod view;
 
 use rune::AppSpec;
@@ -48,9 +49,44 @@ impl Default for State {
         let mut state = Self {
             live: live::Live::new(document::seeded(), wire()),
         };
+        state.live.set_name(name());
         state.live.connect();
         state
     }
+}
+
+/// What this editor calls itself.
+///
+/// **From the URL, because identity does not exist yet.** `apps/auth` is
+/// written and has never run against real infrastructure
+/// (`0028-auth-deployment`, blocked four rounds), so there is no signed-in
+/// person to take a name from. `?name=Mira` is the honest stand-in: it is
+/// obviously provisional, it costs nothing to replace with a real identity,
+/// and it lets two tabs be told apart in a screenshot.
+///
+/// The colour is **not** taken from here. A client that chose its own colour
+/// could collide with a peer; the colour comes from the actor the room
+/// assigned, which every editor already agrees on.
+#[cfg(target_arch = "wasm32")]
+fn name() -> String {
+    query("name").unwrap_or_else(|| "Editor".to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn name() -> String {
+    "Editor".to_string()
+}
+
+/// One query parameter from the page's URL.
+#[cfg(target_arch = "wasm32")]
+fn query(key: &str) -> Option<String> {
+    web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .and_then(|q| {
+            web_sys::UrlSearchParams::new_with_str(&q)
+                .ok()
+                .and_then(|p| p.get(key))
+        })
 }
 
 /// Where the room is.
@@ -60,14 +96,7 @@ impl Default for State {
 /// makes the convergence meaningful.
 #[cfg(target_arch = "wasm32")]
 fn wire() -> live::Wire {
-    let url = web_sys::window()
-        .and_then(|w| w.location().search().ok())
-        .and_then(|q| {
-            web_sys::UrlSearchParams::new_with_str(&q)
-                .ok()
-                .and_then(|p| p.get("room"))
-        })
-        .unwrap_or_else(|| "ws://127.0.0.1:8810".to_string());
+    let url = query("room").unwrap_or_else(|| "ws://127.0.0.1:8810".to_string());
 
     // A socket that will not open is the offline state, not a crash: the editor
     // works, edits queue, and the status strip says so.

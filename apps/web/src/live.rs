@@ -10,7 +10,8 @@
 //! that governs MCP (D-020).
 
 use client::{Command, Editor};
-use sync::{Link, Status, Transport};
+use docwire::Cursor;
+use sync::{Announcer, Link, Presence, Status, Transport};
 
 #[cfg(not(target_arch = "wasm32"))]
 use sync::Loopback;
@@ -51,7 +52,26 @@ pub struct Live {
     retry_at: Option<f64>,
     /// Consecutive failed attempts, for the backoff.
     attempts: u32,
+    /// This editor's own presence, and the throttle on announcing it.
+    announcer: Announcer,
+    /// The document area's rect in **window points**, `[x, y, w, h]`, learned
+    /// from layout. Zero-sized until it has been laid out once.
+    surface: [f32; 4],
 }
+
+/// The logical document surface, in points.
+///
+/// **Cursors travel in document space, not window points.** Two editors with
+/// different window sizes have to agree about where a cursor is, and a window
+/// is not a document. 1440 × 900 is the artboard size the whole design system
+/// is drawn to (`0013-design-conventions.md`), so it is the natural extent for
+/// a shell that does not yet pan or zoom.
+///
+/// When there is a viewport, this constant stops being the answer and the
+/// shell's own transform becomes it. The seam is [`Live::to_document`] and
+/// [`Live::to_screen`], which is why they exist rather than the conversion
+/// being inlined at the two call sites.
+pub(crate) const DOC: [f32; 2] = [1440.0, 900.0];
 
 impl Live {
     #[must_use]
@@ -66,7 +86,77 @@ impl Live {
             was_open,
             retry_at: None,
             attempts: 0,
+            announcer: Announcer::new("Editor"),
+            surface: [0.0; 4],
         }
+    }
+
+    /// What this editor calls itself.
+    pub fn set_name(&mut self, name: impl Into<String>) {
+        self.announcer.set_name(name);
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &str {
+        self.announcer.name()
+    }
+
+    /// Tell the shell where the document area is, from layout.
+    pub const fn measured(&mut self, rect: [f32; 4]) {
+        self.surface = rect;
+    }
+
+    /// The document area in window points.
+    #[must_use]
+    pub const fn surface(&self) -> [f32; 4] {
+        self.surface
+    }
+
+    /// A pointer position in the document area's own points, as document
+    /// space.
+    ///
+    /// Rounded rather than truncated: truncation biases every cursor up and
+    /// left by half a point, which is not visible but is wrong, and rounding
+    /// costs nothing.
+    #[must_use]
+    pub fn to_document(&self, x: f32, y: f32, w: f32, h: f32) -> Option<Cursor> {
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        Some(Cursor::new(
+            (x / w * DOC[0]).round() as i32,
+            (y / h * DOC[1]).round() as i32,
+        ))
+    }
+
+    /// A document-space cursor as a position inside the document area.
+    ///
+    /// Window points, because that is what Rune's `anchored_rect` takes.
+    ///
+    /// `None` until the area has been laid out, because placing a cursor
+    /// against a surface of unknown size would put every peer in the corner
+    /// for one frame — a visible twitch on join.
+    #[must_use]
+    pub fn to_screen(&self, cursor: Cursor) -> Option<(f32, f32)> {
+        let [x, y, w, h] = self.surface;
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        Some((
+            x + cursor.x as f32 / DOC[0] * w,
+            y + cursor.y as f32 / DOC[1] * h,
+        ))
+    }
+
+    /// Move this editor's pointer. Does not send — [`Live::tick`] decides when.
+    pub const fn point(&mut self, cursor: Option<Cursor>) {
+        self.announcer.point(cursor);
+    }
+
+    /// Who else is in the file.
+    #[must_use]
+    pub const fn peers(&self) -> &Presence {
+        self.link.peers()
     }
 
     /// Open the room: ask for its state, then flush anything queued.
@@ -99,6 +189,9 @@ impl Live {
                 // room already has is harmless — applying the same op twice is
                 // the same document, which is what the CRDT is for.
                 self.link.connected();
+                // Say hello without waiting out a heartbeat: a peer nobody can
+                // see for three seconds after they reconnect looks broken.
+                self.announcer.resend();
             } else {
                 self.link.disconnected();
                 self.retry_at = Some(now + FIRST_RETRY);
@@ -116,7 +209,14 @@ impl Live {
             self.reopen();
         }
 
-        let landed = self.receive();
+        // Presence, both ways. The announcer decides whether this tick is one
+        // that talks; most are not, because most ticks are a still pointer.
+        if let Some((name, cursor, following)) = self.announcer.due(now) {
+            self.link.announce(&name, cursor, following);
+        }
+        let expired = self.link.tick(now);
+
+        let landed = self.receive() + expired;
         // The drain may have acknowledged ops and freed the queue, and a tick
         // that reconnected has a queue to send. Flushing after is what makes an
         // offline edit go out on its own rather than on the next keystroke.
@@ -250,7 +350,12 @@ mod tests {
     fn exchange(live: &mut Live, room: &mut Room, actor: u32) {
         for message in live.outbound() {
             for reply in room.serve(actor, message) {
-                let (Reply::Direct(m) | Reply::Broadcast(m)) = reply;
+                // `Others` reaches every connection except the sender, and in
+                // a one-client exchange that is nobody. The presence tests
+                // below drive two clients, where it is observable.
+                let (Reply::Direct(m) | Reply::Broadcast(m)) = reply else {
+                    continue;
+                };
                 live.pump([m]);
             }
         }
@@ -536,4 +641,220 @@ fn wire_url(_wire: &Wire) -> String {
 #[cfg(target_arch = "wasm32")]
 fn alloc_format(message: &str) -> wasm_bindgen::JsValue {
     wasm_bindgen::JsValue::from_str(message)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod presence_tests {
+    use super::*;
+    use sync::{Reply, Room};
+
+    fn open() -> Live {
+        let mut live = Live::new(crate::document::seeded(), Loopback::open());
+        live.connect();
+        live
+    }
+
+    /// Carry presence both ways between two editors through one room.
+    fn exchange(live: &mut Live, room: &mut Room, actor: u32, others: &mut [(&mut Live, u32)]) {
+        for message in live.outbound() {
+            for reply in room.serve(actor, message) {
+                match reply {
+                    Reply::Direct(m) => live.pump([m]),
+                    Reply::Broadcast(m) => {
+                        live.pump([m.clone()]);
+                        for (other, _) in others.iter_mut() {
+                            other.pump([m.clone()]);
+                        }
+                    }
+                    // Everyone except the sender — which is what makes a
+                    // cursor appear in the other tab and not in this one.
+                    Reply::Others(m) => {
+                        for (other, _) in others.iter_mut() {
+                            other.pump([m.clone()]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// **The headline.** Moving the pointer in one editor moves a cursor in
+    /// the other.
+    #[test]
+    fn a_pointer_in_one_editor_appears_in_the_other() {
+        let mut room = Room::new();
+        let (mut a, mut b) = (open(), open());
+        a.set_name("Mira");
+        b.set_name("Theo");
+        let (actor_a, actor_b) = (room.join(), room.join());
+
+        a.point(Some(Cursor::new(720, 450)));
+        a.tick(0.0);
+        exchange(&mut a, &mut room, actor_a, &mut [(&mut b, actor_b)]);
+
+        let seen: Vec<_> = b.peers().peers().collect();
+        assert_eq!(seen.len(), 1, "B sees somebody");
+        assert_eq!(seen[0].name, "Mira");
+        assert_eq!(seen[0].cursor, Some(Cursor::new(720, 450)));
+        assert!(a.peers().is_empty(), "and A does not see itself");
+    }
+
+    /// A cursor must land where the sender's pointer actually was, on a
+    /// window of a different size. This is what document space is for.
+    #[test]
+    fn a_cursor_survives_two_different_window_sizes() {
+        let sender = open();
+        // A wide window: the pointer is at the middle of an 800x500 plate.
+        let at = sender
+            .to_document(400.0, 250.0, 800.0, 500.0)
+            .expect("a position");
+        assert_eq!(at, Cursor::new(720, 450), "the middle of the document");
+
+        // A narrow one, laid out at a different size and offset.
+        let mut viewer = open();
+        viewer.measured([240.0, 36.0, 400.0, 300.0]);
+        let (x, y) = viewer.to_screen(at).expect("a screen position");
+        assert!(
+            (x - (240.0 + 200.0)).abs() < 0.5 && (y - (36.0 + 150.0)).abs() < 0.5,
+            "still the middle of the plate, not the middle of the window: {x},{y}"
+        );
+    }
+
+    #[test]
+    fn a_cursor_is_not_placed_before_the_surface_is_known() {
+        let live = open();
+        assert_eq!(
+            live.to_screen(Cursor::new(0, 0)),
+            None,
+            "every peer in the corner for one frame is a visible twitch"
+        );
+    }
+
+    #[test]
+    fn a_pointer_outside_a_zero_sized_plate_is_not_a_position() {
+        let live = open();
+        assert_eq!(live.to_document(1.0, 1.0, 0.0, 0.0), None);
+    }
+
+    /// The conversion must not bias every cursor up and left.
+    #[test]
+    fn document_coordinates_round_rather_than_truncate() {
+        let live = open();
+        // 0.6 of a document point.
+        let at = live
+            .to_document(0.6, 0.6, DOC[0], DOC[1])
+            .expect("a position");
+        assert_eq!(at, Cursor::new(1, 1), "rounded, not floored");
+    }
+
+    #[test]
+    fn a_peer_that_leaves_stops_being_drawn() {
+        let mut room = Room::new();
+        let (mut a, mut b) = (open(), open());
+        a.set_name("Mira");
+        let (actor_a, actor_b) = (room.join(), room.join());
+
+        a.point(Some(Cursor::new(1, 1)));
+        a.tick(0.0);
+        exchange(&mut a, &mut room, actor_a, &mut [(&mut b, actor_b)]);
+        assert_eq!(b.peers().len(), 1);
+
+        for reply in room.leave(actor_a) {
+            if let Reply::Others(m) = reply {
+                b.pump([m]);
+            }
+        }
+        assert!(b.peers().is_empty());
+    }
+
+    /// A tab that crashed never says goodbye.
+    #[test]
+    fn a_silent_peer_expires_on_a_tick() {
+        let mut room = Room::new();
+        let (mut a, mut b) = (open(), open());
+        a.set_name("Mira");
+        let (actor_a, actor_b) = (room.join(), room.join());
+        a.point(Some(Cursor::new(1, 1)));
+        a.tick(0.0);
+        b.tick(0.0);
+        exchange(&mut a, &mut room, actor_a, &mut [(&mut b, actor_b)]);
+        assert_eq!(b.peers().len(), 1);
+
+        b.tick(sync::presence::TIMEOUT + 0.1);
+        assert!(b.peers().is_empty(), "gone without a goodbye");
+    }
+
+    /// Losing the link must not leave a room full of cursors on screen.
+    #[test]
+    fn going_offline_clears_the_other_cursors() {
+        let mut room = Room::new();
+        let (mut a, mut b) = (open(), open());
+        a.set_name("Mira");
+        let (actor_a, actor_b) = (room.join(), room.join());
+        a.point(Some(Cursor::new(1, 1)));
+        a.tick(0.0);
+        exchange(&mut a, &mut room, actor_a, &mut [(&mut b, actor_b)]);
+        assert_eq!(b.peers().len(), 1);
+
+        b.link.transport_mut().disconnect();
+        b.tick(1.0);
+        assert!(
+            b.peers().is_empty(),
+            "their connection is gone, so drawing them is drawing a lie"
+        );
+    }
+
+    /// Presence must never become an op, no matter how much the pointer moves.
+    #[test]
+    fn moving_the_pointer_never_queues_an_op() {
+        let mut room = Room::new();
+        let mut live = open();
+        let actor = room.join();
+
+        let mut now = 0.0;
+        for i in 0..200 {
+            now += 0.01;
+            live.point(Some(Cursor::new(i, i)));
+            live.tick(now);
+            exchange(&mut live, &mut room, actor, &mut []);
+        }
+
+        assert!(live.link.pending().is_empty(), "nothing queued");
+        assert!(room.log().is_empty(), "and nothing logged");
+        assert_eq!(live.revision, 0, "and the document never changed");
+    }
+
+    /// An offline editor keeps working, and its cursor is simply not sent.
+    #[test]
+    fn an_offline_pointer_is_dropped_rather_than_queued() {
+        let mut live = Live::new(crate::document::seeded(), Loopback::default());
+        live.point(Some(Cursor::new(5, 5)));
+        live.tick(0.0);
+
+        assert!(live.outbound().is_empty(), "nothing went out");
+        assert!(live.link.pending().is_empty(), "and nothing is waiting to");
+        assert_eq!(live.status(), Status::Offline);
+    }
+
+    /// A peer nobody can see for three seconds after a reconnect looks broken.
+    #[test]
+    fn reconnecting_announces_without_waiting_for_a_heartbeat() {
+        let mut live = Live::new(crate::document::seeded(), Loopback::open());
+        live.tick(0.0);
+        live.point(Some(Cursor::new(1, 1)));
+        live.tick(0.1);
+        live.outbound();
+
+        live.link.transport_mut().disconnect();
+        live.tick(1.0);
+        live.link.transport_mut().reconnect();
+        live.tick(1.1);
+
+        let sent = live.outbound();
+        assert!(
+            sent.iter()
+                .any(|m| matches!(m, docwire::ClientMessage::Presence { .. })),
+            "said hello straight away: {sent:?}"
+        );
+    }
 }

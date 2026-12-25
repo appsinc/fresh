@@ -439,10 +439,11 @@ mod tests {
         a.due(0.0);
 
         assert!(a.due(HEARTBEAT + 0.01).is_some(), "a heartbeat went out");
-        assert!(
-            HEARTBEAT * 2.0 < TIMEOUT,
-            "and one lost heartbeat is not a disappearing cursor"
-        );
+        // Two heartbeats must fit inside the timeout, or one lost message is a
+        // disappearing cursor. `const` so it is checked at compile time rather
+        // than asserted at run time — clippy is right that an assertion on two
+        // constants proves nothing about a running program.
+        const _: () = assert!(HEARTBEAT * 2.0 < TIMEOUT);
     }
 
     #[test]
