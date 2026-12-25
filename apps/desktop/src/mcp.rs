@@ -131,7 +131,9 @@ impl LocalDoc {
     /// consistent — every mutation here is a single `extend`. Recovering beats
     /// taking the whole editor down because a transport thread died.
     fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
-        self.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -252,7 +254,11 @@ pub(crate) fn origin_allowed(origin: Option<&str>) -> bool {
     };
     let host = host.split('/').next().unwrap_or(host);
     let host = host.rsplit_once(':').map_or(host, |(h, port)| {
-        if port.chars().all(|c| c.is_ascii_digit()) { h } else { host }
+        if port.chars().all(|c| c.is_ascii_digit()) {
+            h
+        } else {
+            host
+        }
     });
     matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
 }
@@ -390,7 +396,14 @@ mod tests {
     #[test]
     fn malformed_input_is_an_error_not_a_panic() {
         let doc = LocalDoc::default();
-        for junk in ["", "{", "null", "[]", r#"{"jsonrpc":"2.0"}"#, "not json at all"] {
+        for junk in [
+            "",
+            "{",
+            "null",
+            "[]",
+            r#"{"jsonrpc":"2.0"}"#,
+            "not json at all",
+        ] {
             // Whatever it answers, it must answer rather than unwind: a harness
             // sending garbage must not take the editor down with it.
             let _ = doc.handle(junk);
@@ -413,7 +426,10 @@ mod tests {
                 r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_frame","arguments":{"parent":0,"properties":{"data-name":"Agent frame"},"dryRun":false}}}"#,
             )
             .expect("a call must be answered");
-        assert!(!created.contains("\"error\""), "the call must succeed: {created}");
+        assert!(
+            !created.contains("\"error\""),
+            "the call must succeed: {created}"
+        );
         assert!(doc.len() > before, "a write must reach the log: {created}");
 
         let drained = doc.drain();
@@ -508,8 +524,14 @@ mod tests {
         // Layer names from the seed, so this fails if the seed is absent rather
         // than merely if the call errored. Two of them, at different depths, so
         // a partially seeded log does not pass either.
-        assert!(doc.contains("Checkout page"), "the root frame must be there: {doc}");
-        assert!(doc.contains("Order summary"), "a nested frame must be there: {doc}");
+        assert!(
+            doc.contains("Checkout page"),
+            "the root frame must be there: {doc}"
+        );
+        assert!(
+            doc.contains("Order summary"),
+            "a nested frame must be there: {doc}"
+        );
     }
 
     #[test]
@@ -553,7 +575,10 @@ mod tests {
         // Port 0: the OS picks a free one, so the test does not fight a running
         // editor for 7341.
         let listener = bind(0).expect("loopback must bind");
-        let port = listener.local_addr().expect("a bound socket has an address").port();
+        let port = listener
+            .local_addr()
+            .expect("a bound socket has an address")
+            .port();
         let served = doc.clone();
         std::thread::spawn(move || serve_http(&listener, &served));
 
@@ -582,7 +607,10 @@ mod tests {
         // socket. A rule nothing calls is not a defence.
         let doc = LocalDoc::default();
         let listener = bind(0).expect("loopback must bind");
-        let port = listener.local_addr().expect("a bound socket has an address").port();
+        let port = listener
+            .local_addr()
+            .expect("a bound socket has an address")
+            .port();
         std::thread::spawn(move || serve_http(&listener, &doc));
 
         let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
@@ -595,7 +623,9 @@ mod tests {
         .expect("write");
 
         let mut status = String::new();
-        BufReader::new(&stream).read_line(&mut status).expect("status line");
+        BufReader::new(&stream)
+            .read_line(&mut status)
+            .expect("status line");
         assert!(status.starts_with("HTTP/1.1 403"), "{status}");
     }
 
@@ -603,13 +633,22 @@ mod tests {
     fn the_health_endpoint_distinguishes_running_from_absent() {
         let doc = LocalDoc::default();
         let listener = bind(0).expect("loopback must bind");
-        let port = listener.local_addr().expect("a bound socket has an address").port();
+        let port = listener
+            .local_addr()
+            .expect("a bound socket has an address")
+            .port();
         std::thread::spawn(move || serve_http(&listener, &doc));
 
         let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
-        write!(stream, "GET /health HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\n\r\n").expect("write");
+        write!(
+            stream,
+            "GET /health HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\n\r\n"
+        )
+        .expect("write");
         let mut status = String::new();
-        BufReader::new(&stream).read_line(&mut status).expect("status line");
+        BufReader::new(&stream)
+            .read_line(&mut status)
+            .expect("status line");
         assert!(status.starts_with("HTTP/1.1 200"), "{status}");
     }
 }

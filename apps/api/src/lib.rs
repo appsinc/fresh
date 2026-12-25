@@ -19,6 +19,7 @@ use worker::*;
 mod access;
 mod auth;
 mod db;
+mod limit;
 mod routes;
 
 mod doc_room;

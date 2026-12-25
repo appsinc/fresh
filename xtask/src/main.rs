@@ -46,7 +46,7 @@ type Check = (&'static str, fn(&Path) -> Result<(), Vec<String>>);
 
 fn run_checks() -> ExitCode {
     let root = repo_root();
-    let checks: [Check; 9] = [
+    let checks: [Check; 10] = [
         ("renderer does not depend on rune", check_renderer_rune),
         ("portable crates stay portable", check_portable),
         ("apps/auth is the only JS package", check_single_js_package),
@@ -56,6 +56,7 @@ fn run_checks() -> ExitCode {
         ("generated tokens are up to date", check_tokens_current),
         ("the capability matrix does not overlap", check_matrix_split),
         ("apps/api writes no auth table", check_no_cross_writes),
+        ("local MCP counts nothing", check_local_mcp_uncounted),
     ];
 
     let mut failed = false;
@@ -418,6 +419,64 @@ fn check_matrix_split(root: &Path) -> Result<(), Vec<String>> {
 ///
 /// Reads are deliberately fine: `apps/api` must join against `member` on every
 /// authorization query.
+/// Local MCP is unlimited and **uncounted** (D-020).
+///
+/// The promise is not "we currently set the limit high on the local path" — it
+/// is that there is no counter there to raise. A counter is the kind of thing
+/// that arrives innocently (one metric, one quota check "for diagnostics") and
+/// is indistinguishable from metering once it exists, so the guardrail is
+/// structural rather than a review habit.
+///
+/// Scoped to the local transport, not to `apps/desktop` as a whole: the editor
+/// may legitimately throttle other things, and a check that forbade the word
+/// everywhere would be noise the first time somebody debounced a keystroke.
+fn check_local_mcp_uncounted(root: &Path) -> Result<(), Vec<String>> {
+    /// What metering looks like when it shows up.
+    const METERS: [&str; 6] = [
+        "rate_limit",
+        "ratelimit",
+        "rate_limiter",
+        "quota",
+        "call_count",
+        "usage_count",
+    ];
+
+    let path = root.join("apps/desktop/src/mcp.rs");
+    let Ok(source) = std::fs::read_to_string(&path) else {
+        // Not yet written, or renamed. Either way there is nothing to check,
+        // and failing here would block a rename rather than metering.
+        return Ok(());
+    };
+
+    let mut problems = Vec::new();
+    for (number, line) in source.lines().enumerate() {
+        // The file explains *why* there is no counter, so prose that names one
+        // is the documentation working rather than a violation.
+        let code = line.trim_start();
+        if code.starts_with("//") || code.starts_with("///") || code.starts_with("//!") {
+            continue;
+        }
+        let lowered = code.to_lowercase();
+        for meter in METERS {
+            if lowered.contains(meter) {
+                problems.push(format!(
+                    "{}:{} mentions `{meter}` outside a comment. Local MCP is \
+                     uncounted (D-020) — the limit belongs in apps/api/src/limit.rs, \
+                     on the remote path only.",
+                    rel(root, &path),
+                    number + 1,
+                ));
+            }
+        }
+    }
+
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
 fn check_no_cross_writes(root: &Path) -> Result<(), Vec<String>> {
     /// Owned by `apps/auth`. `revocation` and `stripe_event` are its own too,
     /// and are written only there.

@@ -9,6 +9,7 @@
 use crate::access::Route;
 use crate::auth::{Authenticated, authenticate, refusal};
 use crate::db;
+use crate::limit;
 use apiauth::{Denied, authorize};
 use store::{Owner, StoreError};
 use worker::{Method, Request, RequestInit, Response, Result, RouteContext};
@@ -375,6 +376,20 @@ pub(crate) async fn mcp_call(mut req: Request, ctx: RouteContext<()>) -> Result<
         Ok(pair) => pair,
         Err(response) => return Ok(response),
     };
+
+    // **Remote only** (D-020, `limit.rs`). Counted after authentication so the
+    // key is the token's subject rather than an address, and before the Durable
+    // Object is touched so a throttled call costs nothing we are paying for.
+    // The local transport in `apps/desktop` has no counterpart to this and
+    // deliberately never will.
+    let key = limit::subject(
+        &authed.caller.user_id,
+        authed.caller.workspace_id.as_deref(),
+    );
+    if limit::check(&ctx.env, &key).await == limit::Decision::Deny {
+        return Ok(limit::throttled(body.get("id")));
+    }
+
     let Some(id) = ctx.param("id") else {
         return Ok(error_response(400, "missing file id"));
     };
