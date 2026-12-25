@@ -41,8 +41,12 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1
 rune-gpu = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
 rune-paint = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
 bytemuck = { version = "1", features = ["derive"] }
-# Still unused, joining when layout does:
-#   rune-layout / rune-justify / rune-motion
+# The layout engine. Zero-dependency and `forbid(unsafe_code)` at the pinned
+# rev — verified by reading its Cargo.toml, which has an empty [dependencies].
+# `crates/client` drives it; we do not write a layout engine (0034).
+rune-layout = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", default-features = false }
+# Still unused, joining when they do:
+#   rune-justify / rune-motion
 
 # Cloudflare Workers SDK. Spiked in 0014-rust-durable-objects-spike.
 worker = "0.9"
@@ -65,7 +69,6 @@ client = { path = "crates/client" }
 crdt = { path = "crates/crdt" }
 doc = { path = "crates/doc" }
 apiauth = { path = "crates/apiauth" }
-doc = { path = "crates/doc" }
 docwire = { path = "crates/docwire" }
 ids = { path = "crates/ids" }
 # mcp joins this table when a member takes it: apps/api with the remote
