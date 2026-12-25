@@ -24,11 +24,31 @@ env:
   CARGO_TERM_COLOR: always
   # A failing build should say which crate, not scroll.
   RUST_BACKTRACE: 1
+  # **Debug info off, because the linker died without it off.**
+  #
+  # Measured on the first run: linking `desktop` killed `cc` with
+  # `ld terminated with signal 7 [Bus error], core dumped`. That link line
+  # carries ~120 rlibs — Rune is most of them — and with full debug info the
+  # artefacts and the linker's own memory exceed what a runner has.
+  #
+  # `debug = 0` keeps every assertion and every test behaviour identical; it
+  # only removes the DWARF a human would need at a breakpoint, which nothing in
+  # CI does. `RUST_BACKTRACE` still names the function that panicked.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
   ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 90, not 45. Measured on the first run: the cold build reached `just
+    # test` at 22 minutes with wasm, test-wasm, auth-check, goldens and the
+    # live stack still ahead of it, each rebuilding a large tree — Rune is
+    # most of it, and the wasm steps build it again for another target.
+    #
+    # Warm runs are a fraction of this; the cache only exists after a run
+    # succeeds, so the ceiling has to clear the one that fills it. A timeout
+    # that kills the first green run is a cache that never warms.
+    timeout-minutes: 90
 
     services:
       # The real thing, not a mock (AGENTS.md). Port 5433 to match
@@ -50,6 +70,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # A runner ships ~25 GB of toolchains this build never touches, and the
+      # debug target directory for this workspace is large enough that the
+      # difference matters. Paired with `debug = 0` above: together they are
+      # why the link completes.
+      - name: Reclaim runner disk
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          df -h / | tail -1
+
       - name: Rust toolchain
         run: |
           rustup toolchain install 1.100.0 --profile minimal \
@@ -66,11 +97,28 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Tools the harness shells out to
-        run: |
-          cargo install --locked worker-build --version 0.9.0
-          cargo install --locked wasm-bindgen-cli
-          cargo install --locked just
+      # Prebuilt binaries, not `cargo install`.
+      #
+      # Building these three from source took longer than every test in the
+      # suite put together and would have done so on every run. A gate people
+      # wait twenty minutes for is a gate people route around.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,wasm-bindgen-cli
+
+      # `worker-build` has no prebuilt release, so it is cached by version
+      # instead. The key pins the version: bumping it misses the cache once and
+      # then stays warm, which is the behaviour we want from a pin.
+      - name: Cache worker-build
+        id: worker-build-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/worker-build
+          key: worker-build-0.9.0-${{ runner.os }}
+
+      - name: Install worker-build
+        if: steps.worker-build-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked worker-build --version 0.9.0
 
       - name: Install apps/auth
         run: cd apps/auth && bun install --frozen-lockfile
@@ -88,11 +136,24 @@ jobs:
       - run: just test-wasm
       - run: just auth-check
 
-      # The exact canvas path against real Chrome. ubuntu-latest ships
-      # Chromium; `CHROME` names it because the harness looks for Chrome first.
+      # The exact canvas path against real Chrome.
+      #
+      # A runner has no GPU, so Vulkan needs a software implementation —
+      # `mesa-vulkan-drivers` provides lavapipe, which is a real Vulkan device
+      # that happens to run on the CPU. Without it `request_adapter` finds
+      # nothing and the suite fails, correctly, with "no GPU adapter".
+      #
+      # Chrome is found from the harness's own candidate list rather than named
+      # here: runner images move it between releases, and a wrong `CHROME`
+      # would be a confusing failure rather than a missing one.
+      - name: GPU and browser for the goldens
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers vulkan-tools
+          vulkaninfo --summary 2>/dev/null | head -20 || true
+          which google-chrome google-chrome-stable chromium chromium-browser || true
+
       - name: Canvas goldens
-        env:
-          CHROME: /usr/bin/chromium-browser
         run: just goldens
 
       # The three images a human needs when a golden moves.

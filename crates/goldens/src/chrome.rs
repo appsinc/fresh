@@ -15,13 +15,15 @@ use std::process::Command;
 use crate::image::Image;
 
 /// Chrome executables, in the order we try them.
-const CANDIDATES: [&str; 6] = [
+const CANDIDATES: [&str; 8] = [
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
     "google-chrome",
     "google-chrome-stable",
     "chromium",
     "chromium-browser",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium-browser",
 ];
 
 /// Where Chrome is, honouring `CHROME` if it is set.
@@ -29,24 +31,35 @@ const CANDIDATES: [&str; 6] = [
 /// `None` when there is none to be found.
 #[must_use]
 pub fn find() -> Option<String> {
-    if let Ok(explicit) = std::env::var("CHROME") {
-        return (!explicit.is_empty()).then_some(explicit);
+    // An explicit `CHROME` wins, but only if it is actually there. Returning a
+    // path that does not exist turns "Chrome is not installed" into "chrome
+    // exited with status 1" three frames later, which is a worse message and a
+    // longer afternoon.
+    if let Ok(explicit) = std::env::var("CHROME")
+        && !explicit.is_empty()
+    {
+        if usable(&explicit) {
+            return Some(explicit);
+        }
+        eprintln!("CHROME is set to {explicit}, which is not usable — looking elsewhere");
     }
     CANDIDATES
         .iter()
-        .find(|c| {
-            if c.starts_with('/') {
-                Path::new(c).exists()
-            } else {
-                Command::new(*c)
-                    .arg("--version")
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success())
-            }
-        })
+        .find(|c| usable(c))
         .map(|c| (*c).to_owned())
+}
+
+/// Whether this is a Chrome we can actually run.
+fn usable(binary: &str) -> bool {
+    if binary.starts_with('/') && !Path::new(binary).exists() {
+        return false;
+    }
+    Command::new(binary)
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 /// What Chrome calls itself, for a failure message.
