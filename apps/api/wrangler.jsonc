@@ -2,10 +2,14 @@
   "name": "fresh-api",
   "main": "build/worker/shim.mjs",
   "compatibility_date": "2026-12-01",
-  // `cwd` is not optional. Without it the build runs from wherever wrangler was
-  // invoked, and `just dev` invokes it from the repo root to start this Worker
-  // and apps/auth in one session — so `worker-build` found the *workspace*
-  // manifest and failed with "missing field `package`".
+  // The build runs from wherever wrangler was invoked, not from this file's
+  // directory, and `worker-build` resolves its manifest from the working
+  // directory — so invoking wrangler from the repo root made it find the
+  // *workspace* Cargo.toml and fail with "missing field `package`".
+  //
+  // `just dev-up` therefore starts this Worker from `apps/api`. `cwd` is
+  // stated here as well so the intent survives somebody running wrangler by
+  // hand from somewhere else.
   "build": {
     "command": "cargo install -q worker-build --version 0.9.0 && worker-build --release",
     "cwd": "."
