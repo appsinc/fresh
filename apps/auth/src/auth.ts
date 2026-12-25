@@ -30,6 +30,7 @@ import {
 } from "./email/mail";
 import { resendSender, type Sender } from "./email/send";
 import { personalWorkspaceName, slugFor } from "./workspace";
+import { grantFor } from "./grant";
 
 export type AuthDeps = {
   pool?: Pool;
@@ -213,8 +214,60 @@ export function createAuth(env: Env, deps: AuthDeps = {}) {
       // the product's language rather than OAuth's.
       mcp({
         resource: `${env.API_URL}/mcp`,
-        loginPage: `${env.APP_URL}/sign-in`,
-        consentPage: `${env.APP_URL}/agent/consent`,
+        // Served by this Worker, not the app (D-063): the browser an agent
+        // opens may be on a machine with no editor installed, so the flow
+        // cannot depend on a second deployment being reachable. See
+        // `agent/page.ts`.
+        loginPage: `${env.BETTER_AUTH_URL}/agent/sign-in`,
+        consentPage: `${env.BETTER_AUTH_URL}/agent/consent`,
+
+        // **This is what makes an unmodified harness able to connect at all.**
+        // A coding agent is handed a URL and nothing else: it has no client ID,
+        // and no human ever pastes one in. So it registers itself (RFC 7591)
+        // before any user is involved, which means registration cannot require
+        // a session or an initial access token. Both flags are off by default
+        // and the endpoint answers `403 access_denied` until they are on — the
+        // single reason a harness could not reach us.
+        allowDynamicClientRegistration: true,
+        allowUnauthenticatedClientRegistration: true,
+
+        // What stops open registration from being a hole: a registered client
+        // is public, holds no secret, and can do nothing until a human signs in
+        // and consents. Registration mints a name, not an authority. The cost
+        // is unbounded client rows, which is rate limiting's problem (below),
+        // not authorization's.
+
+        // 15 minutes (D-045), not the provider's 1-hour default. apps/api
+        // verifies locally, so expiry is most of what bounds a revoked role —
+        // the revocation record covers the rest.
+        accessTokenExpiresIn: 900,
+        // 30 days (D-045), rotated on every use.
+        refreshTokenExpiresIn: 2_592_000,
+
+        // **The claims that make an agent's token mean something.**
+        //
+        // `apps/api` reads `(sub, org, role)` from the token and authorizes
+        // against the same role table a browser request uses (D-044). Without
+        // `org` and `role` an access token reaches `crates/apiauth` as
+        // `Caller { workspace_id: None, role: None }` — which that crate reads
+        // as a personal context with no role to check, and permits. Correct
+        // for somebody's own file, wrong for a workspace, so the workspace is
+        // named in the token or the grant does not happen.
+        //
+        // `grant.ts` resolves this, and the consent screen renders the *same*
+        // call: a screen that names one workspace while the token carries
+        // another would be decoration rather than consent.
+        extensions: [
+          {
+            claims: {
+              accessToken: async ({ user, sessionId }) => {
+                if (!user?.id) return {};
+                const grant = await grantFor(pool, user.id, sessionId);
+                return grant ? { org: grant.workspaceId, role: grant.role } : {};
+              },
+            },
+          },
+        ],
       }),
 
       stripePlugin({
