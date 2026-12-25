@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crdt::{Document, Op, Stamp};
+use docwire::Cursor;
 use docwire::{ClientMessage, ServerMessage};
 use futures_util::{SinkExt, StreamExt};
 use sync::{Link, OPTIMISTIC_ACTOR, Reply, Room, SendError, Status, Transport};
@@ -40,6 +41,10 @@ struct Wire {
     outbound: mpsc::UnboundedSender<Message>,
     inbox: Arc<std::sync::Mutex<Vec<ServerMessage>>>,
     open: Arc<AtomicBool>,
+    /// The reader and writer tasks. Held so dropping this transport actually
+    /// closes the connection — mirroring `SocketTransport`, which closes its
+    /// browser socket on drop so a peer's cursor goes when their tab does.
+    tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
 impl Wire {
@@ -54,7 +59,7 @@ impl Wire {
         let (outbound, mut queued) = mpsc::unbounded_channel::<Message>();
 
         let writer_open = Arc::clone(&open);
-        tokio::spawn(async move {
+        let writer = tokio::spawn(async move {
             while let Some(message) = queued.recv().await {
                 if sink.send(message).await.is_err() {
                     writer_open.store(false, Ordering::SeqCst);
@@ -65,7 +70,7 @@ impl Wire {
 
         let reader_inbox = Arc::clone(&inbox);
         let reader_open = Arc::clone(&open);
-        tokio::spawn(async move {
+        let reader = tokio::spawn(async move {
             while let Some(Ok(frame)) = source.next().await {
                 if let Message::Text(text) = frame
                     && let Ok(message) = serde_json::from_str::<ServerMessage>(&text)
@@ -80,12 +85,28 @@ impl Wire {
             outbound,
             inbox,
             open,
+            tasks: vec![writer, reader],
         }
     }
 
     /// Drop the link from the client's side, as a lost network would.
+    ///
+    /// The socket itself stays up: this is the client deciding it is offline,
+    /// which is what a `Link` sees when a send fails. A tab *closing* is
+    /// `Drop`, below, and the room learns about that one.
     fn cut(&self) {
         self.open.store(false, Ordering::SeqCst);
+    }
+}
+
+impl Drop for Wire {
+    fn drop(&mut self) {
+        self.open.store(false, Ordering::SeqCst);
+        // Aborting the reader drops its half of the stream, which closes the
+        // connection, which is how the room finds out the tab has gone.
+        for task in &self.tasks {
+            task.abort();
+        }
     }
 }
 
@@ -188,7 +209,10 @@ async fn room() -> (u16, Arc<Mutex<Room>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let port = listener.local_addr().expect("an address").port();
     let room = Arc::new(Mutex::new(Room::new()));
-    let (fanout, _) = broadcast::channel::<String>(256);
+    // `(skip, payload)` — the actor a presence broadcast came from, so that
+    // connection can ignore its own. See `examples/room.rs`, which does the
+    // same thing for the same reason.
+    let (fanout, _) = broadcast::channel::<(Option<u32>, String)>(256);
 
     let served = Arc::clone(&room);
     tokio::spawn(async move {
@@ -203,7 +227,11 @@ async fn room() -> (u16, Arc<Mutex<Room>>) {
 }
 
 /// One connection. The socket only — the behaviour is `Room`'s.
-async fn connection(stream: TcpStream, room: Arc<Mutex<Room>>, fanout: broadcast::Sender<String>) {
+async fn connection(
+    stream: TcpStream,
+    room: Arc<Mutex<Room>>,
+    fanout: broadcast::Sender<(Option<u32>, String)>,
+) {
     let Ok(websocket) = tokio_tungstenite::accept_async(stream).await else {
         return;
     };
@@ -211,10 +239,17 @@ async fn connection(stream: TcpStream, room: Arc<Mutex<Room>>, fanout: broadcast
     let actor = room.lock().await.join();
     let mut inbox = fanout.subscribe();
 
+    let gone = {
+        let room = Arc::clone(&room);
+        let fanout = fanout.clone();
+        move || (room, fanout)
+    };
+
     loop {
         tokio::select! {
             received = inbox.recv() => {
-                let Ok(text) = received else { break };
+                let Ok((skip, text)) = received else { break };
+                if skip == Some(actor) { continue }
                 if sink.send(Message::Text(text)).await.is_err() { break }
             }
             frame = source.next() => {
@@ -226,10 +261,20 @@ async fn connection(stream: TcpStream, room: Arc<Mutex<Room>>, fanout: broadcast
                         Reply::Direct(_) => {
                             if sink.send(Message::Text(payload)).await.is_err() { return }
                         }
-                        Reply::Broadcast(_) => { let _ = fanout.send(payload); }
+                        Reply::Broadcast(_) => { let _ = fanout.send((None, payload)); }
+                        Reply::Others(_) => { let _ = fanout.send((Some(actor), payload)); }
                     }
                 }
             }
+        }
+    }
+
+    // The tab closed. Say so, rather than leaving a cursor behind until the
+    // other clients' expiry notices.
+    let (room, fanout) = gone();
+    for reply in room.lock().await.leave(actor) {
+        if let Ok(payload) = serde_json::to_string(reply.message()) {
+            let _ = fanout.send((Some(actor), payload));
         }
     }
 }
@@ -367,4 +412,145 @@ async fn three_clients_all_see_each_others_edits() {
         assert_eq!(client.get(NODE, "prop:width"), Some("C's width"), "{who}");
     }
     assert_eq!(room.lock().await.log().len(), 3);
+}
+
+// --- presence ---------------------------------------------------------------
+
+impl Client {
+    /// Say where this editor's pointer is.
+    fn point(&mut self, name: &str, at: Option<(i32, i32)>) -> bool {
+        self.link
+            .announce(name, at.map(|(x, y)| Cursor::new(x, y)), None)
+    }
+
+    fn peer_names(&self) -> Vec<String> {
+        self.link.peers().peers().map(|p| p.name.clone()).collect()
+    }
+}
+
+/// Wait until every client has drained whatever the socket delivered.
+async fn settle_presence(clients: &mut [&mut Client]) {
+    for _ in 0..200 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let mut quiet = true;
+        for client in clients.iter_mut() {
+            if client.link.receive().is_empty() {
+                continue;
+            }
+            quiet = false;
+        }
+        if quiet {
+            // One more pass: a message may have landed during the sleep.
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            for client in clients.iter_mut() {
+                client.link.receive();
+            }
+            return;
+        }
+    }
+}
+
+/// **The headline for this slice.** Two editors, one room, each seeing the
+/// other's cursor — over a real socket.
+#[tokio::test]
+async fn two_editors_see_each_others_cursors() {
+    let (port, _room) = room().await;
+    let mut a = Client::join(port).await;
+    let mut b = Client::join(port).await;
+    a.link.tick(0.0);
+    b.link.tick(0.0);
+
+    assert!(a.point("Mira", Some((120, 40))));
+    assert!(b.point("Theo", Some((300, 200))));
+    settle_presence(&mut [&mut a, &mut b]).await;
+
+    assert_eq!(a.peer_names(), ["Theo"], "A sees B");
+    assert_eq!(b.peer_names(), ["Mira"], "B sees A");
+
+    let (_, cursor) = a.link.peers().cursors().next().expect("a cursor");
+    assert_eq!(cursor, Cursor::new(300, 200), "where B actually is");
+}
+
+/// An editor draws every cursor it is told about, so its own would be a second
+/// cursor chasing the real one.
+#[tokio::test]
+async fn an_editor_never_receives_its_own_cursor() {
+    let (port, _room) = room().await;
+    let mut a = Client::join(port).await;
+    a.link.tick(0.0);
+
+    for i in 0..5 {
+        a.point("Mira", Some((i, i)));
+    }
+    settle_presence(&mut [&mut a]).await;
+
+    assert!(a.link.peers().is_empty(), "alone in the room");
+}
+
+/// The invariant, over the wire this time: a design file's history must never
+/// fill up with mouse positions.
+#[tokio::test]
+async fn cursors_crossing_the_wire_never_reach_the_op_log() {
+    let (port, room) = room().await;
+    let mut a = Client::join(port).await;
+    let mut b = Client::join(port).await;
+
+    for i in 0..50 {
+        a.point("Mira", Some((i, i)));
+        b.point("Theo", Some((-i, i)));
+    }
+    settle_presence(&mut [&mut a, &mut b]).await;
+
+    assert!(room.lock().await.log().is_empty(), "not one op");
+
+    // And an edit still works alongside it.
+    a.set(NODE, NAME, "An edit");
+    settle(&mut [&mut a, &mut b]).await;
+    assert_eq!(room.lock().await.log().len(), 1, "exactly the edit");
+}
+
+/// Closing a tab must take its cursor with it, immediately.
+#[tokio::test]
+async fn a_closed_tab_takes_its_cursor_with_it() {
+    let (port, _room) = room().await;
+    let mut a = Client::join(port).await;
+    let mut b = Client::join(port).await;
+    a.link.tick(0.0);
+
+    b.point("Theo", Some((1, 1)));
+    settle_presence(&mut [&mut a, &mut b]).await;
+    assert_eq!(a.peer_names(), ["Theo"]);
+
+    // B's tab closes.
+    drop(b);
+    settle_presence(&mut [&mut a]).await;
+
+    assert!(
+        a.link.peers().is_empty(),
+        "gone when the tab went, not ten seconds later"
+    );
+}
+
+/// A newcomer opens into a room that already has people in it.
+#[tokio::test]
+async fn a_late_editor_is_told_who_is_already_here() {
+    let (port, _room) = room().await;
+    let mut a = Client::join(port).await;
+    let mut b = Client::join(port).await;
+    a.point("Mira", Some((5, 5)));
+    b.point("Theo", Some((6, 6)));
+    settle_presence(&mut [&mut a, &mut b]).await;
+
+    // C joins, which sends `Sync`.
+    let mut c = Client::join(port).await;
+    c.link.tick(0.0);
+    settle_presence(&mut [&mut c]).await;
+
+    let mut names = c.peer_names();
+    names.sort();
+    assert_eq!(
+        names,
+        ["Mira", "Theo"],
+        "not an empty room that fills in as people twitch"
+    );
 }

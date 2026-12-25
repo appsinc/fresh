@@ -13,6 +13,7 @@ extern crate alloc;
 
 pub mod client;
 pub mod link;
+pub mod presence;
 pub mod room;
 /// A real transport over a browser WebSocket. Browser-only: there is no
 /// `WebSocket` on a native host, and `crates/sync` does not own one.
@@ -22,6 +23,7 @@ pub mod transport;
 
 pub use client::{LOCAL_ACTOR, Status, SyncClient};
 pub use link::{Link, OPTIMISTIC_ACTOR};
+pub use presence::{Announcer, Presence, Present};
 pub use room::{Reply, Room};
 #[cfg(target_arch = "wasm32")]
 pub use socket::SocketTransport;

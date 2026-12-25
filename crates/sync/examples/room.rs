@@ -57,7 +57,10 @@ mod native {
         let room = Arc::new(Mutex::new(Room::new()));
         // Every connection subscribes; a send reaches all of them including the
         // sender, which is what makes the echo that acknowledges an op.
-        let (fanout, _) = broadcast::channel::<String>(256);
+        // `(skip, payload)`: a presence broadcast carries the actor it came
+        // from so that connection can ignore its own, which is what makes
+        // `Reply::Others` expressible over one channel.
+        let (fanout, _) = broadcast::channel::<(Option<u32>, String)>(256);
 
         eprintln!("room: ws://{address}  (DocRoom's contract, not the Durable Object)");
 
@@ -80,7 +83,7 @@ mod native {
     async fn serve(
         stream: TcpStream,
         room: Arc<Mutex<Room>>,
-        fanout: broadcast::Sender<String>,
+        fanout: broadcast::Sender<(Option<u32>, String)>,
     ) -> Result<(), Failure> {
         let websocket = tokio_tungstenite::accept_async(stream).await?;
         let (mut sink, mut source) = websocket.split();
@@ -98,7 +101,12 @@ mod native {
                 // accepted ops — the echo is what acknowledges them.
                 received = inbox.recv() => {
                     match received {
-                        Ok(text) => sink.send(Message::Text(text)).await?,
+                        Ok((skip, _)) if skip == Some(actor) => {
+                            // Our own presence. An editor draws every cursor it
+                            // is told about, so this would be a second cursor
+                            // chasing the real one.
+                        }
+                        Ok((_, text)) => sink.send(Message::Text(text)).await?,
                         Err(broadcast::error::RecvError::Lagged(n)) => {
                             eprintln!("room: actor {actor} lagged {n} messages");
                         }
@@ -129,10 +137,19 @@ mod native {
                             // Broadcast rather than reply: every editor learns about
                             // an edit the same way, and the sender's own echo is
                             // what tells it the room has the op.
-                            Reply::Broadcast(_) => { let _ = fanout.send(payload); }
+                            Reply::Broadcast(_) => { let _ = fanout.send((None, payload)); }
+                            Reply::Others(_) => { let _ = fanout.send((Some(actor), payload)); }
                         }
                     }
                 }
+            }
+        }
+
+        // Say they have gone, so a cursor disappears the moment the tab does
+        // rather than waiting out the clients' expiry.
+        for reply in room.lock().await.leave(actor) {
+            if let Ok(payload) = serde_json::to_string(reply.message()) {
+                let _ = fanout.send((Some(actor), payload));
             }
         }
 

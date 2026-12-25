@@ -36,6 +36,25 @@ pub enum ClientMessage {
     /// adding a tool would mean changing the protocol both transports speak.
     #[serde(rename_all = "camelCase")]
     Mcp { request: String },
+    /// Where this editor's pointer is, and what to call them.
+    ///
+    /// **Not an op, and never one.** Presence is ephemeral and lossy: a cursor
+    /// position is worthless three seconds after it was true, so a dropped
+    /// presence message is a non-event and a queued one would be a lie. The
+    /// room never writes these to the log.
+    ///
+    /// `cursor: None` means "I am here but my pointer is not over the
+    /// document" — distinct from having left, which the socket closing says.
+    #[serde(rename_all = "camelCase")]
+    Presence {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<Cursor>,
+        /// The actor this editor is following, for D-48. Carried now so the
+        /// feature is additive when there is a viewport to follow.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        following: Option<u32>,
+    },
 }
 
 /// A message from the room to an editor.
@@ -52,6 +71,61 @@ pub enum ServerMessage {
     /// The MCP server's reply, carried verbatim.
     #[serde(rename_all = "camelCase")]
     Mcp { response: String },
+    /// One peer's presence, with the actor the room assigned them.
+    ///
+    /// **One peer, not the whole room.** Sending every peer on every pointer
+    /// move is O(n²) messages for a room of n, and the correction a full list
+    /// would provide is already handled by expiry on the client.
+    ///
+    /// Never sent back to the editor it came from: an editor draws every
+    /// cursor it is told about, so its own would be a second cursor chasing
+    /// the real one.
+    #[serde(rename_all = "camelCase")]
+    Presence { peer: Peer },
+    /// A peer's connection closed. The cursor goes immediately rather than
+    /// waiting out the expiry, which is the difference between a tool that
+    /// feels alive and one that feels laggy.
+    #[serde(rename_all = "camelCase")]
+    PresenceLeft { actor: u32 },
+}
+
+/// Where a pointer is, in **document space**.
+///
+/// Document space rather than window points, because two editors with
+/// different window sizes must agree about where a cursor is. The conversion
+/// is the shell's: it owns the viewport, and presence must not learn about it.
+///
+/// Integers on purpose. Sub-point precision is finer than the width of the
+/// cursor outline that gets drawn, and whole numbers keep every message in
+/// this module `Eq` — which is what lets a test assert an exact message rather
+/// than compare floats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cursor {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl Cursor {
+    #[must_use]
+    pub const fn new(x: i32, y: i32) -> Self {
+        Self { x, y }
+    }
+}
+
+/// Somebody else in the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Peer {
+    /// Assigned by the room, never taken from the message — the same rule ops
+    /// follow, and for the same reason: an editor that could name its own
+    /// actor could impersonate another one.
+    pub actor: u32,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<Cursor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub following: Option<u32>,
 }
 
 /// One op on the wire.
@@ -361,5 +435,91 @@ mod tests {
             Some("#bbb"),
             "higher actor wins an equal lamport"
         );
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    fn round_trip<T>(value: &T) -> T
+    where
+        T: Serialize + for<'de> Deserialize<'de>,
+    {
+        serde_json::from_str(&serde_json::to_string(value).expect("encodes")).expect("decodes")
+    }
+
+    #[test]
+    fn a_cursor_survives_the_wire() {
+        let sent = ClientMessage::Presence {
+            name: "Mira".to_owned(),
+            cursor: Some(Cursor::new(120, -40)),
+            following: None,
+        };
+        assert_eq!(round_trip(&sent), sent);
+    }
+
+    /// `None` is "my pointer is not over the document", which is a different
+    /// thing from having left and has to survive as itself.
+    #[test]
+    fn a_pointer_that_left_the_document_is_not_the_same_as_a_peer_that_left() {
+        let away = ClientMessage::Presence {
+            name: "Mira".to_owned(),
+            cursor: None,
+            following: None,
+        };
+        let encoded = serde_json::to_string(&away).expect("encodes");
+        assert!(
+            !encoded.contains("cursor"),
+            "an absent cursor is absent, not null: {encoded}"
+        );
+        assert_eq!(round_trip(&away), away);
+    }
+
+    #[test]
+    fn a_peer_survives_the_wire() {
+        let sent = ServerMessage::Presence {
+            peer: Peer {
+                actor: 3,
+                name: "Theo".to_owned(),
+                cursor: Some(Cursor::new(0, 0)),
+                following: Some(1),
+            },
+        };
+        assert_eq!(round_trip(&sent), sent);
+    }
+
+    #[test]
+    fn a_leaving_peer_is_named_by_actor() {
+        let sent = ServerMessage::PresenceLeft { actor: 7 };
+        assert_eq!(round_trip(&sent), sent);
+    }
+
+    /// The tag is what tells the two ends apart. A presence message that
+    /// decoded as an `Ops` message would be a cursor in the op log.
+    #[test]
+    fn presence_is_tagged_distinctly_from_ops() {
+        let presence = serde_json::to_string(&ClientMessage::Presence {
+            name: "x".to_owned(),
+            cursor: None,
+            following: None,
+        })
+        .expect("encodes");
+        assert!(presence.contains(r#""type":"presence""#), "{presence}");
+
+        let left =
+            serde_json::to_string(&ServerMessage::PresenceLeft { actor: 1 }).expect("encodes");
+        assert!(left.contains(r#""type":"presenceLeft""#), "{left}");
+    }
+
+    /// An older build that has never heard of presence must not treat it as a
+    /// corrupt frame and tear the connection down.
+    #[test]
+    fn an_unknown_message_fails_to_decode_rather_than_decoding_as_something_else() {
+        let unknown = r#"{"type":"somethingNewer","what":1}"#;
+        assert!(serde_json::from_str::<ServerMessage>(unknown).is_err());
     }
 }

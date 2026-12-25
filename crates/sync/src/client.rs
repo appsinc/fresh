@@ -228,6 +228,12 @@ impl<T: Transport> SyncClient<T> {
             // nothing, and treating it as an error would surface a working
             // agent call as a sync failure.
             ServerMessage::Mcp { .. } => 0,
+            // **A headless client has no cursor and draws nothing.** Presence
+            // is for an editor with a screen; `SyncClient` exists for the
+            // cases that have neither, so these frames are not its business.
+            // Dropping them is not a loss: nothing here would do anything with
+            // a peer, and `Link` — the editor's path — tracks them properly.
+            ServerMessage::Presence { .. } | ServerMessage::PresenceLeft { .. } => 0,
             ServerMessage::Error { reason } => {
                 // The room refused a batch. The document is still usable, so
                 // this is a state to show, not a panic.

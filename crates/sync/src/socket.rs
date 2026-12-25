@@ -114,6 +114,20 @@ impl SocketTransport {
     }
 }
 
+/// Closing on drop is not tidiness, it is correctness.
+///
+/// A transport nobody holds is one nobody will read again, but the browser
+/// keeps the socket alive until it collects the object. For ops that is merely
+/// wasteful. For **presence** it is visible: the room goes on believing that
+/// editor is here, and every other tab draws a cursor belonging to somebody
+/// who has gone, until the expiry eventually notices. Closing here is what
+/// turns that into the room saying so immediately.
+impl Drop for SocketTransport {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 impl Transport for SocketTransport {
     fn is_open(&self) -> bool {
         self.socket.ready_state() == WebSocket::OPEN
