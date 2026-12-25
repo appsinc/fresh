@@ -7,7 +7,22 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Wired as code lands: crdt
+# This crate owns transport and durability, never semantics: the ops and the
+# merge are crdt's, and the encoding is docwire's.
+crdt.workspace = true
+docwire.workspace = true
+
+# The offline, reconnect and conflict suite runs on every target the crate
+# claims. A bare #[test] on wasm32 registers with nothing and reports zero.
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test.workspace = true
+
+# The convergence property suite is native-only: proptest forks a process and
+# writes a failure-persistence file, neither of which exists on wasm32. What is
+# missing is the generator, not coverage — tests/offline.rs exercises the same
+# client on both targets.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

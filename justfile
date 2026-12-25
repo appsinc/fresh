@@ -144,10 +144,10 @@ db-down:
 # The portable crates' tests on wasm32. `just wasm` proves they compile; this
 # proves they behave (AGENTS.md). Needs `cargo install wasm-bindgen-cli`.
 #
-# `doc` only, for now, and the reason matters: `crdt`'s whole suite is the
+# `doc` and `sync`, and the omissions have reasons: `crdt`'s whole suite is the
 # proptest convergence property, and proptest forks a process and writes a
 # failure-persistence file, so it cannot build for wasm32 at all. Adding `-p crdt`
 # here would run zero tests and exit 0 — green and meaningless. `mcp` has no tests
 # yet. Both are follow-ups in 0014-test-harness.
 test-wasm:
-    cargo test --target wasm32-unknown-unknown -p doc
+    cargo test --target wasm32-unknown-unknown -p doc -p sync

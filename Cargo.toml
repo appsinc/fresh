@@ -22,6 +22,7 @@ publish = false
 # Rune. Not on crates.io; pinned to the commit verified on 2026-12-23
 # (docs/specs/0006-rune.md). Their rust-toolchain pins 1.99.1; we build on 1.100.0.
 canvas = { path = "crates/canvas" }
+sync = { path = "crates/sync" }
 ui = { path = "crates/ui" }
 # `tooling` is **not** a default feature, and without it every tooling flag is
 # inert: `--snap`, `--scene`, `--trace`, `--script` and `--window-script` are all
