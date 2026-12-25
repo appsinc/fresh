@@ -254,9 +254,20 @@ fn decode_b64url_32(s: &str) -> Option<[u8; 32]> {
 pub struct Verifier<'a> {
     pub jwks: &'a Jwks,
     pub revocations: &'a Revocations,
-    /// The RFC 8707 resource indicator this API is. A token for anything else
-    /// is refused.
-    pub audience: &'a str,
+    /// The RFC 8707 resource indicators this server answers to. A token for
+    /// anything else is refused.
+    ///
+    /// **A set rather than one string**, because one Worker is two resources:
+    /// the REST API is identified by its origin and the MCP server by its
+    /// endpoint URL, which is the canonical identifier an agent harness
+    /// discovers. Both name this server, so both are accepted here — what is
+    /// refused is a token minted for somebody *else's* server, which is the
+    /// property RFC 8707 exists to give us.
+    ///
+    /// Accepting both does not widen anyone's access: a token carries the
+    /// user's organisation and role, and the tools authorize against the same
+    /// table a browser request does (D-044). There is no scope to escalate.
+    pub audiences: &'a [&'a str],
     /// Seconds since the epoch. Passed in rather than read, so that expiry is
     /// testable and the crate stays free of a clock.
     pub now_secs: i64,
@@ -313,7 +324,9 @@ impl Verifier<'_> {
         }
 
         match &claims.aud {
-            Some(aud) if aud.contains(self.audience) => {}
+            Some(aud) if self.audiences.iter().any(|want| aud.contains(want)) => {}
+            // Absent fails closed: a token with no audience could be presented
+            // anywhere that trusts the issuer.
             _ => return Err(AuthError::WrongAudience),
         }
 

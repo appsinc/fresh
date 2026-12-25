@@ -16,6 +16,7 @@
  */
 
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import { assertEnv, MissingEnvError, type Env } from "./env";
 import { createAuth, stripeFor } from "./auth";
 import { db } from "./db";
@@ -26,6 +27,32 @@ import { pendingFor } from "./invitations";
 import { liveRevocations } from "./revocations";
 
 const app = new Hono<{ Bindings: Env }>();
+
+/**
+ * The editor on `app.` calls `auth.` to exchange its session for an API token.
+ *
+ * That is a cross-origin request with credentials, so it needs CORS — and the
+ * two rules that make CORS safe rather than theatre:
+ *
+ * **The origin is echoed from an allow-list, never `*`.** A wildcard is
+ * incompatible with credentials by spec, and a handler that reflects whatever
+ * `Origin` it was sent has no allow-list at all.
+ *
+ * **Only `app.` is listed.** `view.` renders attacker-controlled artwork and
+ * must never be able to ask for a token; that is the same boundary the
+ * host-only session cookie draws, and it would be pointless to hold one and
+ * not the other.
+ */
+app.use("/api/auth/*", async (c, next) => {
+  const allowed = [c.env.APP_URL].filter(Boolean);
+  return cors({
+    origin: (origin) => (allowed.includes(origin) ? origin : null),
+    allowMethods: ["GET", "POST", "OPTIONS"],
+    allowHeaders: ["content-type", "authorization"],
+    credentials: true,
+    maxAge: 600,
+  })(c, next);
+});
 
 /**
  * Liveness only, and deliberately so: it must answer before the environment is

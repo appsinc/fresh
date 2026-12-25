@@ -57,10 +57,21 @@ pub(crate) async fn authenticate(req: &Request, env: &Env) -> Result<Authenticat
         .flatten()
         .ok_or(AuthError::Missing)?;
 
-    let audience = env
+    // Comma-separated, because one Worker answers to two resource
+    // identifiers: its REST origin and its MCP endpoint. Both name this
+    // server; a token for anybody else's is still refused.
+    let configured = env
         .var("API_RESOURCE")
         .map(|v| v.to_string())
         .map_err(|_| AuthError::BadClaims("API_RESOURCE is not configured"))?;
+    let audiences: Vec<&str> = configured
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if audiences.is_empty() {
+        return Err(AuthError::BadClaims("API_RESOURCE is empty"));
+    }
 
     let revocations = fetch_revocations(env).await;
     let now_secs = (worker::Date::now().as_millis() / 1000) as i64;
@@ -69,7 +80,7 @@ pub(crate) async fn authenticate(req: &Request, env: &Env) -> Result<Authenticat
         Verifier {
             jwks,
             revocations: &revocations,
-            audience: &audience,
+            audiences: &audiences,
             now_secs,
         }
         .verify(&bearer)
@@ -83,7 +94,7 @@ pub(crate) async fn authenticate(req: &Request, env: &Env) -> Result<Authenticat
                 Verifier {
                     jwks,
                     revocations: &revocations,
-                    audience: &audience,
+                    audiences: &audiences,
                     now_secs,
                 }
                 .verify(&bearer)
