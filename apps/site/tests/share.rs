@@ -151,7 +151,10 @@ fn the_hostname_decides_the_origin_and_only_the_app_may_hold_a_session() {
     assert_eq!(serve::Host::of("app.freshdesign.ai"), serve::Host::App);
     assert_eq!(serve::Host::of("app.freshdesign.ai:8799"), serve::Host::App);
     assert_eq!(serve::Host::of("freshdesign.ai"), serve::Host::Marketing);
-    assert_eq!(serve::Host::of("freshdesign.ai:8799"), serve::Host::Marketing);
+    assert_eq!(
+        serve::Host::of("freshdesign.ai:8799"),
+        serve::Host::Marketing
+    );
 
     assert!(serve::Host::of("app.freshdesign.ai").may_set_session_cookie());
     assert!(
