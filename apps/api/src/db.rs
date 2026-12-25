@@ -18,7 +18,7 @@ use worker::{Env, Error, Result};
 /// # Errors
 /// When the binding is missing or Postgres refuses the handshake.
 pub(crate) async fn connect(env: &Env) -> Result<Client> {
-    let hyperdrive = env.hyperdrive("DB")?;
+    let hyperdrive = env.hyperdrive("FRESH_DB")?;
     let socket = hyperdrive.connect()?;
 
     let mut config = tokio_postgres::Config::new();

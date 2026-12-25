@@ -66,7 +66,7 @@ beforeAll(async () => {
   const url = new URL(DATABASE_URL);
   url.searchParams.set("options", `-c search_path=${db.schema}`);
   env = {
-    DB: { connectionString: url.toString() },
+    FRESH_DB: { connectionString: url.toString() },
     BETTER_AUTH_SECRET: "test-secret-at-least-32-characters-long",
     BETTER_AUTH_URL: AUTH_URL,
     GITHUB_CLIENT_ID: "gh",

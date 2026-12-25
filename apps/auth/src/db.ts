@@ -37,7 +37,7 @@ import type { Env } from "./env";
 
 export function db(env: Env): Pool {
   // Deliberately not memoised. See above — the cache was the bug.
-  return new Pool({ connectionString: env.DB.connectionString, max: 1 });
+  return new Pool({ connectionString: env.FRESH_DB.connectionString, max: 1 });
 }
 
 /** Tests make and discard pools; isolates do not. */

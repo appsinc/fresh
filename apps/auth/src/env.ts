@@ -9,7 +9,7 @@
 
 export type Env = {
   /** Postgres through Hyperdrive (D-029). Local dev points at docker/compose.yml. */
-  DB: { connectionString: string };
+  FRESH_DB: { connectionString: string };
 
   BETTER_AUTH_SECRET: string;
   BETTER_AUTH_URL: string;
@@ -73,7 +73,7 @@ export function assertEnv(env: Partial<Env>): asserts env is Env {
     const v = env[k];
     return typeof v !== "string" || v.trim() === "";
   });
-  if (!env.DB?.connectionString) missing.unshift("DB (Hyperdrive binding)");
+  if (!env.FRESH_DB?.connectionString) missing.unshift("FRESH_DB (Hyperdrive binding)");
   if (missing.length > 0) throw new MissingEnvError(missing);
 }
 

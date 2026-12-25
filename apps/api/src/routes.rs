@@ -332,7 +332,7 @@ pub(crate) async fn document(req: Request, ctx: RouteContext<()>) -> Result<Resp
     // Addressed by documentId, never by the file id and never by user input.
     let stub = ctx
         .env
-        .durable_object("DOC_ROOM")?
+        .durable_object("FRESH_DOC_ROOM")?
         .id_from_name(&file.document_id)?
         .get_stub()?;
     stub.fetch_with_request(req).await
@@ -406,7 +406,7 @@ pub(crate) async fn mcp_call(mut req: Request, ctx: RouteContext<()>) -> Result<
     // document socket is.
     let stub = ctx
         .env
-        .durable_object("DOC_ROOM")?
+        .durable_object("FRESH_DOC_ROOM")?
         .id_from_name(&file.document_id)?
         .get_stub()?;
 
