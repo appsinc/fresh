@@ -24,8 +24,8 @@ use alloc::vec::Vec;
 
 use crdt::NodeId;
 use doc::class::parse;
-use doc::resolve::{Active, resolved_list};
 use doc::layout::{Align, Axis, Justify, Layout, Sizing, Wrap};
+use doc::resolve::{Active, resolved_list};
 use doc::theme::Theme;
 use rune_layout::prelude::*;
 
@@ -95,7 +95,15 @@ pub fn solve(
     }
 
     let mut nodes = Vec::new();
-    flatten(editor, root, usize::MAX, Axis::Row, active, theme, &mut nodes);
+    flatten(
+        editor,
+        root,
+        usize::MAX,
+        Axis::Row,
+        active,
+        theme,
+        &mut nodes,
+    );
     if nodes.is_empty() {
         return Vec::new();
     }

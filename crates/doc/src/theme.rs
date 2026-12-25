@@ -164,7 +164,8 @@ impl Theme {
                 .and_then(|rest| rest.strip_prefix('-').map(|token| (*ns, token)))
         }) {
             Some((ns, token)) => {
-                self.entries.insert((ns, token.to_string()), value.to_string());
+                self.entries
+                    .insert((ns, token.to_string()), value.to_string());
             }
             None => self.unknown.push(name.to_string()),
         }

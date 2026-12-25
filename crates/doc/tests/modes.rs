@@ -63,7 +63,10 @@ fn it_wins_wherever_it_was_written() {
     let before = applied("dark:bg-ink bg-page", &Active::dark());
     let after = applied("bg-page dark:bg-ink", &Active::dark());
     assert!(before.iter().any(|c| c.contains("bg-ink")), "{before:?}");
-    assert_eq!(before, after, "order in the source must not change the result");
+    assert_eq!(
+        before, after,
+        "order in the source must not change the result"
+    );
 }
 
 #[test]
@@ -125,7 +128,10 @@ fn the_theme_round_trips_through_a_node() {
         .map(|(ns, token, value)| (Theme::property(*ns, token), (*value).to_string()))
         .collect();
     let node = Theme::from_node(props.iter().map(|(k, v)| (k.as_str(), v.as_str())));
-    assert_eq!(node, css, "a node and a stylesheet must mean the same theme");
+    assert_eq!(
+        node, css,
+        "a node and a stylesheet must mean the same theme"
+    );
 }
 
 #[test]
