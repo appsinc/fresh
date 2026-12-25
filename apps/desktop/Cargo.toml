@@ -11,6 +11,7 @@ publish.workspace = true
 # Wired as code lands: platform
 canvas.workspace = true
 client.workspace = true
+doc.workspace = true
 crdt.workspace = true
 rune.workspace = true
 ui.workspace = true

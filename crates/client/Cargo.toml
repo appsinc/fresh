@@ -7,7 +7,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The layout engine (0034). Zero-dependency and `forbid(unsafe_code)` at the
+# pinned rev. Feature choice is in the workspace manifest. We drive it; we
+# never write one.
+rune-layout.workspace = true
 crdt.workspace = true
+doc.workspace = true
 # Wired as code lands: canvas, doc, mcp, platform, sync, ui
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

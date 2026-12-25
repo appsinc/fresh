@@ -1,0 +1,491 @@
+//! Auto Layout, read from and written back to the class string.
+//!
+//! `0034-auto-layout.md` is normative. The decision this file embodies is that
+//! **there is no parallel layout model**: a frame's layout *is* its `className`,
+//! read on demand and written back as a class edit. A `prop:gap` beside `class`
+//! would be two writable sources for one fact, and the CRDT would let a
+//! collaborator set either without the other — a disagreement with no merge rule
+//! that can repair it, because neither value is wrong.
+//!
+//! This module is a **pure value layer**. It does not solve layout; `crates/client`
+//! does that over `rune-layout`. Keeping the two apart is what lets the solve be
+//! tested against known flexbox results without a document, and this be tested
+//! against known class strings without an engine.
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use crate::class::{Class, ClassList, parse};
+use crate::conflict::merge;
+use crate::theme::{Namespace, Theme};
+
+/// Main-axis direction. `flex-row` is CSS's default and therefore ours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Axis {
+    #[default]
+    Row,
+    RowReverse,
+    Column,
+    ColumnReverse,
+}
+
+impl Axis {
+    /// The utility that spells this direction.
+    ///
+    /// `Row` spells itself explicitly rather than relying on the default: a
+    /// frame that said `flex-col` and is being set back to a row needs a class
+    /// that *replaces* it, and "no class" cannot replace anything.
+    #[must_use]
+    pub const fn utility(self) -> &'static str {
+        match self {
+            Self::Row => "flex-row",
+            Self::RowReverse => "flex-row-reverse",
+            Self::Column => "flex-col",
+            Self::ColumnReverse => "flex-col-reverse",
+        }
+    }
+
+    /// Whether the main axis runs horizontally. Decides what `Fill` means.
+    #[must_use]
+    pub const fn is_horizontal(self) -> bool {
+        matches!(self, Self::Row | Self::RowReverse)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Wrap {
+    #[default]
+    None,
+    Wrap,
+    Reverse,
+}
+
+impl Wrap {
+    #[must_use]
+    pub const fn utility(self) -> &'static str {
+        match self {
+            Self::None => "flex-nowrap",
+            Self::Wrap => "flex-wrap",
+            Self::Reverse => "flex-wrap-reverse",
+        }
+    }
+}
+
+/// Cross-axis alignment — `items-*`. CSS's default is `stretch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Align {
+    Start,
+    Center,
+    End,
+    #[default]
+    Stretch,
+    Baseline,
+}
+
+impl Align {
+    #[must_use]
+    pub const fn utility(self) -> &'static str {
+        match self {
+            Self::Start => "items-start",
+            Self::Center => "items-center",
+            Self::End => "items-end",
+            Self::Stretch => "items-stretch",
+            Self::Baseline => "items-baseline",
+        }
+    }
+}
+
+/// Main-axis distribution — `justify-*`. `between` is Figma's "space between".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Justify {
+    #[default]
+    Start,
+    Center,
+    End,
+    Between,
+}
+
+impl Justify {
+    #[must_use]
+    pub const fn utility(self) -> &'static str {
+        match self {
+            Self::Start => "justify-start",
+            Self::Center => "justify-center",
+            Self::End => "justify-end",
+            Self::Between => "justify-between",
+        }
+    }
+}
+
+/// Figma's three sizing modes, which is what the inspector shows.
+///
+/// `Fill` is the one that is not local: whether it spells `flex-1` or `w-full`
+/// depends on the **parent's** axis. That is CSS's doing rather than ours, and
+/// [`Layout::fill_utility`] is where it is resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Sizing {
+    #[default]
+    Hug,
+    Fill,
+    Fixed(f32),
+}
+
+/// Which axis a sizing applies to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dim {
+    Width,
+    Height,
+}
+
+impl Dim {
+    const fn stem(self) -> &'static str {
+        match self {
+            Self::Width => "w",
+            Self::Height => "h",
+        }
+    }
+}
+
+/// A frame's layout, with every length resolved to pixels.
+///
+/// Defaults are **CSS's, not Figma's** — a frame carrying `flex` and nothing
+/// else is a row, no wrap, no gap, no padding, `items-stretch`, `justify-start`,
+/// hugging both axes. Inventing friendlier defaults here would make the canvas
+/// disagree with the browser, which is the one failure the exact render path
+/// exists to prevent.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Layout {
+    /// Whether the frame is a flex container at all. A frame without it still
+    /// has children; they lay out as a block.
+    pub flex: bool,
+    pub axis: Axis,
+    pub wrap: Wrap,
+    /// `(x, y)` — column gap and row gap, in pixels.
+    pub gap: (f32, f32),
+    /// `[top, right, bottom, left]`, in pixels. CSS order.
+    pub padding: [f32; 4],
+    pub align: Align,
+    pub justify: Justify,
+    pub width: Sizing,
+    pub height: Sizing,
+}
+
+impl Layout {
+    /// Read a frame's layout out of its classes.
+    ///
+    /// `parent` is the containing frame's axis, for the same reason
+    /// [`Layout::utilities`] needs it: `flex-1` grows along the **parent's**
+    /// main axis, so which of `width` and `height` it sets is not knowable from
+    /// the class alone. Reading and writing take the same argument because they
+    /// are the same question asked in two directions.
+    ///
+    /// A frame whose parent is the canvas root is given [`Axis::Row`], CSS's own
+    /// default for a block context.
+    ///
+    /// Inert classes carry no layout: we do not know what they set, so they are
+    /// passed over in silence rather than guessed at (D-055).
+    #[must_use]
+    pub fn read(classes: &ClassList, parent: Axis, theme: &Theme) -> Self {
+        let mut out = Self::default();
+        for class in classes.accepted() {
+            // A variant-carrying class describes a *state*, not the base layout.
+            // `md:flex-col` is a different breakpoint's answer, and folding it
+            // into the base would show the designer a layout no viewport has.
+            if !class.variants.is_empty() {
+                continue;
+            }
+            out.absorb(&class.utility, parent, theme);
+        }
+        out
+    }
+
+    fn absorb(&mut self, utility: &str, parent: Axis, theme: &Theme) {
+        match utility {
+            "flex" | "inline-flex" => self.flex = true,
+            "flex-row" => self.axis = Axis::Row,
+            "flex-row-reverse" => self.axis = Axis::RowReverse,
+            "flex-col" => self.axis = Axis::Column,
+            "flex-col-reverse" => self.axis = Axis::ColumnReverse,
+            "flex-wrap" => self.wrap = Wrap::Wrap,
+            "flex-wrap-reverse" => self.wrap = Wrap::Reverse,
+            "flex-nowrap" => self.wrap = Wrap::None,
+            "flex-1" | "grow" => {
+                // Along the parent's main axis only. Setting both was a real bug
+                // caught by `serialising_is_stable`: canonical order puts `h-0`
+                // (Sizing) before `flex-1` (AutoLayout), so a frame that was
+                // zero-height and growing read back as growing in both axes.
+                if parent.is_horizontal() {
+                    self.width = Sizing::Fill;
+                } else {
+                    self.height = Sizing::Fill;
+                }
+            }
+            _ => self.absorb_valued(utility, theme),
+        }
+    }
+
+    /// Stems that take a value, **longest first**.
+    ///
+    /// Longest-first is not a tidiness choice: `gap-x-4` and `gap-4` both begin
+    /// `gap-`, so splitting at the first dash reads the x-axis gap as the value
+    /// `x-4` and silently sets nothing. `stems.rs` matches the same way, and the
+    /// two must agree or a class the parser accepted would carry no layout.
+    const VALUED: &'static [&'static str] = &[
+        "gap-x", "gap-y", "items", "justify", "gap", "px", "py", "pt", "pr", "pb", "pl", "p", "w",
+        "h",
+    ];
+
+    fn absorb_valued(&mut self, utility: &str, theme: &Theme) {
+        let Some((stem, value)) = Self::VALUED.iter().find_map(|stem| {
+            utility
+                .strip_prefix(stem)
+                .and_then(|rest| rest.strip_prefix('-').map(|value| (*stem, value)))
+        }) else {
+            return;
+        };
+        match stem {
+            "items" => {
+                if let Some(a) = align_from(value) {
+                    self.align = a;
+                }
+            }
+            "justify" => {
+                if let Some(j) = justify_from(value) {
+                    self.justify = j;
+                }
+            }
+            "w" | "h" => {
+                if let Some(sizing) = sizing_from(value, theme) {
+                    if stem == "w" {
+                        self.width = sizing;
+                    } else {
+                        self.height = sizing;
+                    }
+                }
+            }
+            _ => self.absorb_spacing(stem, value, theme),
+        }
+    }
+
+    fn absorb_spacing(&mut self, stem: &str, value: &str, theme: &Theme) {
+        let Some(px) = length(value, theme) else {
+            return;
+        };
+        match stem {
+            "gap" => self.gap = (px, px),
+            "gap-x" => self.gap.0 = px,
+            "gap-y" => self.gap.1 = px,
+            "p" => self.padding = [px; 4],
+            "px" => {
+                self.padding[1] = px;
+                self.padding[3] = px;
+            }
+            "py" => {
+                self.padding[0] = px;
+                self.padding[2] = px;
+            }
+            "pt" => self.padding[0] = px,
+            "pr" => self.padding[1] = px,
+            "pb" => self.padding[2] = px,
+            "pl" => self.padding[3] = px,
+            _ => {}
+        }
+    }
+
+    /// Every utility this layout implies, in canonical order.
+    ///
+    /// `parent` is needed because `Fill` is not local — see
+    /// [`Layout::fill_utility`]. A frame whose parent is the canvas root is
+    /// given [`Axis::Row`], which is CSS's own default for a block context.
+    ///
+    /// Shorthands are used where they are exact: `p-4` when all four sides
+    /// agree, `px`/`py` when the pairs do, and per-side only when they do not.
+    /// Writing four `pt`/`pr`/`pb`/`pl` classes for a uniform padding would be
+    /// correct and unreadable, and the file is read by people.
+    #[must_use]
+    pub fn utilities(&self, parent: Axis, theme: &Theme) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        if !self.flex {
+            return out;
+        }
+        out.push("flex".to_string());
+        out.push(self.axis.utility().to_string());
+        out.push(self.wrap.utility().to_string());
+
+        if (self.gap.0 - self.gap.1).abs() < f32::EPSILON {
+            out.push(spacing_utility("gap", self.gap.0, theme));
+        } else {
+            out.push(spacing_utility("gap-x", self.gap.0, theme));
+            out.push(spacing_utility("gap-y", self.gap.1, theme));
+        }
+
+        let [top, right, bottom, left] = self.padding;
+        let same = |a: f32, b: f32| (a - b).abs() < f32::EPSILON;
+        if same(top, right) && same(right, bottom) && same(bottom, left) {
+            out.push(spacing_utility("p", top, theme));
+        } else if same(top, bottom) && same(left, right) {
+            out.push(spacing_utility("px", right, theme));
+            out.push(spacing_utility("py", top, theme));
+        } else {
+            out.push(spacing_utility("pt", top, theme));
+            out.push(spacing_utility("pr", right, theme));
+            out.push(spacing_utility("pb", bottom, theme));
+            out.push(spacing_utility("pl", left, theme));
+        }
+
+        out.push(self.align.utility().to_string());
+        out.push(self.justify.utility().to_string());
+        out.push(sizing_utility(Dim::Width, self.width, parent, theme));
+        out.push(sizing_utility(Dim::Height, self.height, parent, theme));
+        out
+    }
+
+    /// The utility a `Fill` spells, given the parent's axis.
+    ///
+    /// Along the parent's main axis `Fill` is `flex-1`; across it, the child is
+    /// already stretched by `items-stretch`, so the honest spelling is the
+    /// explicit `w-full` / `h-full`.
+    #[must_use]
+    pub fn fill_utility(dim: Dim, parent: Axis) -> &'static str {
+        match (dim, parent.is_horizontal()) {
+            (Dim::Width, true) | (Dim::Height, false) => "flex-1",
+            (Dim::Width, false) => "w-full",
+            (Dim::Height, true) => "h-full",
+        }
+    }
+}
+
+/// Parse a length value to pixels, through the document's own theme.
+///
+/// `gap-4` is `--spacing-4` in **the file's** `@theme`, never in the editor's
+/// chrome tokens: artwork does not follow the app theme, and a document whose
+/// spacing came from our UI would lay out differently on a different build.
+#[must_use]
+pub fn length(value: &str, theme: &Theme) -> Option<f32> {
+    if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+        return px(inner);
+    }
+    if value == "0" {
+        return Some(0.0);
+    }
+    theme.get(Namespace::Spacing, value).and_then(px)
+}
+
+/// A CSS length in pixels. `rem` is resolved at the CSS default of 16px.
+fn px(raw: &str) -> Option<f32> {
+    let raw = raw.trim();
+    if let Some(n) = raw.strip_suffix("px") {
+        return n.parse().ok();
+    }
+    if let Some(n) = raw.strip_suffix("rem") {
+        return n.parse::<f32>().ok().map(|n| n * 16.0);
+    }
+    raw.parse().ok()
+}
+
+/// The utility that spells `px` pixels for a stem, preferring a theme token.
+///
+/// A file full of `p-[16px]` is a file ignoring its own design system, which is
+/// the thing a token scale exists to prevent — so the theme is searched first
+/// and the arbitrary value is the fallback, not the reverse.
+#[must_use]
+pub fn spacing_utility(stem: &str, value: f32, theme: &Theme) -> String {
+    if let Some(token) = token_for(value, theme) {
+        return alloc::format!("{stem}-{token}");
+    }
+    alloc::format!("{stem}-[{}px]", trim_float(value))
+}
+
+fn token_for(value: f32, theme: &Theme) -> Option<String> {
+    theme
+        .names(Namespace::Spacing)
+        .into_iter()
+        .find(|name| {
+            theme
+                .get(Namespace::Spacing, name)
+                .and_then(px)
+                .is_some_and(|px| (px - value).abs() < f32::EPSILON)
+        })
+        .map(ToString::to_string)
+}
+
+/// `8` rather than `8.0`, because a class string is read by people.
+fn trim_float(value: f32) -> String {
+    let text = alloc::format!("{value}");
+    match text.strip_suffix(".0") {
+        Some(trimmed) => trimmed.to_string(),
+        None => text,
+    }
+}
+
+/// The utility that spells one axis's sizing.
+///
+/// `Hug` is `w-fit` rather than `w-auto`: both compute to the content size in a
+/// flex container, and `fit` is the one whose name says what the designer chose.
+#[must_use]
+pub fn sizing_utility(dim: Dim, sizing: Sizing, parent: Axis, theme: &Theme) -> String {
+    let stem = dim.stem();
+    match sizing {
+        Sizing::Hug => alloc::format!("{stem}-fit"),
+        Sizing::Fill => Layout::fill_utility(dim, parent).to_string(),
+        Sizing::Fixed(px) => {
+            if let Some(token) = token_for(px, theme) {
+                alloc::format!("{stem}-{token}")
+            } else {
+                alloc::format!("{stem}-[{}px]", trim_float(px))
+            }
+        }
+    }
+}
+
+/// Apply `utilities` to `classes`, through the existing conflict rules.
+///
+/// Nothing here does string surgery on a class list. `gap-4` → `gap-6` replaces
+/// because they share a conflict group, and `gap-6` beside `p-6` does not
+/// because they do not — and that judgement lives in `conflict::merge`, which is
+/// the only place replacement is decided.
+///
+/// A utility that is not in the subset is **dropped rather than appended**: the
+/// write path is ours, so an unparseable utility is our bug and writing it would
+/// turn a bug into document state.
+#[must_use]
+pub fn apply(classes: &ClassList, utilities: &[&str], theme: &Theme) -> ClassList {
+    let joined = utilities.join(" ");
+    let (over, report) = parse(&joined, theme);
+    debug_assert!(
+        report.rejects().is_empty(),
+        "the write path must only produce classes in the subset: {joined} -> {:?}",
+        report.rejects()
+    );
+    let merged: Vec<Class> = merge(classes.accepted(), over.accepted());
+    ClassList::from_parts(merged, classes.inert().to_vec())
+}
+
+fn align_from(value: &str) -> Option<Align> {
+    Some(match value {
+        "start" => Align::Start,
+        "center" => Align::Center,
+        "end" => Align::End,
+        "stretch" => Align::Stretch,
+        "baseline" => Align::Baseline,
+        _ => return None,
+    })
+}
+
+fn justify_from(value: &str) -> Option<Justify> {
+    Some(match value {
+        "start" => Justify::Start,
+        "center" => Justify::Center,
+        "end" => Justify::End,
+        "between" => Justify::Between,
+        _ => return None,
+    })
+}
+
+fn sizing_from(value: &str, theme: &Theme) -> Option<Sizing> {
+    match value {
+        "fit" | "min" | "max" | "auto" => Some(Sizing::Hug),
+        "full" | "screen" => Some(Sizing::Fill),
+        _ => length(value, theme).map(Sizing::Fixed),
+    }
+}

@@ -281,6 +281,14 @@ Before reporting *anything* done:
    theme and scale a capture was taken at **against the spec**, not against what looks
    plausible.
 
+6. **Put a reference in the frame, or assert the value.** Looking catches a *missing*
+   thing; it cannot catch a *wrong* one. The canvas shader de-gammaed every fill for a
+   week — `#2563EB` reached the screen as `#0420D5` — with passing tests and a
+   human-reviewed screenshot of that exact canvas. The reviewer saw blue rounded rects,
+   which is what they expected. It was caught only when a capture happened to put Rune's
+   own pixel-exact chrome beside our fill in one image. A screenshot with nothing
+   known-good in it is evidence that something is there and no evidence that it is right.
+
 **Where this leaves the rule.** Rules 1 to 4 all assume the thing in front of you is the
 thing you meant to look at, and rule 5 is the one that fails silently when it is not. So
 prefer a scripted comparison to a careful one wherever a reference exists: a pixel diff

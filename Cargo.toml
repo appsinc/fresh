@@ -44,7 +44,11 @@ bytemuck = { version = "1", features = ["derive"] }
 # The layout engine. Zero-dependency and `forbid(unsafe_code)` at the pinned
 # rev — verified by reading its Cargo.toml, which has an empty [dependencies].
 # `crates/client` drives it; we do not write a layout engine (0034).
-rune-layout = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", default-features = false }
+# `css-grid` off: parity §3 is flex and Grid is its own todo. `block-layout` ON:
+# a frame without `flex` still has to lay its children out, and with the feature
+# off `Display::Block` still *compiles* while the solver becomes a no-op — a
+# silently wrong layout rather than a build error.
+rune-layout = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", default-features = false, features = ["block-layout"] }
 # Still unused, joining when they do:
 #   rune-justify / rune-motion
 

@@ -19,6 +19,11 @@ pub(crate) const KEY: &str = "canvas";
 /// The canvas screen's root, which fills the window. Its presented rect is in
 /// points, so against `Frame::size` in device pixels it yields the scale.
 pub(crate) const ROOT_KEY: &str = "canvas-screen";
+/// The live editor's root. Same job as [`ROOT_KEY`] for the other screen that
+/// owns a canvas; two keys rather than one shared one because they are two
+/// different screens and a shared key would make their layout identities
+/// collide.
+pub(crate) const LIVE_ROOT_KEY: &str = "live-screen";
 
 /// A scene big enough to be a real test of the seam rather than a clear colour.
 ///
@@ -73,16 +78,23 @@ pub(crate) struct CanvasCompositor {
     /// explicitly wrong — `f.device_key()` is the supported way.
     renderer: Option<(DeviceKey, Renderer)>,
     uploaded: bool,
+    /// The generation `scene` was built at. `None` until the first frame.
+    generation: Option<u64>,
 }
 
 impl CanvasCompositor {
+    /// No scene argument: the scene comes from app state, rebuilt whenever
+    /// [`HasView::scene_generation`] moves — including on the first frame,
+    /// because `generation` starts as `None`. A constructor that took one
+    /// would be handing over a value that is overwritten before it is drawn.
     #[must_use]
-    pub(crate) fn new(scene: Scene) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            scene,
+            scene: Scene::new(),
             last_view: None,
             renderer: None,
             uploaded: false,
+            generation: None,
         }
     }
 
@@ -106,6 +118,19 @@ impl CanvasCompositor {
 /// about `apps/desktop`'s `State`, and the `Compositor` impl is generic over it.
 pub(crate) trait HasView {
     fn canvas_view(&self) -> View;
+
+    /// A number that changes exactly when the drawn scene would.
+    ///
+    /// The compositor rebuilds only when this moves, which is what keeps
+    /// `0005-canvas-renderer.md`'s *"a pan must reach stage five and nothing
+    /// else"* true — a pan does not change it, so no instance is re-emitted.
+    fn scene_generation(&self) -> u64;
+
+    /// Build the scene for the current generation.
+    ///
+    /// Called only when [`HasView::scene_generation`] has moved, so it may be
+    /// as expensive as laying the document out — which is exactly what it is.
+    fn build_scene(&self) -> Scene;
 }
 
 impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
@@ -123,6 +148,15 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
             // A new device means a new buffer, so the instances go again.
             self.uploaded = false;
         }
+        // The document changed, so the instances must be re-emitted. A pan
+        // never reaches here, which is the whole point of the counter.
+        let generation = f.rt.state.scene_generation();
+        if self.generation != Some(generation) {
+            self.scene = f.rt.state.build_scene();
+            self.generation = Some(generation);
+            self.uploaded = false;
+        }
+
         let Some((_, renderer)) = self.renderer.as_mut() else {
             return f.draw_ui();
         };
@@ -147,11 +181,12 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
         // points, and `Frame::size` is in pixels, so mixing them silently draws
         // the canvas into a fraction of its slot — which is exactly what
         // happened, and stayed invisible until `--snap` began working.
-        let scale =
-            f.rt.presented(ROOT_KEY)
-                .map(|p| p.0[2])
-                .filter(|w| *w > 0.0)
-                .map_or(1.0, |w| f.size.0 as f32 / w);
+        let scale = [ROOT_KEY, LIVE_ROOT_KEY]
+            .into_iter()
+            .find_map(|key| f.rt.presented(key))
+            .map(|p| p.0[2])
+            .filter(|w| *w > 0.0)
+            .map_or(1.0, |w| f.size.0 as f32 / w);
 
         let at = Placement {
             origin: [rect[0] * scale, rect[1] * scale],
@@ -263,7 +298,7 @@ mod tests {
         ui.attach_text(&mut rt.text.atlas);
         let off = Offscreen::new(&gpu.device, w, h);
 
-        let mut compositor = CanvasCompositor::new(demo_scene());
+        let mut compositor = CanvasCompositor::new();
         let shown = frame(&mut compositor, &mut rt, &gpu, &mut ui, &off, 0.0);
 
         let rect = rt.presented(KEY).expect("the slot is laid out").0;
@@ -388,7 +423,7 @@ mod tests {
         ui.attach_text(&mut rt.text.atlas);
         let off = Offscreen::new(&gpu.device, w, h);
 
-        let mut compositor = CanvasCompositor::new(demo_scene());
+        let mut compositor = CanvasCompositor::new();
         let pixels = frame(&mut compositor, &mut rt, &gpu, &mut ui, &off, 0.0);
 
         assert!(
@@ -405,6 +440,64 @@ mod tests {
             compositor.stats().map(|s| s.drawn),
             Some(0),
             "and the canvas drew nothing, because there is no canvas here"
+        );
+    }
+    /// A fill reaches the screen as the colour it was given.
+    ///
+    /// The shader had its two sRGB branches the wrong way round, so every mid
+    /// tone was de-gammaed: the seed's `#2563EB` button came back `#0420D5`,
+    /// while Rune's own chrome in the same capture was pixel-exact. It is
+    /// invisible on white and on near-black, which is why a demo scene full of
+    /// greys and a canvas of grey artboards never showed it.
+    ///
+    /// Asserted against the **exact** value rather than a tolerance, because
+    /// the exact render path is pixel-diffed against real Chrome
+    /// (`0005-canvas-renderer.md`) and "close enough" is not a thing it can be.
+    ///
+    /// End to end on purpose — document, layout, instances, shader. The bug
+    /// lived in the last of those and would have survived a unit test on any
+    /// of the others.
+    #[test]
+    fn a_fill_arrives_as_the_colour_it_was_given() {
+        let Ok(gpu) = Gpu::try_with_features(Gpu::instance(), None, Default::default()) else {
+            eprintln!("skipped: no GPU adapter on this machine");
+            return;
+        };
+        let (w, h) = (1200u32, 760u32);
+        let mut rt = Runtime::new(
+            State {
+                live: true,
+                dark: true,
+                ..State::default()
+            },
+            view,
+            (w as f32, h as f32),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        let mut ui = UiRenderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        ui.attach_text(&mut rt.text.atlas);
+        let off = Offscreen::new(&gpu.device, w, h);
+
+        let mut compositor = CanvasCompositor::new();
+        let shown = frame(&mut compositor, &mut rt, &gpu, &mut ui, &off, 0.0);
+
+        // The seed's `bg-brand`. Counted rather than sampled at a coordinate,
+        // so the test asserts the colour and not the layout — those have their
+        // own tests, and one failure should name one cause.
+        const BRAND: [u8; 3] = [0x25, 0x63, 0xEB];
+        let exact = shown
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[0] == BRAND[0] && px[1] == BRAND[1] && px[2] == BRAND[2])
+            .count();
+        assert!(
+            exact > 1_000,
+            "the brand fill must reach the screen unchanged; \
+             found {exact} exact pixels of #2563EB"
         );
     }
 }

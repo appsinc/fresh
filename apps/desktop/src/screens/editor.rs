@@ -6,7 +6,7 @@ use client::tree::{self, Kind};
 use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::{
-    artwork_frame, field_row, inspector, rail, section_header, tab, tab_bar, toolbar,
+    artwork_frame, field_row, focusable_row, inspector, rail, section_header, tab, tab_bar, toolbar,
 };
 use ui::control::{Emphasis, LayerKind, body_style, button, layer_row, tree_row, ui_style};
 use ui::tokens::{Palette, space};
@@ -67,7 +67,7 @@ pub(super) fn left_rail(p: Palette, editor: &Editor) -> El {
 /// cannot be wrong in an interesting way and this one was: the fixture printed
 /// `"Button · Primary"` while the tree beside it highlighted `Order summary`.
 /// Reading the selection makes that disagreement unrepresentable.
-pub(super) fn live_inspector(p: Palette, editor: &Editor) -> El {
+pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize) -> El {
     let Some(node) = editor.selection().key() else {
         return right_inspector(p, None);
     };
@@ -77,9 +77,33 @@ pub(super) fn live_inspector(p: Palette, editor: &Editor) -> El {
         .unwrap_or("Layer")
         .to_string();
 
+    let node_kind = Kind::from_tag(
+        editor
+            .document()
+            .get(node, client::tree::TAG)
+            .unwrap_or_default(),
+    );
+
     let mut fields = col().key("fields").w_full().gap(space::S2).px(space::S5);
     for (key, label, value) in crate::document::inspector_fields(editor, node) {
         fields = fields.child(field_row(key, label, &value, p));
+    }
+
+    // D-29's AUTO LAYOUT panel, read from the node's class string. The focused
+    // row is the one `[` and `]` move, and both come from `live::Field::ALL`,
+    // so the drawn row and the edited row cannot drift.
+    let mut layout = col().key("al").w_full().gap(space::S2).px(space::S5);
+    for (index, (label, value)) in crate::document::layout_fields(editor, node)
+        .into_iter()
+        .enumerate()
+    {
+        layout = layout.child(focusable_row(
+            LAYOUT_KEYS[index.min(LAYOUT_KEYS.len() - 1)],
+            label,
+            &value,
+            index == field,
+            p,
+        ));
     }
 
     inspector(
@@ -101,7 +125,17 @@ pub(super) fn live_inspector(p: Palette, editor: &Editor) -> El {
                 .center_y()
                 .gap(space::S3)
                 .px(space::S5)
-                .child(rune::icon(&ui::icon::INSTANCE, 14.0).color(c(p.accent)))
+                // The node's own kind, not a hardcoded diamond. The layer rail
+                // stopped guessing this in #26; an inspector header that still
+                // called every frame an instance is the same defect one panel
+                // along.
+                .child(rune::icon(kind_icon(node_kind), 14.0).color(c(
+                    if node_kind == Kind::Instance {
+                        p.accent
+                    } else {
+                        p.text_dim
+                    },
+                )))
                 .child(text(&name).font(ui_style()).color(c(p.text))),
             row()
                 .key("align")
@@ -114,11 +148,36 @@ pub(super) fn live_inspector(p: Palette, editor: &Editor) -> El {
                 .child(rune::icon(&ui::icon::ALIGN_CENTER, 16.0).color(c(p.text_dim)))
                 .child(rune::icon(&ui::icon::ALIGN_RIGHT, 16.0).color(c(p.text_dim)))
                 .child(rune::icon(&ui::icon::DISTRIBUTE_H, 16.0).color(c(p.text_dim))),
+            section_header("al-h", "AUTO LAYOUT", p),
+            layout,
             section_header("pos-h", "POSITION", p),
             fields,
         ],
     )
 }
+
+/// The glyph for a node kind, shared by the rail and the inspector header.
+const fn kind_icon(kind: Kind) -> &'static rune::Icon {
+    match kind {
+        Kind::Frame => &ui::icon::FRAME,
+        Kind::Text => &ui::icon::TYPE,
+        Kind::Instance => &ui::icon::INSTANCE,
+    }
+}
+
+/// Element keys for the AUTO LAYOUT rows.
+///
+/// Rune wants a `&'static str` key per element and the labels come from the
+/// document, so this is a parallel table — short enough to read against
+/// `live::Field::ALL` at a glance, which is the only way two tables stay honest.
+const LAYOUT_KEYS: &[&str] = &["al-dir", "al-gap", "al-pad", "al-align", "al-w", "al-h"];
+
+/// What the 63 static screens pass for focus.
+///
+/// Out of range on purpose, so no row draws a ring: those screens are captured
+/// against artboards that have no focused field, and a focus they never had
+/// would read as a design change in every one of them.
+pub(super) const NO_FOCUS: usize = usize::MAX;
 
 pub(super) fn right_inspector(p: Palette, node: Option<&str>) -> El {
     let Some(name) = node else {
@@ -276,7 +335,7 @@ pub(super) fn node_selected(p: Palette) -> El {
                 .grow(1.0)
                 .child(left_rail(p, &crate::document::seeded()))
                 .child(canvas(p, true))
-                .child(live_inspector(p, &crate::document::seeded())),
+                .child(live_inspector(p, &crate::document::seeded(), NO_FOCUS)),
         )
         .child(status_bar(p, "Saved 3 min ago"))
 }
@@ -330,7 +389,10 @@ pub(super) fn with_panels(
         .grow(1.0)
         .child(rail_override.unwrap_or_else(|| left_rail(p, &crate::document::seeded())))
         .child(canvas(p, true))
-        .child(inspector_override.unwrap_or_else(|| live_inspector(p, &crate::document::seeded())));
+        .child(
+            inspector_override
+                .unwrap_or_else(|| live_inspector(p, &crate::document::seeded(), NO_FOCUS)),
+        );
 
     let mut stack = col()
         .key(key)
@@ -353,7 +415,27 @@ pub(super) fn with_panels(
 /// where the layer tree and the inspector get their content, not how they look.
 /// The status bar says so, because a screenshot of this and a screenshot of the
 /// static D-16 are otherwise the same picture.
-pub(crate) fn live(p: Palette, editor: &Editor) -> El {
+/// The live canvas: **one Rune element owning a custom GPU draw** (D-005).
+///
+/// The static screens draw `artwork_frame` placeholders here. This draws the
+/// real document, laid out by `rune-layout` and rasterised by `crates/canvas` —
+/// so when the inspector changes a gap, what moves on screen is the thing the
+/// file describes rather than a picture of it.
+pub(super) fn live_canvas(p: Palette) -> El {
+    col()
+        .key("canvas")
+        .grow(1.0)
+        .h_full()
+        .fill(c(p.canvas))
+        .child(
+            rune::effect(crate::canvas_host::SLOT)
+                .key(crate::canvas_host::KEY)
+                .w_full()
+                .grow(1.0),
+        )
+}
+
+pub(crate) fn live(p: Palette, editor: &Editor, field: usize) -> El {
     col()
         .key("live")
         .w_full()
@@ -372,8 +454,8 @@ pub(crate) fn live(p: Palette, editor: &Editor) -> El {
                 .w_full()
                 .grow(1.0)
                 .child(left_rail(p, editor))
-                .child(canvas(p, !editor.selection().is_empty()))
-                .child(live_inspector(p, editor)),
+                .child(live_canvas(p))
+                .child(live_inspector(p, editor, field)),
         )
         .child(status_bar(p, &live_status(editor)))
 }

@@ -93,8 +93,17 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
         colour = mix(in.fill, in.border, on_border);
     }
 
-    // A linear target encodes on write; an sRGB-encoded one does not, so the
-    // shader must not encode twice.
-    let rgb = select(pow(colour.rgb, vec3<f32>(2.2)), colour.rgb, view.flags.x > 0.5);
+    // `Instance.fill` is **sRGB**, because that is what every caller writes:
+    // `#2563EB` straight off a design token.
+    //
+    // An sRGB target encodes linear -> sRGB on write, so the shader has to hand
+    // it *linear* and let the hardware put the gamma back. A plain Unorm target
+    // encodes nothing, so the sRGB value goes through untouched.
+    //
+    // These two branches were the wrong way round. It is invisible on white and
+    // on near-black, and it is exactly a de-gamma everywhere else: a measured
+    // `#2563EB` came back `#0420D5` in a `--snap` capture, while Rune's own
+    // chrome in the same image was pixel-exact.
+    let rgb = select(colour.rgb, pow(colour.rgb, vec3<f32>(2.2)), view.flags.x > 0.5);
     return vec4<f32>(rgb, colour.a * coverage);
 }

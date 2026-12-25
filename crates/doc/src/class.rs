@@ -204,6 +204,18 @@ impl ClassList {
         parts.join(" ")
     }
 
+    /// Rebuild a list from parts.
+    ///
+    /// The write path needs this: a layout edit merges new classes onto the
+    /// accepted ones and must carry the inert ones through untouched (D-055).
+    /// There is no validation here on purpose — both halves came out of a
+    /// `ClassList` already, and re-checking them would make a round trip
+    /// through this constructor lossy for anything the parser renames.
+    #[must_use]
+    pub fn from_parts(accepted: Vec<Class>, inert: Vec<String>) -> Self {
+        Self { accepted, inert }
+    }
+
     #[must_use]
     pub fn accepted(&self) -> &[Class] {
         &self.accepted

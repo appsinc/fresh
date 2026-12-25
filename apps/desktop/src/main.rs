@@ -40,6 +40,15 @@ struct State {
     /// Show the GPU canvas instead of the gallery. Not a product mode — it is
     /// the spike surface for `0005-canvas-gpu-seam`.
     canvas: bool,
+    /// Which AUTO LAYOUT row the inspector has focused, as an index into
+    /// [`live::Field::ALL`]. One index rather than a `Field` so the drawn row
+    /// and the edited row cannot drift: both read the same table.
+    field: usize,
+    /// Bumped by every edit, so the compositor can tell a document change from
+    /// a pan. A pan must reach stage five and nothing else
+    /// (`0005-canvas-renderer.md`), and rebuilding the scene on every frame
+    /// would quietly break that.
+    edits: u64,
     /// The canvas viewport.
     ///
     /// **This lives in app state rather than in the compositor, and it has to.**
@@ -61,6 +70,8 @@ impl Default for State {
             // would make the live screen prove nothing, and the seed is the
             // artboard's own layer tree.
             editor: document::seeded(),
+            field: 0,
+            edits: 0,
             canvas: false,
             view: canvas::View::default(),
         }
@@ -70,6 +81,21 @@ impl Default for State {
 impl canvas_host::HasView for State {
     fn canvas_view(&self) -> canvas::View {
         self.view
+    }
+
+    /// Zero is the GPU spike's demo scene, which never changes. Live mode
+    /// counts from one and moves with every edit, so switching between the two
+    /// screens is itself a change and the compositor rebuilds.
+    fn scene_generation(&self) -> u64 {
+        if self.live { 1 + self.edits } else { 0 }
+    }
+
+    fn build_scene(&self) -> canvas::Scene {
+        if self.live {
+            document::scene(&self.editor)
+        } else {
+            canvas_host::demo_scene()
+        }
     }
 }
 
@@ -442,7 +468,7 @@ fn main() {
             view,
         )
     })
-    .compositor(canvas_host::CanvasCompositor::new(canvas_host::demo_scene()))
+    .compositor(canvas_host::CanvasCompositor::new())
     .run();
 }
 

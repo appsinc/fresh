@@ -221,6 +221,17 @@ pub fn artwork_frame(key: &str, label: &str, w: f32, h: f32, p: Palette, selecte
 /// Tailwind's (D-022) — a designer reads `16`, not `p-4`.
 #[must_use]
 pub fn field_row(key: &str, label: &str, value: &str, p: Palette) -> El {
+    focusable_row(key, label, value, false, p)
+}
+
+/// The same row, told whether the inspector's focus is on it.
+///
+/// Separate from [`field_row`] rather than a new parameter because 63 designed
+/// screens call that one and none of them have a focus to pass. The focused
+/// state is an accent ring on the value well — the control is still the same
+/// control, which is the point.
+#[must_use]
+pub fn focusable_row(key: &str, label: &str, value: &str, focused: bool, p: Palette) -> El {
     row()
         .key(key)
         .w_full()
@@ -242,6 +253,7 @@ pub fn field_row(key: &str, label: &str, value: &str, p: Palette) -> El {
                 .px(space::S3)
                 .radius(radius::CONTROL)
                 .fill(c(p.well))
+                .border(1.0, if focused { c(p.accent) } else { crate::clear() })
                 .child(text(value).font(ui_style()).color(c(p.text))),
         )
 }
