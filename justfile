@@ -27,8 +27,20 @@ test:
     @if command -v cargo-nextest >/dev/null 2>&1; then cargo nextest run --workspace; else cargo test --workspace; fi
 
 # Everything CI runs. Run before you push.
-ci: fmt-check lint test guard wasm test-wasm auth-check
+#
+# `test-live` is last because it is the only step needing Docker and wrangler;
+# everything cheap fails first.
+ci: fmt-check lint test guard wasm test-wasm auth-check test-live
     @echo "ci clean"
+
+# apps/api against the real stack: real Postgres, a real Durable Object, real
+# tokens from apps/auth over the service binding.
+#
+# Brings the stack up first rather than assuming it, because a suite that needs
+# four manual steps is a suite nobody runs — which is exactly why this app had
+# no tests for four rounds.
+test-live: dev-up
+    cargo test -p api --test live --test transports
 
 fmt-check:
     cargo fmt --all -- --check
@@ -203,17 +215,29 @@ migrate:
 # apps/api, with the service binding between them resolved.
 #
 # This is what `0014-test-harness` means by one command. Before it, running
-# apps/api at all took four manual steps and nobody had done them — which is
-# why that app had no integration tests.
+# apps/api at all took four undocumented steps and nobody had done them — which
+# is why that app had no integration tests for four rounds.
 #
-# **One wrangler session, two Workers.** A service binding only resolves inside
-# a single session (D-031 forbids reaching apps/auth over public HTTPS, so the
-# binding is the only path). It is run from `apps/api` rather than the repo
-# root because `worker-build` resolves its manifest from the working directory
-# and finds the *workspace* Cargo.toml from anywhere else.
+# **Two wrangler sessions, not one.** A single session can host both Workers,
+# but only the primary gets a port, and the tests have to reach `apps/auth`
+# directly to mint a token. Two sessions each get their own port and the
+# service binding still resolves through wrangler's dev registry — verified,
+# because `/me` cannot answer without fetching the JWKS over that binding
+# (D-031 forbids reaching apps/auth over public HTTPS).
 #
-# Runs in the foreground. `just dev-stop` is for when it is backgrounded.
-dev: db-up migrate
+# Each is started from its own directory: `worker-build` resolves its manifest
+# from the working directory and finds the *workspace* Cargo.toml from anywhere
+# else, failing with "missing field `package`".
+dev: dev-up
+    @echo "api  http://localhost:8788"
+    @echo "auth http://localhost:8787"
+    @echo "logs target/api.log, target/auth.log — `just dev-stop` to stop"
+
+# Bring the stack up in the background and wait until both Workers answer.
+#
+# What CI and `just test-live` use. Exits non-zero if either never comes up,
+# naming its log, rather than leaving a suite to fail with a connection error.
+dev-up: db-up migrate
     #!/usr/bin/env bash
     set -euo pipefail
     export PATH="$HOME/.cargo/bin:$PATH"
@@ -222,34 +246,26 @@ dev: db-up migrate
       cp docker/dev-vars.example apps/auth/.dev.vars
       echo "created apps/auth/.dev.vars from docker/dev-vars.example (placeholders, no real keys)"
     fi
-    echo "api  http://localhost:8788"
-    echo "auth reached by service binding, not a port"
-    cd apps/api && exec npx wrangler dev -c wrangler.jsonc -c ../auth/wrangler.jsonc --port 8788
-
-# Bring the stack up in the background and wait until it answers.
-#
-# What CI and `just test-api` use. Exits non-zero if it never comes up, naming
-# the log, rather than leaving a suite to fail with a connection error.
-dev-up: db-up migrate
-    #!/usr/bin/env bash
-    set -euo pipefail
-    export PATH="$HOME/.cargo/bin:$PATH"
-    [ -d apps/auth/node_modules ] || (cd apps/auth && bun install)
-    [ -f apps/auth/.dev.vars ] || cp docker/dev-vars.example apps/auth/.dev.vars
-    if curl -fsS -m 2 http://127.0.0.1:8788/health >/dev/null 2>&1; then
-      echo "already up"; exit 0
-    fi
     mkdir -p target
-    (cd apps/api && npx wrangler dev -c wrangler.jsonc -c ../auth/wrangler.jsonc --port 8788 \
-       > ../../target/dev-stack.log 2>&1 &)
+    up() { curl -fsS -m 2 "http://127.0.0.1:$1/health" >/dev/null 2>&1; }
+    if up 8787 && up 8788; then echo "already up"; exit 0; fi
+    # Backgrounded in a subshell with both streams redirected to files, so the
+    # recipe returns as soon as the health checks pass rather than waiting on a
+    # server that is meant to keep running. `disown` was tried here and is
+    # wrong: under `set -euo pipefail` it takes the recipe down with it.
+    up 8787 || (cd apps/auth && npx wrangler dev --port 8787 \
+      > ../../target/auth.log 2>&1 </dev/null &)
+    up 8788 || (cd apps/api  && npx wrangler dev -c wrangler.jsonc --port 8788 \
+      > ../../target/api.log 2>&1 </dev/null &)
     for i in $(seq 1 90); do
       sleep 2
-      if curl -fsS -m 2 http://127.0.0.1:8788/health >/dev/null 2>&1; then
-        echo "stack up on :8788 after $((i * 2))s"; exit 0
+      if up 8787 && up 8788; then
+        echo "stack up on :8787 and :8788 after $((i * 2))s"; exit 0
       fi
     done
-    echo "stack did not come up — see target/dev-stack.log" >&2
-    tail -30 target/dev-stack.log >&2 || true
+    echo "the stack did not come up — see target/auth.log and target/api.log" >&2
+    tail -40 target/auth.log 2>/dev/null >&2 || true
+    tail -40 target/api.log  2>/dev/null >&2 || true
     exit 1
 
 dev-stop:
