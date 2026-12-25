@@ -5,7 +5,7 @@
 //! *is*, or how one is drawn, that is the fork this crate exists not to be.
 
 use client::tree::{self, Kind};
-use rune::{Cx, El, col, row, text};
+use rune::{Cx, El, Key, KeyEvent, Tx, col, row, text};
 use ui::c;
 use ui::control::{LayerKind, body_style, label_style, layer_row};
 use ui::tokens::{Palette, space};
@@ -51,9 +51,52 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         )
 }
 
+/// Rename the selected layer, which is the smallest edit that is unmistakable
+/// in another tab.
+///
+/// `R` appends a mark rather than opening a text field: this slice is about the
+/// edit reaching the other browser, and a text field would be a second thing to
+/// get wrong at the same time.
+pub(crate) fn on_key(s: &mut State, k: &KeyEvent, _: &mut Tx) -> bool {
+    let rows = tree::rows(&s.live.editor);
+    match &k.key {
+        Key::Down | Key::Up => {
+            let delta = if matches!(k.key, Key::Down) { 1 } else { -1 };
+            let from = rows.iter().find(|r| r.selected).map(|r| r.node);
+            if let Some(next) = tree::step(&rows, from, delta) {
+                s.live.editor.selection_mut().select(next);
+                return true;
+            }
+            false
+        }
+        Key::Text(c) if c.eq_ignore_ascii_case("r") => {
+            let Some(row) = rows.iter().find(|r| r.selected) else {
+                return false;
+            };
+            let renamed = format!("{} *", row.label);
+            s.live.edit(client::Command::Set {
+                node: row.node,
+                key: tree::NAME.to_string(),
+                value: renamed,
+            })
+        }
+        _ => false,
+    }
+}
+
+/// The room, short enough for a strip.
+///
+/// `ws://127.0.0.1:8810` is all scheme and loopback; what distinguishes one
+/// development room from another is the port, and that is what a reader needs
+/// to compare two tabs.
+fn room_of(url: &str) -> String {
+    url.rsplit_once(':')
+        .map_or_else(|| url.to_string(), |(_, port)| format!("room :{port}"))
+}
+
 /// A strip naming what is on screen, so a screenshot is self-describing.
 fn caption(s: &State, p: Palette) -> El {
-    let count = tree::rows(&s.editor).len();
+    let count = tree::rows(&s.live.editor).len();
     row()
         .key("caption")
         .w_full()
@@ -68,11 +111,35 @@ fn caption(s: &State, p: Palette) -> El {
                 .font(label_style())
                 .color(c(p.text)),
         )
+        // Which room this tab is in. Two tabs converging is only evidence if a
+        // reader can see they were pointed at the same one.
+        .child(
+            text(room_of(s.live.url()))
+                .font(body_style())
+                .color(c(p.text_dim)),
+        )
         .child(row().key("sp").grow(1.0))
+        .child(
+            text("\u{2191}\u{2193} select  \u{b7}  R rename")
+                .font(body_style())
+                .color(c(p.text_faint)),
+        )
         .child(
             text(format!("{count} layers"))
                 .font(body_style())
                 .color(c(p.text_faint)),
+        )
+        // The connection, where a person can see it. These are the four states
+        // D-53 designs, driven by the real socket rather than a fixture.
+        .child(
+            text(s.live.status_label())
+                .font(label_style())
+                .color(c(match s.live.status() {
+                    sync::Status::Synced => p.accept,
+                    sync::Status::Offline => p.caution,
+                    sync::Status::Conflict => p.reject,
+                    sync::Status::Syncing => p.text_dim,
+                })),
         )
 }
 
@@ -85,7 +152,7 @@ fn layers(s: &State, p: Palette) -> El {
         .fill(c(p.panel))
         .py(space::S4);
 
-    for (i, r) in tree::rows(&s.editor).iter().enumerate() {
+    for (i, r) in tree::rows(&s.live.editor).iter().enumerate() {
         rail = rail.child(layer_row(
             &format!("layer-{i}"),
             &r.label,
@@ -102,10 +169,10 @@ fn layers(s: &State, p: Palette) -> El {
 ///
 /// A plate rather than a GPU draw: `crates/canvas` renders through a Rune
 /// compositor, and wiring one here before the shell itself is proven would be
-/// two unverified things at once. The next slice is the sync client against a
-/// live document; the canvas follows it.
+/// two unverified things at once. The sync client is now live against a real
+/// socket, so the canvas is the next slice rather than this one.
 fn document(s: &State, p: Palette) -> El {
-    let selected = tree::rows(&s.editor)
+    let selected = tree::rows(&s.live.editor)
         .into_iter()
         .find(|r| r.selected)
         .map_or_else(|| "nothing selected".to_string(), |r| r.label);

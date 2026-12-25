@@ -15,6 +15,9 @@ It compiles to a wasm bundle. [`site`](../site/) is the Worker that serves it.
 just web          # build the bundle into apps/web/dist/
 just web-serve    # build it and serve apps/web/ on :8800
 just web-size     # what it costs
+
+just room         # a development room on ws://127.0.0.1:8810
+just web-live     # the editor, for two tabs against that room
 ```
 
 ## What exists
@@ -24,7 +27,40 @@ it with `Command`s — not a hand-written seed. `view.rs` draws the layer tree f
 `client::tree::rows` using `ui::control::layer_row`. Neither file decides what a layer *is*
 or how one is drawn; if it ever does, that is the fork this crate exists not to be.
 
-**No editing yet.** This slice opens a document and renders it.
+`live.rs` holds the document **and its connection**: an `Editor` and a `sync::Link`, which
+owns the outbound queue and the socket but no document of its own. Every edit takes the
+same path — run the command, apply locally, record the ops for the room — because a
+privileged channel is the thing that makes two clients disagree.
+
+**Editing is one key.** `R` appends a mark to the selected layer's name, `↑`/`↓` move the
+selection. A text field would be a second thing to get wrong while proving the first.
+
+## Two tabs, one document
+
+```sh
+just room                       # terminal one
+just web-live                   # terminal two, then open :8800 twice
+```
+
+Both tabs default to `ws://127.0.0.1:8810`. `?room=ws://127.0.0.1:9000` points one
+somewhere else, which is the control that makes the convergence mean something: tabs in
+different rooms must **not** converge.
+
+### Three things the shell has to get right, and where they live
+
+1. **A socket opens later than it is constructed.** `WebSocket::new` returns while the
+   socket is still `CONNECTING`, so the `Sync` that asks for the document cannot be sent at
+   construction — it would be refused as closed and the tab would sit on an empty document
+   having never asked. `Live::tick` watches `is_open` for the transition instead, which
+   needs no `onopen` callback and works identically against the native loopback, so it is
+   testable with `cargo test`.
+2. **A dropped socket is reopened, not mourned.** `Link` holds the queue, so the transport
+   can be thrown away and replaced without losing an edit. Backoff doubles to a ceiling of
+   eight seconds — a design tool is left open for hours and a laptop waking from sleep must
+   not sit disconnected long after the network came back.
+3. **The frame has to keep running.** The socket delivers on the browser's event loop, so
+   the shell asks for a wake every 33ms and drains the buffer in `poll`. That is the worst
+   case a remote edit waits, and it buys a `Vec` swap and a clock comparison.
 
 ## The two things that cannot be shared yet
 
