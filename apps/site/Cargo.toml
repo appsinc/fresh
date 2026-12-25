@@ -10,7 +10,16 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# Wired as code lands: doc
+# Both the share renderer and the editor parse the document with `doc`; that
+# shared parser is why `site` and the renderer are one deploy.
+doc.workspace = true
+
+# The Worker runtime only exists on the wasm32 target. Keeping it off the host
+# build is what lets the renderer, the pages and the routing be tested with
+# `cargo test` rather than only under wrangler.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+worker.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -23,3 +23,8 @@
 # apps/auth
 node_modules/
 .wrangler/
+
+# worker-build output. Both Workers compile to wasm through it, and the shim it
+# writes includes a package.json — which trips the "apps/auth is the only JS
+# package" guardrail if it is ever tracked.
+apps/*/build/

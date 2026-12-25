@@ -62,6 +62,7 @@ wasm-bindgen-test = "0.3"
 # pulls C, so we use `jwt-compact`, which is pure Rust over `ed25519-dalek`.
 authz = { path = "crates/authz" }
 crdt = { path = "crates/crdt" }
+doc = { path = "crates/doc" }
 apiauth = { path = "crates/apiauth" }
 docwire = { path = "crates/docwire" }
 ids = { path = "crates/ids" }
