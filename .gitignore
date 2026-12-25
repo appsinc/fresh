@@ -28,3 +28,6 @@ node_modules/
 # writes includes a package.json — which trips the "apps/auth is the only JS
 # package" guardrail if it is ever tracked.
 apps/*/build/
+
+# The browser bundle. `just web` regenerates it, and the wasm is ~29 MB.
+apps/web/dist/
