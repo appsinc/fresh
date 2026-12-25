@@ -135,7 +135,7 @@ Four deployables over one Cargo workspace. Full design in
 | App | Language | Target | Owns |
 |---|---|---|---|
 | `apps/desktop` | Rust | native | the editor; **local MCP** |
-| `apps/web` | Rust | Worker + `wasm32` | editor assets (`app.`), share pages (`view.`) |
+| `apps/web` | Rust | Worker + `wasm32` | editor assets (the apex), share pages (`view.`) |
 | `apps/auth` | TypeScript | Worker | identity, orgs, OAuth 2.1, MCP authorization |
 | `apps/api` | Rust | Worker | documents, DOs, **remote MCP**, Artifacts |
 

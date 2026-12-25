@@ -1,6 +1,6 @@
 //! The public Worker. One deploy, two hostnames.
 //!
-//! - `app.` serves the `apps/web` wasm bundle. **Host-only** session cookie.
+//! - The apex serves the `apps/web` wasm bundle. **Host-only** session cookie.
 //! - `view.` renders public share pages as plain HTML from `doc`. No cookie.
 //!
 //! One app because both parse the document with `doc`; separate deploys would

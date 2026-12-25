@@ -7,7 +7,7 @@ Five directories, four deployables. Each is a **thin shell** — app logic lives
 |---|---|---|---|
 | [`desktop`](desktop/) | Rust | native binary | the macOS app (v1), Windows + Linux (v1.1) |
 | [`web`](web/) | Rust | `wasm32` | **a build artifact** — the browser editor bundle, served by `site` |
-| [`site`](site/) | Rust | Worker | `app.` and `view.` |
+| [`site`](site/) | Rust | Worker | the apex and `view.` |
 | [`api`](api/) | Rust | Worker | `api.` |
 | [`auth`](auth/) | TypeScript | Worker | `auth.` |
 

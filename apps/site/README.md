@@ -4,7 +4,7 @@ The public Worker. One deploy, two hostnames.
 
 | Hostname | Serves | Cookie |
 |---|---|---|
-| `app.` | the [`web`](../web/) wasm bundle | **host-only** session cookie |
+| the apex | the [`web`](../web/) wasm bundle | **host-only** session cookie |
 | `view.` | public share pages, rendered to plain HTML from [`crates/doc`](../../crates/doc/) | none |
 
 ## Why these are one app
