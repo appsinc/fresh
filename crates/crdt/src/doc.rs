@@ -157,4 +157,30 @@ impl Document {
     pub fn nodes(&self) -> BTreeSet<NodeId> {
         self.placement.keys().copied().collect()
     }
+
+    /// Where a node sits: its parent and its fractional index.
+    ///
+    /// Needed to build the inverse of a move, and to re-create a subtree when a
+    /// delete is undone. Both have to be read *before* the edit, because the
+    /// document keeps only what is currently true.
+    #[must_use]
+    pub fn placement(&self, node: NodeId) -> Option<(NodeId, FracIndex)> {
+        self.placement
+            .get(&node)
+            .map(|p| (p.parent, p.index.clone()))
+    }
+
+    /// Every property on a node, by key, without the stamps.
+    ///
+    /// The stamps are deliberately not exposed: they are merge's business, and a
+    /// caller that could read one would be tempted to reason about ordering
+    /// itself rather than letting `apply` decide.
+    #[must_use]
+    pub fn properties(&self, node: NodeId) -> Vec<(String, String)> {
+        self.props.get(&node).map_or_else(Vec::new, |keys| {
+            keys.iter()
+                .map(|(key, (value, _))| (key.clone(), value.clone()))
+                .collect()
+        })
+    }
 }

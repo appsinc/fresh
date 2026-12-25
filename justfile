@@ -41,7 +41,7 @@ guard:
 
 # Prove the portable crates and both Workers still build for wasm32.
 wasm:
-    cargo check --quiet --target wasm32-unknown-unknown -p doc -p crdt -p mcp -p site -p api
+    cargo check --quiet --target wasm32-unknown-unknown -p doc -p crdt -p client -p mcp -p site -p api
 
 # Licences and security advisories. Needs `cargo install cargo-deny`.
 deny:
@@ -144,10 +144,16 @@ db-down:
 # The portable crates' tests on wasm32. `just wasm` proves they compile; this
 # proves they behave (AGENTS.md). Needs `cargo install wasm-bindgen-cli`.
 #
-# `doc` and `sync`, and the omissions have reasons: `crdt`'s whole suite is the
-# proptest convergence property, and proptest forks a process and writes a
-# failure-persistence file, so it cannot build for wasm32 at all. Adding `-p crdt`
-# here would run zero tests and exit 0 — green and meaningless. `mcp` has no tests
-# yet. Both are follow-ups in 0014-test-harness.
+# `doc`, `sync` and `client`, and the omissions have reasons: `crdt`'s whole
+# suite is the proptest convergence property, and proptest forks a process and
+# writes a failure-persistence file, so it cannot build for wasm32 at all.
+# Adding `-p crdt` here would run zero tests and exit 0 — green and meaningless.
+# `mcp` has no tests yet. Both are follow-ups in 0014-test-harness.
+#
+# What runs on wasm32 is every suite that is not itself a proptest harness:
+# `client`'s unit and integration tests and `sync`'s offline suite all run
+# there, while `client/tests/properties.rs` and `sync/tests/convergence.rs` are
+# `cfg(not(wasm32))` for the fork reason above. The code under test is the same
+# either way, which is the point.
 test-wasm:
-    cargo test --target wasm32-unknown-unknown -p doc -p sync
+    cargo test --target wasm32-unknown-unknown -p doc -p sync -p client
