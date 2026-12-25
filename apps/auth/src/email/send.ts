@@ -25,13 +25,20 @@ export type SendResult = { ok: true; id: string } | { ok: false; error: string }
 
 export type Sender = (email: Email) => Promise<SendResult>;
 
-/** The real sender. Tests substitute their own rather than mocking the module. */
-export function resendSender(apiKey: string, from: string): Sender {
+/**
+ * The real sender. Tests substitute their own rather than mocking the module.
+ *
+ * `from` and `replyTo` are deliberately different addresses: mail is sent from
+ * a no-mailbox sender, and a human replying reaches a mailbox somebody reads.
+ * A `from` that nobody monitors trains users that our mail cannot be answered.
+ */
+export function resendSender(apiKey: string, from: string, replyTo: string): Sender {
   const resend = new Resend(apiKey);
   return async (email) => {
     try {
       const { data, error } = await resend.emails.send({
         from,
+        replyTo,
         to: email.to,
         subject: email.subject,
         html: email.html,

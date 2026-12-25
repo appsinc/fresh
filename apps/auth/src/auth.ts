@@ -48,7 +48,7 @@ export function stripeFor(env: Env): Stripe {
 
 export function createAuth(env: Env, deps: AuthDeps = {}) {
   const pool = deps.pool ?? db(env);
-  const send = deps.sender ?? resendSender(env.RESEND_API_KEY, env.EMAIL_FROM);
+  const send = deps.sender ?? resendSender(env.RESEND_API_KEY, env.EMAIL_FROM, env.EMAIL_REPLY_TO);
   const stripeClient = deps.stripeClient ?? stripeFor(env);
 
   return betterAuth({

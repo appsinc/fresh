@@ -25,7 +25,10 @@ export type Env = {
   STRIPE_SEAT_PRICE_ID: string;
 
   RESEND_API_KEY: string;
+  /** The sending address. No mailbox behind it. */
   EMAIL_FROM: string;
+  /** Where a reply lands. A mailbox a person actually reads. */
+  EMAIL_REPLY_TO: string;
 
   /** Where a user lands after checkout or an accepted invitation. */
   APP_URL: string;
@@ -46,6 +49,7 @@ const REQUIRED = [
   "STRIPE_SEAT_PRICE_ID",
   "RESEND_API_KEY",
   "EMAIL_FROM",
+  "EMAIL_REPLY_TO",
   "APP_URL",
   "API_URL",
 ] as const satisfies readonly (keyof Env)[];
