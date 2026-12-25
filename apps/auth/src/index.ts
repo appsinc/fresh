@@ -29,7 +29,7 @@ import { liveRevocations } from "./revocations";
 const app = new Hono<{ Bindings: Env }>();
 
 /**
- * The editor on `app.` calls `auth.` to exchange its session for an API token.
+ * The editor on the apex calls `auth.` to exchange its session for an API token.
  *
  * That is a cross-origin request with credentials, so it needs CORS — and the
  * two rules that make CORS safe rather than theatre:
@@ -38,7 +38,7 @@ const app = new Hono<{ Bindings: Env }>();
  * incompatible with credentials by spec, and a handler that reflects whatever
  * `Origin` it was sent has no allow-list at all.
  *
- * **Only `app.` is listed.** `view.` renders attacker-controlled artwork and
+ * **Only the apex is listed.** `view.` renders attacker-controlled artwork and
  * must never be able to ask for a token; that is the same boundary the
  * host-only session cookie draws, and it would be pointless to hold one and
  * not the other.

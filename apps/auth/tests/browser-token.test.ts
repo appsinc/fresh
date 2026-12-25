@@ -36,7 +36,7 @@ const env = {
   STRIPE_WEBHOOK_SECRET: "whsec_x",
   STRIPE_SEAT_PRICE_ID: "price_x",
   RESEND_API_KEY: "re_x",
-  EMAIL_FROM: "CANVAS <hello@example.test>",
+  EMAIL_FROM: "Fresh <hello@example.test>",
   APP_URL,
   API_URL,
 } satisfies Env;
@@ -176,7 +176,7 @@ describe("the CORS boundary", () => {
     );
   }
 
-  it("lets the editor on app. ask for a token", async () => {
+  it("lets the editor on the apex ask for a token", async () => {
     const response = await preflight(APP_URL);
     expect(response.headers.get("access-control-allow-origin")).toBe(APP_URL);
     expect(response.headers.get("access-control-allow-credentials")).toBe("true");
@@ -185,9 +185,9 @@ describe("the CORS boundary", () => {
   it("does not let view. ask for one", async () => {
     // `view.` renders attacker-controlled artwork. Letting it mint API tokens
     // would undo the same boundary the host-only session cookie draws.
-    const response = await preflight("https://view.canvas.design");
+    const response = await preflight("https://view.fresh.new");
     expect(response.headers.get("access-control-allow-origin")).not.toBe(
-      "https://view.canvas.design",
+      "https://view.fresh.new",
     );
   });
 
