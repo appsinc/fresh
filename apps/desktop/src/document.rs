@@ -189,7 +189,25 @@ pub(crate) fn seeded_unselected() -> Editor {
     build(false)
 }
 
+/// The seed and its ops, for the local MCP mount.
+#[must_use]
+pub(crate) fn seeded_with_ops() -> (Editor, Vec<Op>) {
+    build_with_ops(true)
+}
+
 fn build(select: bool) -> Editor {
+    build_with_ops(select).0
+}
+
+/// The seed, plus the ops that produced it.
+///
+/// **Added for the local MCP mount** (`crate::mcp`), which replays an op log
+/// rather than holding a `Document` — the same shape the Durable Object uses, so
+/// that local and remote derive their state through identical code. `Document`
+/// cannot hand its ops back, and reconstructing them here would mint new stamps
+/// for writes that already happened, so they are captured where they are made.
+fn build_with_ops(select: bool) -> (Editor, Vec<Op>) {
+    let mut seed_ops: Vec<Op> = Vec::new();
     let mut editor = Editor::new(ACTOR);
 
     // The theme first, because everything else resolves against it.
@@ -231,6 +249,7 @@ fn build(select: bool) -> Editor {
             // here means one of the two changed under the other, which is a
             // bug to fix rather than a case to handle.
             .expect("the seed must be expressible as commands");
+        seed_ops.extend(applied.ops.iter().cloned());
 
         let node = applied
             .ops
@@ -256,7 +275,7 @@ fn build(select: bool) -> Editor {
     // The seed is setup, not something the user did. Leaving it on the stack
     // would let one undo delete the document.
     editor.clear_history();
-    editor
+    (editor, seed_ops)
 }
 
 /// D-29's AUTO LAYOUT rows for a node, read from its class string.

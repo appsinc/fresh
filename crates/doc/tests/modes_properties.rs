@@ -26,12 +26,13 @@ fn theme() -> Theme {
 
 /// Utilities drawn from three different conflict groups, so a generated list
 /// exercises both replacement and coexistence.
-const UTILITIES: &[&str] = &["bg-page", "bg-ink", "bg-brand", "p-2", "p-4", "flex", "flex-col"];
+const UTILITIES: &[&str] = &[
+    "bg-page", "bg-ink", "bg-brand", "p-2", "p-4", "flex", "flex-col",
+];
 const PREFIXES: &[&str] = &["", "dark:", "hover:", "md:", "md:dark:"];
 
 fn class() -> impl Strategy<Value = String> {
-    (0..PREFIXES.len(), 0..UTILITIES.len())
-        .prop_map(|(p, u)| alloc_join(PREFIXES[p], UTILITIES[u]))
+    (0..PREFIXES.len(), 0..UTILITIES.len()).prop_map(|(p, u)| alloc_join(PREFIXES[p], UTILITIES[u]))
 }
 
 fn alloc_join(prefix: &str, utility: &str) -> String {

@@ -199,7 +199,11 @@ fn an_unpaintable_colour_is_transparent_rather_than_guessed() {
     // colour would be making a design decision for the user.
     let mut editor = Editor::new(1);
     editor
-        .run(theme::create(&[(Namespace::Color, "page", "oklch(0.7 0.1 250)")]))
+        .run(theme::create(&[(
+            Namespace::Color,
+            "page",
+            "oklch(0.7 0.1 250)",
+        )]))
         .expect("a theme");
     let node = add(&mut editor, ROOT, "bg-page");
     assert_eq!(

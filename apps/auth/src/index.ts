@@ -25,6 +25,8 @@ import { syncSeats } from "./billing/seats-sync";
 import { countMembers, countSeats } from "./seats";
 import { pendingFor } from "./invitations";
 import { liveRevocations } from "./revocations";
+import { normalizeRegistration } from "./registration";
+import { agentRoutes } from "./agent/routes";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -91,7 +93,38 @@ app.get("/ready", async (c) => {
  */
 app.on(["GET", "POST"], "/api/auth/*", async (c) => {
   assertEnv(c.env);
+  // A self-registering harness asks for a loopback redirect without declaring
+  // itself native, and the OIDC default would make that invalid. See
+  // `registration.ts` — this is the difference between a harness connecting
+  // and a 400 it cannot do anything about.
+  return createAuth(c.env).handler(await normalizeRegistration(c.req.raw));
+});
+
+/**
+ * OAuth discovery, which lives at the **root** rather than under `/api/auth`.
+ *
+ * RFC 8414 and RFC 9728 fix these paths at the host root, and they are the
+ * first request any agent harness makes — before it has a client id, before
+ * there is a user. better-auth serves both, but only the `/api/auth/*`
+ * catch-all below was mounted, so every one of them answered **404** and a
+ * harness could not discover the server at all. Found by driving a harness
+ * through the Worker rather than through better-auth's handler, which is the
+ * difference between testing the deployment and testing the library.
+ */
+app.get("/.well-known/:document{oauth-authorization-server|oauth-protected-resource|openid-configuration}", async (c) => {
+  assertEnv(c.env);
   return createAuth(c.env).handler(c.req.raw);
+});
+
+/**
+ * Sign-in and consent for an agent's authorization request (D-063).
+ *
+ * Mounted before the better-auth catch-all only for reading order; the paths
+ * do not overlap `/api/auth/*`.
+ */
+agentRoutes(app, {
+  auth: (env) => createAuth(env),
+  pool: (env) => db(env),
 });
 
 /**

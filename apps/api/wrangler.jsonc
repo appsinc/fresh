@@ -24,6 +24,17 @@
     { "binding": "DB", "id": "<set-after-provisioning>", "localConnectionString": "postgresql://fresh:fresh@localhost:5433/fresh" }
   ],
 
+  // Rate limiting for **remote** MCP only (D-020). A local call runs in the
+  // designer's own editor and is never counted — apps/desktop has no
+  // counterpart to this binding and deliberately never will.
+  //
+  // 600 calls per minute per caller: generous enough that no real session
+  // notices, low enough that an agent stuck in a loop stops costing us
+  // Durable Object time within a second of getting stuck.
+  "ratelimits": [
+    { "name": "MCP_LIMIT", "namespace_id": "1001", "simple": { "limit": 600, "period": 60 } }
+  ],
+
   "services": [
     { "binding": "AUTH", "service": "fresh-auth" }
   ],

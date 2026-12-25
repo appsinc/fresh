@@ -97,7 +97,10 @@ fn changing_a_childs_size_reflows_the_parent() {
     let a = add(&mut editor, row, "w-10 h-5");
     add(&mut editor, row, "w-10 h-5");
 
-    let before = find(&solve(&editor, row, Space::Content, Active::light(), &theme()), row);
+    let before = find(
+        &solve(&editor, row, Space::Content, Active::light(), &theme()),
+        row,
+    );
     assert_eq!(before.w, 88.0);
 
     editor
@@ -108,7 +111,10 @@ fn changing_a_childs_size_reflows_the_parent() {
         })
         .expect("set");
 
-    let after = find(&solve(&editor, row, Space::Content, Active::light(), &theme()), row);
+    let after = find(
+        &solve(&editor, row, Space::Content, Active::light(), &theme()),
+        row,
+    );
     assert_eq!(after.w, 128.0, "the child grew by 40 and so did the frame");
 }
 
@@ -118,7 +124,11 @@ fn an_undo_reflows_back() {
     let row = add(&mut editor, ROOT, "flex flex-row gap-2");
     let a = add(&mut editor, row, "w-10 h-5");
     add(&mut editor, row, "w-10 h-5");
-    let before = find(&solve(&editor, row, Space::Content, Active::light(), &theme()), row).w;
+    let before = find(
+        &solve(&editor, row, Space::Content, Active::light(), &theme()),
+        row,
+    )
+    .w;
 
     editor
         .run(Command::Set {
@@ -130,7 +140,11 @@ fn an_undo_reflows_back() {
     editor.undo().expect("undo");
 
     assert_eq!(
-        find(&solve(&editor, row, Space::Content, Active::light(), &theme()), row).w,
+        find(
+            &solve(&editor, row, Space::Content, Active::light(), &theme()),
+            row
+        )
+        .w,
         before,
         "layout follows the document, so undo reflows for free"
     );
@@ -143,7 +157,13 @@ fn fill_takes_the_free_space_along_the_parents_axis() {
     let fixed = add(&mut editor, row, "w-10 h-5");
     let fill = add(&mut editor, row, "flex-1 h-5");
 
-    let rects = solve(&editor, row, Space::Fixed(300.0, 40.0), Active::light(), &theme());
+    let rects = solve(
+        &editor,
+        row,
+        Space::Fixed(300.0, 40.0),
+        Active::light(),
+        &theme(),
+    );
     assert_eq!(find(&rects, fixed).w, 40.0);
     assert_eq!(find(&rects, fill).w, 260.0, "300 less the fixed 40");
     assert_eq!(find(&rects, fill).x, 40.0);
@@ -160,7 +180,13 @@ fn justify_between_pushes_children_to_the_ends() {
     let a = add(&mut editor, row, "w-10 h-5");
     let b = add(&mut editor, row, "w-10 h-5");
 
-    let rects = solve(&editor, row, Space::Fixed(300.0, 40.0), Active::light(), &theme());
+    let rects = solve(
+        &editor,
+        row,
+        Space::Fixed(300.0, 40.0),
+        Active::light(),
+        &theme(),
+    );
     assert_eq!(find(&rects, a).x, 0.0);
     assert_eq!(find(&rects, b).x, 260.0);
 }
@@ -171,7 +197,13 @@ fn items_center_centres_on_the_cross_axis() {
     let row = add(&mut editor, ROOT, "flex flex-row h-[100px] items-center");
     let a = add(&mut editor, row, "w-10 h-5");
 
-    let rects = solve(&editor, row, Space::Fixed(300.0, 100.0), Active::light(), &theme());
+    let rects = solve(
+        &editor,
+        row,
+        Space::Fixed(300.0, 100.0),
+        Active::light(),
+        &theme(),
+    );
     assert_eq!(find(&rects, a).y, 40.0, "(100 - 20) / 2");
 }
 
@@ -249,7 +281,13 @@ fn fill_across_the_parents_axis_is_full_width_not_growth() {
     let a = add(&mut editor, column, "w-full h-5");
     let b = add(&mut editor, column, "w-full h-5");
 
-    let rects = solve(&editor, column, Space::Fixed(200.0, 400.0), Active::light(), &theme());
+    let rects = solve(
+        &editor,
+        column,
+        Space::Fixed(200.0, 400.0),
+        Active::light(),
+        &theme(),
+    );
     assert_eq!(find(&rects, a).w, 200.0, "w-full is the parent's width");
     assert_eq!(find(&rects, a).h, 20.0, "and must not eat the main axis");
     assert_eq!(find(&rects, b).y, 28.0, "so the sibling still has a place");
@@ -268,7 +306,13 @@ fn fill_along_the_parents_axis_still_grows() {
     let grower = add(&mut editor, column, "flex-1 w-10");
     add(&mut editor, column, "w-10 h-5");
 
-    let rects = solve(&editor, column, Space::Fixed(40.0, 300.0), Active::light(), &theme());
+    let rects = solve(
+        &editor,
+        column,
+        Space::Fixed(40.0, 300.0),
+        Active::light(),
+        &theme(),
+    );
     assert_eq!(find(&rects, grower).h, 280.0, "300 less the fixed 20");
 }
 
@@ -283,7 +327,13 @@ fn the_artboard_is_a_definite_containing_block_for_the_root() {
     let page = add(&mut editor, ROOT, "flex flex-col w-full p-3");
     let empty = add(&mut editor, page, "flex flex-row w-full h-5");
 
-    let rects = solve(&editor, page, Space::Fixed(560.0, 640.0), Active::light(), &theme());
+    let rects = solve(
+        &editor,
+        page,
+        Space::Fixed(560.0, 640.0),
+        Active::light(),
+        &theme(),
+    );
     assert_eq!(find(&rects, page).w, 560.0, "the root takes the artboard");
     assert_eq!(
         find(&rects, empty).w,
@@ -299,6 +349,12 @@ fn a_hugging_root_still_hugs_inside_a_fixed_artboard() {
     let frame = add(&mut editor, ROOT, "flex flex-row w-fit p-3");
     add(&mut editor, frame, "w-10 h-5");
 
-    let rects = solve(&editor, frame, Space::Fixed(560.0, 640.0), Active::light(), &theme());
+    let rects = solve(
+        &editor,
+        frame,
+        Space::Fixed(560.0, 640.0),
+        Active::light(),
+        &theme(),
+    );
     assert_eq!(find(&rects, frame).w, 64.0, "12 + 40 + 12");
 }
