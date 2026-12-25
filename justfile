@@ -133,6 +133,20 @@ worktree-rm branch:
     rm -f "$dir/docs"
     git worktree remove "$dir"
 
+# The public Worker, under a real runtime.
+#
+# `--local-upstream` is not optional: miniflare serves one origin and rewrites
+# both the URL host and the `Host:` header to localhost, so without it every
+# request looks like the apex and the `view.` half is unreachable. The hostname
+# split is the whole design (D-031), so a local run that cannot exercise it
+# proves the wrong thing.
+site:
+    cd apps/site && wrangler dev --port 8799 --local --local-upstream view.fresh.new
+
+# Build the Worker's wasm without running it.
+site-build:
+    cd apps/site && worker-build --release
+
 # --- local services ---------------------------------------------------------
 
 db-up:
