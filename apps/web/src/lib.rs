@@ -29,6 +29,7 @@
 
 mod document;
 mod live;
+mod peers;
 mod view;
 
 use rune::AppSpec;
@@ -48,9 +49,44 @@ impl Default for State {
         let mut state = Self {
             live: live::Live::new(document::seeded(), wire()),
         };
+        state.live.set_name(name());
         state.live.connect();
         state
     }
+}
+
+/// What this editor calls itself.
+///
+/// **From the URL, because identity does not exist yet.** `apps/auth` is
+/// written and has never run against real infrastructure
+/// (`0028-auth-deployment`, blocked four rounds), so there is no signed-in
+/// person to take a name from. `?name=Mira` is the honest stand-in: it is
+/// obviously provisional, it costs nothing to replace with a real identity,
+/// and it lets two tabs be told apart in a screenshot.
+///
+/// The colour is **not** taken from here. A client that chose its own colour
+/// could collide with a peer; the colour comes from the actor the room
+/// assigned, which every editor already agrees on.
+#[cfg(target_arch = "wasm32")]
+fn name() -> String {
+    query("name").unwrap_or_else(|| "Editor".to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn name() -> String {
+    "Editor".to_string()
+}
+
+/// One query parameter from the page's URL.
+#[cfg(target_arch = "wasm32")]
+fn query(key: &str) -> Option<String> {
+    web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .and_then(|q| {
+            web_sys::UrlSearchParams::new_with_str(&q)
+                .ok()
+                .and_then(|p| p.get(key))
+        })
 }
 
 /// Where the room is.
@@ -60,14 +96,7 @@ impl Default for State {
 /// makes the convergence meaningful.
 #[cfg(target_arch = "wasm32")]
 fn wire() -> live::Wire {
-    let url = web_sys::window()
-        .and_then(|w| w.location().search().ok())
-        .and_then(|q| {
-            web_sys::UrlSearchParams::new_with_str(&q)
-                .ok()
-                .and_then(|p| p.get("room"))
-        })
-        .unwrap_or_else(|| "ws://127.0.0.1:8810".to_string());
+    let url = query("room").unwrap_or_else(|| "ws://127.0.0.1:8810".to_string());
 
     // A socket that will not open is the offline state, not a crash: the editor
     // works, edits queue, and the status strip says so.
@@ -82,7 +111,22 @@ fn wire() -> live::Wire {
     live::Wire::default()
 }
 
+/// Rune's waker as the plain callback `crates/sync` takes.
+///
+/// `crates/sync` must not depend on a UI framework — it compiles to a Worker
+/// as well as a browser — so it takes an `Rc<dyn Fn()>` and this is the one
+/// place that knows both types.
+#[cfg(target_arch = "wasm32")]
+fn alloc_wake(waker: rune::Waker) -> sync::Wake {
+    std::rc::Rc::new(move || waker())
+}
+
 /// How often the shell looks at its socket.
+///
+/// **A backstop, not the mechanism.** The socket wakes the host the moment a
+/// message lands (see `setup`), so this exists for the work that is not
+/// message-driven: expiring a peer who went silent, and retrying a dropped
+/// connection. Both are time, not traffic.
 ///
 /// 33ms, not 16: the drain is cheap but a frame is not, and nobody can see the
 /// difference between a collaborator's edit arriving in 16ms and in 33ms. It is
@@ -98,6 +142,15 @@ const TICK: core::time::Duration = core::time::Duration::from_millis(33);
 pub fn start() {
     rune::run(AppSpec::<State> {
         on_key: Some(view::on_key),
+        // **The socket wakes the host.** Rune hands `setup` a waker for
+        // exactly this: data arriving somewhere that is not a frame. Without
+        // it the editor drains its socket only when something *else* causes a
+        // frame, so a tab nobody touches never sees a peer move — which was
+        // true of this shell until a three-tab run showed it.
+        #[cfg(target_arch = "wasm32")]
+        setup: Some(|s: &mut State, waker: rune::Waker| {
+            s.live.woken_by(alloc_wake(waker));
+        }),
         // The socket delivers on the browser's event loop, not on ours, so the
         // callback fills a buffer and this is where it is drained. Returning
         // true asks for a redraw, which is how a remote edit appears in a tab

@@ -13,68 +13,12 @@
 //!
 //! Native only: `proptest` forks a process and writes a persistence file.
 
-use crdt::{Document, Op, Stamp};
-use docwire::{ClientMessage, ServerMessage, WireOp};
+use crdt::{Op, Stamp};
 use proptest::prelude::*;
 use sync::{Loopback, SyncClient};
 
-/// `DocRoom`'s contract again — actors from 1, the log is the state.
-#[derive(Debug, Default)]
-struct Room {
-    log: Vec<WireOp>,
-    next_actor: u32,
-}
-
-impl Room {
-    fn new() -> Self {
-        Self {
-            log: Vec::new(),
-            next_actor: 1,
-        }
-    }
-
-    fn join(&mut self) -> u32 {
-        let actor = self.next_actor;
-        self.next_actor += 1;
-        actor
-    }
-
-    fn serve(&mut self, actor: u32, sent: Vec<ClientMessage>) -> Vec<ServerMessage> {
-        let mut out = Vec::new();
-        for message in sent {
-            match message {
-                // The fixture room is a sync room; MCP frames belong to the
-                // real one in apps/api and are not its business.
-                ClientMessage::Mcp { .. } => {}
-                ClientMessage::Sync => out.push(ServerMessage::Snapshot {
-                    ops: self.log.clone(),
-                }),
-                ClientMessage::Ops { ops } => {
-                    let accepted: Vec<WireOp> = ops
-                        .into_iter()
-                        .map(|mut op| {
-                            op.actor = actor;
-                            op
-                        })
-                        .collect();
-                    self.log.extend(accepted.iter().cloned());
-                    out.push(ServerMessage::Ops { ops: accepted });
-                }
-            }
-        }
-        out
-    }
-
-    fn document(&self) -> Document {
-        let mut doc = Document::new();
-        for wire in &self.log {
-            if let Ok(op) = wire.clone().into_op(wire.actor) {
-                doc.apply(&op);
-            }
-        }
-        doc
-    }
-}
+mod common;
+use common::Fixture as Room;
 
 /// One thing a client does.
 #[derive(Debug, Clone, Copy)]
@@ -235,9 +179,9 @@ proptest! {
 
         prop_assert!(client.pending().is_empty(), "the queue drained");
         prop_assert!(
-            room.log.len() >= expected,
+            room.log().len() >= expected,
             "the room received at least every edit: {} logged for {} made",
-            room.log.len(),
+            room.log().len(),
             expected
         );
     }

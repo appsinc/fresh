@@ -5,12 +5,13 @@
 //! *is*, or how one is drawn, that is the fork this crate exists not to be.
 
 use client::tree::{self, Kind};
-use rune::{Cx, El, Key, KeyEvent, Tx, col, row, text};
+use rune::{Align, Cx, El, Key, KeyEvent, Side, Tx, col, row, text};
 use ui::c;
 use ui::control::{LayerKind, body_style, label_style, layer_row};
 use ui::tokens::{Palette, space};
 
 use crate::State;
+use crate::peers;
 
 /// The rail's width, from the design conventions' chrome table.
 const RAIL: f32 = 240.0;
@@ -35,7 +36,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     // look like the rest of that machine.
     let p = Palette::new(cx.system_dark());
 
-    col()
+    let mut shell = col()
         .key("shell")
         .w_full()
         .h_full()
@@ -48,7 +49,43 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .grow(1.0)
                 .child(layers(s, p))
                 .child(document(s, p)),
-        )
+        );
+
+    // Peer cursors are attached at the **root**, not inside the document
+    // plate: an anchored overlay has to escape its anchor's clipping
+    // ancestors, and a cursor clipped at the edge of the plate would vanish
+    // halfway through leaving it rather than sliding out.
+    for cursor in cursors(s) {
+        shell = shell.child(cursor);
+    }
+    shell
+}
+
+/// Everyone else's pointer, placed in window points.
+///
+/// Empty until the document area has been laid out once — see
+/// [`crate::live::Live::to_screen`]. A cursor whose peer has no pointer over
+/// the document is not drawn at all; they are still in the avatar stack and
+/// the count, because they are still here.
+fn cursors(s: &State) -> Vec<El> {
+    s.live
+        .peers()
+        .cursors()
+        .filter_map(|(peer, at)| {
+            let (x, y) = s.live.to_screen(at)?;
+            Some(
+                peers::cursor(
+                    &format!("cursor-{}", peer.actor),
+                    &peer.name,
+                    peers::colour(peer),
+                )
+                // A zero-sized rect is a point. `Side::Bottom` with
+                // `Align::Start` puts the glyph's top-left on it, which is
+                // where a pointer's hotspot is.
+                .anchored_rect([x, y, 0.0, 0.0], Side::Bottom, Align::Start, 0.0),
+            )
+        })
+        .collect()
 }
 
 /// Rename the selected layer, which is the smallest edit that is unmistakable
@@ -127,6 +164,15 @@ fn caption(s: &State, p: Palette) -> El {
                 .font(body_style())
                 .color(c(p.text_faint)),
         )
+        // D-47's count and avatar stack. The count includes you, so "1
+        // editing" when alone is correct and says presence is working.
+        .child(
+            text(peers::editing_label(s.live.peers().len()))
+                .font(body_style())
+                .color(c(p.text_dim)),
+        )
+        .child(peers::stack(s.live.peers().peers()))
+        .child(peers::you(s.live.name(), p))
         .child(
             text(format!("{count} layers"))
                 .font(body_style())
@@ -187,6 +233,17 @@ fn document(s: &State, p: Palette) -> El {
         .center()
         .gap(space::S4)
         .fill(c(p.bg))
+        // Where the surface is, so a peer's document-space cursor can be put
+        // back into window points. Reported once after first layout and again
+        // whenever the window changes, which is exactly when it matters.
+        .on_layout(|s: &mut State, rect| s.live.measured(rect))
+        // The pointer, in the plate's own points. `Live` converts to document
+        // space, and the announcer decides whether this one is worth sending —
+        // a trackpad produces hundreds of these a second.
+        .on_pointer_move_local(|s: &mut State, e, _: &mut Tx| {
+            let at = s.live.to_document(e.x, e.y, e.w, e.h);
+            s.live.point(at);
+        })
         .child(text(selected).font(body_style()).color(c(p.text)))
         .child(
             text("selected layer")

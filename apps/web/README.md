@@ -18,6 +18,7 @@ just web-size     # what it costs
 
 just room         # a development room on ws://127.0.0.1:8810
 just web-live     # the editor, for two tabs against that room
+                  # :8800/?name=Mira and :8800/?name=Theo
 ```
 
 ## What exists
@@ -34,6 +35,34 @@ privileged channel is the thing that makes two clients disagree.
 
 **Editing is one key.** `R` appends a mark to the selected layer's name, `↑`/`↓` move the
 selection. A text field would be a second thing to get wrong while proving the first.
+
+`peers.rs` draws **D-47**: a peer's cursor is the `SELECT` glyph in their colour with a name
+tag under it, plus the avatar stack and the "N editing" count. The design lives in
+`apps/desktop/src/screens/collab.rs`, which is another track's file and inside a binary, so
+it is read and matched rather than imported.
+
+## Cursors travel in document space
+
+Two editors with different window sizes have to agree about where a cursor is, and **a
+window is not a document**. The pointer is converted to a 1440 × 900 logical surface — the
+artboard size the whole design system is drawn to — and converted back against the document
+area's measured rect on the way out.
+
+`Live::to_document` and `Live::to_screen` are the seam. When there is a viewport, they
+become its transform and the constant stops being the answer; that is why the conversion
+lives in two named functions rather than inline at the two call sites.
+
+Peer cursors are attached at the **root**, not inside the document plate: an anchored
+overlay has to escape its anchor's clipping ancestors, and a cursor clipped at the plate's
+edge would vanish halfway through leaving rather than sliding out.
+
+## Who you are comes from the URL
+
+`?name=Mira`. Identity does not exist yet — `apps/auth` is written and has never run against
+real infrastructure — so this is the honest stand-in: obviously provisional, and free to
+replace. The **colour** deliberately does not come from there. A client that chose its own
+could collide with a peer, so it is derived from the actor the room assigned, which every
+editor already agrees on.
 
 ## Two tabs, one document
 

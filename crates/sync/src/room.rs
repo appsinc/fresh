@@ -35,11 +35,13 @@
 //! `crates/crdt`'s, which is what keeps that crate's convergence suite
 //! meaningful about what actually runs (D-035).
 
+use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crdt::Document;
-use docwire::{ClientMessage, ServerMessage, WireOp};
+use docwire::{ClientMessage, Peer, ServerMessage, WireOp};
 
 /// Who a reply goes to.
 ///
@@ -53,6 +55,13 @@ pub enum Reply {
     Direct(ServerMessage),
     /// To every connection, the sender included.
     Broadcast(ServerMessage),
+    /// To every connection **except** the sender.
+    ///
+    /// Presence only. An editor draws every cursor it is told about, so its
+    /// own coming back would be a second cursor chasing the real one — and
+    /// unlike an op, there is nothing here to acknowledge, so the echo buys
+    /// nothing to pay for that with.
+    Others(ServerMessage),
 }
 
 impl Reply {
@@ -60,7 +69,7 @@ impl Reply {
     #[must_use]
     pub const fn message(&self) -> &ServerMessage {
         match self {
-            Self::Direct(m) | Self::Broadcast(m) => m,
+            Self::Direct(m) | Self::Broadcast(m) | Self::Others(m) => m,
         }
     }
 }
@@ -70,6 +79,15 @@ impl Reply {
 pub struct Room {
     log: Vec<WireOp>,
     next_actor: u32,
+    /// Who is here, and what they last said about themselves.
+    ///
+    /// **Deliberately not in `log`.** Presence is ephemeral: it is not
+    /// persisted, not replayed, and a room restarted from its log comes back
+    /// with an empty one of these, which is correct — the connections are gone
+    /// too. A test asserts the log is untouched by any amount of pointer
+    /// movement, because the day that stops being true is the day a design
+    /// file's history fills with mouse positions.
+    present: BTreeMap<u32, Peer>,
 }
 
 impl Default for Room {
@@ -80,8 +98,9 @@ impl Default for Room {
 
 impl Room {
     #[must_use]
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
+            present: BTreeMap::new(),
             log: Vec::new(),
             // Actors start at **1**. A client edits optimistically as actor 0
             // and relies on never being assigned it, so that the room's echo
@@ -112,14 +131,69 @@ impl Room {
     /// and win a last-writer-wins tie-break on purpose.
     pub fn serve(&mut self, actor: u32, message: ClientMessage) -> Vec<Reply> {
         match message {
-            ClientMessage::Sync => vec![Reply::Direct(ServerMessage::Snapshot {
-                ops: self.log.clone(),
-            })],
+            ClientMessage::Sync => {
+                // The document, then who is already in it. A newcomer that
+                // learned about peers only when they next moved would open to
+                // an empty room that filled in as people happened to twitch.
+                let mut replies = vec![Reply::Direct(ServerMessage::Snapshot {
+                    ops: self.log.clone(),
+                })];
+                replies.extend(self.present.iter().filter(|(a, _)| **a != actor).map(
+                    |(_, peer)| Reply::Direct(ServerMessage::Presence { peer: peer.clone() }),
+                ));
+                replies
+            }
             ClientMessage::Ops { ops } => self.accept(actor, ops),
             ClientMessage::Mcp { .. } => vec![Reply::Direct(ServerMessage::Error {
                 reason: "this room serves documents, not MCP".into(),
             })],
+            ClientMessage::Presence {
+                name,
+                cursor,
+                following,
+            } => self.announce(actor, name, cursor, following),
         }
+    }
+
+    /// Record a peer's presence and tell everyone else.
+    ///
+    /// The actor is the connection's, exactly as it is for an op: an editor
+    /// that could name its own actor could put another editor's name and
+    /// colour on its cursor.
+    fn announce(
+        &mut self,
+        actor: u32,
+        name: String,
+        cursor: Option<docwire::Cursor>,
+        following: Option<u32>,
+    ) -> Vec<Reply> {
+        let peer = Peer {
+            actor,
+            name,
+            cursor,
+            following,
+        };
+        self.present.insert(actor, peer.clone());
+        // **Nothing touches `self.log` here.** That is the whole point.
+        vec![Reply::Others(ServerMessage::Presence { peer })]
+    }
+
+    /// A connection closed: forget them and say so.
+    ///
+    /// Called by the transport, because only the transport knows a socket
+    /// closed. A room that was never told simply expires the peer on the
+    /// clients instead, which is why the expiry exists.
+    pub fn leave(&mut self, actor: u32) -> Vec<Reply> {
+        if self.present.remove(&actor).is_none() {
+            // Never announced, so nobody is drawing them.
+            return Vec::new();
+        }
+        vec![Reply::Others(ServerMessage::PresenceLeft { actor })]
+    }
+
+    /// Who the room currently believes is here.
+    pub fn present(&self) -> impl Iterator<Item = &Peer> {
+        self.present.values()
     }
 
     /// Validate a batch, extend the log, and echo it to everyone.
@@ -279,5 +353,208 @@ mod tests {
             },
         );
         assert_eq!(room.document().get(1, "prop:name"), Some("x"));
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+    use alloc::string::ToString;
+    use docwire::Cursor;
+
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    fn moving(name: &str, x: i32, y: i32) -> ClientMessage {
+        ClientMessage::Presence {
+            name: name.to_string(),
+            cursor: Some(Cursor::new(x, y)),
+            following: None,
+        }
+    }
+
+    fn an_op(lamport: u64) -> WireOp {
+        WireOp::of(&crdt::Op::SetProperty {
+            node: 1,
+            key: "prop:name".to_string(),
+            value: "x".to_string(),
+            stamp: crdt::Stamp::new(lamport, 0),
+        })
+    }
+
+    /// **The invariant.** A design file's history must never fill up with
+    /// mouse positions.
+    #[test]
+    fn no_amount_of_pointer_movement_touches_the_op_log() {
+        let mut room = Room::new();
+        let a = room.join();
+        let b = room.join();
+
+        for i in 0..500 {
+            room.serve(a, moving("Mira", i, i));
+            room.serve(b, moving("Theo", -i, i));
+        }
+
+        assert!(room.log().is_empty(), "not one op");
+        assert_eq!(room.document(), Document::new(), "and not one change");
+    }
+
+    /// The same, but with real edits interleaved: the log must contain exactly
+    /// the edits and nothing else.
+    #[test]
+    fn a_log_with_presence_in_the_middle_is_the_log_without_it() {
+        let mut quiet = Room::new();
+        let mut busy = Room::new();
+        let (qa, ba) = (quiet.join(), busy.join());
+
+        for i in 0..3 {
+            quiet.serve(
+                qa,
+                ClientMessage::Ops {
+                    ops: vec![an_op(i)],
+                },
+            );
+
+            busy.serve(ba, moving("Mira", i as i32, 0));
+            busy.serve(
+                ba,
+                ClientMessage::Ops {
+                    ops: vec![an_op(i)],
+                },
+            );
+            busy.serve(ba, moving("Mira", 0, i as i32));
+        }
+
+        assert_eq!(busy.log(), quiet.log(), "byte for byte");
+    }
+
+    /// An editor draws every cursor it is told about, so its own coming back
+    /// would be a second cursor chasing the real one.
+    #[test]
+    fn a_cursor_is_not_echoed_to_the_editor_it_came_from() {
+        let mut room = Room::new();
+        let a = room.join();
+        let replies = room.serve(a, moving("Mira", 5, 5));
+        assert!(
+            matches!(replies.as_slice(), [Reply::Others(_)]),
+            "everyone except the sender: {replies:?}"
+        );
+    }
+
+    #[test]
+    fn the_actor_on_a_peer_comes_from_the_connection() {
+        let mut room = Room::new();
+        room.join();
+        let b = room.join();
+        let replies = room.serve(b, moving("Theo", 1, 2));
+        let ServerMessage::Presence { peer } = replies[0].message() else {
+            panic!("a presence reply");
+        };
+        assert_eq!(peer.actor, b, "not anything the client said");
+    }
+
+    /// A newcomer that learned about peers only when they next moved would
+    /// open to an empty room that filled in as people happened to twitch.
+    #[test]
+    fn a_newcomer_is_told_who_is_already_here() {
+        let mut room = Room::new();
+        let a = room.join();
+        let b = room.join();
+        room.serve(a, moving("Mira", 5, 5));
+        room.serve(b, moving("Theo", 6, 6));
+
+        let c = room.join();
+        let replies = room.serve(c, ClientMessage::Sync);
+
+        let names: Vec<&str> = replies
+            .iter()
+            .filter_map(|r| match r.message() {
+                ServerMessage::Presence { peer } => Some(peer.name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, ["Mira", "Theo"]);
+        assert!(
+            matches!(replies[0], Reply::Direct(ServerMessage::Snapshot { .. })),
+            "the document first"
+        );
+        assert!(
+            replies.iter().all(|r| matches!(r, Reply::Direct(_))),
+            "to the newcomer alone — nobody else needs telling"
+        );
+    }
+
+    #[test]
+    fn a_newcomer_is_not_told_about_itself() {
+        let mut room = Room::new();
+        let a = room.join();
+        room.serve(a, moving("Mira", 1, 1));
+
+        // The same connection re-syncs, as it does on every reconnect.
+        let replies = room.serve(a, ClientMessage::Sync);
+        assert!(
+            !replies
+                .iter()
+                .any(|r| matches!(r.message(), ServerMessage::Presence { .. })),
+            "its own cursor would chase itself: {replies:?}"
+        );
+    }
+
+    #[test]
+    fn a_closing_connection_tells_everyone_else() {
+        let mut room = Room::new();
+        let a = room.join();
+        room.serve(a, moving("Mira", 1, 1));
+
+        let replies = room.leave(a);
+        assert!(
+            matches!(
+                replies.as_slice(),
+                [Reply::Others(ServerMessage::PresenceLeft { actor })] if *actor == a
+            ),
+            "{replies:?}"
+        );
+        assert_eq!(room.present().count(), 0);
+    }
+
+    #[test]
+    fn a_connection_that_never_announced_leaves_quietly() {
+        let mut room = Room::new();
+        let a = room.join();
+        assert!(
+            room.leave(a).is_empty(),
+            "nobody was drawing them, so nobody needs telling"
+        );
+    }
+
+    /// Presence is not persisted, so a room rebuilt from its log has nobody in
+    /// it — which is correct, because the connections are gone too.
+    #[test]
+    fn presence_does_not_survive_the_room() {
+        let mut room = Room::new();
+        let a = room.join();
+        room.serve(
+            a,
+            ClientMessage::Ops {
+                ops: vec![an_op(1)],
+            },
+        );
+        room.serve(a, moving("Mira", 1, 1));
+
+        let mut rebuilt = Room::new();
+        let b = rebuilt.join();
+        rebuilt.serve(
+            b,
+            ClientMessage::Ops {
+                ops: room.log().to_vec(),
+            },
+        );
+
+        assert_eq!(
+            rebuilt.log().len(),
+            room.log().len(),
+            "the document returns"
+        );
+        assert_eq!(rebuilt.present().count(), 0, "the people do not");
     }
 }

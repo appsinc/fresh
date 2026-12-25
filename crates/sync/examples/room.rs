@@ -57,7 +57,10 @@ mod native {
         let room = Arc::new(Mutex::new(Room::new()));
         // Every connection subscribes; a send reaches all of them including the
         // sender, which is what makes the echo that acknowledges an op.
-        let (fanout, _) = broadcast::channel::<String>(256);
+        // `(skip, payload)`: a presence broadcast carries the actor it came
+        // from so that connection can ignore its own, which is what makes
+        // `Reply::Others` expressible over one channel.
+        let (fanout, _) = broadcast::channel::<(Option<u32>, String)>(256);
 
         eprintln!("room: ws://{address}  (DocRoom's contract, not the Durable Object)");
 
@@ -80,7 +83,7 @@ mod native {
     async fn serve(
         stream: TcpStream,
         room: Arc<Mutex<Room>>,
-        fanout: broadcast::Sender<String>,
+        fanout: broadcast::Sender<(Option<u32>, String)>,
     ) -> Result<(), Failure> {
         let websocket = tokio_tungstenite::accept_async(stream).await?;
         let (mut sink, mut source) = websocket.split();
@@ -90,6 +93,42 @@ mod native {
         let actor = room.lock().await.join();
         eprintln!("room: actor {actor} joined");
 
+        // **The departure has to happen however the loop ends.** Every `?`
+        // below returns from this function, and a socket erroring is the
+        // *normal* way a closing tab shows up — "sending after closing" is
+        // what a browser gives you when it has gone. An early return that
+        // skipped the leave left the peer's cursor on every other screen until
+        // the ten-second expiry, which is exactly the lag the explicit leave
+        // exists to avoid.
+        //
+        // `tests/socket.rs` has the same shape and happened to use `break`
+        // rather than `?`, which is why its closed-tab test passed while this
+        // was broken. A test double that differs from the thing it doubles is
+        // a test that proves something else.
+        let outcome = pump(&mut sink, &mut source, &room, &fanout, actor).await;
+
+        for reply in room.lock().await.leave(actor) {
+            if let Ok(payload) = serde_json::to_string(reply.message()) {
+                let _ = fanout.send((Some(actor), payload));
+            }
+        }
+
+        eprintln!("room: actor {actor} left");
+        outcome
+    }
+
+    /// The connection, until it ends. Any exit is a departure.
+    async fn pump<S, R>(
+        sink: &mut S,
+        source: &mut R,
+        room: &Arc<Mutex<Room>>,
+        fanout: &broadcast::Sender<(Option<u32>, String)>,
+        actor: u32,
+    ) -> Result<(), Failure>
+    where
+        S: SinkExt<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+        R: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+    {
         let mut inbox = fanout.subscribe();
 
         loop {
@@ -98,7 +137,12 @@ mod native {
                 // accepted ops — the echo is what acknowledges them.
                 received = inbox.recv() => {
                     match received {
-                        Ok(text) => sink.send(Message::Text(text)).await?,
+                        Ok((skip, _)) if skip == Some(actor) => {
+                            // Our own presence. An editor draws every cursor it
+                            // is told about, so this would be a second cursor
+                            // chasing the real one.
+                        }
+                        Ok((_, text)) => sink.send(Message::Text(text)).await?,
                         Err(broadcast::error::RecvError::Lagged(n)) => {
                             eprintln!("room: actor {actor} lagged {n} messages");
                         }
@@ -110,14 +154,14 @@ mod native {
                     let Message::Text(text) = frame? else {
                         // Binary frames are not part of the protocol, and `DocRoom`
                         // says so on its side too.
-                        say(&mut sink, &refusal("expected a text frame")).await?;
+                        say(sink, &refusal("expected a text frame")).await?;
                         continue;
                     };
 
                     let incoming: ClientMessage = match serde_json::from_str(&text) {
                         Ok(message) => message,
                         Err(e) => {
-                            say(&mut sink, &refusal(&e.to_string())).await?;
+                            say(sink, &refusal(&e.to_string())).await?;
                             continue;
                         }
                     };
@@ -129,14 +173,14 @@ mod native {
                             // Broadcast rather than reply: every editor learns about
                             // an edit the same way, and the sender's own echo is
                             // what tells it the room has the op.
-                            Reply::Broadcast(_) => { let _ = fanout.send(payload); }
+                            Reply::Broadcast(_) => { let _ = fanout.send((None, payload)); }
+                            Reply::Others(_) => { let _ = fanout.send((Some(actor), payload)); }
                         }
                     }
                 }
             }
         }
 
-        eprintln!("room: actor {actor} left");
         Ok(())
     }
 

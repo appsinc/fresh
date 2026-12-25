@@ -18,9 +18,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crdt::Op;
-use docwire::{ClientMessage, ServerMessage, WireOp};
+use docwire::{ClientMessage, Cursor, ServerMessage, WireOp};
 
 use crate::client::{LOCAL_ACTOR, Status};
+use crate::presence::Presence;
 use crate::transport::{SendError, Transport};
 
 /// A connection to a document's room, and the work not yet acknowledged.
@@ -42,6 +43,14 @@ pub struct Link<T: Transport> {
     sent: usize,
     status: Status,
     last_error: Option<String>,
+    /// The host clock, as last reported by [`Link::tick`].
+    clock: f64,
+    /// Who else is in the file.
+    ///
+    /// Beside the queue rather than in it, because presence goes the other
+    /// way through this type: ops are collected here and sent, peers arrive
+    /// here and are read. Nothing about a peer is ever retried.
+    peers: Presence,
 }
 
 impl<T: Transport> Link<T> {
@@ -58,6 +67,8 @@ impl<T: Transport> Link<T> {
             sent: 0,
             status,
             last_error: None,
+            clock: 0.0,
+            peers: Presence::new(),
         }
     }
 
@@ -149,9 +160,56 @@ impl<T: Transport> Link<T> {
 
     /// The link is down. The queue stands, and all of it counts as unsent:
     /// whatever was in flight when the socket died did not arrive.
+    ///
+    /// **The peers do not stand.** Every one of them was known through a
+    /// connection that no longer exists; leaving their cursors on screen would
+    /// draw a room that is not there, and the reconnect is told who is here.
     pub fn disconnected(&mut self) {
         self.status = Status::Offline;
         self.sent = 0;
+        self.peers.clear();
+    }
+
+    /// Say where this editor's pointer is.
+    ///
+    /// **Never queued.** Offline this does nothing and returns `false`: a
+    /// cursor position held until the network returns would be announced as
+    /// current when it is minutes stale, and the peer it describes may have
+    /// closed the tab. That is the whole difference between this and
+    /// [`Link::record`], and it is why presence has its own path rather than
+    /// riding the op queue.
+    pub fn announce(&mut self, name: &str, cursor: Option<Cursor>, following: Option<u32>) -> bool {
+        if !self.transport.is_open() {
+            return false;
+        }
+        let message = ClientMessage::Presence {
+            name: name.to_owned(),
+            cursor,
+            following,
+        };
+        // A failure here is not an error state either. The next announcement
+        // is 50ms away and carries strictly fresher information, so recording
+        // a fault for a dropped cursor would put the status strip into
+        // `conflict` over something nobody needs to know about.
+        self.transport.send(&message).is_ok()
+    }
+
+    /// Who else is in the file.
+    #[must_use]
+    pub const fn peers(&self) -> &Presence {
+        &self.peers
+    }
+
+    /// Tell the link what time it is, so arriving peers are stamped and stale
+    /// ones can be dropped.
+    ///
+    /// Separate from [`Link::receive`] because the clock is the host's and
+    /// this crate has none: it compiles to a browser, where there is no
+    /// `std::time::Instant`, and to a Worker, where time barely moves.
+    /// Returns how many peers expired.
+    pub fn tick(&mut self, now: f64) -> usize {
+        self.clock = now;
+        self.peers.expire(now)
     }
 
     /// Take whatever arrived, and return the ops for the caller to apply.
@@ -174,6 +232,10 @@ impl<T: Transport> Link<T> {
                 ServerMessage::Error { reason } => {
                     self.last_error = Some(reason);
                     self.status = Status::Conflict;
+                }
+                ServerMessage::Presence { peer } => self.peers.saw(peer, self.clock),
+                ServerMessage::PresenceLeft { actor } => {
+                    self.peers.left(actor);
                 }
                 // MCP replies belong to whoever asked; a document link ignores
                 // them rather than treating them as a protocol error.
@@ -245,10 +307,13 @@ mod tests {
     fn exchange(link: &mut Link<Loopback>, room: &mut Room, actor: u32) {
         for message in link.transport_mut().take_outbound() {
             for reply in room.serve(actor, message) {
-                // Direct and broadcast both reach this one client; a single
-                // client cannot tell them apart, and the distinction is tested
-                // in `room.rs` where it is observable.
-                let (Reply::Direct(m) | Reply::Broadcast(m)) = reply;
+                // Direct and broadcast both reach this one client; `Others`
+                // reaches nobody, because the only other party here is the
+                // sender. Which is which is tested in `room.rs`, where a
+                // second connection makes it observable.
+                let (Reply::Direct(m) | Reply::Broadcast(m)) = reply else {
+                    continue;
+                };
                 link.transport_mut().deliver(m);
             }
         }
@@ -505,7 +570,9 @@ mod flush_tests {
             if let ClientMessage::Ops { ops } = message {
                 let first = ops[..1].to_vec();
                 for reply in room.serve(actor, ClientMessage::Ops { ops: first }) {
-                    let (Reply::Direct(m) | Reply::Broadcast(m)) = reply;
+                    let (Reply::Direct(m) | Reply::Broadcast(m)) = reply else {
+                        continue;
+                    };
                     link.transport_mut().deliver(m);
                 }
             }
@@ -520,5 +587,153 @@ mod flush_tests {
             !sent.is_empty(),
             "the queue kept moving after a partial acknowledgement"
         );
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+    use crate::presence::TIMEOUT;
+    use crate::room::{Reply, Room};
+    use crate::transport::Loopback;
+    use alloc::string::ToString;
+    use docwire::Peer;
+
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    fn seen(actor: u32, name: &str) -> ServerMessage {
+        ServerMessage::Presence {
+            peer: Peer {
+                actor,
+                name: name.to_string(),
+                cursor: Some(Cursor::new(1, 2)),
+                following: None,
+            },
+        }
+    }
+
+    #[test]
+    fn announcing_puts_a_presence_message_on_the_wire() {
+        let mut link = Link::new(Loopback::open());
+        assert!(link.announce("Mira", Some(Cursor::new(3, 4)), None));
+
+        let sent = link.transport_mut().take_outbound();
+        assert_eq!(
+            sent,
+            [ClientMessage::Presence {
+                name: "Mira".to_string(),
+                cursor: Some(Cursor::new(3, 4)),
+                following: None,
+            }]
+        );
+    }
+
+    /// **The difference between presence and an op.** A cursor held until the
+    /// network returns would be announced as current when it is minutes stale.
+    #[test]
+    fn an_offline_announcement_is_dropped_not_queued() {
+        let mut link = Link::new(Loopback::default());
+        assert!(!link.announce("Mira", Some(Cursor::new(3, 4)), None));
+
+        assert!(link.pending().is_empty(), "nothing queued");
+        assert_eq!(link.status(), Status::Offline);
+        assert_eq!(link.last_error(), None, "and it is not a fault");
+    }
+
+    /// A dropped cursor must not put the status strip into `conflict` over
+    /// something nobody needs to know about.
+    #[test]
+    fn a_failed_announcement_is_not_a_conflict() {
+        let mut link = Link::new(Loopback::open());
+        link.transport_mut().disconnect();
+        link.announce("Mira", Some(Cursor::new(1, 1)), None);
+        assert_ne!(link.status(), Status::Conflict);
+    }
+
+    #[test]
+    fn a_peer_arrives_through_receive() {
+        let mut link = Link::new(Loopback::open());
+        link.tick(0.0);
+        link.transport_mut().deliver(seen(2, "Theo"));
+
+        assert!(link.receive().is_empty(), "a peer is not an op");
+        assert_eq!(link.peers().len(), 1);
+        assert_eq!(link.peers().get(2).map(|p| p.name.as_str()), Some("Theo"));
+    }
+
+    #[test]
+    fn a_leaving_peer_is_removed() {
+        let mut link = Link::new(Loopback::open());
+        link.transport_mut().deliver(seen(2, "Theo"));
+        link.receive();
+
+        link.transport_mut()
+            .deliver(ServerMessage::PresenceLeft { actor: 2 });
+        link.receive();
+        assert!(link.peers().is_empty());
+    }
+
+    #[test]
+    fn a_silent_peer_expires_on_a_tick() {
+        let mut link = Link::new(Loopback::open());
+        link.tick(0.0);
+        link.transport_mut().deliver(seen(2, "Theo"));
+        link.receive();
+
+        assert_eq!(link.tick(TIMEOUT - 0.1), 0);
+        assert_eq!(link.peers().len(), 1);
+        assert_eq!(link.tick(TIMEOUT + 0.1), 1, "gone");
+        assert!(link.peers().is_empty());
+    }
+
+    /// Every peer was known through a connection that no longer exists.
+    #[test]
+    fn dropping_the_link_clears_the_room() {
+        let mut link = Link::new(Loopback::open());
+        link.transport_mut().deliver(seen(2, "Theo"));
+        link.receive();
+        assert_eq!(link.peers().len(), 1);
+
+        link.transport_mut().disconnect();
+        link.disconnected();
+        assert!(
+            link.peers().is_empty(),
+            "leaving them would draw a room that is not there"
+        );
+    }
+
+    /// Presence travelling with ops must not disturb the queue, and an op
+    /// arriving with presence must still be acknowledged.
+    #[test]
+    fn presence_does_not_interfere_with_the_op_queue() {
+        let mut room = Room::new();
+        let actor = room.join();
+        let mut link = Link::new(Loopback::open());
+
+        link.record(&[Op::SetProperty {
+            node: 1,
+            key: "prop:name".to_string(),
+            value: "x".to_string(),
+            stamp: crdt::Stamp::new(1, OPTIMISTIC_ACTOR),
+        }]);
+        link.announce("Mira", Some(Cursor::new(1, 1)), None);
+
+        for message in link.transport_mut().take_outbound() {
+            for reply in room.serve(actor, message) {
+                let (Reply::Direct(m) | Reply::Broadcast(m)) = reply else {
+                    continue;
+                };
+                link.transport_mut().deliver(m);
+            }
+        }
+        // A peer moving at the same time.
+        link.transport_mut().deliver(seen(9, "Theo"));
+
+        assert_eq!(link.receive().len(), 1, "the op came back");
+        assert!(link.pending().is_empty(), "and was acknowledged");
+        assert_eq!(link.status(), Status::Synced);
+        assert_eq!(link.peers().len(), 1, "and the peer landed too");
+        assert_eq!(room.log().len(), 1, "one op in the room, not two");
     }
 }
