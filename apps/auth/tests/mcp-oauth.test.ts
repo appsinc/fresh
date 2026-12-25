@@ -527,6 +527,33 @@ describe("what the flow refuses", () => {
     expect(location).not.toMatch(/[?&]code=/);
   });
 
+  it("will not mint a token for somebody else's resource", async () => {
+    // RFC 8707's actual point, and this todo's acceptance criterion. A harness
+    // that asks for a resource we do not serve must not come away with a token
+    // naming it — otherwise ours could be replayed at another MCP server.
+    const email = await account("otherresource@example.test");
+    const { body: client } = await register();
+
+    const authorized = await fetchWorker(
+      new Request(authorizeUrl(client.client_id!, { resource: "https://evil.example/mcp" })),
+    );
+    const location = authorized.headers.get("location") ?? "";
+
+    if (authorized.status >= 400 || location.includes("error=")) {
+      // Refused outright at authorize, which is the stronger answer.
+      expect(location).not.toMatch(/[?&]code=/);
+      return;
+    }
+
+    // Otherwise it must at least never *bind* the token to that resource:
+    // `crates/apiauth` compares `aud` against its own identifiers, so a token
+    // naming only someone else's resource is already refused there.
+    const { body } = await connect(email, client.client_id!);
+    const payload = claims(body.access_token);
+    const audience = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+    expect(audience).not.toContain("https://evil.example/mcp");
+  });
+
   it("refuses a sign-in whose signed query was tampered with", async () => {
     const email = await account("tamper@example.test");
     const { body: client } = await register();
