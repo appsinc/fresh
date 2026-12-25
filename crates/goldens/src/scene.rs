@@ -1,0 +1,187 @@
+//! The scenes under test, and their HTML twins.
+//!
+//! **One description, two renderers.** A golden test is only worth anything if
+//! both sides are drawing the same thing, so a case is written once as
+//! [`Case`] and both the canvas scene and the HTML are derived from it. Writing
+//! the HTML by hand beside the scene would make a mismatch between them
+//! indistinguishable from a rendering bug — which is the failure this whole
+//! file exists to avoid.
+
+use canvas::{Node, Scene};
+
+/// One rectangle, in the terms both renderers understand.
+#[derive(Clone, Copy, Debug)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub radius: f32,
+    /// sRGB, as a designer writes it.
+    pub fill: u32,
+    pub border_width: f32,
+    pub border: u32,
+}
+
+impl Rect {
+    #[must_use]
+    pub const fn solid(x: f32, y: f32, w: f32, h: f32, fill: u32) -> Self {
+        Self {
+            x,
+            y,
+            w,
+            h,
+            radius: 0.0,
+            fill,
+            border_width: 0.0,
+            border: 0,
+        }
+    }
+
+    #[must_use]
+    pub const fn rounded(mut self, radius: f32) -> Self {
+        self.radius = radius;
+        self
+    }
+
+    #[must_use]
+    pub const fn bordered(mut self, width: f32, colour: u32) -> Self {
+        self.border_width = width;
+        self.border = colour;
+        self
+    }
+}
+
+/// A named case: a background and some rectangles.
+#[derive(Debug)]
+pub struct Case {
+    pub name: &'static str,
+    pub width: u32,
+    pub height: u32,
+    pub background: u32,
+    pub rects: Vec<Rect>,
+}
+
+impl Case {
+    /// The canvas scene for this case.
+    #[must_use]
+    pub fn scene(&self) -> Scene {
+        let mut scene = Scene::new();
+        for r in &self.rects {
+            scene.push(Node {
+                rect: [r.x, r.y, r.w, r.h],
+                radius: r.radius,
+                fill: srgb_to_rgba(r.fill),
+                border_width: r.border_width,
+                border: srgb_to_rgba(r.border),
+            });
+        }
+        scene
+    }
+
+    /// The same case as a page a browser can draw.
+    ///
+    /// Absolutely positioned divs: no layout engine involved on either side, so
+    /// a disagreement is about *painting* — colour, geometry, corners — which
+    /// is what the exact path promises to match.
+    #[must_use]
+    pub fn html(&self) -> String {
+        let mut body = String::new();
+        for r in &self.rects {
+            let border = if r.border_width > 0.0 {
+                format!(
+                    "border:{}px solid {};box-sizing:border-box;",
+                    r.border_width,
+                    hex(r.border)
+                )
+            } else {
+                String::new()
+            };
+            body.push_str(&format!(
+                "<div style=\"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;\
+                 background:{};border-radius:{}px;{border}\"></div>",
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                hex(r.fill),
+                r.radius,
+            ));
+        }
+        format!(
+            "<!doctype html><html><head><meta charset=\"utf-8\"><style>\
+             html,body{{margin:0;padding:0;}}\
+             body{{width:{w}px;height:{h}px;background:{bg};overflow:hidden;}}\
+             </style></head><body>{body}</body></html>",
+            w = self.width,
+            h = self.height,
+            bg = hex(self.background),
+        )
+    }
+}
+
+/// `0xRRGGBB` as a CSS hex string.
+#[must_use]
+pub fn hex(colour: u32) -> String {
+    format!("#{:06X}", colour & 0x00FF_FFFF)
+}
+
+/// `0xRRGGBB` as straight sRGB floats, which is what a canvas fill is (D-065).
+#[must_use]
+pub fn srgb_to_rgba(colour: u32) -> [f32; 4] {
+    [
+        ((colour >> 16) & 0xFF) as f32 / 255.0,
+        ((colour >> 8) & 0xFF) as f32 / 255.0,
+        (colour & 0xFF) as f32 / 255.0,
+        1.0,
+    ]
+}
+
+/// The cases every golden run covers.
+///
+/// Deliberately small and deliberately flat-coloured. A flat fill is where a
+/// colour-space bug is unmissable and an antialiasing difference is absent, so
+/// a failure means what it says.
+#[must_use]
+pub fn cases() -> Vec<Case> {
+    vec![
+        // **The regression case.** `#2563EB` is the exact colour the shader
+        // de-gammaed to `#0420D5` for a week (D-065). A flat square of it, big
+        // enough that no edge is involved.
+        Case {
+            name: "flat-fills",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 96.0, 96.0, 0x2563EB),
+                Rect::solid(144.0, 16.0, 96.0, 96.0, 0xFF2121),
+            ],
+        },
+        // Mid-greys, which survive a gamma almost unchanged — the reason the
+        // de-gamma bug hid for a week behind a canvas of grey artboards. Here
+        // as the control: if only this case passes, the harness is insensitive.
+        Case {
+            name: "greys",
+            width: 256,
+            height: 128,
+            background: 0x141416,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 96.0, 96.0, 0x808080),
+                Rect::solid(144.0, 16.0, 96.0, 96.0, 0xECEDEE),
+            ],
+        },
+        Case {
+            name: "rounded-and-bordered",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 96.0, 96.0, 0x17C964).rounded(16.0),
+                Rect::solid(144.0, 16.0, 96.0, 96.0, 0xFAFAFA)
+                    .rounded(8.0)
+                    .bordered(4.0, 0x006FEE),
+            ],
+        },
+    ]
+}

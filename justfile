@@ -30,8 +30,17 @@ test:
 #
 # `test-live` is last because it is the only step needing Docker and wrangler;
 # everything cheap fails first.
-ci: fmt-check lint test guard wasm test-wasm auth-check test-live
+ci: fmt-check lint test guard wasm test-wasm auth-check goldens test-live
     @echo "ci clean"
+
+# The exact canvas path, pixel-diffed against real Chrome.
+#
+# Needs a GPU and a Chrome. Both are present on a developer machine and on a
+# GitHub runner; `CHROME` points at the binary when it is somewhere unusual.
+# Fails rather than skips when either is missing — a golden suite that skips is
+# a golden suite that passes while wrong.
+goldens:
+    cargo test -p goldens
 
 # apps/api against the real stack: real Postgres, a real Durable Object, real
 # tokens from apps/auth over the service binding.

@@ -1,0 +1,27 @@
+[package]
+name = "goldens"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# **Why this is a crate and not `crates/canvas/tests/`.**
+#
+# Rendering anything requires `rune::gpu::register_wgsl_compiler()` before a
+# pipeline is built — it is a `rune` function, and `crates/canvas` may not
+# depend on `rune` (D-006), a rule `cargo xtask check` enforces through
+# `cargo tree`, which counts dev-dependencies. So a golden-image test inside
+# `crates/canvas` would either fail that guardrail or render nothing.
+#
+# `AGENTS.md` already names the fix: "Call it in the app-side adapter before
+# building any pipeline." This crate is that adapter, for tests.
+[dependencies]
+canvas.workspace = true
+# The reason this crate exists: `register_wgsl_compiler` and `block_on` are
+# `rune`'s, and `crates/canvas` may not depend on `rune` (D-006).
+rune.workspace = true
+rune-gpu.workspace = true
+
+[lints]
+workspace = true
