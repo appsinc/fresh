@@ -61,7 +61,7 @@ collision on 5432 does not fail — it connects you to the wrong database, which
 own those table shapes; hand-writing them was tried first and got the column casing and
 half the table names wrong, which fails at the first insert rather than at migration time.
 
-`migrations/0002_canvas.sql` is ours and is hand-written, because those two tables are ours.
+`migrations/0002_fresh.sql` is ours and is hand-written, because those two tables are ours.
 
 ## Tests
 
@@ -113,17 +113,17 @@ than arriving in somebody's inbox.
 
 ### The logo has to be hosted
 
-`assets/email/canvas-logo.png` and `canvas-logo-reversed.png` are the source files, exported
+`assets/email/fresh-logo.png` and `fresh-logo-reversed.png` are the source files, exported
 from the design file at 2× and converted to sRGB — a mail client that ignores colour
 profiles would otherwise render the brand red as `#EA3E32` instead of `#FF2121`.
 
-They are served from the **`canvas-cdn` R2 bucket** under `emails/`, which is the base URL
+They are served from the **`fresh-cdn` R2 bucket** under `emails/`, which is the base URL
 in `src/email/templates/layout.tsx`. Re-upload after changing either file:
 
 ```sh
 export CLOUDFLARE_ACCOUNT_ID=42f6743a8ea4dc218759e4a0d8e57871
-wrangler r2 object put canvas-cdn/emails/canvas-logo.png \
-  --file assets/email/canvas-logo.png --ct image/png \
+wrangler r2 object put fresh-cdn/emails/fresh-logo.png \
+  --file assets/email/fresh-logo.png --ct image/png \
   --cc "public,max-age=31536000,immutable" --remote
 ```
 

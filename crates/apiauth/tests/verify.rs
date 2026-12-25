@@ -13,7 +13,7 @@ use jwt_compact::alg::Ed25519;
 use jwt_compact::{AlgorithmExt, Claims as JwtClaims, Header};
 use serde::Serialize;
 
-const AUDIENCE: &str = "https://api.canvas.design/mcp";
+const AUDIENCE: &str = "https://api.fresh.new/mcp";
 const NOW: i64 = 1_767_000_000;
 
 #[derive(Debug, Serialize)]
@@ -372,8 +372,8 @@ mod audiences {
     use super::{Issuer, NOW, custom, jwks_with};
     use apiauth::{AuthError, Revocations, Verifier};
 
-    const REST: &str = "https://api.canvas.design";
-    const MCP: &str = "https://api.canvas.design/mcp";
+    const REST: &str = "https://api.fresh.new";
+    const MCP: &str = "https://api.fresh.new/mcp";
 
     fn verify(token: &str) -> Result<apiauth::Caller, AuthError> {
         Verifier {
@@ -411,8 +411,8 @@ mod audiences {
         // an allow-list rather than "any audience we recognise".
         for foreign in [
             "https://api.someone-else.example",
-            "https://api.canvas.design.evil.example",
-            "https://auth.canvas.design",
+            "https://api.fresh.new.evil.example",
+            "https://auth.fresh.new",
             "",
         ] {
             assert_eq!(
@@ -432,7 +432,7 @@ mod audiences {
             AuthError::WrongAudience
         );
         assert_eq!(
-            verify(&token_for("https://api.canvas.design/mc")).unwrap_err(),
+            verify(&token_for("https://api.fresh.new/mc")).unwrap_err(),
             AuthError::WrongAudience
         );
     }

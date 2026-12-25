@@ -98,7 +98,7 @@ export function invitationAcceptedText({
 export default function Preview() {
   return (
     <InvitationAccepted
-      url="https://app.canvas.design/settings/members"
+      url="https://fresh.new/settings/members"
       workspaceName="Northbound"
       memberName="Dan Okafor"
       memberAddress="dan@northbound.co"

@@ -28,7 +28,7 @@ const env = {
   STRIPE_WEBHOOK_SECRET: "whsec_x",
   STRIPE_SEAT_PRICE_ID: "price_x",
   RESEND_API_KEY: "re_x",
-  EMAIL_FROM: "CANVAS <hello@example.test>",
+  EMAIL_FROM: "Fresh <hello@example.test>",
   APP_URL: "http://localhost:5173",
   API_URL: "http://localhost:8788",
 } satisfies Env;

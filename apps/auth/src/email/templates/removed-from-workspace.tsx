@@ -35,7 +35,7 @@ export function RemovedFromWorkspace({
       </Paragraph>
       <Callout tone="neutral" title="Your own files are untouched.">
         Anything in your personal workspace stays yours, including files you created before joining
-        this one. Your CANVAS account is unaffected.
+        this one. Your Fresh account is unaffected.
       </Callout>
       <Action href={url} label="Open my workspace" variant="secondary" />
       <Note>
@@ -56,7 +56,7 @@ export function removedFromWorkspaceText({
     claim: "You no longer have access.",
     body: [
       `${removedBy} removed you from "${workspaceName}"${when ? ` on ${when}` : ""}. The workspace and its files are no longer in your sidebar.`,
-      "Your own files are untouched. Anything in your personal workspace stays yours, including files you created before joining this one. Your CANVAS account is unaffected.",
+      "Your own files are untouched. Anything in your personal workspace stays yours, including files you created before joining this one. Your Fresh account is unaffected.",
     ],
     action: { label: "Open my workspace", href: url },
     note: `Think this is a mistake? Ask ${removedBy} to invite you again — we cannot restore access from our side.`,
@@ -67,7 +67,7 @@ export function removedFromWorkspaceText({
 export default function Preview() {
   return (
     <RemovedFromWorkspace
-      url="https://app.canvas.design"
+      url="https://fresh.new"
       workspaceName="Northbound"
       removedBy="Mira Castellan"
       when="24 December"

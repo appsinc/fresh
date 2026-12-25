@@ -10,7 +10,7 @@
 -- apps/auth owns every table here. apps/api reads the membership tables and
 -- writes none of them (0014-system-design.md).
 --
--- Our own tables are in 0002_canvas.sql, which is hand-written because they
+-- Our own tables are in 0002_fresh.sql, which is hand-written because they
 -- are ours.
 
 create table "user" ("id" text not null primary key, "name" text not null, "email" text not null unique, "emailVerified" boolean not null, "image" text, "createdAt" timestamptz default CURRENT_TIMESTAMP not null, "updatedAt" timestamptz default CURRENT_TIMESTAMP not null, "stripeCustomerId" text);

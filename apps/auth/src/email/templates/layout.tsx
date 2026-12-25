@@ -47,7 +47,7 @@ import type { ReactNode } from "react";
  * wherever they are, with no session and no headers from us.
  *
  * The source PNGs are committed at `apps/auth/assets/email/` and are served
- * from the `canvas-cdn` R2 bucket under `emails/`. Re-upload after changing
+ * from the `fresh-cdn` R2 bucket under `emails/`. Re-upload after changing
  * either file, or the mail keeps serving the old one — they are published with
  * a one-year immutable cache, so a changed logo wants a new filename rather
  * than an overwrite.
@@ -162,7 +162,7 @@ export function Layout({
   tone = "quiet",
   eyebrow,
   claim,
-  reason = "because you have a CANVAS account",
+  reason = "because you have a Fresh account",
   children,
 }: LayoutProps) {
   const reversed = tone !== "quiet";
@@ -184,8 +184,8 @@ export function Layout({
                 }`}
               >
                 <Img
-                  src={assetUrl(reversed ? "canvas-logo-reversed.png" : "canvas-logo.png")}
-                  alt="CANVAS"
+                  src={assetUrl(reversed ? "fresh-logo-reversed.png" : "fresh-logo.png")}
+                  alt="Fresh"
                   width={128}
                   height={31}
                   className="block border-0"
@@ -215,15 +215,15 @@ export function Layout({
 
             <Section className="px-[48px] pt-[26px] pb-[8px]">
               <Text className="text-muted text-[13px] leading-[20px] m-0">
-                <a href="https://canvas.design/docs" className="text-muted no-underline">
+                <a href="https://fresh.new/docs" className="text-muted no-underline">
                   Docs
                 </a>
                 {"  ·  "}
-                <a href="https://canvas.design/changelog" className="text-muted no-underline">
+                <a href="https://fresh.new/changelog" className="text-muted no-underline">
                   Changelog
                 </a>
                 {"  ·  "}
-                <a href="https://canvas.design/settings/email" className="text-muted no-underline">
+                <a href="https://fresh.new/settings/email" className="text-muted no-underline">
                   Email settings
                 </a>
               </Text>

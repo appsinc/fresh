@@ -14,7 +14,7 @@
 //! All icons come from IconMCP, one icon per meaning — never hand-drawn, never
 //! another library, never emoji.
 //!
-//! Source of truth for the screens is the Paper file CANVAS, not a screenshot in
+//! Source of truth for the screens is the Paper file Fresh, not a screenshot in
 //! a doc. See `docs/specs/0013-design-conventions.md`.
 
 #![forbid(unsafe_code)]

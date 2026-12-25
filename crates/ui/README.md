@@ -16,6 +16,6 @@ Rune components: the editor chrome and the design-system primitives behind it.
 
 ## Source of truth
 
-The screens are the Paper file **CANVAS**, not a screenshot in a doc. Conventions in
+The screens are the Paper file **Fresh**, not a screenshot in a doc. Conventions in
 `docs/specs/0013-design-conventions.md`, the inventory in `0013-v1-screens.md`, the panel
 inventory in `0013-figma-parity.md`.

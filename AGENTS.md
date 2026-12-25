@@ -6,7 +6,7 @@ from the repo root.
 
 ## Project
 
-**CANVAS** — a native, GPU-rendered, MCP-first design tool for web product teams. A Figma
+**Fresh** — a native, GPU-rendered, MCP-first design tool for web product teams. A Figma
 alternative where the design file *is* JSX + Tailwind CSS, so there is no handoff gap.
 Built in Rust on the [Rune](https://github.com/anomalyco/rune) UI framework, macOS first.
 Performance is the moat: native rendering, no browser, no GC. Local and personal use is
@@ -135,7 +135,7 @@ Four deployables over one Cargo workspace. Full design in
 | App | Language | Target | Owns |
 |---|---|---|---|
 | `apps/desktop` | Rust | native | the editor; **local MCP** |
-| `apps/web` | Rust | Worker + `wasm32` | editor assets (`app.`), share pages (`view.`) |
+| `apps/web` | Rust | Worker + `wasm32` | editor assets (the apex), share pages (`view.`) |
 | `apps/auth` | TypeScript | Worker | identity, orgs, OAuth 2.1, MCP authorization |
 | `apps/api` | Rust | Worker | documents, DOs, **remote MCP**, Artifacts |
 
@@ -325,7 +325,7 @@ all were caught by looking at the render.
 ## Design
 
 - **The design file is the source of truth for screens**, not a screenshot in a doc. It is
-  the Paper file **CANVAS** (`01MAF9NR5FA5ZFV80RWX55VNGR`). Confirm with `get_basic_info`
+  the Paper file **Fresh** (`01MAF9NR5FA5ZFV80RWX55VNGR`). Confirm with `get_basic_info`
   that it is the active file before writing anything.
 - **All icons come from IconMCP.** Never hand-draw an SVG, use another icon library, or
   use emoji or text glyphs. One icon per meaning, registered in the foundations record.

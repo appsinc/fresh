@@ -40,7 +40,7 @@ export function PaymentFailed({
       tone="quiet"
       eyebrow={workspaceName}
       claim="We couldn't charge your card."
-      reason="because you handle billing for a CANVAS workspace"
+      reason="because you handle billing for a Fresh workspace"
     >
       <Paragraph>
         The payment for {workspaceName} was declined. <Strong>Nothing changes yet</Strong> —
@@ -91,14 +91,14 @@ export function paymentFailedText({
     ],
     action: { label: "Update payment method", href: url },
     note: `If the retries all fail, the workspace becomes read-only — never locked, never deleted. ${PROMISE}`,
-    reason: "because you handle billing for a CANVAS workspace",
+    reason: "because you handle billing for a Fresh workspace",
   });
 }
 
 export default function Preview() {
   return (
     <PaymentFailed
-      url="https://app.canvas.design/billing"
+      url="https://fresh.new/billing"
       workspaceName="Northbound"
       amount="$15.00"
       cardLabel="Visa ending 4242"

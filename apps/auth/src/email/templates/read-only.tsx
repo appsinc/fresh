@@ -27,7 +27,7 @@ export function ReadOnly({ url, workspaceName }: ReadOnlyProps) {
       tone="quiet"
       eyebrow={workspaceName}
       claim="The workspace is now read-only."
-      reason="because you handle billing for a CANVAS workspace"
+      reason="because you handle billing for a Fresh workspace"
     >
       <Paragraph>
         The retries are finished and none succeeded, so editing in {workspaceName} has stopped.
@@ -80,10 +80,10 @@ export function readOnlyText({ url, workspaceName }: ReadOnlyProps): string {
     ],
     action: { label: "Update payment method", href: url },
     note: "Editing resumes the moment a payment succeeds. Your work is never deleted or locked, and export always works.",
-    reason: "because you handle billing for a CANVAS workspace",
+    reason: "because you handle billing for a Fresh workspace",
   });
 }
 
 export default function Preview() {
-  return <ReadOnly url="https://app.canvas.design/billing" workspaceName="Northbound" />;
+  return <ReadOnly url="https://fresh.new/billing" workspaceName="Northbound" />;
 }

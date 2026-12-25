@@ -4,7 +4,7 @@ The public Worker. One deploy, two hostnames.
 
 | Hostname | Serves | Cookie |
 |---|---|---|
-| `app.` | the [`web`](../web/) wasm bundle | **host-only** session cookie |
+| the apex | the [`web`](../web/) wasm bundle | **host-only** session cookie |
 | `view.` | public share pages, rendered to plain HTML from [`crates/doc`](../../crates/doc/) | none |
 
 ## Why these are one app
@@ -18,7 +18,7 @@ re-uploaded, so the large wasm bundle does not make share fixes expensive.
 
 For **cookie isolation, not deployment** (D-031). Share pages render attacker-controlled
 content; served from the hostname that holds the session cookie, any renderer injection
-bug becomes session theft. The session cookie must be **host-only** — a `.canvas.design`
+bug becomes session theft. The session cookie must be **host-only** — a `.fresh.new`
 domain cookie defeats the split entirely.
 
 The declarative-only JSX subset is a second line of defence, not the first. CSS and

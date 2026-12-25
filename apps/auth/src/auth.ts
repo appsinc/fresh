@@ -102,7 +102,7 @@ export function createAuth(env: Env, deps: AuthDeps = {}) {
 
     advanced: {
       // **Host-only, never a domain cookie.** `view.` renders
-      // attacker-controlled artwork; a `.canvas.design` cookie would turn any
+      // attacker-controlled artwork; a `.fresh.new` cookie would turn any
       // renderer bug into session theft (0014-system-design.md). This is the
       // single most dangerous default in the whole config, which is why
       // tests/cookie-scope.test.ts asserts it rather than trusting review.

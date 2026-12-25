@@ -13,7 +13,7 @@ use tokio_postgres::{Client, NoTls};
 
 pub(crate) fn database_url() -> String {
     std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgresql://canvas:canvas@localhost:5433/canvas".to_owned())
+        .unwrap_or_else(|_| "postgresql://fresh:fresh@localhost:5433/fresh".to_owned())
 }
 
 fn repo_root() -> PathBuf {

@@ -19,7 +19,7 @@ export type WorkspaceInvitationProps = {
   /** The product label — "Can edit", not "admin" (D-048). */
   roleLabel: string;
   expiresInDays?: number;
-  /** False when the address has no CANVAS account yet. */
+  /** False when the address has no Fresh account yet. */
   hasAccount?: boolean;
   /** Optional colour: "34 files in 6 folders". */
   fileSummary?: string;
@@ -55,8 +55,8 @@ export function WorkspaceInvitation({
     >
       <Paragraph>
         {hasAccount
-          ? "You already have a CANVAS account, so accepting takes one click and the workspace appears in your sidebar."
-          : "You do not have a CANVAS account on this address yet. Create one and you land straight in the workspace — the invitation waits for you either way."}
+          ? "You already have a Fresh account, so accepting takes one click and the workspace appears in your sidebar."
+          : "You do not have a Fresh account on this address yet. Create one and you land straight in the workspace — the invitation waits for you either way."}
       </Paragraph>
       <Facts rows={rows} />
       <Action
@@ -67,7 +67,7 @@ export function WorkspaceInvitation({
       <Note>
         {hasAccount
           ? `${roleLabel} is a seat on this workspace — ${inviterName}'s, not yours. Your own files stay where they are.`
-          : "CANVAS is a design tool where the design file is JSX and Tailwind. There is no export step and no handoff — engineers open the file you drew in."}
+          : "Fresh is a design tool where the design file is JSX and Tailwind. There is no export step and no handoff — engineers open the file you drew in."}
       </Note>
     </Layout>
   );
@@ -88,8 +88,8 @@ export function workspaceInvitationText({
       : `You're invited to ${workspaceName}.`,
     body: [
       hasAccount
-        ? "You already have a CANVAS account, so accepting takes one click and the workspace appears in your sidebar."
-        : "If you do not have a CANVAS account on this address yet, create one and you land straight in the workspace — the invitation waits for you either way.",
+        ? "You already have a Fresh account, so accepting takes one click and the workspace appears in your sidebar."
+        : "If you do not have a Fresh account on this address yet, create one and you land straight in the workspace — the invitation waits for you either way.",
     ],
     facts: [
       { label: "Workspace", value: workspaceName },
@@ -109,7 +109,7 @@ export function workspaceInvitationText({
 export default function Preview() {
   return (
     <WorkspaceInvitation
-      url="https://app.canvas.design/invite/example"
+      url="https://fresh.new/invite/example"
       workspaceName="Northbound"
       inviterName="Puru"
       roleLabel="Can edit"

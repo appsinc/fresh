@@ -1,12 +1,12 @@
 {
-  "name": "canvas-auth",
+  "name": "fresh-auth",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
 
   // Postgres through Hyperdrive (D-029). Local dev points at docker/compose.yml.
   "hyperdrive": [
-    { "binding": "DB", "id": "<set-after-provisioning>", "localConnectionString": "postgresql://canvas:canvas@localhost:5433/canvas" }
+    { "binding": "DB", "id": "<set-after-provisioning>", "localConnectionString": "postgresql://fresh:fresh@localhost:5433/fresh" }
   ]
 
   // Reached from apps/api over a service binding, never public HTTPS (D-031).

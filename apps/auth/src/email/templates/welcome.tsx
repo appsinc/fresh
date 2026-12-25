@@ -26,7 +26,7 @@ export function Welcome({ name }: WelcomeProps) {
       tone="quiet"
       eyebrow="Welcome"
       claim="The design file is the code."
-      reason="because you created a CANVAS account"
+      reason="because you created a Fresh account"
     >
       <Heading>{name ? `Your account is ready, ${name}.` : "Your account is ready."}</Heading>
       <Paragraph>
@@ -35,8 +35,8 @@ export function Welcome({ name }: WelcomeProps) {
       </Paragraph>
       <Steps items={STEPS} />
       <Action
-        href="https://app.canvas.design"
-        label="Open CANVAS"
+        href="https://fresh.new"
+        label="Open Fresh"
         caption="Free forever for one person, including unlimited MCP."
       />
     </Layout>
@@ -51,12 +51,12 @@ export function welcomeText({ name }: WelcomeProps): string {
       "What you draw is real JSX and real Tailwind — not an approximation of it. Three things worth doing in the first ten minutes.",
     ],
     steps: STEPS,
-    action: { label: "Open CANVAS", href: "https://app.canvas.design" },
+    action: { label: "Open Fresh", href: "https://fresh.new" },
     note: "Free forever for one person, including unlimited MCP.",
-    reason: "because you created a CANVAS account",
+    reason: "because you created a Fresh account",
   });
 }
 
 export default function PreviewWelcome() {
-  return <Welcome url="https://app.canvas.design" name="Puru" />;
+  return <Welcome url="https://fresh.new" name="Puru" />;
 }

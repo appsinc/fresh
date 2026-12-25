@@ -78,7 +78,7 @@ export function roleChangedText({
 export default function Preview() {
   return (
     <RoleChanged
-      url="https://app.canvas.design/w/northbound"
+      url="https://fresh.new/w/northbound"
       workspaceName="Northbound"
       wasLabel="Can comment"
       nowLabel="Can edit"

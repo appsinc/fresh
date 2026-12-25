@@ -32,7 +32,7 @@ export function plain({
   action,
   steps = [],
   note,
-  reason = "because you have a CANVAS account",
+  reason = "because you have a Fresh account",
 }: PlainParts): string {
   const out: string[] = [claim, ""];
 

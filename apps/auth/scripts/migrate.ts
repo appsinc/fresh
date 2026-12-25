@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { Pool } from "pg";
 import { loadMigrations, migrate } from "../src/db/migrate";
 
-const url = process.env.DATABASE_URL ?? "postgresql://canvas:canvas@localhost:5433/canvas";
+const url = process.env.DATABASE_URL ?? "postgresql://fresh:fresh@localhost:5433/fresh";
 const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "migrations");
 
 const pool = new Pool({ connectionString: url });

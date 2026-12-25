@@ -75,7 +75,7 @@ import {
 export async function welcomeEmail(to: string, props: WelcomeProps): Promise<Email> {
   return {
     to,
-    subject: "Your CANVAS account is ready",
+    subject: "Your Fresh account is ready",
     html: await render(<Welcome {...props} />),
     text: welcomeText(props),
   };
@@ -111,7 +111,7 @@ export async function passwordChangedEmail(
 ): Promise<Email> {
   return {
     to,
-    subject: "Your CANVAS password was changed",
+    subject: "Your Fresh password was changed",
     html: await render(<PasswordChanged {...props} />),
     text: passwordChangedText(props),
   };
@@ -120,7 +120,7 @@ export async function passwordChangedEmail(
 export async function newSignInEmail(to: string, props: NewSignInProps): Promise<Email> {
   return {
     to,
-    subject: "New sign-in to your CANVAS account",
+    subject: "New sign-in to your Fresh account",
     html: await render(<NewSignIn {...props} />),
     text: newSignInText(props),
   };
@@ -191,7 +191,7 @@ export async function agentAuthorizedEmail(
 ): Promise<Email> {
   return {
     to,
-    subject: `${props.agentName} was given access to your CANVAS account`,
+    subject: `${props.agentName} was given access to your Fresh account`,
     html: await render(<AgentAuthorized {...props} />),
     text: agentAuthorizedText(props),
   };
@@ -267,7 +267,7 @@ export async function subscriptionCancelledEmail(
 ): Promise<Email> {
   return {
     to,
-    subject: `Your CANVAS subscription for ${props.workspaceName} is cancelled`,
+    subject: `Your Fresh subscription for ${props.workspaceName} is cancelled`,
     html: await render(<SubscriptionCancelled {...props} />),
     text: subscriptionCancelledText(props),
   };

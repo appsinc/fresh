@@ -1,10 +1,10 @@
 /**
  * The session cookie must be host-only.
  *
- * `view.` renders attacker-controlled artwork. A `.canvas.design` domain
+ * `view.` renders attacker-controlled artwork. A `.fresh.new` domain
  * cookie would turn any renderer injection bug into session theft, so the
  * hostname split in 0014-system-design.md only buys anything if the cookie
- * stays on `app.`.
+ * stays host-only on the apex.
  *
  * This is asserted rather than reviewed because it is a one-line config
  * change — `crossSubDomainCookies: { enabled: true }` — that looks like a
@@ -21,13 +21,13 @@ const authSource = readFileSync(join(here, "..", "src", "auth.ts"), "utf8");
 
 describe("session cookie scope", () => {
   it("never enables cross-subdomain cookies", () => {
-    // The whole point: `view.` must not be able to see `app.`'s session.
+    // The whole point: `view.` must not be able to see the apex's session.
     expect(authSource).toMatch(/crossSubDomainCookies:\s*{\s*enabled:\s*false/);
     expect(authSource).not.toMatch(/crossSubDomainCookies:\s*{\s*enabled:\s*true/);
   });
 
   it("never sets a leading-dot cookie domain", () => {
-    // A domain written as ".canvas.design" is the same bug by another route.
+    // A domain written as ".fresh.new" is the same bug by another route.
     expect(authSource).not.toMatch(/domain:\s*["'`]\./);
   });
 
