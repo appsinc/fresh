@@ -289,37 +289,31 @@ Before reporting *anything* done:
    own pixel-exact chrome beside our fill in one image. A screenshot with nothing
    known-good in it is evidence that something is there and no evidence that it is right.
 
-7. **The thing that makes a defect invisible is usually the act of looking at it.** The
-   browser shell shipped a comment saying *"a document that only updates when you touch it
-   is not a collaborative one"* — and was exactly that, because it drained its socket from
-   a poll chain that does not keep running on wasm. Two-tab convergence screenshots did not
-   catch it: **the act of screenshotting the second tab was itself the input that drained
-   it.** The convergence was real and the liveness was an artefact of how it was being
-   observed. The same week, a test double used `break` where the code it doubled used `?`,
-   so its closed-socket test passed throughout a bug in that exact path. Before trusting a
-   green check, ask what the measurement itself supplies that production does not — a
-   frame, an event, an easier control flow — and take that away.
+7. **The thing that makes a defect invisible is usually the act of looking at it.** Ask
+   two questions before trusting a green check.
 
-   **And the symmetric question: is the measurement looking at the thing you just
-   changed?** The same session hit the mirror image within the hour — the liveness fix was
-   correct, the browser was serving a cached module, and an hour went into re-reading
-   waker wiring that was already right. This branch hit the worst variant: a scripted edit
-   silently matched nothing, so the old code still ran and its tests still passed, and the
-   feature "worked" for a while without existing.
+   **What does the measurement supply that production does not?** The browser shell
+   shipped a comment saying *"a document that only updates when you touch it is not a
+   collaborative one"* — and was exactly that. Two-tab screenshots could not catch it,
+   because **taking the screenshot was the input that drained the tab**. The same week, a
+   test double used `break` where the code it doubled used `?`, so its closed-socket test
+   passed throughout a bug in that path.
 
-   **That one is worst because it leaves no trace.** A stale asset and a cached build at
-   least leave the old artifact somewhere you can go and look at it. An edit that matched
-   nothing leaves a file that looks exactly like the file you meant to write, and no
-   version of reading the diff harder catches it — the diff is empty, and an empty diff is
-   indistinguishable from "no change was needed". It was found by tracing one value that
-   did not add up.
+   **Is the measurement looking at the thing you just changed?** A stale asset, a cached
+   build, a binary that did not relink, an edit that matched nothing — all present as *"my
+   change did nothing"* and send you back to code that was never the problem. **The edit
+   that matched nothing is the worst**, because the others leave the old artifact
+   somewhere you can look at and that one leaves a file identical to the one you meant to
+   write: an empty diff is indistinguishable from "no change was needed". Twice in one day
+   here — once as a scripted replace that silently matched nothing, once as a `pub use`
+   left uncommitted while local CI stayed green against a file the pushed branch did not
+   have.
 
-   An edit that did not apply, a stale asset, a cached build, a binary that did not
-   relink: all present as *"my change did nothing"*, and all send you back to code that
-   was never the problem. **Before re-reading the system, prove the apparatus is pointed at
-   it** — a timestamp, a hash, or a deliberately wrong value you expect to watch fail. What
-   that buys is not catching the bug; it is not spending twenty minutes doubting code that
-   was correct the whole time.
+   **So prove the apparatus is pointed at it** — a timestamp, a hash, a deliberately wrong
+   value you expect to watch fail, and **for a split or a move, the test count is the
+   hash**. A suite that is smaller than it was still reports `ok`: five tests were lost
+   here to a truncating rewrite and the count went 35 → 30 unnoticed. What this buys is
+   not catching the bug; it is not spending twenty minutes doubting correct code.
 
 **Where this leaves the rule.** Rules 1 to 4 all assume the thing in front of you is the
 thing you meant to look at, and rule 5 is the one that fails silently when it is not. So
