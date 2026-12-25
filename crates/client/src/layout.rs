@@ -86,6 +86,26 @@ pub fn solve(
     active: Active,
     theme: &Theme,
 ) -> Vec<Rect> {
+    solve_with(
+        editor,
+        root,
+        space,
+        active,
+        &doc::jsx::Library::new(),
+        theme,
+    )
+}
+
+/// [`solve`], resolving instances against a library.
+#[must_use]
+pub fn solve_with(
+    editor: &Editor,
+    root: NodeId,
+    space: Space,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> Vec<Rect> {
     // A root that is not in the document lays out to nothing. It is reachable:
     // a collaborator can remove the frame the viewport was showing between one
     // frame and the next, and inventing a zero-sized box for it would draw a
@@ -101,6 +121,7 @@ pub fn solve(
         usize::MAX,
         Axis::Row,
         active,
+        library,
         theme,
         &mut nodes,
     );
@@ -229,10 +250,15 @@ fn flatten(
     parent: usize,
     parent_axis: Axis,
     active: Active,
+    library: &doc::jsx::Library,
     theme: &Theme,
     out: &mut Vec<Flat>,
 ) {
-    let layout = layout_of(editor, node, parent_axis, active, theme);
+    let layout = Layout::read(
+        &classes_with(editor, node, active, library, theme),
+        parent_axis,
+        theme,
+    );
     let axis = layout.axis;
     let index = out.len();
     out.push(Flat {
@@ -242,7 +268,7 @@ fn flatten(
         parent_axis,
     });
     for child in editor.children(node) {
-        flatten(editor, child, index, axis, active, theme, out);
+        flatten(editor, child, index, axis, active, library, theme, out);
     }
 }
 
@@ -263,6 +289,28 @@ pub fn layout_of(
     Layout::read(&classes_of(editor, node, active, theme), parent_axis, theme)
 }
 
+/// [`layout_of`], resolving an instance against a library.
+///
+/// An instance's layout is mostly its *component's* — an instance whose class
+/// is empty still has a direction and a height. Reading it without the library
+/// reports a frame that is not auto layout at all, which is both wrong and the
+/// kind of wrong that shows up as an inspector full of zeroes.
+#[must_use]
+pub fn layout_of_with(
+    editor: &Editor,
+    node: NodeId,
+    parent_axis: Axis,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> Layout {
+    Layout::read(
+        &classes_with(editor, node, active, library, theme),
+        parent_axis,
+        theme,
+    )
+}
+
 /// A node's classes, with the variants in force already applied.
 ///
 /// Everything that reads a node's appearance goes through here, so a mode can
@@ -276,8 +324,26 @@ pub fn classes_of(
     active: Active,
     theme: &Theme,
 ) -> doc::class::ClassList {
-    let class = editor.document().get(node, CLASS).unwrap_or_default();
-    let (classes, _) = parse(class, theme);
+    classes_with(editor, node, active, &doc::jsx::Library::new(), theme)
+}
+
+/// The same, resolving instances against a library.
+///
+/// Two entry points rather than one with an `Option`, because the common
+/// caller has no library and the one that does always has it. An instance is
+/// the only node whose classes are not simply its own, and composing them is
+/// `component::classes` — read-time, so an instance's own `class` stays
+/// overrides and nothing else (`0038-variants-and-components.md`).
+#[must_use]
+pub fn classes_with(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> doc::class::ClassList {
+    let class = crate::component::classes(editor, node, library, theme);
+    let (classes, _) = parse(&class, theme);
     resolved_list(&classes, &active)
 }
 
@@ -424,7 +490,15 @@ pub fn parent_axis(editor: &Editor, node: NodeId, theme: &Theme) -> Axis {
         .document()
         .placement(node)
         .map_or(Axis::Row, |(parent, _)| {
-            layout_of(editor, parent, Axis::Row, Active::light(), theme).axis
+            layout_of_with(
+                editor,
+                parent,
+                Axis::Row,
+                Active::light(),
+                &crate::component::library(editor),
+                theme,
+            )
+            .axis
         })
 }
 
@@ -442,11 +516,15 @@ pub fn parent_axis(editor: &Editor, node: NodeId, theme: &Theme) -> Axis {
 /// the control disabled rather than pushing a no-op onto the undo stack.
 #[must_use]
 pub fn to_auto_layout(editor: &Editor, node: NodeId, theme: &Theme) -> Option<crate::Command> {
-    if layout_of(
+    // Through the library: an instance inherits its component's layout, and
+    // offering to "convert" a button that is already a flex row would push a
+    // no-op onto the undo stack and overwrite nothing visible.
+    if layout_of_with(
         editor,
         node,
         parent_axis(editor, node, theme),
         Active::light(),
+        &crate::component::library(editor),
         theme,
     )
     .flex

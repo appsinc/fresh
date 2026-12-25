@@ -289,6 +289,31 @@ Before reporting *anything* done:
    own pixel-exact chrome beside our fill in one image. A screenshot with nothing
    known-good in it is evidence that something is there and no evidence that it is right.
 
+7. **The thing that makes a defect invisible is usually the act of looking at it.** Ask
+   two questions before trusting a green check.
+
+   **What does the measurement supply that production does not?** The browser shell
+   shipped a comment saying *"a document that only updates when you touch it is not a
+   collaborative one"* — and was exactly that. Two-tab screenshots could not catch it,
+   because **taking the screenshot was the input that drained the tab**. The same week, a
+   test double used `break` where the code it doubled used `?`, so its closed-socket test
+   passed throughout a bug in that path.
+
+   **Is the measurement looking at the thing you just changed?** A stale asset, a cached
+   build, a binary that did not relink, an edit that matched nothing — all present as *"my
+   change did nothing"* and send you back to code that was never the problem. **The edit
+   that matched nothing is the worst**, because the others leave the old artifact
+   somewhere you can look at and that one leaves a file identical to the one you meant to
+   write: an empty diff is indistinguishable from "no change was needed".
+
+   **So prove the apparatus is pointed at it** — a timestamp, a hash, a deliberately wrong
+   value you expect to watch fail, and **for a split or a move, the test count is the
+   hash**, since a suite that is smaller than it was still reports `ok`. **A green gate
+   proves something only about the content it ran on**, which takes three checks and not
+   one: the tree is clean, the SHA matches the remote, and the run started *after* the
+   last commit. A clean `git status` answers only the first. What this buys is not
+   catching the bug; it is not spending twenty minutes doubting correct code.
+
 **Where this leaves the rule.** Rules 1 to 4 all assume the thing in front of you is the
 thing you meant to look at, and rule 5 is the one that fails silently when it is not. So
 prefer a scripted comparison to a careful one wherever a reference exists: a pixel diff

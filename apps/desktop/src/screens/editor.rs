@@ -93,6 +93,14 @@ pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize, active: 
     // row is the one `[` and `]` move, and both come from `live::Field::ALL`,
     // so the drawn row and the edited row cannot drift.
     let mut layout = col().key("al").w_full().gap(space::S2).px(space::S5);
+    // The layout rows sit after the variant rows in one focus order, so their
+    // offset is however many variant rows this selection has. Both panels read
+    // `live::focus_rows`, which is what keeps the drawn row and the edited row
+    // the same row rather than two lists that agree by luck.
+    let offset = crate::inspector::focus_rows(editor)
+        .iter()
+        .filter(|f| matches!(f, crate::inspector::Focus::Variant(_)))
+        .count();
     for (index, (label, value)) in crate::document::layout_fields(editor, node, active)
         .into_iter()
         .enumerate()
@@ -101,7 +109,7 @@ pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize, active: 
             LAYOUT_KEYS[index.min(LAYOUT_KEYS.len() - 1)],
             label,
             &value,
-            index == field,
+            index + offset == field,
             p,
         ));
     }
@@ -148,6 +156,7 @@ pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize, active: 
                 .child(rune::icon(&ui::icon::ALIGN_CENTER, 16.0).color(c(p.text_dim)))
                 .child(rune::icon(&ui::icon::ALIGN_RIGHT, 16.0).color(c(p.text_dim)))
                 .child(rune::icon(&ui::icon::DISTRIBUTE_H, 16.0).color(c(p.text_dim))),
+            variants_panel(p, editor, field),
             section_header("al-h", "AUTO LAYOUT", p),
             layout,
             section_header("th-h", "THEME", p),
@@ -166,6 +175,60 @@ const fn kind_icon(kind: Kind) -> &'static rune::Icon {
         Kind::Instance => &ui::icon::INSTANCE,
     }
 }
+
+/// D-19's variant panel, from the component the instance names.
+///
+/// `0013-v1-screens.md` D-19 is *"Editor — component instance selected"* with a
+/// *"Variant props panel (CVA-backed)"*. The axes, their values and their order
+/// all come from the component's own `export const props`, so a component with
+/// a third variant grows a third row here without anything being told about it.
+///
+/// Nothing at all for a node that is not an instance — an empty INSTANCE header
+/// over a frame would be a panel describing something that is not there.
+fn variants_panel(p: Palette, editor: &Editor, field: usize) -> El {
+    let library = client::component::library(editor);
+    let Some(node) = editor.selection().key() else {
+        return col().key("no-inst");
+    };
+    let Some(tree) = client::component::component_of(editor, node, &library) else {
+        return col().key("no-inst");
+    };
+    let axes = client::component::axes(editor, node, tree);
+
+    let mut list = col().key("vr").w_full().gap(space::S2).px(space::S5);
+    for (index, axis) in axes.iter().enumerate() {
+        list = list.child(focusable_row(
+            VARIANT_KEYS[index.min(VARIANT_KEYS.len() - 1)],
+            &axis.name,
+            &axis.selected,
+            // Variants come first in the one focus order `Tab` walks, so the
+            // index is the same number the key handler reads.
+            index == field,
+            p,
+        ));
+    }
+
+    col()
+        .key("inst")
+        .w_full()
+        .child(section_header("inst-h", "INSTANCE", p))
+        .child(
+            row()
+                .key("inst-name")
+                .w_full()
+                .h(28.0)
+                .center_y()
+                .gap(space::S3)
+                .px(space::S5)
+                .child(rune::icon(&ui::icon::INSTANCE, 14.0).color(c(p.accent)))
+                .child(text(&tree.name).font(ui_style()).color(c(p.text))),
+        )
+        .child(section_header("vr-h", "VARIANTS", p))
+        .child(list)
+}
+
+/// Element keys for the variant rows.
+const VARIANT_KEYS: &[&str] = &["vr0", "vr1", "vr2", "vr3"];
 
 /// D-27's swatch list, from the **document's** variables.
 ///

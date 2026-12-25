@@ -13,6 +13,7 @@ use ui::c;
 use ui::control::{body_style, label_style};
 use ui::tokens::{Palette, space};
 
+use crate::inspector::{Focus, cycle_value, focus_len, focused};
 use crate::{CAPTION_H, Handled, State, screens};
 
 /// The editing loop, as keys.
@@ -23,51 +24,6 @@ use crate::{CAPTION_H, Handled, State, screens};
 /// Every one of these goes through a [`client::Command`] or through undo. There
 /// is no path from a keypress to the document that skips the command set — the
 /// `Editor` does not expose one.
-/// Scene setup: the live editor as it opens.
-pub(crate) fn scene_live(s: &mut State) {
-    s.live = true;
-}
-
-/// Scene setup: the live editor after an edit that reflows the page.
-///
-/// Drives [`crate::navigate`] with the same keys a person would press rather
-/// than writing the result into the state directly — a scene that set the class
-/// itself would capture a picture of the document and prove nothing about the
-/// command path it exists to show.
-///
-/// It selects the **page** and widens its gap, because that is an edit whose
-/// effect is a reflow: every child below moves. Padding on the button the seed
-/// opens with is a real edit and a boring screenshot — the button has no
-/// children to push around.
-/// Scene setup: the same document, in the document's dark mode.
-///
-/// The editor's chrome is left alone on purpose. The pair of captures this
-/// produces is the whole argument: one file, two modes, and the chrome
-/// identical across both because artwork does not follow the app theme.
-pub(crate) fn scene_mode(s: &mut State) {
-    scene_live(s);
-    crate::navigate(s, &Key::Text("m".into()));
-}
-
-/// Scene setup: a variable edited, repainting every node that uses it.
-pub(crate) fn scene_variable(s: &mut State) {
-    scene_live(s);
-    crate::navigate(s, &Key::Text("v".into()));
-}
-
-pub(crate) fn scene_edited(s: &mut State) {
-    scene_live(s);
-    // Up to the top of the tree. It clamps, so overshooting is safe and the
-    // count does not have to track the seed's depth.
-    for _ in 0..16 {
-        crate::navigate(s, &Key::Up);
-    }
-    crate::navigate(s, &Key::Tab); // Direction -> Gap
-    for _ in 0..5 {
-        crate::navigate(s, &Key::Text("]".into()));
-    }
-}
-
 pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
     use client::tree;
 
@@ -85,7 +41,7 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
         // the focused row is the smallest thing that is still *the* inspector
         // driving the document rather than a demo beside it.
         Key::Tab => {
-            s.field = (s.field + 1) % Field::ALL.len();
+            s.field = (s.field + 1) % focus_len(s);
             Some(Handled::Commit)
         }
         // Previous and next value for the focused field. On a number that is a
@@ -95,8 +51,39 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
             let node = s.editor.selection().key()?;
             let theme = crate::document::theme(&s.editor);
             let forward = c == "]";
-            let change = Field::ALL[s.field].step(&s.editor, node, forward, &theme)?;
-            let command = client::layout::change(&s.editor, node, change, &theme);
+            let command = match focused(s)? {
+                // A variant is a closed set, so stepping cycles it — the same
+                // reading of `[` and `]` the enumerated layout fields have.
+                Focus::Variant(axis) => {
+                    let library = client::component::library(&s.editor);
+                    let tree = client::component::component_of(&s.editor, node, &library)?;
+                    let found = client::component::axes(&s.editor, node, tree)
+                        .into_iter()
+                        .find(|a| a.name == axis)?;
+                    let next = cycle_value(&found.values, &found.selected, forward);
+                    client::component::set_variant(&s.editor, node, &library, &axis, &next)?
+                }
+                Focus::Layout(field) => {
+                    let change = field.step(&s.editor, node, forward, &theme)?;
+                    client::layout::change(&s.editor, node, change, &theme)
+                }
+            };
+            let applied = s.editor.run(command).ok()?;
+            s.agent.record(&applied.ops);
+            s.edits += 1;
+            Some(Handled::Commit)
+        }
+        // Swap the instance to the document's other component. Two components
+        // in the seed, so this is a toggle; picking from a list is D-26's.
+        Key::Text(c) if c.eq_ignore_ascii_case("s") => {
+            let node = s.editor.selection().key()?;
+            let library = client::component::library(&s.editor);
+            let current = client::component::component_of(&s.editor, node, &library)?;
+            let other = crate::document::COMPONENTS
+                .iter()
+                .map(|(name, _)| *name)
+                .find(|name| *name != current.name)?;
+            let command = client::component::swap(&s.editor, node, other)?;
             let applied = s.editor.run(command).ok()?;
             s.agent.record(&applied.ops);
             s.edits += 1;
@@ -160,123 +147,6 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
     }
 }
 
-/// One row of D-29's AUTO LAYOUT panel.
-///
-/// The order is the artboard's, so the focused row and the drawn row are the
-/// same row by construction rather than by two lists agreeing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Field {
-    Direction,
-    Gap,
-    Padding,
-    Align,
-    Width,
-    Height,
-}
-
-impl Field {
-    pub(crate) const ALL: &'static [Self] = &[
-        Self::Direction,
-        Self::Gap,
-        Self::Padding,
-        Self::Align,
-        Self::Width,
-        Self::Height,
-    ];
-
-    /// How far one press of `[` or `]` moves a length, in pixels.
-    ///
-    /// Four, because every spacing scale in use is a multiple of it, so a step
-    /// lands on a token rather than on an arbitrary value most of the time.
-    const STEP: f32 = 4.0;
-
-    /// The change this field makes, one notch in `forward`'s direction.
-    ///
-    /// `None` when there is nothing to change — a frame that is not auto layout
-    /// has no direction to cycle, and inventing one would be an edit the user
-    /// did not ask for.
-    fn step(
-        self,
-        editor: &client::Editor,
-        node: crdt::NodeId,
-        forward: bool,
-        theme: &doc::theme::Theme,
-    ) -> Option<client::layout::Change> {
-        use client::layout::Change;
-        use doc::layout::{Align, Axis, Dim};
-
-        let parent = client::layout::parent_axis(editor, node, theme);
-        // Edits read the **base** layout, not the resolved one: changing the
-        // gap while previewing dark mode changes the gap, it does not author a
-        // `dark:` override. That is the variant matrix's job (D-33).
-        let layout = client::layout::layout_of(editor, node, parent, doc::Active::light(), theme);
-        if !layout.flex {
-            return None;
-        }
-        let nudge = |value: f32| (value + if forward { Self::STEP } else { -Self::STEP }).max(0.0);
-
-        Some(match self {
-            Self::Direction => Change::Direction(cycle(
-                &[
-                    Axis::Row,
-                    Axis::Column,
-                    Axis::RowReverse,
-                    Axis::ColumnReverse,
-                ],
-                layout.axis,
-                forward,
-            )),
-            Self::Gap => Change::Gap(nudge(layout.gap.0)),
-            Self::Padding => Change::Padding(nudge(layout.padding[0])),
-            Self::Align => Change::Align(cycle(
-                &[
-                    Align::Start,
-                    Align::Center,
-                    Align::End,
-                    Align::Stretch,
-                    Align::Baseline,
-                ],
-                layout.align,
-                forward,
-            )),
-            Self::Width => Change::Size(Dim::Width, size_step(layout.width, forward)),
-            Self::Height => Change::Size(Dim::Height, size_step(layout.height, forward)),
-        })
-    }
-}
-
-/// The next member of a closed set, wrapping.
-///
-/// Wrapping is right here and clamping was right for the layer tree: a set of
-/// six alignment keywords has no meaningful "end", and a tree does.
-fn cycle<T: PartialEq + Copy>(all: &[T], current: T, forward: bool) -> T {
-    let at = all.iter().position(|v| *v == current).unwrap_or(0);
-    let next = if forward {
-        (at + 1) % all.len()
-    } else {
-        (at + all.len() - 1) % all.len()
-    };
-    all[next]
-}
-
-/// Hug → Fill → a length, and back.
-///
-/// Stepping *off* `Fixed` goes to `Hug` rather than to zero, because a fixed
-/// size shrinking to nothing is a layer that vanishes, and the control a
-/// designer reached for was "stop being fixed".
-fn size_step(current: doc::layout::Sizing, forward: bool) -> doc::layout::Sizing {
-    use doc::layout::Sizing;
-    match (current, forward) {
-        (Sizing::Hug, true) => Sizing::Fill,
-        (Sizing::Fill, true) => Sizing::Fixed(80.0),
-        (Sizing::Fixed(px), true) => Sizing::Fixed(px + Field::STEP),
-        (Sizing::Fixed(px), false) if px > Field::STEP => Sizing::Fixed(px - Field::STEP),
-        (Sizing::Fixed(_), false) => Sizing::Hug,
-        (Sizing::Fill, false) => Sizing::Hug,
-        (Sizing::Hug, false) => Sizing::Fill,
-    }
-}
-
 /// The live editor, under the same caption strip as the gallery.
 ///
 /// Built here rather than in `screens` because it is a function of `State` and
@@ -312,7 +182,7 @@ pub(crate) fn live_view(s: &State, p: Palette) -> El {
                 )
                 .child(row().key("sp").grow(1.0))
                 .child(
-                    text("↑/↓ layer · ⇥ field · [ ] value · M mode · V brand · A auto · Z undo · E exit")
+                    text("↑/↓ layer · ⇥ field · [ ] value · S swap · M mode · V brand · Z undo · E exit")
                         .font(label_style())
                         .color(c(p.text_faint)),
                 )
@@ -333,7 +203,8 @@ pub(crate) fn live_view(s: &State, p: Palette) -> El {
 
 #[cfg(test)]
 mod live_tests {
-    use super::{Field, State};
+    use super::State;
+    use crate::inspector::{Field, Focus, focus_rows};
     use crate::{Handled, navigate};
     use client::tree;
     use rune::Key;
@@ -343,22 +214,40 @@ mod live_tests {
         let node = s.editor.selection().key().expect("a selection");
         let theme = crate::document::theme(&s.editor);
         let parent = client::layout::parent_axis(&s.editor, node, &theme);
-        client::layout::layout_of(&s.editor, node, parent, s.active(), &theme)
+        client::layout::layout_of_with(
+            &s.editor,
+            node,
+            parent,
+            s.active(),
+            &client::component::library(&s.editor),
+            &theme,
+        )
     }
 
     /// Move the inspector's focus to `field`.
     fn focus(s: &mut State, field: Field) {
-        let want = Field::ALL
+        focus_on(s, &Focus::Layout(field));
+    }
+
+    /// Tab until the focus is on `want`.
+    ///
+    /// Searches the **unified** list rather than `Field::ALL`. It used to index
+    /// the latter, which silently stopped meaning the same thing the moment
+    /// variant rows joined the order — `focus(Gap)` landed on a variant and
+    /// the tests kept passing while asserting nothing they claimed.
+    fn focus_on(s: &mut State, want: &Focus) {
+        let rows = focus_rows(&s.editor);
+        let at = rows
             .iter()
-            .position(|f| *f == field)
-            .expect("a field");
-        for _ in 0..Field::ALL.len() {
-            if s.field == want {
+            .position(|f| f == want)
+            .unwrap_or_else(|| panic!("no row for {want:?} in {rows:?}"));
+        for _ in 0..=rows.len() {
+            if s.field == at {
                 return;
             }
             navigate(s, &Key::Tab);
         }
-        panic!("tab never reached {field:?}");
+        panic!("tab never reached {want:?}");
     }
 
     /// The loop `paths.md` asks for: select a node, change a property, undo it.
@@ -490,8 +379,15 @@ mod live_tests {
     #[test]
     fn a_converts_a_plain_frame_to_auto_layout() {
         let mut s = live();
-        let node = s.editor.selection().key().expect("a selection");
-        // Strip the layout first, so there is something to convert.
+        // A plain frame, not the instance the seed opens on: an instance
+        // inherits its component's layout, so there would be nothing to
+        // convert and the key would correctly pass through.
+        let node = client::tree::rows(&s.editor)
+            .iter()
+            .find(|row| row.kind == client::tree::Kind::Frame)
+            .expect("a frame")
+            .node;
+        s.editor.selection_mut().select(node);
         s.editor
             .run(client::Command::Set {
                 node,
@@ -507,7 +403,10 @@ mod live_tests {
 
     #[test]
     fn a_on_a_frame_that_is_already_auto_layout_passes_through() {
-        // Rather than pushing a no-op onto the undo stack.
+        // Rather than pushing a no-op onto the undo stack. The seed opens on
+        // an instance, whose flex comes from its component — which is exactly
+        // the case that would have been missed if `to_auto_layout` read the
+        // instance's own class alone.
         let mut s = live();
         assert!(layout(&s).flex, "the seed is auto layout");
         assert_eq!(navigate(&mut s, &Key::Text("a".into())), Handled::No);
@@ -574,9 +473,9 @@ mod live_tests {
     #[test]
     fn the_edited_scene_moves_the_page() {
         let mut plain = State::default();
-        super::scene_live(&mut plain);
+        crate::scenes::scene_live(&mut plain);
         let mut edited = State::default();
-        super::scene_edited(&mut edited);
+        crate::scenes::scene_edited(&mut edited);
 
         let rects = |s: &State| {
             let theme = crate::document::theme(&s.editor);
@@ -632,10 +531,11 @@ mod live_tests {
             .get(page, client::layout::CLASS)
             .map(str::to_string);
         let theme = crate::document::theme(&s.editor);
-        let light = client::paint::fill(&s.editor, page, s.active(), &theme);
+        let library = client::component::library(&s.editor);
+        let light = client::paint::fill_with(&s.editor, page, s.active(), &library, &theme);
 
         navigate(&mut s, &Key::Text("m".into()));
-        let dark = client::paint::fill(&s.editor, page, s.active(), &theme);
+        let dark = client::paint::fill_with(&s.editor, page, s.active(), &library, &theme);
 
         assert_ne!(light, dark, "the canvas must repaint");
         assert_eq!(
@@ -679,7 +579,15 @@ mod live_tests {
         let fills = |s: &State, theme: &doc::theme::Theme| {
             client::tree::rows(&s.editor)
                 .iter()
-                .map(|r| client::paint::fill(&s.editor, r.node, s.active(), theme))
+                .map(|r| {
+                    client::paint::fill_with(
+                        &s.editor,
+                        r.node,
+                        s.active(),
+                        &client::component::library(&s.editor),
+                        theme,
+                    )
+                })
                 .collect::<Vec<_>>()
         };
         let before = fills(&s, &theme);
@@ -694,9 +602,9 @@ mod live_tests {
     #[test]
     fn the_mode_scene_differs_from_the_plain_one_in_paint_and_not_in_chrome() {
         let mut plain = State::default();
-        super::scene_live(&mut plain);
+        crate::scenes::scene_live(&mut plain);
         let mut moded = State::default();
-        super::scene_mode(&mut moded);
+        crate::scenes::scene_mode(&mut moded);
 
         assert_eq!(plain.dark, moded.dark, "the chrome is identical");
         assert_ne!(plain.mode_dark, moded.mode_dark);
@@ -705,6 +613,175 @@ mod live_tests {
         assert_ne!(
             client::paint::fill(&plain.editor, page, plain.active(), &theme),
             client::paint::fill(&moded.editor, page, moded.active(), &theme),
+        );
+    }
+    #[test]
+    fn tab_walks_variants_then_layout_in_one_order() {
+        // Two lists that agree by luck is how the drawn row and the edited row
+        // drift. Both panels read `focus_rows`.
+        let s = live();
+        let rows = focus_rows(&s.editor);
+        assert_eq!(
+            rows.iter().take(2).cloned().collect::<Vec<_>>(),
+            vec![
+                Focus::Variant("variant".to_string()),
+                Focus::Variant("size".to_string())
+            ],
+            "the seed opens on an instance of Button"
+        );
+        assert!(matches!(rows[2], Focus::Layout(Field::Direction)));
+        assert_eq!(rows.len(), 2 + Field::ALL.len());
+    }
+
+    #[test]
+    fn a_frame_has_no_variant_rows() {
+        let mut s = live();
+        let frame = client::tree::rows(&s.editor)
+            .iter()
+            .find(|row| row.kind == client::tree::Kind::Frame)
+            .expect("a frame")
+            .node;
+        s.editor.selection_mut().select(frame);
+        assert_eq!(focus_rows(&s.editor).len(), Field::ALL.len());
+    }
+
+    #[test]
+    fn a_bracket_on_a_variant_row_changes_the_variant_and_z_puts_it_back() {
+        let mut s = live();
+        let node = s.editor.selection().key().expect("a selection");
+        focus_on(&mut s, &Focus::Variant("variant".to_string()));
+        let before = selected_variant(&s, node, "variant");
+
+        assert_eq!(navigate(&mut s, &Key::Text("]".into())), Handled::Commit);
+        assert_ne!(selected_variant(&s, node, "variant"), before);
+
+        navigate(&mut s, &Key::Text("z".into()));
+        assert_eq!(selected_variant(&s, node, "variant"), before);
+    }
+
+    #[test]
+    fn a_variant_change_repaints_the_canvas() {
+        // The claim that matters: it reaches the pixels, not only the props.
+        let mut s = live();
+        let node = s.editor.selection().key().expect("a selection");
+        let fill = |s: &State| {
+            client::paint::fill_with(
+                &s.editor,
+                node,
+                s.active(),
+                &client::component::library(&s.editor),
+                &crate::document::theme(&s.editor),
+            )
+        };
+        focus_on(&mut s, &Focus::Variant("variant".to_string()));
+        let before = fill(&s);
+        navigate(&mut s, &Key::Text("]".into()));
+        assert_ne!(fill(&s), before, "primary became ghost");
+    }
+
+    #[test]
+    fn an_override_survives_a_variant_change_through_the_keyboard() {
+        // End to end, through `navigate`, because the claim is about the
+        // product and not about `crates/client`, whose own suite covers it.
+        let mut s = live();
+        let node = s.editor.selection().key().expect("a selection");
+
+        // Give the instance an override by nudging a layout field.
+        focus(&mut s, Field::Padding);
+        navigate(&mut s, &Key::Text("]".into()));
+        let override_class = s
+            .editor
+            .document()
+            .get(node, client::layout::CLASS)
+            .expect("an override")
+            .to_string();
+        assert!(!override_class.is_empty());
+
+        focus_on(&mut s, &Focus::Variant("variant".to_string()));
+        navigate(&mut s, &Key::Text("]".into()));
+
+        assert_eq!(
+            s.editor.document().get(node, client::layout::CLASS),
+            Some(override_class.as_str()),
+            "the variant change must not touch the override"
+        );
+    }
+
+    #[test]
+    fn s_swaps_the_component_and_keeps_the_override() {
+        let mut s = live();
+        let node = s.editor.selection().key().expect("a selection");
+        focus(&mut s, Field::Padding);
+        navigate(&mut s, &Key::Text("]".into()));
+        let kept = s
+            .editor
+            .document()
+            .get(node, client::layout::CLASS)
+            .expect("an override")
+            .to_string();
+
+        assert_eq!(navigate(&mut s, &Key::Text("s".into())), Handled::Commit);
+        assert_eq!(
+            s.editor.document().get(node, client::tree::TAG),
+            Some("LineItem")
+        );
+        assert_eq!(
+            s.editor.document().get(node, client::layout::CLASS),
+            Some(kept.as_str()),
+            "a swap must not touch the override"
+        );
+
+        navigate(&mut s, &Key::Text("s".into()));
+        assert_eq!(
+            s.editor.document().get(node, client::tree::TAG),
+            Some("Button"),
+            "and it swaps back"
+        );
+    }
+
+    /// What an instance has selected on one axis, as the panel shows it.
+    fn selected_variant(s: &State, node: crdt::NodeId, axis: &str) -> String {
+        let library = client::component::library(&s.editor);
+        let tree = client::component::component_of(&s.editor, node, &library).expect("a component");
+        client::component::axes(&s.editor, node, tree)
+            .into_iter()
+            .find(|a| a.name == axis)
+            .expect("an axis")
+            .selected
+    }
+    #[test]
+    fn the_variant_scene_changes_the_variant_and_keeps_the_override() {
+        // Three captures that differ only in ways nobody can name would read as
+        // a pass. This pins what each one is for.
+        let mut base = State::default();
+        crate::scenes::scene_overridden(&mut base);
+        let mut switched = State::default();
+        crate::scenes::scene_variant(&mut switched);
+        let mut swapped = State::default();
+        crate::scenes::scene_swapped(&mut swapped);
+
+        let node = base.editor.selection().key().expect("a selection");
+        let class = |s: &State| {
+            s.editor
+                .document()
+                .get(node, client::layout::CLASS)
+                .unwrap_or_default()
+                .to_string()
+        };
+
+        assert!(!class(&base).is_empty(), "the override exists");
+        assert_eq!(class(&switched), class(&base), "and survives the variant");
+        assert_eq!(class(&swapped), class(&base), "and survives the swap");
+
+        assert_ne!(
+            selected_variant(&switched, node, "variant"),
+            selected_variant(&base, node, "variant"),
+            "the variant actually changed"
+        );
+        assert_eq!(
+            swapped.editor.document().get(node, client::tree::TAG),
+            Some("LineItem"),
+            "and the swap actually swapped"
         );
     }
 }
