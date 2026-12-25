@@ -36,6 +36,8 @@ STRIPE_SEAT_PRICE_ID=price_local_dev_unused
 
 RESEND_API_KEY=re_local_dev_unused
 EMAIL_FROM=Fresh <hello@localhost.test>
+# A reply has to go somewhere a person reads; locally that is nowhere real.
+EMAIL_REPLY_TO=support@localhost.test
 
 APP_URL=http://localhost:8800
 API_URL=http://localhost:8788
