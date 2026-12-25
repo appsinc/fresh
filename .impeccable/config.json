@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-25T05:45:39.625Z",
+        "reason": "Inter is the design system's --font-ui in crates/ui/tokens.css, exported from the Paper file and generated into crates/ui/src/tokens.rs. The boot shell must match the editor it is loading."
+      }
+    ]
+  }
+}
