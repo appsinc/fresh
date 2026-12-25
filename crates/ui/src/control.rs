@@ -168,13 +168,61 @@ pub fn section(key: &str, title: &str, p: Palette, body: El) -> El {
         .child(body)
 }
 
+/// What a layer is, for the one purpose of drawing it differently.
+///
+/// Mirrors `client::tree::Kind` rather than importing it: `client` depends on
+/// `ui`, so the arrow cannot point back. Three variants is a small price for
+/// keeping the dependency acyclic, and the mapping is one `match` in the shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LayerKind {
+    #[default]
+    Frame,
+    Text,
+    /// An instance of a component. Drawn in the accent colour, which is how
+    /// D-16's artboard tells an instance from a frame at a glance.
+    Instance,
+}
+
 /// One row in the layer tree. `depth` indents; `selected` is the caller's state.
+///
+/// Every layer draws as a frame. Use [`layer_row`] where the kind is known —
+/// this stays because most panels list pages and files rather than layers, and
+/// giving them a kind they do not have would be noise.
 #[must_use]
 pub fn tree_row(key: &str, label: &str, depth: u8, selected: bool, p: Palette) -> El {
-    let fg = if selected { p.text } else { p.text_dim };
+    layer_row(key, label, depth, LayerKind::Frame, selected, p)
+}
+
+/// One row in the layer tree, drawn as what it is.
+#[must_use]
+pub fn layer_row(
+    key: &str,
+    label: &str,
+    depth: u8,
+    kind: LayerKind,
+    selected: bool,
+    p: Palette,
+) -> El {
+    // An instance keeps the accent colour whether or not it is selected. The
+    // artboard draws `Button · Primary` blue on the selected fill, and losing
+    // that on selection would mean the one row you are looking at is the one
+    // row that stops telling you what it is.
+    let fg = match (kind, selected) {
+        (LayerKind::Instance, _) => p.accent,
+        (_, true) => p.text,
+        (_, false) => p.text_dim,
+    };
     // `well`, not `raised`: in the light palette `raised` is #FFFFFF, the same as
     // `bg`, so a selected row would be invisible. Caught by rendering both themes.
     let fill = if selected { c(p.well) } else { clear() };
+    let icon = match kind {
+        LayerKind::Frame => &crate::icon::FRAME,
+        // `TYPE`, the serif T, not `TEXT_LAYER`, which is a stacked-layers
+        // glyph. The artboard draws a T and the two are easy to confuse by
+        // name alone — caught by putting the render beside the artboard.
+        LayerKind::Text => &crate::icon::TYPE,
+        LayerKind::Instance => &crate::icon::INSTANCE,
+    };
 
     row()
         .key(key)
@@ -188,6 +236,6 @@ pub fn tree_row(key: &str, label: &str, depth: u8, selected: bool, p: Palette) -
         .radius(radius::CONTROL)
         .fill(fill)
         .child(el().key("indent").size(f32::from(depth) * 12.0, 1.0))
-        .child(rune::icon(&crate::icon::FRAME, size::UI).color(c(fg)))
+        .child(rune::icon(icon, size::UI).color(c(fg)))
         .child(text(label).font(body_style()).color(c(fg)))
 }
