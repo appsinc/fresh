@@ -28,7 +28,15 @@ env:
 jobs:
   ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 90, not 45. Measured on the first run: the cold build reached `just
+    # test` at 22 minutes with wasm, test-wasm, auth-check, goldens and the
+    # live stack still ahead of it, each rebuilding a large tree — Rune is
+    # most of it, and the wasm steps build it again for another target.
+    #
+    # Warm runs are a fraction of this; the cache only exists after a run
+    # succeeds, so the ceiling has to clear the one that fills it. A timeout
+    # that kills the first green run is a cache that never warms.
+    timeout-minutes: 90
 
     services:
       # The real thing, not a mock (AGENTS.md). Port 5433 to match
