@@ -13,6 +13,7 @@ canvas.workspace = true
 client.workspace = true
 doc.workspace = true
 crdt.workspace = true
+mcp.workspace = true
 rune.workspace = true
 ui.workspace = true
 

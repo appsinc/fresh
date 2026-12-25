@@ -12,6 +12,7 @@
 mod canvas_host;
 mod document;
 mod live;
+mod mcp;
 mod screens;
 
 use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, row, text};
@@ -57,6 +58,14 @@ struct State {
     /// (`0005-canvas-renderer.md`), and rebuilding the scene on every frame
     /// would quietly break that.
     edits: u64,
+    /// The local MCP mount: stdio and localhost HTTP, serving this document.
+    ///
+    /// Held here because the transports run on their own threads and the
+    /// `Editor` does not cross one — the handle is the seam. An agent's ops
+    /// arrive through [`mcp::LocalDoc::drain`] and go into the editor by
+    /// `receive`, the same door `crates/sync` uses, so MCP is not a privileged
+    /// path around the CRDT.
+    agent: mcp::LocalDoc,
     /// The canvas viewport.
     ///
     /// **This lives in app state rather than in the compositor, and it has to.**
@@ -70,6 +79,17 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
+        // The agent sees the document the designer opened, so both sides of the
+        // same file start from one history rather than two.
+        //
+        // **Seeded, not served.** `default` opens no socket and reads no stdin:
+        // it is what every test constructs, and a constructor that bound a port
+        // and took over stdin as a side effect would have 45 tests fighting over
+        // one port while a reader thread ate the harness's input. `serving`
+        // below is the one that starts the transports.
+        let (editor, seed) = document::seeded_with_ops();
+        let agent = mcp::LocalDoc::default();
+        agent.seed(&seed);
         Self {
             dark: false,
             screen: 0,
@@ -77,7 +97,8 @@ impl Default for State {
             // Seeded rather than empty: an editor opening on a blank document
             // would make the live screen prove nothing, and the seed is the
             // artboard's own layer tree.
-            editor: document::seeded(),
+            editor,
+            agent,
             field: 0,
             mode_dark: false,
             edits: 0,
@@ -93,6 +114,18 @@ impl State {
         doc::Active {
             dark: self.mode_dark,
         }
+    }
+
+    /// The editor with its local MCP transports running.
+    ///
+    /// The constructor `main` passes to Rune. Separate from `default` so that
+    /// starting a listener is something the application does, not something
+    /// constructing the state does — which keeps the sockets out of every test
+    /// without a `cfg!(test)` anywhere near the production path.
+    fn serving() -> Self {
+        let state = Self::default();
+        mcp::serve(&state.agent);
+        state
     }
 }
 
@@ -479,16 +512,35 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
 
 /// Nothing in the gallery takes focus, so every key arrives here.
 fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
+    // Whatever an agent did since the last key, applied before this one is.
+    //
+    // On the key rather than on a timer because this shell has no frame hook to
+    // hang it on, and a keystroke is the moment the document is about to be read
+    // anyway. The cost is that an agent's edit lands on the next interaction
+    // rather than instantly — honest for a shell whose redraw is key-driven,
+    // and the thing to revisit when live rendering arrives.
+    let agent_ops = s.agent.drain();
+    let agent_edited = !agent_ops.is_empty();
+    if agent_edited {
+        // `receive`, not a command: these ops are already stamped and already
+        // in the log. Re-running them as commands would mint a second set.
+        s.editor.receive(&agent_ops);
+        s.edits += 1;
+    }
+
     match navigate(s, &k.key) {
-        Handled::No => false,
+        Handled::No => agent_edited,
         Handled::Commit => true,
-        Handled::LiveOnly => {
+        Handled::LiveOnly if !agent_edited => {
             // The canvas is not built from Rune elements (D-005), so a viewport
             // change moves nothing the *view* reads. Committing would rebuild
             // and relayout the whole shell to draw an identical tree.
             tx.live_only();
             true
         }
+        // An agent's edit *does* move what the view reads, so a pan that
+        // arrives in the same breath has to commit rather than stay live-only.
+        Handled::LiveOnly => true,
     }
 }
 
@@ -503,7 +555,7 @@ fn main() {
         ..AppSpec::new(
             "Fresh",
             (STAGE_W, STAGE_H + CAPTION_H),
-            State::default,
+            State::serving,
             view,
         )
     })

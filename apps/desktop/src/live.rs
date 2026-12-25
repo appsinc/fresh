@@ -97,7 +97,8 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
             let forward = c == "]";
             let change = Field::ALL[s.field].step(&s.editor, node, forward, &theme)?;
             let command = client::layout::change(&s.editor, node, change, &theme);
-            s.editor.run(command).ok()?;
+            let applied = s.editor.run(command).ok()?;
+            s.agent.record(&applied.ops);
             s.edits += 1;
             Some(Handled::Commit)
         }
@@ -116,7 +117,8 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
             let (ns, token, _) = crate::document::brand_token(&theme, s.active())?;
             let next = crate::document::next_brand(&theme, s.active());
             let command = client::theme::set(&s.editor, ns, &token, &next)?;
-            s.editor.run(command).ok()?;
+            let applied = s.editor.run(command).ok()?;
+            s.agent.record(&applied.ops);
             s.edits += 1;
             Some(Handled::Commit)
         }
@@ -130,7 +132,8 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
                 node,
                 &crate::document::theme(&s.editor),
             )?;
-            s.editor.run(command).ok()?;
+            let applied = s.editor.run(command).ok()?;
+            s.agent.record(&applied.ops);
             s.edits += 1;
             Some(Handled::Commit)
         }
@@ -139,12 +142,17 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
         // the tested seam is the key alone. Threading modifiers through it to
         // save one letter would cost the tests.
         Key::Text(c) if c.eq_ignore_ascii_case("z") => {
-            s.editor.undo()?;
+            // Undo is ops too — a tombstone cannot be lifted (D-035), so undo
+            // re-creates. An agent that did not see them would read a document
+            // the designer has already moved past.
+            let applied = s.editor.undo()?;
+            s.agent.record(&applied.ops);
             s.edits += 1;
             Some(Handled::Commit)
         }
         Key::Text(c) if c.eq_ignore_ascii_case("y") => {
-            s.editor.redo()?;
+            let applied = s.editor.redo()?;
+            s.agent.record(&applied.ops);
             s.edits += 1;
             Some(Handled::Commit)
         }
