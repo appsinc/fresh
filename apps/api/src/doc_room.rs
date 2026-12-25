@@ -107,6 +107,25 @@ impl DurableObject for DocRoom {
                 send(&ws, &ServerMessage::Snapshot { ops: log })
             }
             ClientMessage::Ops { ops } => self.apply(&ws, actor, ops).await,
+            // **Presence is not implemented here yet, deliberately.**
+            //
+            // `crates/docwire` gained presence and `sync::Room` implements it
+            // (D-071), so live cursors work against the development room and
+            // not against this one. This arm exists because `ClientMessage` is
+            // matched exhaustively — which is how the three call sites that
+            // *did* need handling were found — and `apps/api` belongs to
+            // another track, so the feature is theirs to write, not path C's
+            // to take.
+            //
+            // **Dropped rather than refused.** An `Error` reply would put the
+            // editor's status strip into `conflict` and leave it there, which
+            // reports a broken document for a missing feature. Presence is
+            // lossy by design, so silence is the one response that degrades
+            // honestly: nobody sees cursors, which is exactly true.
+            //
+            // Nothing reaches `LOG_KEY` from here, and nothing ever should —
+            // see D-071 and the note to path A in `docs/handoff.md`.
+            ClientMessage::Presence { .. } => Ok(()),
         }
     }
 
