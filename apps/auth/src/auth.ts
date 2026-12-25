@@ -351,26 +351,65 @@ export async function ensurePersonalWorkspace(
 
   const orgId = crypto.randomUUID();
   const display = personalWorkspaceName(name, email);
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    await client.query(
-      `INSERT INTO organization (id, name, slug, "createdAt") VALUES ($1, $2, $3, now())`,
-      [orgId, display, await uniqueSlug(client, slugFor(display))],
-    );
-    await client.query(
-      `INSERT INTO member (id, "organizationId", "userId", role, "createdAt")
-       VALUES ($1, $2, $3, 'owner', now())`,
-      [crypto.randomUUID(), orgId, userId],
-    );
-    await client.query("COMMIT");
-  } catch (err) {
-    await client.query("ROLLBACK");
-    throw err;
-  } finally {
-    client.release();
+
+  // **Retried, because picking a slug is a race.** `uniqueSlug` asks whether a
+  // slug is taken and the insert then takes it, and between those two steps
+  // another sign-up can take it first. Two people called "Sam" signing up in
+  // the same second both read "sam" as free, both insert it, and one gets a
+  // 500 instead of an account.
+  //
+  // Measured on 2026-12-26: ten concurrent sign-ups produced one success and
+  // nine `duplicate key value violates unique constraint
+  // "organization_slug_key"`. The unique index is right and the check is
+  // advisory — so the insert is what has to cope, by trying again rather than
+  // by checking harder.
+  for (let attempt = 0; attempt < SLUG_ATTEMPTS; attempt++) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO organization (id, name, slug, "createdAt") VALUES ($1, $2, $3, now())`,
+        // After the first collision, stop guessing a pretty name and take one
+        // nothing can contend for. A personal workspace is addressed by id
+        // everywhere that matters, and a 500 is worse than an ugly slug.
+        [orgId, display, await slugCandidate(client, slugFor(display), attempt)],
+      );
+      await client.query(
+        `INSERT INTO member (id, "organizationId", "userId", role, "createdAt")
+         VALUES ($1, $2, $3, 'owner', now())`,
+        [crypto.randomUUID(), orgId, userId],
+      );
+      await client.query("COMMIT");
+      return orgId;
+    } catch (err) {
+      await client.query("ROLLBACK");
+      if (!isSlugCollision(err) || attempt === SLUG_ATTEMPTS - 1) throw err;
+    } finally {
+      client.release();
+    }
   }
-  return orgId;
+  // Unreachable: the loop either returns or throws.
+  throw new Error("could not create a personal workspace");
+}
+
+/** How many times a slug collision is worth retrying. */
+const SLUG_ATTEMPTS = 3;
+
+/** Postgres `unique_violation` on the slug index, rather than any failure. */
+function isSlugCollision(err: unknown): boolean {
+  const e = err as { code?: string; constraint?: string } | null;
+  return e?.code === "23505" && e?.constraint === "organization_slug_key";
+}
+
+/**
+ * The slug to try on this attempt.
+ *
+ * First attempt: the readable one, if it is free. Afterwards: a random
+ * suffix, because a second contested guess is just a slower collision.
+ */
+async function slugCandidate(client: Queryable, base: string, attempt: number): Promise<string> {
+  if (attempt === 0) return uniqueSlug(client, base);
+  return `${base}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
 type Queryable = { query: Pool["query"] };

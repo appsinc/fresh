@@ -191,6 +191,71 @@ db-up:
 db-down:
     docker compose -f docker/compose.yml down
 
+# Apply both migration sets to the local database.
+#
+# apps/auth's **and** apps/api's, in that order, into one database — `file`
+# references `organization`, so the order is a foreign key and not a
+# preference. See `xtask/src/migrate.rs` for why this is not the bun runner.
+migrate:
+    cargo run -q -p xtask -- migrate
+
+# The whole backend, locally, with **no credentials**: Postgres, apps/auth and
+# apps/api, with the service binding between them resolved.
+#
+# This is what `0014-test-harness` means by one command. Before it, running
+# apps/api at all took four manual steps and nobody had done them — which is
+# why that app had no integration tests.
+#
+# **One wrangler session, two Workers.** A service binding only resolves inside
+# a single session (D-031 forbids reaching apps/auth over public HTTPS, so the
+# binding is the only path). It is run from `apps/api` rather than the repo
+# root because `worker-build` resolves its manifest from the working directory
+# and finds the *workspace* Cargo.toml from anywhere else.
+#
+# Runs in the foreground. `just dev-stop` is for when it is backgrounded.
+dev: db-up migrate
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export PATH="$HOME/.cargo/bin:$PATH"
+    [ -d apps/auth/node_modules ] || (cd apps/auth && bun install)
+    if [ ! -f apps/auth/.dev.vars ]; then
+      cp docker/dev-vars.example apps/auth/.dev.vars
+      echo "created apps/auth/.dev.vars from docker/dev-vars.example (placeholders, no real keys)"
+    fi
+    echo "api  http://localhost:8788"
+    echo "auth reached by service binding, not a port"
+    cd apps/api && exec npx wrangler dev -c wrangler.jsonc -c ../auth/wrangler.jsonc --port 8788
+
+# Bring the stack up in the background and wait until it answers.
+#
+# What CI and `just test-api` use. Exits non-zero if it never comes up, naming
+# the log, rather than leaving a suite to fail with a connection error.
+dev-up: db-up migrate
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export PATH="$HOME/.cargo/bin:$PATH"
+    [ -d apps/auth/node_modules ] || (cd apps/auth && bun install)
+    [ -f apps/auth/.dev.vars ] || cp docker/dev-vars.example apps/auth/.dev.vars
+    if curl -fsS -m 2 http://127.0.0.1:8788/health >/dev/null 2>&1; then
+      echo "already up"; exit 0
+    fi
+    mkdir -p target
+    (cd apps/api && npx wrangler dev -c wrangler.jsonc -c ../auth/wrangler.jsonc --port 8788 \
+       > ../../target/dev-stack.log 2>&1 &)
+    for i in $(seq 1 90); do
+      sleep 2
+      if curl -fsS -m 2 http://127.0.0.1:8788/health >/dev/null 2>&1; then
+        echo "stack up on :8788 after $((i * 2))s"; exit 0
+      fi
+    done
+    echo "stack did not come up — see target/dev-stack.log" >&2
+    tail -30 target/dev-stack.log >&2 || true
+    exit 1
+
+dev-stop:
+    @pkill -f "wrangler dev" 2>/dev/null || true
+    @echo "stopped"
+
 # The portable crates' tests on wasm32. `just wasm` proves they compile; this
 # proves they behave (AGENTS.md). Needs `cargo install wasm-bindgen-cli`.
 #

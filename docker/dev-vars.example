@@ -1,0 +1,41 @@
+# Placeholder secrets so the local stack boots with **no credentials**.
+#
+# `just dev` copies this to `apps/auth/.dev.vars` when that file does not
+# exist. Every value here is deliberately fake and deliberately *obviously*
+# fake: the Worker refuses to start when a variable is missing, so the stack
+# needs all of them present, and the alternative to a fake value is a developer
+# unable to run anything until `0028-auth-deployment` clears.
+#
+# What works with these: sign-up and sign-in by email and password, tokens,
+# JWKS, workspaces, the OAuth 2.1 flow, documents, the Durable Object, MCP.
+# That is the whole local stack.
+#
+# What does not, and is meant not to: GitHub and Google sign-in (no real OAuth
+# app), Stripe (no test key), Resend (no API key). Those need real credentials,
+# which is exactly what `0028-auth-deployment` is blocked on. The suites that
+# need them skip loudly rather than passing quietly.
+#
+# Never commit `apps/auth/.dev.vars` — it is gitignored, and when real keys go
+# in it, that matters.
+
+# 32+ characters, because better-auth requires it. Local only.
+BETTER_AUTH_SECRET=local-development-secret-at-least-32-chars
+BETTER_AUTH_URL=http://localhost:8787
+
+# Not real OAuth apps. Social sign-in is unavailable locally and should be.
+GITHUB_CLIENT_ID=local-dev-unused
+GITHUB_CLIENT_SECRET=local-dev-unused
+GOOGLE_CLIENT_ID=local-dev-unused
+GOOGLE_CLIENT_SECRET=local-dev-unused
+
+# Not a real Stripe key. `sk_test_` prefixed so the Stripe SDK constructs
+# rather than throwing at import, which would take the whole Worker down.
+STRIPE_SECRET_KEY=sk_test_local_dev_unused
+STRIPE_WEBHOOK_SECRET=whsec_local_dev_unused
+STRIPE_SEAT_PRICE_ID=price_local_dev_unused
+
+RESEND_API_KEY=re_local_dev_unused
+EMAIL_FROM=Fresh <hello@localhost.test>
+
+APP_URL=http://localhost:8800
+API_URL=http://localhost:8788
