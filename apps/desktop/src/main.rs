@@ -11,8 +11,10 @@
 
 mod canvas_host;
 mod document;
+mod inspector;
 mod live;
 mod mcp;
+mod scenes;
 mod screens;
 
 use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, row, text};
@@ -416,10 +418,13 @@ const SCENES: &[Scene] = scenes![
     // regression. Indices 0..=63 are unchanged.
     ;
     "canvas" => show_canvas,
-    "live" => live::scene_live,
-    "live-edited" => live::scene_edited,
-    "live-mode" => live::scene_mode,
-    "live-variable" => live::scene_variable,
+    "live" => scenes::scene_live,
+    "live-edited" => scenes::scene_edited,
+    "live-mode" => scenes::scene_mode,
+    "live-variable" => scenes::scene_variable,
+    "live-overridden" => scenes::scene_overridden,
+    "live-variant" => scenes::scene_variant,
+    "live-swapped" => scenes::scene_swapped,
 ];
 
 /// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
@@ -429,7 +434,7 @@ const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-const EXTRA_SCENES: usize = 10;
+const EXTRA_SCENES: usize = 16;
 
 /// Gallery navigation. Nothing here is product behaviour — it exists so the
 /// 64 screens can be browsed without rebuilding, and goes away with the

@@ -32,21 +32,23 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The `tag` property's value for this kind.
-    #[must_use]
-    pub const fn tag(self) -> &'static str {
-        match self {
-            Self::Frame => "Frame",
-            Self::Text => "Text",
-            Self::Instance => "Instance",
-        }
-    }
-
+    /// The kind a node's `tag` means.
+    ///
+    /// **The JSX rule, which is already the document's** — `doc::jsx::Node::
+    /// is_component` says a capitalised name resolves to a component and a
+    /// lowercase one is a host element. `#text` is neither.
+    ///
+    /// This used to compare against the strings `"Frame"`, `"Text"` and
+    /// `"Instance"`, which were an editor-only taxonomy invented in #26. The
+    /// consequence was invisible until two shells existed: `apps/web` stores
+    /// the real JSX tag, so **every layer in the browser read as a frame**,
+    /// component instances included. One rule, taken from the format, is the
+    /// only version of this that cannot drift.
     #[must_use]
     pub fn from_tag(tag: &str) -> Self {
         match tag {
-            "Text" => Self::Text,
-            "Instance" => Self::Instance,
+            doc::jsx::TEXT_TAG => Self::Text,
+            _ if tag.chars().next().is_some_and(char::is_uppercase) => Self::Instance,
             _ => Self::Frame,
         }
     }
@@ -163,14 +165,16 @@ mod tests {
     fn seed() -> (Editor, Vec<NodeId>) {
         let mut editor = Editor::new(1);
         let mut ids = Vec::new();
-        let add = |editor: &mut Editor, parent: NodeId, name: &str, kind: Kind| {
+        // Real JSX tags, because that is what the document stores: a
+        // lowercase host element, or a capitalised component name.
+        let add = |editor: &mut Editor, parent: NodeId, name: &str, tag: &str| {
             let applied = editor
                 .run(Command::Insert {
                     parent,
                     place: Place::Last,
                     props: vec![
                         (NAME.to_string(), name.to_string()),
-                        (TAG.to_string(), kind.tag().to_string()),
+                        (TAG.to_string(), tag.to_string()),
                     ],
                 })
                 .expect("insert");
@@ -183,10 +187,10 @@ mod tests {
                 })
                 .expect("an insert")
         };
-        let page = add(&mut editor, ROOT, "Checkout page", Kind::Frame);
-        let header = add(&mut editor, page, "Header", Kind::Frame);
-        let logo = add(&mut editor, header, "Logo", Kind::Text);
-        let button = add(&mut editor, page, "Button", Kind::Instance);
+        let page = add(&mut editor, ROOT, "Checkout page", "div");
+        let header = add(&mut editor, page, "Header", "header");
+        let logo = add(&mut editor, header, "Logo", doc::jsx::TEXT_TAG);
+        let button = add(&mut editor, page, "Button", "Button");
         ids.extend([page, header, logo, button]);
         (editor, ids)
     }
@@ -216,16 +220,32 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_tag_draws_as_a_frame_rather_than_refusing() {
+    fn an_unfamiliar_host_element_draws_as_a_frame_rather_than_refusing() {
         let mut editor = Editor::new(1);
         editor
             .run(Command::Insert {
                 parent: ROOT,
                 place: Place::Last,
-                props: vec![(TAG.to_string(), "Something".to_string())],
+                props: vec![(TAG.to_string(), "marquee".to_string())],
             })
             .expect("insert");
         assert_eq!(rows(&editor)[0].kind, Kind::Frame);
+    }
+
+    #[test]
+    fn a_capitalised_tag_is_an_instance_even_with_no_component_behind_it() {
+        // The JSX rule is about the *name*, not about resolution. A swap can
+        // name a component that is not there, and the row has to keep saying
+        // what the node is rather than quietly demoting it to a frame.
+        let mut editor = Editor::new(1);
+        editor
+            .run(Command::Insert {
+                parent: ROOT,
+                place: Place::Last,
+                props: vec![(TAG.to_string(), "Missing".to_string())],
+            })
+            .expect("insert");
+        assert_eq!(rows(&editor)[0].kind, Kind::Instance);
     }
 
     #[test]

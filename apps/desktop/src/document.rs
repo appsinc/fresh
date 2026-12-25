@@ -14,7 +14,7 @@
 
 use canvas::{Node, Scene};
 use client::layout::{CLASS, Space};
-use client::tree::{Kind, NAME, TAG};
+use client::tree::{NAME, TAG};
 use client::{Command, Editor, Place, ROOT};
 use crdt::{NodeId, Op};
 use doc::layout::{Align, Axis, Sizing};
@@ -32,7 +32,10 @@ const ACTOR: u32 = 1;
 struct Seed {
     depth: u8,
     name: &'static str,
-    kind: Kind,
+    /// The real JSX tag: a lowercase host element, or a capitalised component
+    /// name for an instance. `client::tree::Kind` is derived from it, the same
+    /// rule `doc::jsx::Node::is_component` uses.
+    tag: &'static str,
     /// The layer's `className` — which *is* its layout (0034). Every frame here
     /// is auto layout, because D-033 makes that what a frame is.
     class: &'static str,
@@ -101,61 +104,63 @@ const LAYERS: &[Seed] = &[
     Seed {
         depth: 0,
         name: "Checkout page",
-        kind: Kind::Frame,
+        tag: "div",
         class: "flex flex-col gap-5 p-6 w-full bg-page dark:bg-page-dark",
     },
     Seed {
         depth: 1,
         name: "Header",
-        kind: Kind::Frame,
+        tag: "div",
         class: "flex flex-row items-center justify-between w-full h-10",
     },
     Seed {
         depth: 2,
         name: "Logo",
-        kind: Kind::Text,
+        tag: doc::jsx::TEXT_TAG,
         class: "w-20 h-5 bg-ink dark:bg-ink-dark",
     },
     Seed {
         depth: 2,
         name: "Nav",
-        kind: Kind::Frame,
+        tag: "div",
         class: "flex flex-row gap-3 h-5 w-24 bg-muted dark:bg-muted-dark",
     },
     Seed {
         depth: 1,
         name: "Order summary",
-        kind: Kind::Frame,
+        tag: "div",
         class: "flex flex-col gap-3 p-5 w-full bg-panel dark:bg-panel-dark",
     },
     Seed {
         depth: 2,
         name: "Heading",
-        kind: Kind::Text,
+        tag: doc::jsx::TEXT_TAG,
         class: "w-24 h-6 bg-ink dark:bg-ink-dark",
     },
     Seed {
         depth: 2,
         name: "LineItem",
-        kind: Kind::Instance,
-        class: "flex flex-row items-center justify-between w-full h-8 bg-line dark:bg-line-dark",
+        tag: "LineItem",
+        // Empty: everything this layer renders comes from its component. An
+        // instance's class is overrides and nothing else (0038).
+        class: "",
     },
     Seed {
         depth: 2,
         name: "Totals",
-        kind: Kind::Frame,
+        tag: "div",
         class: "flex flex-row items-center justify-between w-full h-6 bg-line dark:bg-line-dark",
     },
     Seed {
         depth: 1,
         name: "Button · Primary",
-        kind: Kind::Instance,
-        class: "flex flex-row items-center justify-center w-full h-10 bg-brand dark:bg-brand-dark",
+        tag: "Button",
+        class: "",
     },
     Seed {
         depth: 1,
         name: "Trust badges",
-        kind: Kind::Frame,
+        tag: "div",
         class: "flex flex-row gap-2 w-full h-5 bg-muted dark:bg-muted-dark",
     },
 ];
@@ -214,6 +219,11 @@ fn build_with_ops(select: bool) -> (Editor, Vec<Op>) {
     editor
         .run(client::theme::create(TOKENS))
         .expect("the theme must be expressible as a command");
+    for (name, source) in COMPONENTS {
+        editor
+            .run(client::component::declare(name, source))
+            .expect("a component must be expressible as a command");
+    }
 
     // `stack[d]` is the node currently open at depth `d`, so a seed row attaches
     // to whatever is above it. A flat list with depths is how the design file
@@ -228,7 +238,7 @@ fn build_with_ops(select: bool) -> (Editor, Vec<Op>) {
 
         let mut props = vec![
             (NAME.to_string(), layer.name.to_string()),
-            (TAG.to_string(), layer.kind.tag().to_string()),
+            (TAG.to_string(), layer.tag.to_string()),
             (CLASS.to_string(), layer.class.to_string()),
         ];
         if layer.name == SELECTED {
@@ -294,8 +304,12 @@ pub(crate) fn layout_fields(
     active: Active,
 ) -> Vec<(&'static str, String)> {
     let theme = theme(editor);
+    let library = client::component::library(editor);
     let parent = client::layout::parent_axis(editor, node, &theme);
-    let layout = client::layout::layout_of(editor, node, parent, active, &theme);
+    // Through the library: an instance's layout is mostly its component's, and
+    // reading it without one shows a panel full of zeroes for a button that is
+    // plainly 40 pixels tall on the canvas beside it.
+    let layout = client::layout::layout_of_with(editor, node, parent, active, &library, &theme);
     if !layout.flex {
         // An honest empty state. A frame that is not auto layout has no
         // direction or gap, and showing zeroes would invent values it does not
@@ -395,7 +409,15 @@ pub(crate) fn scene(editor: &Editor, active: Active, chrome_line: [f32; 4]) -> S
     // canvas rather than as a panel bolted to the edge.
     const INSET: f32 = 48.0;
 
-    for rect in client::layout::solve(editor, page, Space::Fixed(PAGE.0, PAGE.1), active, &theme) {
+    let library = client::component::library(editor);
+    for rect in client::layout::solve_with(
+        editor,
+        page,
+        Space::Fixed(PAGE.0, PAGE.1),
+        active,
+        &library,
+        &theme,
+    ) {
         let selected = editor.selection().contains(rect.node);
         // **The page gets an edge from the chrome, not from the artwork.**
         // `AGENTS.md` records this one: a dark page on a dark canvas is within
@@ -407,7 +429,7 @@ pub(crate) fn scene(editor: &Editor, active: Active, chrome_line: [f32; 4]) -> S
         scene.push(Node {
             rect: [rect.x + INSET, rect.y + INSET, rect.w, rect.h],
             radius: 4.0,
-            fill: client::paint::fill(editor, rect.node, active, &theme),
+            fill: client::paint::fill_with(editor, rect.node, active, &library, &theme),
             // The selected node gets a ring, which is the only thing on the
             // canvas that follows the *editor* rather than the artwork.
             border_width: if selected {
@@ -432,6 +454,59 @@ pub(crate) fn scene(editor: &Editor, active: Active, chrome_line: [f32; 4]) -> S
 /// A literal because artwork does not follow the app theme, and this is drawn
 /// into the artwork's own space. It is the editor's accent at both themes.
 const SELECTION_RING: [f32; 4] = [0.145, 0.388, 0.922, 1.0];
+
+/// The components the seeded document defines.
+///
+/// Real JSX, parsed by `crates/doc` like any other component — not a fixture
+/// shaped to be convenient. If one of these stops parsing, the instance draws
+/// as an error, which is the behaviour a user gets and so is the behaviour the
+/// seed should get.
+pub(crate) const COMPONENTS: &[(&str, &str)] = &[
+    (
+        "Button",
+        r#"export const props = {
+  variant: { type: "variant", values: ["primary", "ghost"], default: "primary" },
+  size: { type: "variant", values: ["sm", "md"], default: "md" },
+};
+
+const button = cva("flex flex-row items-center justify-center w-full", {
+  variants: {
+    variant: {
+      primary: "bg-brand dark:bg-brand-dark",
+      ghost: "bg-panel dark:bg-panel-dark",
+    },
+    size: { sm: "h-8", md: "h-10" },
+  },
+  defaultVariants: { variant: "primary", size: "md" },
+});
+
+export default function Button({ variant = "primary", size = "md" }) {
+  return <div className={button({ variant, size })} />;
+}
+"#,
+    ),
+    (
+        "LineItem",
+        r#"export const props = {
+  tone: { type: "variant", values: ["plain", "strong"], default: "plain" },
+};
+
+const item = cva("flex flex-row items-center justify-between w-full h-8", {
+  variants: {
+    tone: {
+      plain: "bg-line dark:bg-line-dark",
+      strong: "bg-muted dark:bg-muted-dark",
+    },
+  },
+  defaultVariants: { tone: "plain" },
+});
+
+export default function LineItem({ tone = "plain" }) {
+  return <div className={item({ tone })} />;
+}
+"#,
+    ),
+];
 
 /// The page — the document's first **layer**.
 ///
@@ -507,7 +582,12 @@ mod tests {
         for (row, seed) in rows.iter().zip(LAYERS) {
             assert_eq!(row.label, seed.name);
             assert_eq!(row.depth, seed.depth, "{}", seed.name);
-            assert_eq!(row.kind, seed.kind, "{}", seed.name);
+            assert_eq!(
+                row.kind,
+                client::tree::Kind::from_tag(seed.tag),
+                "{}",
+                seed.name
+            );
         }
     }
 
@@ -578,13 +658,12 @@ mod tests {
         // which on a white page is invisible rather than obviously broken.
         let editor = seeded();
         let theme = theme(&editor);
+        let library = client::component::library(&editor);
         for active in [Active::light(), Active::dark()] {
             for row in tree::rows(&editor) {
-                let fill = client::paint::fill(&editor, row.node, active, &theme);
-                let has_bg = editor
-                    .document()
-                    .get(row.node, client::layout::CLASS)
-                    .is_some_and(|c| c.contains("bg-"));
+                let fill = client::paint::fill_with(&editor, row.node, active, &library, &theme);
+                let has_bg =
+                    client::component::classes(&editor, row.node, &library, &theme).contains("bg-");
                 if has_bg {
                     assert_ne!(
                         fill,
@@ -603,9 +682,10 @@ mod tests {
         let editor = seeded();
         let theme = theme(&editor);
         let page = page(&editor).expect("a page");
+        let library = client::component::library(&editor);
         assert_ne!(
-            client::paint::fill(&editor, page, Active::light(), &theme),
-            client::paint::fill(&editor, page, Active::dark(), &theme),
+            client::paint::fill_with(&editor, page, Active::light(), &library, &theme),
+            client::paint::fill_with(&editor, page, Active::dark(), &library, &theme),
         );
     }
 
