@@ -146,15 +146,22 @@ fn an_unparseable_document_explains_itself() {
 // --- the hostname split, D-031 -------------------------------------------
 
 #[test]
-fn the_hostname_decides_the_origin_and_only_the_apex_may_hold_a_session() {
-    assert_eq!(serve::Host::of("view.fresh.new"), serve::Host::View);
-    assert_eq!(serve::Host::of("fresh.new"), serve::Host::App);
-    assert_eq!(serve::Host::of("fresh.new:8787"), serve::Host::App);
+fn the_hostname_decides_the_origin_and_only_the_app_may_hold_a_session() {
+    assert_eq!(serve::Host::of("view.freshdesign.ai"), serve::Host::View);
+    assert_eq!(serve::Host::of("app.freshdesign.ai"), serve::Host::App);
+    assert_eq!(serve::Host::of("app.freshdesign.ai:8799"), serve::Host::App);
+    assert_eq!(serve::Host::of("freshdesign.ai"), serve::Host::Marketing);
+    assert_eq!(serve::Host::of("freshdesign.ai:8799"), serve::Host::Marketing);
 
-    assert!(serve::Host::of("fresh.new").may_set_session_cookie());
+    assert!(serve::Host::of("app.freshdesign.ai").may_set_session_cookie());
     assert!(
-        !serve::Host::of("view.fresh.new").may_set_session_cookie(),
+        !serve::Host::of("view.freshdesign.ai").may_set_session_cookie(),
         "view. renders attacker-controlled content and must never hold the session"
+    );
+    assert!(
+        !serve::Host::of("freshdesign.ai").may_set_session_cookie(),
+        "the apex is marketing since the editor moved to app.; a cookie written \
+         there would be inherited by every subdomain that follows"
     );
 }
 

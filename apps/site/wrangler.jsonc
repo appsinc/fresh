@@ -11,14 +11,15 @@
   // `domain=fresh.new` on an apex is the ordinary-looking way to configure a
   // cookie, where naming a parent domain from a subdomain had to be deliberate.
   "routes": [
-    { "pattern": "fresh.new", "custom_domain": true },
-    { "pattern": "view.fresh.new", "custom_domain": true }
+    { "pattern": "freshdesign.ai", "custom_domain": true },
+    { "pattern": "app.freshdesign.ai", "custom_domain": true },
+    { "pattern": "view.freshdesign.ai", "custom_domain": true }
   ],
 
   // Document data comes from apps/api over a service binding, never public
   // HTTPS (D-031). Declared on the caller, which is why it lives here.
   "services": [
-    { "binding": "API", "service": "fresh-api" }
+    { "binding": "FRESH_API", "service": "fresh-api" }
   ],
 
   "observability": { "enabled": true }

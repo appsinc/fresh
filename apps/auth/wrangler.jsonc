@@ -6,9 +6,18 @@
 
   // Postgres through Hyperdrive (D-029). Local dev points at docker/compose.yml.
   "hyperdrive": [
-    { "binding": "DB", "id": "<set-after-provisioning>", "localConnectionString": "postgresql://fresh:fresh@localhost:5433/fresh" }
+    { "binding": "FRESH_DB", "id": "ade1e311f2304b5ebb01a00cde42cb87", "localConnectionString": "postgresql://fresh:fresh@localhost:5433/fresh" }
   ]
 
   // Reached from apps/api over a service binding, never public HTTPS (D-031).
   // The binding is declared on the *caller*, so it lives in apps/api's wrangler config.
+
+  // auth. is public HTTPS deliberately: a browser completes sign-in here and an
+  // agent harness discovers the OAuth 2.1 endpoints here. D-031 permits exactly
+  // those two. apps/api still reaches it over the service binding, never this.
+  "routes": [
+    { "pattern": "auth.freshdesign.ai", "custom_domain": true }
+  ],
+
+  "observability": { "enabled": true }
 }

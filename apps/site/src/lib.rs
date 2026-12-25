@@ -67,9 +67,17 @@ async fn fetch(
         .unwrap_or_default();
 
     match Host::of(&host) {
-        // The apex serves the editor bundle. `apps/web` is 11 lines, so there
-        // is nothing to serve yet and saying so is better than a 404 that looks
-        // like a routing bug.
+        // The apex is marketing, and marketing is not designed yet. A
+        // redirect to the editor is the honest placeholder: it is one line to
+        // delete when the landing page ships, where a hand-written holding
+        // page is a design nobody approved (0013-design-conventions.md).
+        Host::Marketing => worker::Response::redirect_with_status(
+            worker::Url::parse("https://app.freshdesign.ai/")?,
+            302,
+        ),
+        // `app.` serves the editor bundle. `apps/web` is a build artifact that
+        // is not wired into this Worker yet, so saying so is better than a 404
+        // that looks like a routing bug.
         Host::App => worker::Response::ok(
             "The editor is not deployed yet. Share links are served from view.",
         ),
