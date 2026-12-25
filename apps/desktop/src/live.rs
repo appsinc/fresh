@@ -39,6 +39,22 @@ pub(crate) fn scene_live(s: &mut State) {
 /// effect is a reflow: every child below moves. Padding on the button the seed
 /// opens with is a real edit and a boring screenshot — the button has no
 /// children to push around.
+/// Scene setup: the same document, in the document's dark mode.
+///
+/// The editor's chrome is left alone on purpose. The pair of captures this
+/// produces is the whole argument: one file, two modes, and the chrome
+/// identical across both because artwork does not follow the app theme.
+pub(crate) fn scene_mode(s: &mut State) {
+    scene_live(s);
+    crate::navigate(s, &Key::Text("m".into()));
+}
+
+/// Scene setup: a variable edited, repainting every node that uses it.
+pub(crate) fn scene_variable(s: &mut State) {
+    scene_live(s);
+    crate::navigate(s, &Key::Text("v".into()));
+}
+
 pub(crate) fn scene_edited(s: &mut State) {
     scene_live(s);
     // Up to the top of the tree. It clamps, so overshooting is safe and the
@@ -77,10 +93,29 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
         // moved one notch", which is what the key means.
         Key::Text(c) if c == "[" || c == "]" => {
             let node = s.editor.selection().key()?;
-            let theme = crate::document::theme();
+            let theme = crate::document::theme(&s.editor);
             let forward = c == "]";
             let change = Field::ALL[s.field].step(&s.editor, node, forward, &theme)?;
             let command = client::layout::change(&s.editor, node, change, &theme);
+            s.editor.run(command).ok()?;
+            s.edits += 1;
+            Some(Handled::Commit)
+        }
+        // The **document's** mode, not the editor's theme. `t` flips the
+        // chrome and stays the gallery's; `m` flips the artwork. They look
+        // like the same control and are the one pair that must never be
+        // wired together (`0013-design-conventions.md`).
+        Key::Text(c) if c.eq_ignore_ascii_case("m") => {
+            s.mode_dark = !s.mode_dark;
+            Some(Handled::Commit)
+        }
+        // Cycle the focused colour variable's value, so a variable edit is
+        // reachable from the keyboard like a layout one. `v` for variable.
+        Key::Text(c) if c.eq_ignore_ascii_case("v") => {
+            let theme = crate::document::theme(&s.editor);
+            let (ns, token, _) = crate::document::brand_token(&theme, s.active())?;
+            let next = crate::document::next_brand(&theme, s.active());
+            let command = client::theme::set(&s.editor, ns, &token, &next)?;
             s.editor.run(command).ok()?;
             s.edits += 1;
             Some(Handled::Commit)
@@ -90,8 +125,11 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
         // so it cannot push a no-op onto the undo stack.
         Key::Text(c) if c.eq_ignore_ascii_case("a") => {
             let node = s.editor.selection().key()?;
-            let command =
-                client::layout::to_auto_layout(&s.editor, node, &crate::document::theme())?;
+            let command = client::layout::to_auto_layout(
+                &s.editor,
+                node,
+                &crate::document::theme(&s.editor),
+            )?;
             s.editor.run(command).ok()?;
             s.edits += 1;
             Some(Handled::Commit)
@@ -160,7 +198,10 @@ impl Field {
         use doc::layout::{Align, Axis, Dim};
 
         let parent = client::layout::parent_axis(editor, node, theme);
-        let layout = client::layout::layout_of(editor, node, parent, theme);
+        // Edits read the **base** layout, not the resolved one: changing the
+        // gap while previewing dark mode changes the gap, it does not author a
+        // `dark:` override. That is the variant matrix's job (D-33).
+        let layout = client::layout::layout_of(editor, node, parent, doc::Active::light(), theme);
         if !layout.flex {
             return None;
         }
@@ -263,7 +304,7 @@ pub(crate) fn live_view(s: &State, p: Palette) -> El {
                 )
                 .child(row().key("sp").grow(1.0))
                 .child(
-                    text("↑/↓ layer · ⇥ field · [ ] value · A auto layout · Z undo · Y redo · E exit")
+                    text("↑/↓ layer · ⇥ field · [ ] value · M mode · V brand · A auto · Z undo · E exit")
                         .font(label_style())
                         .color(c(p.text_faint)),
                 )
@@ -278,7 +319,7 @@ pub(crate) fn live_view(s: &State, p: Palette) -> El {
                 .key("stage")
                 .w_full()
                 .grow(1.0)
-                .child(screens::editor::live(p, &s.editor, s.field)),
+                .child(screens::editor::live(p, &s.editor, s.field, s.active())),
         )
 }
 
@@ -292,9 +333,9 @@ mod live_tests {
     /// The selected node's layout, as the inspector reads it.
     fn layout(s: &State) -> doc::Layout {
         let node = s.editor.selection().key().expect("a selection");
-        let theme = crate::document::theme();
+        let theme = crate::document::theme(&s.editor);
         let parent = client::layout::parent_axis(&s.editor, node, &theme);
-        client::layout::layout_of(&s.editor, node, parent, &theme)
+        client::layout::layout_of(&s.editor, node, parent, s.active(), &theme)
     }
 
     /// Move the inspector's focus to `field`.
@@ -530,12 +571,13 @@ mod live_tests {
         super::scene_edited(&mut edited);
 
         let rects = |s: &State| {
-            let theme = crate::document::theme();
-            let page = s.editor.children(client::ROOT)[0];
+            let theme = crate::document::theme(&s.editor);
+            let page = crate::document::page(&s.editor).expect("a page");
             client::layout::solve(
                 &s.editor,
                 page,
                 client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
+                s.active(),
                 &theme,
             )
         };
@@ -554,5 +596,107 @@ mod live_tests {
             before.len()
         );
         assert!(edited.editor.history().can_undo(), "and it is undoable");
+    }
+    #[test]
+    fn m_flips_the_documents_mode_and_leaves_the_chrome_alone() {
+        // The pair that must never be wired together: `t` is the editor's
+        // theme, `m` is the artwork's mode.
+        let mut s = live();
+        let chrome = s.dark;
+        assert!(!s.mode_dark);
+
+        assert_eq!(navigate(&mut s, &Key::Text("m".into())), Handled::Commit);
+        assert!(s.mode_dark, "the document's mode flipped");
+        assert_eq!(s.dark, chrome, "the editor's theme did not");
+
+        assert_eq!(navigate(&mut s, &Key::Text("t".into())), Handled::Commit);
+        assert_ne!(s.dark, chrome, "the chrome flipped");
+        assert!(s.mode_dark, "and the document's mode did not");
+    }
+
+    #[test]
+    fn the_mode_repaints_without_touching_the_document() {
+        let mut s = live();
+        let page = crate::document::page(&s.editor).expect("a page");
+        let before = s
+            .editor
+            .document()
+            .get(page, client::layout::CLASS)
+            .map(str::to_string);
+        let theme = crate::document::theme(&s.editor);
+        let light = client::paint::fill(&s.editor, page, s.active(), &theme);
+
+        navigate(&mut s, &Key::Text("m".into()));
+        let dark = client::paint::fill(&s.editor, page, s.active(), &theme);
+
+        assert_ne!(light, dark, "the canvas must repaint");
+        assert_eq!(
+            s.editor
+                .document()
+                .get(page, client::layout::CLASS)
+                .map(str::to_string),
+            before,
+            "and no class string may change"
+        );
+        assert!(
+            !s.editor.history().can_undo(),
+            "a mode switch is a view change, not an edit"
+        );
+    }
+
+    #[test]
+    fn v_edits_a_variable_and_z_puts_it_back() {
+        let mut s = live();
+        let theme = crate::document::theme(&s.editor);
+        let before = crate::document::brand_token(&theme, s.active()).expect("a brand");
+
+        assert_eq!(navigate(&mut s, &Key::Text("v".into())), Handled::Commit);
+        let after = crate::document::brand_token(&crate::document::theme(&s.editor), s.active())
+            .expect("a brand");
+        assert_ne!(after.2, before.2, "the variable changed");
+        assert!(s.editor.history().can_undo(), "and it is an edit");
+
+        navigate(&mut s, &Key::Text("z".into()));
+        let undone = crate::document::brand_token(&crate::document::theme(&s.editor), s.active())
+            .expect("a brand");
+        assert_eq!(undone.2, before.2);
+    }
+
+    #[test]
+    fn a_variable_edit_repaints_every_node_that_uses_it() {
+        // What a variable is for. The seed's button and nothing else carries
+        // `bg-brand`, so this also pins that the edit is not global.
+        let mut s = live();
+        let theme = crate::document::theme(&s.editor);
+        let fills = |s: &State, theme: &doc::theme::Theme| {
+            client::tree::rows(&s.editor)
+                .iter()
+                .map(|r| client::paint::fill(&s.editor, r.node, s.active(), theme))
+                .collect::<Vec<_>>()
+        };
+        let before = fills(&s, &theme);
+
+        navigate(&mut s, &Key::Text("v".into()));
+        let after = fills(&s, &crate::document::theme(&s.editor));
+
+        let changed = before.iter().zip(&after).filter(|(a, b)| a != b).count();
+        assert_eq!(changed, 1, "exactly the layers using the token moved");
+    }
+
+    #[test]
+    fn the_mode_scene_differs_from_the_plain_one_in_paint_and_not_in_chrome() {
+        let mut plain = State::default();
+        super::scene_live(&mut plain);
+        let mut moded = State::default();
+        super::scene_mode(&mut moded);
+
+        assert_eq!(plain.dark, moded.dark, "the chrome is identical");
+        assert_ne!(plain.mode_dark, moded.mode_dark);
+        let page = crate::document::page(&plain.editor).expect("a page");
+        let theme = crate::document::theme(&plain.editor);
+        assert_ne!(
+            client::paint::fill(&plain.editor, page, plain.active(), &theme),
+            client::paint::fill(&moded.editor, page, moded.active(), &theme),
+        );
     }
 }

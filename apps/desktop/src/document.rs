@@ -18,7 +18,8 @@ use client::tree::{Kind, NAME, TAG};
 use client::{Command, Editor, Place, ROOT};
 use crdt::{NodeId, Op};
 use doc::layout::{Align, Axis, Sizing};
-use doc::theme::Theme;
+use doc::resolve::Active;
+use doc::theme::{Namespace, Theme};
 
 /// The actor this shell edits as.
 ///
@@ -37,39 +38,56 @@ struct Seed {
     class: &'static str,
 }
 
-/// The document's own theme.
+/// The document's own variables.
 ///
-/// Not `crates/ui/tokens.css`: that is the editor's chrome, and artwork does not
-/// follow the app theme. A real file carries its own `@theme`, so the seed does
-/// too — and a document whose spacing came from our UI would lay out differently
-/// on a different build of the editor.
+/// Not `crates/ui/tokens.css`: that is the editor's chrome, and artwork does
+/// not follow the app theme. A real file carries its own `@theme`, so the seed
+/// does too — and a document whose colours came from our UI would be a
+/// different document on a different build of the editor.
+///
+/// **Paired by mode rather than by suffix.** `--color-page` is white and the
+/// page carries `dark:bg-ink` for the other mode, because `0004-tailwind-subset.md`
+/// fixes mode as the `dark:` variant. The `-lt` suffix in `crates/ui/tokens.css`
+/// is our chrome's convention and belongs to the editor, not to documents.
+pub(crate) const TOKENS: &[(Namespace, &str, &str)] = &[
+    (Namespace::Color, "page", "#FFFFFF"),
+    (Namespace::Color, "panel", "#F4F4F5"),
+    (Namespace::Color, "line", "#E4E4E7"),
+    (Namespace::Color, "ink", "#18181B"),
+    (Namespace::Color, "muted", "#A1A1AA"),
+    (Namespace::Color, "brand", "#2563EB"),
+    // The dark mode of the same design. One file, two modes — which is the
+    // whole argument for variables over two files that drift.
+    (Namespace::Color, "page-dark", "#111113"),
+    (Namespace::Color, "panel-dark", "#1C1C1F"),
+    (Namespace::Color, "line-dark", "#2A2A2F"),
+    (Namespace::Color, "ink-dark", "#F4F4F5"),
+    (Namespace::Color, "muted-dark", "#71717A"),
+    (Namespace::Color, "brand-dark", "#3B82F6"),
+    (Namespace::Spacing, "0", "0px"),
+    (Namespace::Spacing, "1", "4px"),
+    (Namespace::Spacing, "2", "8px"),
+    (Namespace::Spacing, "3", "12px"),
+    (Namespace::Spacing, "4", "16px"),
+    (Namespace::Spacing, "5", "20px"),
+    (Namespace::Spacing, "6", "24px"),
+    (Namespace::Spacing, "8", "32px"),
+    (Namespace::Spacing, "10", "40px"),
+    (Namespace::Spacing, "12", "48px"),
+    (Namespace::Spacing, "16", "64px"),
+    (Namespace::Spacing, "20", "80px"),
+    (Namespace::Spacing, "24", "96px"),
+];
+
+/// The seeded document's theme, read back out of the document.
+///
+/// Through the node rather than from [`TOKENS`], so every reader sees what the
+/// document actually holds — including after an edit. A helper that returned
+/// the constant would show the panel one thing and paint the canvas another,
+/// which is the defect class this whole track exists to remove.
 #[must_use]
-pub(crate) fn theme() -> Theme {
-    Theme::parse(
-        r"
-@theme {
-  --spacing-0: 0px;
-  --spacing-1: 4px;
-  --spacing-2: 8px;
-  --spacing-3: 12px;
-  --spacing-4: 16px;
-  --spacing-5: 20px;
-  --spacing-6: 24px;
-  --spacing-8: 32px;
-  --spacing-10: 40px;
-  --spacing-12: 48px;
-  --spacing-16: 64px;
-  --spacing-20: 80px;
-  --spacing-24: 96px;
-  --color-page: #FFFFFF;
-  --color-panel: #F4F4F5;
-  --color-line: #E4E4E7;
-  --color-ink: #27272A;
-  --color-muted: #A1A1AA;
-  --color-brand: #2563EB;
-}
-",
-    )
+pub(crate) fn theme(editor: &Editor) -> Theme {
+    client::theme::of(editor)
 }
 
 /// The box the seeded page is laid out into — D-16's desktop artboard.
@@ -84,7 +102,7 @@ const LAYERS: &[Seed] = &[
         depth: 0,
         name: "Checkout page",
         kind: Kind::Frame,
-        class: "flex flex-col gap-5 p-6 w-full bg-page",
+        class: "flex flex-col gap-5 p-6 w-full bg-page dark:bg-page-dark",
     },
     Seed {
         depth: 1,
@@ -96,49 +114,49 @@ const LAYERS: &[Seed] = &[
         depth: 2,
         name: "Logo",
         kind: Kind::Text,
-        class: "w-20 h-5 bg-ink",
+        class: "w-20 h-5 bg-ink dark:bg-ink-dark",
     },
     Seed {
         depth: 2,
         name: "Nav",
         kind: Kind::Frame,
-        class: "flex flex-row gap-3 h-5 w-24 bg-muted",
+        class: "flex flex-row gap-3 h-5 w-24 bg-muted dark:bg-muted-dark",
     },
     Seed {
         depth: 1,
         name: "Order summary",
         kind: Kind::Frame,
-        class: "flex flex-col gap-3 p-5 w-full bg-panel",
+        class: "flex flex-col gap-3 p-5 w-full bg-panel dark:bg-panel-dark",
     },
     Seed {
         depth: 2,
         name: "Heading",
         kind: Kind::Text,
-        class: "w-24 h-6 bg-ink",
+        class: "w-24 h-6 bg-ink dark:bg-ink-dark",
     },
     Seed {
         depth: 2,
         name: "LineItem",
         kind: Kind::Instance,
-        class: "flex flex-row items-center justify-between w-full h-8 bg-line",
+        class: "flex flex-row items-center justify-between w-full h-8 bg-line dark:bg-line-dark",
     },
     Seed {
         depth: 2,
         name: "Totals",
         kind: Kind::Frame,
-        class: "flex flex-row items-center justify-between w-full h-6 bg-line",
+        class: "flex flex-row items-center justify-between w-full h-6 bg-line dark:bg-line-dark",
     },
     Seed {
         depth: 1,
         name: "Button · Primary",
         kind: Kind::Instance,
-        class: "flex flex-row items-center justify-center w-full h-10 bg-brand",
+        class: "flex flex-row items-center justify-center w-full h-10 bg-brand dark:bg-brand-dark",
     },
     Seed {
         depth: 1,
         name: "Trust badges",
         kind: Kind::Frame,
-        class: "flex flex-row gap-2 w-full h-5 bg-muted",
+        class: "flex flex-row gap-2 w-full h-5 bg-muted dark:bg-muted-dark",
     },
 ];
 
@@ -173,6 +191,11 @@ pub(crate) fn seeded_unselected() -> Editor {
 
 fn build(select: bool) -> Editor {
     let mut editor = Editor::new(ACTOR);
+
+    // The theme first, because everything else resolves against it.
+    editor
+        .run(client::theme::create(TOKENS))
+        .expect("the theme must be expressible as a command");
 
     // `stack[d]` is the node currently open at depth `d`, so a seed row attaches
     // to whatever is above it. A flat list with depths is how the design file
@@ -246,10 +269,14 @@ fn build(select: bool) -> Editor {
 /// **Figma's words, not Tailwind's** (D-022). The designer reads `Horizontal`
 /// and `16`; the file carries `flex-row` and `p-4`.
 #[must_use]
-pub(crate) fn layout_fields(editor: &Editor, node: NodeId) -> Vec<(&'static str, String)> {
-    let theme = theme();
+pub(crate) fn layout_fields(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+) -> Vec<(&'static str, String)> {
+    let theme = theme(editor);
     let parent = client::layout::parent_axis(editor, node, &theme);
-    let layout = client::layout::layout_of(editor, node, parent, &theme);
+    let layout = client::layout::layout_of(editor, node, parent, active, &theme);
     if !layout.flex {
         // An honest empty state. A frame that is not auto layout has no
         // direction or gap, and showing zeroes would invent values it does not
@@ -326,20 +353,22 @@ fn number(value: f32) -> String {
     }
 }
 
-/// The seeded document as a canvas scene.
+/// The seeded document as a canvas scene, in the mode in force.
 ///
-/// This is the whole pipeline in one function: the document's class strings are
-/// read as layout, `rune-layout` solves them, and the rectangles that come back
-/// become GPU instances. Nothing between the inspector and the pixels is faked,
-/// which is what makes a reflow in a screenshot evidence rather than a claim.
+/// The whole pipeline in one function: the document's class strings are
+/// resolved against the mode, read as layout, solved by `rune-layout`, and the
+/// rectangles that come back become GPU instances with colours the document's
+/// own variables supply. Nothing between the token panel and the pixels is
+/// faked, which is what makes a mode switch in a screenshot evidence rather
+/// than a claim.
 ///
 /// Canvas content is **not Rune elements** (D-005) — these are instances in one
 /// Rune element owning a custom draw.
 #[must_use]
-pub(crate) fn scene(editor: &Editor) -> Scene {
-    let theme = theme();
+pub(crate) fn scene(editor: &Editor, active: Active, chrome_line: [f32; 4]) -> Scene {
+    let theme = theme(editor);
     let mut scene = Scene::new();
-    let Some(page) = editor.children(ROOT).first().copied() else {
+    let Some(page) = page(editor) else {
         return scene;
     };
 
@@ -347,16 +376,33 @@ pub(crate) fn scene(editor: &Editor) -> Scene {
     // canvas rather than as a panel bolted to the edge.
     const INSET: f32 = 48.0;
 
-    for rect in client::layout::solve(editor, page, Space::Fixed(PAGE.0, PAGE.1), &theme) {
+    for rect in client::layout::solve(editor, page, Space::Fixed(PAGE.0, PAGE.1), active, &theme) {
         let selected = editor.selection().contains(rect.node);
+        // **The page gets an edge from the chrome, not from the artwork.**
+        // `AGENTS.md` records this one: a dark page on a dark canvas is within
+        // a shade of it, so an unbordered plate has no edge and the design
+        // reads as bars floating on nothing. The fill is the document's and
+        // does not flip with the app theme; the edge is the editor's and does,
+        // exactly like the selection ring beside it.
+        let edge = rect.node == page && !selected;
         scene.push(Node {
             rect: [rect.x + INSET, rect.y + INSET, rect.w, rect.h],
             radius: 4.0,
-            fill: fill_of(editor, rect.node, &theme),
+            fill: client::paint::fill(editor, rect.node, active, &theme),
             // The selected node gets a ring, which is the only thing on the
             // canvas that follows the *editor* rather than the artwork.
-            border_width: if selected { 2.0 } else { 0.0 },
-            border: SELECTION_RING,
+            border_width: if selected {
+                2.0
+            } else if edge {
+                1.0
+            } else {
+                0.0
+            },
+            border: if selected {
+                SELECTION_RING
+            } else {
+                chrome_line
+            },
         });
     }
     scene
@@ -368,42 +414,61 @@ pub(crate) fn scene(editor: &Editor) -> Scene {
 /// into the artwork's own space. It is the editor's accent at both themes.
 const SELECTION_RING: [f32; 4] = [0.145, 0.388, 0.922, 1.0];
 
-/// A node's fill, from its `bg-*` class.
+/// The page — the document's first **layer**.
 ///
-/// Fill proper is parity §5 and belongs beside `Layout` in `crates/doc` when it
-/// lands. This reads the one utility the seed uses so the canvas shows a design
-/// rather than ten identical grey boxes — deliberately small, and deliberately
-/// here rather than in `doc`, so it is obvious it is not the real thing yet.
-fn fill_of(editor: &Editor, node: NodeId, theme: &Theme) -> [f32; 4] {
-    const TRANSPARENT: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
-    let class = editor
-        .document()
-        .get(node, client::layout::CLASS)
-        .unwrap_or_default();
-    let Some(token) = class
-        .split_whitespace()
-        .find_map(|utility| utility.strip_prefix("bg-"))
-    else {
-        return TRANSPARENT;
-    };
-    theme
-        .get(doc::theme::Namespace::Color, token)
-        .and_then(rgba)
-        .unwrap_or(TRANSPARENT)
+/// Not `children(ROOT)[0]`: the theme node is inserted first and is a child of
+/// the root too, so that index is the theme. `tree::rows` already filters it
+/// out, which makes this the one place the question is answered and the reason
+/// it is a function rather than an index anyone can retype.
+#[must_use]
+pub(crate) fn page(editor: &Editor) -> Option<NodeId> {
+    client::tree::rows(editor).first().map(|row| row.node)
 }
 
-/// `#RRGGBB` to straight RGBA in 0..=1.
-fn rgba(hex: &str) -> Option<[f32; 4]> {
-    let hex = hex.trim().strip_prefix('#')?;
-    if hex.len() != 6 {
-        return None;
-    }
-    let channel = |at: usize| {
-        u8::from_str_radix(hex.get(at..at + 2)?, 16)
-            .ok()
-            .map(|v| f32::from(v) / 255.0)
-    };
-    Some([channel(0)?, channel(2)?, channel(4)?, 1.0])
+/// The colour variables the token panel lists, in the mode in force.
+///
+/// In dark mode the `-dark` twins are shown and the light ones hidden, so the
+/// panel lists *the variables this mode uses* rather than every variable in the
+/// file. A list that showed both would be twice as long and half as useful, and
+/// the designer is looking at one mode at a time.
+#[must_use]
+pub(crate) fn colour_tokens(theme: &Theme, active: Active) -> Vec<(String, String)> {
+    theme
+        .tokens()
+        .into_iter()
+        .filter(|(ns, token, _)| *ns == Namespace::Color && token.ends_with("-dark") == active.dark)
+        .map(|(ns, token, value)| (Theme::property(ns, token), value.to_string()))
+        .collect()
+}
+
+/// The brand colour variable for the mode in force.
+///
+/// One token rather than a focus ring over all of them: the keyboard loop
+/// exists to prove a *variable edit* reaches the canvas, and a second focus
+/// model beside the inspector's would be two things to keep in step for no
+/// extra evidence. Picking a variable is a mouse affordance (D-27).
+#[must_use]
+pub(crate) fn brand_token(theme: &Theme, active: Active) -> Option<(Namespace, String, String)> {
+    let token = if active.dark { "brand-dark" } else { "brand" };
+    theme
+        .get(Namespace::Color, token)
+        .map(|value| (Namespace::Color, token.to_string(), value.to_string()))
+}
+
+/// The next value `V` cycles the brand colour to.
+///
+/// A short ring of real brand colours rather than a random walk, so the key is
+/// repeatable and a capture of it is reproducible.
+#[must_use]
+pub(crate) fn next_brand(theme: &Theme, active: Active) -> String {
+    const RING: &[&str] = &["#2563EB", "#DC2626", "#16A34A", "#9333EA"];
+    const RING_DARK: &[&str] = &["#3B82F6", "#EF4444", "#22C55E", "#A855F7"];
+    let ring = if active.dark { RING_DARK } else { RING };
+    let current = brand_token(theme, active).map(|(_, _, value)| value);
+    let at = current
+        .and_then(|value| ring.iter().position(|v| *v == value))
+        .unwrap_or(0);
+    ring[(at + 1) % ring.len()].to_string()
 }
 
 #[cfg(test)]
@@ -465,5 +530,75 @@ mod tests {
         let plain = rows.iter().find(|r| r.label == "Nav").expect("Nav");
         let fields = inspector_fields(&editor, plain.node);
         assert!(fields.iter().all(|(_, _, value)| value == "—"));
+    }
+    #[test]
+    fn the_seed_carries_its_own_theme_and_the_tree_does_not_show_it() {
+        // The theme is a node so that editing a variable is a command. It is
+        // not a layer, and the artboard draws ten.
+        let editor = seeded();
+        assert!(client::theme::node(&editor).is_some(), "a theme node");
+        assert_eq!(tree::rows(&editor).len(), LAYERS.len());
+    }
+
+    #[test]
+    fn the_page_is_the_first_layer_and_not_the_first_child() {
+        // `children(ROOT)[0]` is the theme now. Anything reading the page by
+        // index silently got the theme instead, which is why `page` exists.
+        let editor = seeded();
+        let page = page(&editor).expect("a page");
+        assert_eq!(
+            editor.document().get(page, tree::NAME),
+            Some(LAYERS[0].name)
+        );
+        assert_ne!(Some(page), client::theme::node(&editor));
+    }
+
+    #[test]
+    fn every_token_the_seed_uses_resolves_in_both_modes() {
+        // A `bg-*` naming a token the theme does not carry paints transparent,
+        // which on a white page is invisible rather than obviously broken.
+        let editor = seeded();
+        let theme = theme(&editor);
+        for active in [Active::light(), Active::dark()] {
+            for row in tree::rows(&editor) {
+                let fill = client::paint::fill(&editor, row.node, active, &theme);
+                let has_bg = editor
+                    .document()
+                    .get(row.node, client::layout::CLASS)
+                    .is_some_and(|c| c.contains("bg-"));
+                if has_bg {
+                    assert_ne!(
+                        fill,
+                        client::paint::NONE,
+                        "{} resolves to nothing (dark: {})",
+                        row.label,
+                        active.dark
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_mode_changes_what_the_page_paints() {
+        let editor = seeded();
+        let theme = theme(&editor);
+        let page = page(&editor).expect("a page");
+        assert_ne!(
+            client::paint::fill(&editor, page, Active::light(), &theme),
+            client::paint::fill(&editor, page, Active::dark(), &theme),
+        );
+    }
+
+    #[test]
+    fn the_token_panel_lists_the_modes_own_variables() {
+        let editor = seeded();
+        let theme = theme(&editor);
+        let light = colour_tokens(&theme, Active::light());
+        let dark = colour_tokens(&theme, Active::dark());
+        assert!(!light.is_empty() && !dark.is_empty());
+        assert_eq!(light.len(), dark.len(), "every colour is paired");
+        assert!(light.iter().all(|(name, _)| !name.ends_with("-dark")));
+        assert!(dark.iter().all(|(name, _)| name.ends_with("-dark")));
     }
 }

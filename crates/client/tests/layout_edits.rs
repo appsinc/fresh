@@ -4,6 +4,7 @@ use client::layout::{CLASS, Change, Space, change, layout_of, solve, to_auto_lay
 use client::{Command, Editor, Place, ROOT};
 use crdt::{NodeId, Op};
 use doc::layout::{Align, Axis, Dim, Justify, Sizing};
+use doc::resolve::Active;
 use doc::theme::Theme;
 
 #[cfg(target_arch = "wasm32")]
@@ -42,7 +43,7 @@ fn add(editor: &mut Editor, parent: NodeId, class: &str) -> NodeId {
 }
 
 fn width_of(editor: &Editor, node: NodeId) -> f32 {
-    solve(editor, node, Space::Content, &theme())
+    solve(editor, node, Space::Content, Active::light(), &theme())
         .into_iter()
         .find(|r| r.node == node)
         .expect("a rect")
@@ -132,7 +133,7 @@ fn every_change_variant_round_trips_through_the_document() {
     ] {
         let command = change(&editor, row, edit, &theme);
         editor.run(command).expect("edit");
-        let layout = layout_of(&editor, row, Axis::Row, &theme);
+        let layout = layout_of(&editor, row, Axis::Row, Active::light(), &theme);
         assert!(check(&layout), "{edit:?} did not survive: {layout:?}");
     }
 }
@@ -149,7 +150,7 @@ fn converting_a_block_frame_infers_a_column() {
     let command = to_auto_layout(&editor, frame, &theme()).expect("a conversion");
     editor.run(command).expect("convert");
 
-    let layout = layout_of(&editor, frame, Axis::Row, &theme());
+    let layout = layout_of(&editor, frame, Axis::Row, Active::light(), &theme());
     assert!(layout.flex);
     assert_eq!(layout.axis, Axis::Column);
 }
@@ -167,7 +168,7 @@ fn converting_guesses_nothing_but_the_direction() {
     let command = to_auto_layout(&editor, frame, &theme()).expect("a conversion");
     editor.run(command).expect("convert");
 
-    let layout = layout_of(&editor, frame, Axis::Row, &theme());
+    let layout = layout_of(&editor, frame, Axis::Row, Active::light(), &theme());
     assert_eq!(layout.gap, (0.0, 0.0));
     assert_eq!(layout.padding, [0.0; 4]);
 }

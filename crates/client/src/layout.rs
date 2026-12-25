@@ -24,6 +24,7 @@ use alloc::vec::Vec;
 
 use crdt::NodeId;
 use doc::class::parse;
+use doc::resolve::{Active, resolved_list};
 use doc::layout::{Align, Axis, Justify, Layout, Sizing, Wrap};
 use doc::theme::Theme;
 use rune_layout::prelude::*;
@@ -78,7 +79,13 @@ impl Space {
 /// way out. Forgetting that is the classic way to get a tree that looks right
 /// one level deep and collapses on the second.
 #[must_use]
-pub fn solve(editor: &Editor, root: NodeId, space: Space, theme: &Theme) -> Vec<Rect> {
+pub fn solve(
+    editor: &Editor,
+    root: NodeId,
+    space: Space,
+    active: Active,
+    theme: &Theme,
+) -> Vec<Rect> {
     // A root that is not in the document lays out to nothing. It is reachable:
     // a collaborator can remove the frame the viewport was showing between one
     // frame and the next, and inventing a zero-sized box for it would draw a
@@ -88,7 +95,7 @@ pub fn solve(editor: &Editor, root: NodeId, space: Space, theme: &Theme) -> Vec<
     }
 
     let mut nodes = Vec::new();
-    flatten(editor, root, usize::MAX, Axis::Row, theme, &mut nodes);
+    flatten(editor, root, usize::MAX, Axis::Row, active, theme, &mut nodes);
     if nodes.is_empty() {
         return Vec::new();
     }
@@ -213,10 +220,11 @@ fn flatten(
     node: NodeId,
     parent: usize,
     parent_axis: Axis,
+    active: Active,
     theme: &Theme,
     out: &mut Vec<Flat>,
 ) {
-    let layout = layout_of(editor, node, parent_axis, theme);
+    let layout = layout_of(editor, node, parent_axis, active, theme);
     let axis = layout.axis;
     let index = out.len();
     out.push(Flat {
@@ -226,7 +234,7 @@ fn flatten(
         parent_axis,
     });
     for child in editor.children(node) {
-        flatten(editor, child, index, axis, theme, out);
+        flatten(editor, child, index, axis, active, theme, out);
     }
 }
 
@@ -237,10 +245,32 @@ fn flatten(
 /// alternative — caching layout beside the class — is the second writable source
 /// of truth the whole design exists to avoid.
 #[must_use]
-pub fn layout_of(editor: &Editor, node: NodeId, parent_axis: Axis, theme: &Theme) -> Layout {
+pub fn layout_of(
+    editor: &Editor,
+    node: NodeId,
+    parent_axis: Axis,
+    active: Active,
+    theme: &Theme,
+) -> Layout {
+    Layout::read(&classes_of(editor, node, active, theme), parent_axis, theme)
+}
+
+/// A node's classes, with the variants in force already applied.
+///
+/// Everything that reads a node's appearance goes through here, so a mode can
+/// change *any* utility rather than only a colour — `dark:flex-col` is as valid
+/// as `dark:bg-ink`, and a resolver wired in only at the paint step would
+/// silently make modes a colour feature.
+#[must_use]
+pub fn classes_of(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    theme: &Theme,
+) -> doc::class::ClassList {
     let class = editor.document().get(node, CLASS).unwrap_or_default();
     let (classes, _) = parse(class, theme);
-    Layout::read(&classes, parent_axis, theme)
+    resolved_list(&classes, &active)
 }
 
 /// Lower a [`Layout`] to the engine's style.
@@ -357,6 +387,11 @@ pub enum Change {
 /// commands" worth having.
 #[must_use]
 pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> crate::Command {
+    // Edits are authored against the **base** layout, not the resolved one: a
+    // designer changing the gap while previewing dark mode is editing the gap,
+    // not creating a `dark:` override. Authoring a variant is the variant
+    // matrix's job (D-33), and doing it implicitly here would write overrides
+    // nobody asked for.
     let parent = parent_axis(editor, node, theme);
     let utility = match change {
         Change::Direction(axis) => axis.utility().into(),
@@ -381,7 +416,7 @@ pub fn parent_axis(editor: &Editor, node: NodeId, theme: &Theme) -> Axis {
         .document()
         .placement(node)
         .map_or(Axis::Row, |(parent, _)| {
-            layout_of(editor, parent, Axis::Row, theme).axis
+            layout_of(editor, parent, Axis::Row, Active::light(), theme).axis
         })
 }
 
@@ -399,7 +434,15 @@ pub fn parent_axis(editor: &Editor, node: NodeId, theme: &Theme) -> Axis {
 /// the control disabled rather than pushing a no-op onto the undo stack.
 #[must_use]
 pub fn to_auto_layout(editor: &Editor, node: NodeId, theme: &Theme) -> Option<crate::Command> {
-    if layout_of(editor, node, parent_axis(editor, node, theme), theme).flex {
+    if layout_of(
+        editor,
+        node,
+        parent_axis(editor, node, theme),
+        Active::light(),
+        theme,
+    )
+    .flex
+    {
         return None;
     }
     let axis = infer_axis(editor, node, theme);
@@ -417,7 +460,7 @@ pub fn to_auto_layout(editor: &Editor, node: NodeId, theme: &Theme) -> Option<cr
 /// "convert this" is usually a column. Fewer than two children has no
 /// arrangement to read, so it takes CSS's default rather than inventing one.
 fn infer_axis(editor: &Editor, node: NodeId, theme: &Theme) -> Axis {
-    let rects = solve(editor, node, Space::Content, theme);
+    let rects = solve(editor, node, Space::Content, Active::light(), theme);
     let children: Vec<&Rect> = editor
         .children(node)
         .iter()

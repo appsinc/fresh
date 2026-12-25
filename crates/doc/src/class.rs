@@ -212,7 +212,15 @@ impl ClassList {
     /// `ClassList` already, and re-checking them would make a round trip
     /// through this constructor lossy for anything the parser renames.
     #[must_use]
-    pub fn from_parts(accepted: Vec<Class>, inert: Vec<String>) -> Self {
+    pub fn from_parts(mut accepted: Vec<Class>, inert: Vec<String>) -> Self {
+        // **Canonical order, like `parse` produces.** `0004-tailwind-subset.md`
+        // says any other order "is rewritten to canonical order on serialise",
+        // and `text()` writes whatever order it is handed — so a list built
+        // here and not sorted serialises differently from the same list
+        // re-parsed, and a file's class strings stop being stable across an
+        // edit. Found by `resolution_is_a_fixed_point`; it had been true of
+        // every layout edit since `from_parts` was added.
+        accepted.sort_by(|a, b| a.section.cmp(&b.section).then(a.order.cmp(&b.order)));
         Self { accepted, inert }
     }
 

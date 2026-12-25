@@ -40,7 +40,9 @@ pub mod command;
 pub mod editor;
 pub mod history;
 pub mod layout;
+pub mod paint;
 pub mod selection;
+pub mod theme;
 pub mod tree;
 
 pub use command::{Command, Place, Refusal};

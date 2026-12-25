@@ -117,26 +117,104 @@ impl Theme {
             let Some((key, value)) = line.split_once(':') else {
                 continue;
             };
-            let (key, value) = (key.trim(), value.trim());
-            let Some(name) = key.strip_prefix("--") else {
-                continue;
-            };
-            if value.is_empty() {
-                continue;
-            }
-            match Namespace::ALL.iter().find_map(|ns| {
-                name.strip_prefix(ns.prefix())
-                    .and_then(|rest| rest.strip_prefix('-').map(|token| (*ns, token)))
-            }) {
-                Some((ns, token)) => {
-                    theme
-                        .entries
-                        .insert((ns, token.to_string()), value.to_string());
-                }
-                None => theme.unknown.push(name.to_string()),
-            }
+            theme.declare(key.trim(), value.trim());
         }
         theme
+    }
+
+    /// The tag of the node that holds the theme (`0036-variables-and-modes.md`).
+    ///
+    /// A reserved tag rather than a reserved id, following the convention
+    /// `0004-jsx-subset.md` already set with `#text` and `#frag`: not an element
+    /// name, so it cannot collide with one.
+    pub const NODE_TAG: &str = "#theme";
+
+    /// Build a theme from a node's properties.
+    ///
+    /// **The theme is a node in the document**, so that editing a variable is a
+    /// `Command` like every other edit — undo, sync and MCP stay one path. A
+    /// variable reaching a side file would be the second write path the editing
+    /// loop exists to prevent, and it would be the one carrying the values every
+    /// other edit depends on.
+    ///
+    /// Keys are the custom property verbatim (`--color-accent`), so the node and
+    /// the serialised `theme.css` carry the same strings and neither has to be
+    /// translated into the other.
+    pub fn from_node<'a>(props: impl Iterator<Item = (&'a str, &'a str)>) -> Self {
+        let mut theme = Self::default();
+        for (key, value) in props {
+            theme.declare(key, value);
+        }
+        theme
+    }
+
+    /// Take one `--name: value` declaration, from CSS or from a node.
+    ///
+    /// Shared so a theme read from a file and one read from a node cannot drift
+    /// on what counts as a known namespace.
+    fn declare(&mut self, key: &str, value: &str) {
+        let Some(name) = key.strip_prefix("--") else {
+            return;
+        };
+        if value.is_empty() {
+            return;
+        }
+        match Namespace::ALL.iter().find_map(|ns| {
+            name.strip_prefix(ns.prefix())
+                .and_then(|rest| rest.strip_prefix('-').map(|token| (*ns, token)))
+        }) {
+            Some((ns, token)) => {
+                self.entries.insert((ns, token.to_string()), value.to_string());
+            }
+            None => self.unknown.push(name.to_string()),
+        }
+    }
+
+    /// Set a variable's value.
+    ///
+    /// The in-memory half of an edit. The document half is a `Command::Set` on
+    /// the theme node — this is what the canvas reads after one.
+    pub fn set(&mut self, ns: Namespace, token: &str, value: &str) {
+        self.entries
+            .insert((ns, token.to_string()), value.to_string());
+    }
+
+    /// The custom-property name a token serialises to.
+    #[must_use]
+    pub fn property(ns: Namespace, token: &str) -> String {
+        alloc::format!("--{}-{}", ns.prefix(), token)
+    }
+
+    /// Every token, in namespace then name order.
+    ///
+    /// Ordered because it is what the tokens panel lists and what `to_css`
+    /// writes, and an unordered theme would produce a different file on every
+    /// save — a diff of noise in a format whose whole promise is a readable one.
+    #[must_use]
+    pub fn tokens(&self) -> Vec<(Namespace, &str, &str)> {
+        self.entries
+            .iter()
+            .map(|((ns, token), value)| (*ns, token.as_str(), value.as_str()))
+            .collect()
+    }
+
+    /// The `@theme { … }` block this theme serialises to.
+    ///
+    /// The node is the runtime model and the file is what gets written at commit
+    /// time — the same split the tree already has with JSX
+    /// (`0008-collaboration.md`: CRDT the tree, not the text).
+    #[must_use]
+    pub fn to_css(&self) -> String {
+        let mut out = String::from("@theme {\n");
+        for (ns, token, value) in self.tokens() {
+            out.push_str("  ");
+            out.push_str(&Self::property(ns, token));
+            out.push_str(": ");
+            out.push_str(value);
+            out.push_str(";\n");
+        }
+        out.push_str("}\n");
+        out
     }
 
     /// Resolve a token, e.g. `(Color, "accent")` for `bg-accent`.
