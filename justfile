@@ -150,8 +150,10 @@ db-down:
 # Adding `-p crdt` here would run zero tests and exit 0 — green and meaningless.
 # `mcp` has no tests yet. Both are follow-ups in 0014-test-harness.
 #
-# `client` and `sync` each keep their own property suite behind
-# `cfg(not(wasm32))` for that same proptest reason, so what runs there is their
-# unit and integration tests — the same code, which is the point.
+# What runs on wasm32 is every suite that is not itself a proptest harness:
+# `client`'s unit and integration tests and `sync`'s offline suite all run
+# there, while `client/tests/properties.rs` and `sync/tests/convergence.rs` are
+# `cfg(not(wasm32))` for the fork reason above. The code under test is the same
+# either way, which is the point.
 test-wasm:
     cargo test --target wasm32-unknown-unknown -p doc -p sync -p client
