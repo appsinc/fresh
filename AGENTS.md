@@ -304,16 +304,15 @@ Before reporting *anything* done:
    change did nothing"* and send you back to code that was never the problem. **The edit
    that matched nothing is the worst**, because the others leave the old artifact
    somewhere you can look at and that one leaves a file identical to the one you meant to
-   write: an empty diff is indistinguishable from "no change was needed". Twice in one day
-   here — once as a scripted replace that silently matched nothing, once as a `pub use`
-   left uncommitted while local CI stayed green against a file the pushed branch did not
-   have.
+   write: an empty diff is indistinguishable from "no change was needed".
 
    **So prove the apparatus is pointed at it** — a timestamp, a hash, a deliberately wrong
    value you expect to watch fail, and **for a split or a move, the test count is the
-   hash**. A suite that is smaller than it was still reports `ok`: five tests were lost
-   here to a truncating rewrite and the count went 35 → 30 unnoticed. What this buys is
-   not catching the bug; it is not spending twenty minutes doubting correct code.
+   hash**, since a suite that is smaller than it was still reports `ok`. **A green gate
+   proves something only about the content it ran on**, which takes three checks and not
+   one: the tree is clean, the SHA matches the remote, and the run started *after* the
+   last commit. A clean `git status` answers only the first. What this buys is not
+   catching the bug; it is not spending twenty minutes doubting correct code.
 
 **Where this leaves the rule.** Rules 1 to 4 all assume the thing in front of you is the
 thing you meant to look at, and rule 5 is the one that fails silently when it is not. So
