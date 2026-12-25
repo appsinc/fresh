@@ -63,8 +63,12 @@ wasm-bindgen-test = "0.3"
 authz = { path = "crates/authz" }
 crdt = { path = "crates/crdt" }
 apiauth = { path = "crates/apiauth" }
+doc = { path = "crates/doc" }
 docwire = { path = "crates/docwire" }
 ids = { path = "crates/ids" }
+# mcp joins this table when a member takes it: apps/api with the remote
+# transport, apps/desktop with the local one. Declared at point of use, so an
+# unused-dependency warning never becomes background noise.
 store = { path = "crates/store" }
 jwt-compact = { version = "0.8", default-features = false, features = ["ed25519-dalek"] }
 # The concrete key type jwt-compact verifies with; it does not re-export it.

@@ -1,0 +1,439 @@
+//! The tools, named at the level a designer thinks.
+//!
+//! **Intent, not primitives** (`0009-mcp-surface.md`). The set is closed:
+//! adding one is a decision, because every tool is something an agent will
+//! lean on and we will have to keep behaving the same way forever.
+//!
+//! What is deliberately *not* here yet, and why — so the gaps read as choices
+//! rather than oversights:
+//!
+//! - `convert_to_auto_layout`, `add_breakpoint_variant` — auto layout does not
+//!   exist in the tree yet (track B owns it). A tool that pretends to apply it
+//!   would be a tool that lies.
+//! - `generate_image`, `generate_svg` — **we never call a model** (D-036). If
+//!   these ever exist they are the agent's own generation being placed, not
+//!   ours being invoked.
+//! - `create_component`, `apply_preset` — `crates/doc` can expand components,
+//!   but nothing yet stores a component *library* for a tool to add to.
+
+use crate::Host;
+use crate::diff::{Change, Diff};
+use crate::tool::{Tool, ToolError, ToolResult};
+use crdt::{FracIndex, NodeId, Op, Stamp};
+use serde_json::{Map, Value, json};
+
+/// Every tool, in the order `tools/list` presents them: reads first, because
+/// an agent that mutates before it looks is the one that wrecks a file.
+#[must_use]
+pub fn all() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "get_document",
+            description: "The resolved node tree: every live node, its parent, and its \
+                          properties. Start here — read before you write.",
+            input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+        },
+        Tool {
+            name: "get_node",
+            description: "One node with its properties and children.",
+            input_schema: json!({
+                "type": "object",
+                "properties": { "node": { "type": "integer", "description": "Node id." } },
+                "required": ["node"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "get_tokens",
+            description: "The design token set this document is built against — colours, \
+                          spacing, type. Style with these names, never with raw values.",
+            input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+        },
+        Tool {
+            name: "set_properties",
+            description: "Set one or more properties on a node, as one undoable step. \
+                          Pass dryRun to see the diff without applying it.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "node": { "type": "integer" },
+                    "properties": {
+                        "type": "object",
+                        "description": "Property name to value.",
+                        "additionalProperties": { "type": "string" },
+                    },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["node", "properties"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "create_frame",
+            description: "Create a frame under a parent, optionally with properties. \
+                          Frames are the structural unit; everything else lives inside one.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "parent": { "type": "integer" },
+                    "properties": { "type": "object", "additionalProperties": { "type": "string" } },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["parent"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "move_node",
+            description: "Reparent a node. Identity survives the move, so references and \
+                          comments follow it.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "node": { "type": "integer" },
+                    "parent": { "type": "integer" },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["node", "parent"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "remove_node",
+            description: "Remove a node and its descendants. Removal is permanent — undo \
+                          re-creates under a new id rather than resurrecting this one.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "node": { "type": "integer" },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["node"],
+                "additionalProperties": false,
+            }),
+        },
+    ]
+}
+
+/// Run a tool by name.
+///
+/// # Errors
+/// [`ToolError`], structured so the caller can branch on it.
+pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResult, ToolError> {
+    match name {
+        "get_document" => get_document(host),
+        "get_node" => get_node(host, args),
+        "get_tokens" => get_tokens(host),
+        "set_properties" => set_properties(host, args),
+        "create_frame" => create_frame(host, args),
+        "move_node" => move_node(host, args),
+        "remove_node" => remove_node(host, args),
+        _ => Err(ToolError::BadParameter {
+            parameter: "name",
+            expected: "a known tool",
+            got: format!("{name:?}"),
+        }),
+    }
+}
+
+// ---- reads -----------------------------------------------------------------
+
+fn get_document<H: Host>(host: &H) -> Result<ToolResult, ToolError> {
+    let doc = host.document();
+    let nodes: Vec<Value> = doc
+        .nodes()
+        .into_iter()
+        .filter(|n| !doc.is_removed(*n))
+        .map(|n| node_json(doc, n))
+        .collect();
+    Ok(ToolResult::read(json!({ "nodes": nodes })))
+}
+
+fn get_node<H: Host>(host: &H, args: &Value) -> Result<ToolResult, ToolError> {
+    let node = node_arg(args, "node")?;
+    let doc = host.document();
+    live(doc, node)?;
+    Ok(ToolResult::read(node_json(doc, node)))
+}
+
+fn get_tokens<H: Host>(host: &H) -> Result<ToolResult, ToolError> {
+    let theme = host.theme().ok_or(ToolError::NoTheme)?;
+    // Enumerated here rather than taken from `doc::Namespace::ALL`, which is
+    // private. Listing them is the smaller evil: the alternative is widening
+    // another track's crate to suit this one. If `crates/doc` gains an owner,
+    // making that constant public and deleting this list is the right fix.
+    const NAMESPACES: [doc::Namespace; 8] = [
+        doc::Namespace::Color,
+        doc::Namespace::Spacing,
+        doc::Namespace::Radius,
+        doc::Namespace::Text,
+        doc::Namespace::Font,
+        doc::Namespace::FontWeight,
+        doc::Namespace::Leading,
+        doc::Namespace::Tracking,
+    ];
+
+    let mut sets = Map::new();
+    for ns in NAMESPACES {
+        let names: Vec<&str> = theme.names(ns);
+        if !names.is_empty() {
+            sets.insert(ns.prefix().to_owned(), json!(names));
+        }
+    }
+    Ok(ToolResult::read(json!({ "tokens": sets })))
+}
+
+fn node_json(doc: &crdt::Document, node: NodeId) -> Value {
+    let properties: Map<String, Value> = doc
+        .properties(node)
+        .into_iter()
+        .map(|(k, v)| (k, Value::String(v)))
+        .collect();
+    json!({
+        "id": node,
+        "parent": doc.placement(node).map(|(parent, _)| parent),
+        "properties": properties,
+        "children": doc.children(node),
+    })
+}
+
+// ---- writes ----------------------------------------------------------------
+
+fn set_properties<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolError> {
+    let node = node_arg(args, "node")?;
+    live(host.document(), node)?;
+
+    let properties =
+        args.get("properties")
+            .and_then(Value::as_object)
+            .ok_or(ToolError::MissingParameter {
+                parameter: "properties",
+            })?;
+
+    let mut diff = Diff::new();
+    let mut ops = Vec::with_capacity(properties.len());
+    // Sorted, so the same call produces the same diff every time — an agent
+    // diffing two previews should not see map iteration order.
+    let mut entries: Vec<_> = properties.iter().collect();
+    entries.sort_by_key(|(k, _)| k.as_str());
+
+    for (key, value) in entries {
+        let value = value.as_str().ok_or(ToolError::BadParameter {
+            parameter: "properties",
+            expected: "string values",
+            got: value.to_string(),
+        })?;
+        diff.push(Change::SetProperty {
+            node,
+            key: key.clone(),
+            from: host.document().get(node, key).map(ToOwned::to_owned),
+            to: value.to_owned(),
+        });
+        ops.push(Op::SetProperty {
+            node,
+            key: key.clone(),
+            value: value.to_owned(),
+            stamp: stamp(host),
+        });
+    }
+
+    finish(host, ops, diff, args, json!({ "node": node }))
+}
+
+fn create_frame<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolError> {
+    let parent = node_arg(args, "parent")?;
+    // The root is id 0 and is not a node anybody inserted, so it is allowed to
+    // be absent from the document while still being a valid parent.
+    if parent != 0 {
+        live(host.document(), parent)?;
+    }
+
+    let node = next_node_id(host.document());
+    let index = append_index(host.document(), parent);
+    let mut diff = Diff::new();
+    diff.push(Change::CreateNode { node, parent });
+
+    let mut ops = vec![Op::InsertNode {
+        node,
+        parent,
+        index,
+        stamp: stamp(host),
+    }];
+
+    if let Some(properties) = args.get("properties").and_then(Value::as_object) {
+        let mut entries: Vec<_> = properties.iter().collect();
+        entries.sort_by_key(|(k, _)| k.as_str());
+        for (key, value) in entries {
+            let value = value.as_str().ok_or(ToolError::BadParameter {
+                parameter: "properties",
+                expected: "string values",
+                got: value.to_string(),
+            })?;
+            diff.push(Change::SetProperty {
+                node,
+                key: key.clone(),
+                from: None,
+                to: value.to_owned(),
+            });
+            ops.push(Op::SetProperty {
+                node,
+                key: key.clone(),
+                value: value.to_owned(),
+                stamp: stamp(host),
+            });
+        }
+    }
+
+    finish(host, ops, diff, args, json!({ "node": node }))
+}
+
+fn move_node<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolError> {
+    let node = node_arg(args, "node")?;
+    let parent = node_arg(args, "parent")?;
+    live(host.document(), node)?;
+    if parent != 0 {
+        live(host.document(), parent)?;
+    }
+
+    // A node cannot be moved inside its own subtree. The CRDT would accept the
+    // ops and the tree would stop being a tree.
+    if parent == node || descends_from(host.document(), parent, node) {
+        return Err(ToolError::WouldCycle { node, parent });
+    }
+
+    let from_parent = host.document().placement(node).map_or(0, |(p, _)| p);
+    let index = append_index(host.document(), parent);
+    let mut diff = Diff::new();
+    diff.push(Change::MoveNode {
+        node,
+        from_parent,
+        to_parent: parent,
+    });
+
+    let ops = vec![Op::MoveNode {
+        node,
+        parent,
+        index,
+        stamp: stamp(host),
+    }];
+    finish(
+        host,
+        ops,
+        diff,
+        args,
+        json!({ "node": node, "parent": parent }),
+    )
+}
+
+fn remove_node<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolError> {
+    let node = node_arg(args, "node")?;
+    live(host.document(), node)?;
+
+    let descendants = subtree(host.document(), node);
+    let mut diff = Diff::new();
+    diff.push(Change::RemoveNode {
+        node,
+        descendants: descendants.len(),
+    });
+
+    // Only the node itself: the CRDT treats a removed parent's subtree as
+    // detached, and tombstoning each descendant separately would make undo
+    // re-create them individually under new ids.
+    let ops = vec![Op::RemoveNode {
+        node,
+        stamp: stamp(host),
+    }];
+    finish(
+        host,
+        ops,
+        diff,
+        args,
+        json!({ "node": node, "descendants": descendants.len() }),
+    )
+}
+
+// ---- shared ----------------------------------------------------------------
+
+/// Apply, or preview. The single place `dryRun` is honoured, so a tool cannot
+/// forget to support it.
+fn finish<H: Host>(
+    host: &mut H,
+    ops: Vec<Op>,
+    diff: Diff,
+    args: &Value,
+    applied: Value,
+) -> Result<ToolResult, ToolError> {
+    if args.get("dryRun").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok(ToolResult::previewed(diff));
+    }
+    host.apply(&ops)
+        .map_err(|e| ToolError::HostRefused { message: e.message })?;
+    Ok(ToolResult::applied(applied, diff))
+}
+
+fn stamp<H: Host>(host: &mut H) -> Stamp {
+    Stamp::new(host.next_lamport(), host.actor())
+}
+
+fn node_arg(args: &Value, name: &'static str) -> Result<NodeId, ToolError> {
+    let value = args
+        .get(name)
+        .ok_or(ToolError::MissingParameter { parameter: name })?;
+    value.as_u64().ok_or_else(|| ToolError::BadParameter {
+        parameter: name,
+        expected: "an integer node id",
+        got: value.to_string(),
+    })
+}
+
+/// A node that exists and has not been removed.
+fn live(doc: &crdt::Document, node: NodeId) -> Result<(), ToolError> {
+    if doc.is_removed(node) {
+        return Err(ToolError::NodeRemoved { node });
+    }
+    if !doc.nodes().contains(&node) {
+        return Err(ToolError::NoSuchNode { node });
+    }
+    Ok(())
+}
+
+/// Ids are allocated by the host's document rather than by the caller, so two
+/// agents cannot pick the same one.
+fn next_node_id(doc: &crdt::Document) -> NodeId {
+    doc.nodes().iter().copied().max().unwrap_or(0) + 1
+}
+
+fn append_index(doc: &crdt::Document, parent: NodeId) -> FracIndex {
+    let siblings = doc.children(parent);
+    let last = siblings
+        .last()
+        .and_then(|n| doc.placement(*n))
+        .map(|(_, i)| i);
+    FracIndex::between(last.as_ref(), None)
+}
+
+fn descends_from(doc: &crdt::Document, candidate: NodeId, ancestor: NodeId) -> bool {
+    let mut current = candidate;
+    // Bounded by the node count, so a cycle already in the tree cannot hang us.
+    for _ in 0..doc.nodes().len().saturating_add(1) {
+        match doc.placement(current) {
+            Some((parent, _)) if parent == ancestor => return true,
+            Some((parent, _)) => current = parent,
+            None => return false,
+        }
+    }
+    false
+}
+
+fn subtree(doc: &crdt::Document, root: NodeId) -> Vec<NodeId> {
+    let mut found = Vec::new();
+    let mut stack = doc.children(root);
+    while let Some(node) = stack.pop() {
+        if doc.is_removed(node) {
+            continue;
+        }
+        found.push(node);
+        stack.extend(doc.children(node));
+    }
+    found
+}
