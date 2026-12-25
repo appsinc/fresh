@@ -82,6 +82,14 @@ pub struct Row {
 pub fn rows(editor: &Editor) -> Vec<Row> {
     let mut out = Vec::new();
     for child in editor.children(ROOT) {
+        // The theme is a node (`0036-variables-and-modes.md`) and it is not a
+        // layer. A layer panel shows layers, so it is skipped here — which also
+        // means a user can neither select nor delete it. That is correct for
+        // the theme and would be a bug for anything else, which is why the
+        // filter is one exact tag rather than a class of hidden nodes.
+        if editor.document().get(child, TAG) == Some(crate::theme::TAG_VALUE) {
+            continue;
+        }
         walk(editor, child, 0, &mut out);
     }
     out

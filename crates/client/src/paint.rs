@@ -1,0 +1,85 @@
+//! A node's colour, resolved through the theme and the mode in force.
+//!
+//! `0036-variables-and-modes.md`. This is the step that makes a variable
+//! *visible*: `bg-page` is a token name, the theme turns it into a value, and
+//! the mode decides which class won on the way in.
+//!
+//! It lives here rather than in `apps/desktop` because both shells paint the
+//! same document, and a second copy would be a second answer to "what colour is
+//! this" — which is the whole class of bug `0036` exists to prevent.
+//!
+//! **Not the full Fill section.** Parity §5 has gradients, images, multiple
+//! fills and blend modes, and none of them are here. What is here is the one
+//! utility family a document needs before any of that is worth having.
+
+use doc::class::ClassList;
+use doc::resolve::Active;
+use doc::theme::{Namespace, Theme};
+
+use crdt::NodeId;
+
+use crate::editor::Editor;
+use crate::layout::classes_of;
+
+/// Straight (non-premultiplied) RGBA, 0..=1, in **sRGB** — the space
+/// `canvas::Node::fill` takes (D-065).
+pub type Rgba = [f32; 4];
+
+/// Fully transparent: what a node with no fill paints.
+pub const NONE: Rgba = [0.0, 0.0, 0.0, 0.0];
+
+/// A node's background colour in the mode in force.
+#[must_use]
+pub fn fill(editor: &Editor, node: NodeId, active: Active, theme: &Theme) -> Rgba {
+    from_classes(&classes_of(editor, node, active, theme), theme)
+}
+
+/// The `bg-*` colour in an already-resolved class list.
+#[must_use]
+pub fn from_classes(classes: &ClassList, theme: &Theme) -> Rgba {
+    classes
+        .accepted()
+        .iter()
+        // Last wins. The list is canonically ordered and `conflict::merge` has
+        // already removed anything overridden, so there is normally one — but
+        // an inert class cannot be ruled out of the file and taking the last
+        // keeps this agreeing with CSS if one ever survives.
+        .filter_map(|class| class.utility.strip_prefix("bg-"))
+        .next_back()
+        .and_then(|token| theme.get(Namespace::Color, token))
+        .and_then(rgba)
+        .unwrap_or(NONE)
+}
+
+/// `#RRGGBB` or `#RGB` to straight RGBA.
+///
+/// Deliberately only hex. `0004-tailwind-subset.md` allows a colour token or an
+/// arbitrary colour, and a document whose tokens are `oklch()` is a document we
+/// cannot paint yet — **better transparent than wrong**, because a guessed
+/// colour on the canvas is a design decision we made for the user.
+#[must_use]
+pub fn rgba(hex: &str) -> Option<Rgba> {
+    let hex = hex.trim().strip_prefix('#')?;
+    let expand = |c: u8| f32::from(c) / 255.0;
+    match hex.len() {
+        3 => {
+            let mut out = [0.0; 4];
+            for (index, byte) in hex.as_bytes().iter().enumerate() {
+                let value = u8::from_str_radix(core::str::from_utf8(&[*byte]).ok()?, 16).ok()?;
+                // `#abc` is `#aabbcc`, so each nibble doubles.
+                out[index] = expand(value * 17);
+            }
+            out[3] = 1.0;
+            Some(out)
+        }
+        6 => {
+            let channel = |at: usize| {
+                u8::from_str_radix(hex.get(at..at + 2)?, 16)
+                    .ok()
+                    .map(expand)
+            };
+            Some([channel(0)?, channel(2)?, channel(4)?, 1.0])
+        }
+        _ => None,
+    }
+}
