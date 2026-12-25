@@ -5,82 +5,24 @@
 //! operation and must be tested as such."*
 //!
 //! **Not one of these opens a socket.** The `Loopback` transport puts both ends
-//! in the process, and a `Room` below replays `DocRoom`'s contract — assign an
-//! actor, echo with it, keep a log. A test that needed a network would be marked
-//! flaky and then ignored, and the behaviour it covers is the behaviour a
-//! laptop lid-close exercises several times a day.
+//! in the process and `sync::Room` is the room — the same contract
+//! `examples/room.rs` serves and `tests/socket.rs` drives over a real one
+//! (D-068). A test that needed a network would be marked flaky and then
+//! ignored, and the behaviour it covers is the behaviour a laptop lid-close
+//! exercises several times a day.
 
-use crdt::{Document, FracIndex, Op, Stamp};
-use docwire::{ClientMessage, ServerMessage, WireOp};
+use crdt::{FracIndex, Op, Stamp};
+use docwire::{ClientMessage, ServerMessage};
 use sync::{Loopback, Status, SyncClient, Transport};
+
+mod common;
+use common::Fixture as Room;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
 #[cfg(target_arch = "wasm32")]
 wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_node_experimental);
-
-/// `DocRoom`'s contract, in the process.
-///
-/// Mirrors `apps/api/src/doc_room.rs`: actors start at **1**, the actor comes
-/// from the connection and never from the message, the log is the state, and a
-/// batch is accepted whole or not at all.
-#[derive(Debug, Default)]
-struct Room {
-    log: Vec<WireOp>,
-    next_actor: u32,
-}
-
-impl Room {
-    fn new() -> Self {
-        Self {
-            log: Vec::new(),
-            next_actor: 1,
-        }
-    }
-
-    fn join(&mut self) -> u32 {
-        let actor = self.next_actor;
-        self.next_actor += 1;
-        actor
-    }
-
-    /// Take what a client sent and produce what the room would send back.
-    fn serve(&mut self, actor: u32, sent: Vec<ClientMessage>) -> Vec<ServerMessage> {
-        let mut out = Vec::new();
-        for message in sent {
-            match message {
-                // The fixture room is a sync room; MCP frames belong to the
-                // real one in apps/api and are not its business.
-                ClientMessage::Mcp { .. } => {}
-                ClientMessage::Sync => out.push(ServerMessage::Snapshot {
-                    ops: self.log.clone(),
-                }),
-                ClientMessage::Ops { ops } => {
-                    let mut accepted = Vec::new();
-                    for mut op in ops {
-                        op.actor = actor; // the room's, always
-                        accepted.push(op);
-                    }
-                    self.log.extend(accepted.iter().cloned());
-                    out.push(ServerMessage::Ops { ops: accepted });
-                }
-            }
-        }
-        out
-    }
-
-    /// What every converged client must agree on.
-    fn document(&self) -> Document {
-        let mut doc = Document::new();
-        for wire in &self.log {
-            if let Ok(op) = wire.clone().into_op(wire.actor) {
-                doc.apply(&op);
-            }
-        }
-        doc
-    }
-}
 
 /// Set a property on a node — the op every test below edits with.
 fn set(node: u64, key: &'static str, value: &'static str) -> impl FnOnce(Stamp) -> Op {
@@ -149,7 +91,7 @@ fn reconnecting_sends_the_queue_and_reaches_synced() {
 
     assert!(client.pending().is_empty(), "the queue drained");
     assert_eq!(client.status(), Status::Synced);
-    assert_eq!(room.log.len(), 2, "the room has both edits");
+    assert_eq!(room.log().len(), 2, "the room has both edits");
     assert_eq!(room.document().get(1, "text"), Some("Projects"));
 }
 
@@ -174,7 +116,7 @@ fn an_edit_in_flight_when_the_link_drops_is_resent() {
     exchange(&mut client, &mut room, actor);
 
     assert!(client.pending().is_empty());
-    assert_eq!(room.log.len(), 1, "the room received it after all");
+    assert_eq!(room.log().len(), 1, "the room received it after all");
 }
 
 /// The server's actor supersedes the optimistic one, deterministically, because
@@ -193,7 +135,7 @@ fn the_rooms_actor_replaces_the_optimistic_one() {
     client.edit(set(1, "class", "flex"));
     exchange(&mut client, &mut room, actor);
 
-    assert_eq!(room.log[0].actor, 1, "the room stamped it");
+    assert_eq!(room.log()[0].actor, 1, "the room stamped it");
     assert_eq!(client.document().get(1, "class"), Some("flex"));
     assert!(client.pending().is_empty(), "and the echo acknowledged it");
 }
@@ -356,7 +298,7 @@ fn replaying_the_queue_twice_changes_nothing() {
     client.connected();
     exchange(&mut client, &mut room, actor);
 
-    assert_eq!(room.log.len(), 2, "the room logged it twice");
+    assert_eq!(room.log().len(), 2, "the room logged it twice");
     assert_eq!(
         room.document().get(1, "class"),
         Some("flex"),
