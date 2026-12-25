@@ -29,6 +29,7 @@ pub mod conflict;
 pub mod error;
 pub mod family;
 pub mod jsx;
+pub mod layout;
 pub mod scope;
 pub mod stems;
 pub mod theme;
@@ -37,4 +38,5 @@ pub use class::{Class, ClassList, Report, Variant, VariantKind, parse as parse_c
 pub use conflict::{Group, merge as merge_classes};
 pub use error::Reject;
 pub use family::Section;
+pub use layout::{Align, Axis, Dim, Justify, Layout, Sizing, Wrap};
 pub use theme::{Namespace, Theme};
