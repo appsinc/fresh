@@ -88,11 +88,24 @@ jobs:
       - run: just test-wasm
       - run: just auth-check
 
-      # The exact canvas path against real Chrome. ubuntu-latest ships
-      # Chromium; `CHROME` names it because the harness looks for Chrome first.
+      # The exact canvas path against real Chrome.
+      #
+      # A runner has no GPU, so Vulkan needs a software implementation —
+      # `mesa-vulkan-drivers` provides lavapipe, which is a real Vulkan device
+      # that happens to run on the CPU. Without it `request_adapter` finds
+      # nothing and the suite fails, correctly, with "no GPU adapter".
+      #
+      # Chrome is found from the harness's own candidate list rather than named
+      # here: runner images move it between releases, and a wrong `CHROME`
+      # would be a confusing failure rather than a missing one.
+      - name: GPU and browser for the goldens
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers vulkan-tools
+          vulkaninfo --summary 2>/dev/null | head -20 || true
+          which google-chrome google-chrome-stable chromium chromium-browser || true
+
       - name: Canvas goldens
-        env:
-          CHROME: /usr/bin/chromium-browser
         run: just goldens
 
       # The three images a human needs when a golden moves.
