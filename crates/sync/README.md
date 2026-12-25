@@ -31,6 +31,31 @@ This crate owns transport and durability, not semantics.
   one, with selection, history and command validation attached, and two documents in one
   app is a divergence a user finds for you. `apps/web` edits through `Link`.
 - `room.rs` — the room contract as a pure state machine, with the I/O taken out.
+- `presence.rs` — who else is in the file, and where their pointer is.
+
+## Presence is the opposite of everything else here
+
+The op queue exists so that an edit is never lost. A cursor position is worthless three
+seconds after it was true, so **losing one is a non-event and keeping one is the bug**.
+Three consequences, each of which is a test:
+
+- `Link::announce` is **never queued**. Offline it drops the message and returns `false`,
+  and a failed announcement is not a `Conflict` — the next one is 50ms away and carries
+  strictly fresher information
+- `Room` **never writes presence to the log**. Five hundred pointer moves leave the log
+  empty, and a log with presence interleaved is byte for byte the log without it
+- a peer who stops talking expires after ten seconds, because a tab closed by the operating
+  system never says goodbye. The explicit leave exists anyway — waiting out an expiry is the
+  difference between a tool that feels alive and one that feels laggy
+
+`Reply::Others` — everyone except the sender — exists for this. An editor draws every cursor
+it is told about, so its own coming back would be a second cursor chasing the real one, and
+unlike an op there is nothing to acknowledge to pay for the echo with.
+
+**Colour is derived, never negotiated.** A peer's palette slot is a pure function of the
+actor the room assigned, so two editors agree about who is orange without spending a message
+on it. This crate owns the mapping and not the palette: it has no business knowing what a
+colour is.
 
 ## Why a room lives in the client crate
 
