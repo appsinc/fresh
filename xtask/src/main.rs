@@ -316,7 +316,17 @@ fn rs_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn walk(dir: &Path, f: &mut impl FnMut(&Path)) {
-    const SKIP: [&str; 5] = ["target", "node_modules", ".git", "docs", ".wrangler"];
+    // `build` is worker-build's output: it writes a shim and a package.json,
+    // which would otherwise trip the single-JS-package guardrail the moment
+    // anyone builds a Worker locally. Build output, exactly like `target`.
+    const SKIP: [&str; 6] = [
+        "target",
+        "node_modules",
+        ".git",
+        "docs",
+        ".wrangler",
+        "build",
+    ];
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
