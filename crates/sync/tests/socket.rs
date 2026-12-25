@@ -227,6 +227,14 @@ async fn room() -> (u16, Arc<Mutex<Room>>) {
 }
 
 /// One connection. The socket only — the behaviour is `Room`'s.
+///
+/// **The departure runs however the loop ends.** `examples/room.rs` once used
+/// `?` inside its loop and returned before announcing a leave, so a tab
+/// closing — which arrives as a socket error, not a clean end — left its
+/// cursor on every other screen until the expiry. This file used `break`
+/// everywhere and passed while that was broken: a test double that differs
+/// from the thing it doubles proves something else. The structure is now the
+/// same in both, so the next version of that mistake fails here.
 async fn connection(
     stream: TcpStream,
     room: Arc<Mutex<Room>>,

@@ -93,6 +93,42 @@ mod native {
         let actor = room.lock().await.join();
         eprintln!("room: actor {actor} joined");
 
+        // **The departure has to happen however the loop ends.** Every `?`
+        // below returns from this function, and a socket erroring is the
+        // *normal* way a closing tab shows up — "sending after closing" is
+        // what a browser gives you when it has gone. An early return that
+        // skipped the leave left the peer's cursor on every other screen until
+        // the ten-second expiry, which is exactly the lag the explicit leave
+        // exists to avoid.
+        //
+        // `tests/socket.rs` has the same shape and happened to use `break`
+        // rather than `?`, which is why its closed-tab test passed while this
+        // was broken. A test double that differs from the thing it doubles is
+        // a test that proves something else.
+        let outcome = pump(&mut sink, &mut source, &room, &fanout, actor).await;
+
+        for reply in room.lock().await.leave(actor) {
+            if let Ok(payload) = serde_json::to_string(reply.message()) {
+                let _ = fanout.send((Some(actor), payload));
+            }
+        }
+
+        eprintln!("room: actor {actor} left");
+        outcome
+    }
+
+    /// The connection, until it ends. Any exit is a departure.
+    async fn pump<S, R>(
+        sink: &mut S,
+        source: &mut R,
+        room: &Arc<Mutex<Room>>,
+        fanout: &broadcast::Sender<(Option<u32>, String)>,
+        actor: u32,
+    ) -> Result<(), Failure>
+    where
+        S: SinkExt<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+        R: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+    {
         let mut inbox = fanout.subscribe();
 
         loop {
@@ -118,14 +154,14 @@ mod native {
                     let Message::Text(text) = frame? else {
                         // Binary frames are not part of the protocol, and `DocRoom`
                         // says so on its side too.
-                        say(&mut sink, &refusal("expected a text frame")).await?;
+                        say(sink, &refusal("expected a text frame")).await?;
                         continue;
                     };
 
                     let incoming: ClientMessage = match serde_json::from_str(&text) {
                         Ok(message) => message,
                         Err(e) => {
-                            say(&mut sink, &refusal(&e.to_string())).await?;
+                            say(sink, &refusal(&e.to_string())).await?;
                             continue;
                         }
                     };
@@ -145,15 +181,6 @@ mod native {
             }
         }
 
-        // Say they have gone, so a cursor disappears the moment the tab does
-        // rather than waiting out the clients' expiry.
-        for reply in room.lock().await.leave(actor) {
-            if let Ok(payload) = serde_json::to_string(reply.message()) {
-                let _ = fanout.send((Some(actor), payload));
-            }
-        }
-
-        eprintln!("room: actor {actor} left");
         Ok(())
     }
 

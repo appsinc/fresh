@@ -28,13 +28,38 @@ use crate::transport::{SendError, Transport};
 /// `Rc<RefCell<..>>` because the browser owns the callbacks and we own the
 /// transport, and the two meet on the same thread — wasm has no other thread to
 /// race with, which is what makes this safe rather than merely convenient.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Inbox {
     messages: Vec<ServerMessage>,
     /// Frames that arrived and could not be read. Kept rather than dropped: a
     /// protocol mismatch that silently discards is a sync bug nobody can see.
     undecodable: Vec<String>,
+    /// Called when a frame lands, to ask the host for a frame.
+    ///
+    /// **Without this the buffer fills and nobody reads it.** A browser
+    /// delivers on its own event loop; a UI host that is idle has no reason to
+    /// run, so a message arriving is not by itself a reason for the editor to
+    /// look. See [`SocketTransport::on_message`].
+    wake: Option<Wake>,
 }
+
+impl core::fmt::Debug for Inbox {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Inbox")
+            .field("messages", &self.messages.len())
+            .field("undecodable", &self.undecodable.len())
+            .field("wake", &self.wake.is_some())
+            .finish()
+    }
+}
+
+/// Something to call when a frame arrives.
+///
+/// Deliberately not Rune's `Waker`: `crates/sync` must not depend on a UI
+/// framework (D-006 is the same rule for `crates/canvas`, and this crate also
+/// compiles to a Worker where there is no host to wake). The shell adapts
+/// whatever its host provides to this.
+pub type Wake = alloc::rc::Rc<dyn Fn()>;
 
 /// A link to a document's room over a WebSocket.
 pub struct SocketTransport {
@@ -82,6 +107,13 @@ impl SocketTransport {
                 Ok(message) => sink.borrow_mut().messages.push(message),
                 Err(e) => sink.borrow_mut().undecodable.push(e.to_string()),
             }
+            // Cloned out, and the borrow dropped, before calling: the host is
+            // very likely to come straight back round to `poll`, and a second
+            // `borrow_mut` while this one is live is a panic.
+            let wake = sink.borrow().wake.clone();
+            if let Some(wake) = wake {
+                wake();
+            }
         });
         socket.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
 
@@ -90,6 +122,22 @@ impl SocketTransport {
             inbox,
             _on_message: on_message,
         })
+    }
+
+    /// Ask the host for a frame whenever a message lands.
+    ///
+    /// **This is what makes the editor live rather than merely connected.**
+    /// Messages arrive on the browser's event loop; an idle UI host has no
+    /// reason to run, so without a wake the buffer fills and is only drained
+    /// the next time something *else* causes a frame — a mouse move, a
+    /// keystroke, a resize. The symptom is a tab that updates the instant you
+    /// touch it and never otherwise, which reads as a network problem and is
+    /// not one.
+    ///
+    /// Idempotent and safe to call again after a reconnect, which replaces the
+    /// transport and therefore the callback with it.
+    pub fn on_message(&mut self, wake: Wake) {
+        self.inbox.borrow_mut().wake = Some(wake);
     }
 
     /// Frames that arrived and could not be decoded.

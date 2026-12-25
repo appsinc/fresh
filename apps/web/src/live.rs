@@ -38,7 +38,10 @@ const FIRST_RETRY: f64 = 0.5;
 const LONGEST_RETRY: f64 = 8.0;
 
 /// A document and its connection.
-#[derive(Debug)]
+///
+/// `Debug` by hand because the wake callback is a trait object with no
+/// `Debug`, and what a reader wants to know about it is whether it is set —
+/// a `Live` with no wake is a tab that will stop updating.
 pub struct Live {
     pub editor: Editor,
     pub link: Link<Wire>,
@@ -54,6 +57,13 @@ pub struct Live {
     attempts: u32,
     /// This editor's own presence, and the throttle on announcing it.
     announcer: Announcer,
+    /// Asks the host for a frame when a message lands.
+    ///
+    /// Kept here rather than only on the transport because a reconnect builds
+    /// a **new** transport, and one that cannot wake the host is a tab that
+    /// silently stops updating from the moment it reconnects.
+    #[cfg(target_arch = "wasm32")]
+    wake: Option<sync::Wake>,
     /// The document area's rect in **window points**, `[x, y, w, h]`, learned
     /// from layout. Zero-sized until it has been laid out once.
     surface: [f32; 4],
@@ -73,6 +83,23 @@ pub struct Live {
 /// being inlined at the two call sites.
 pub(crate) const DOC: [f32; 2] = [1440.0, 900.0];
 
+impl core::fmt::Debug for Live {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let mut s = f.debug_struct("Live");
+        s.field("link", &self.link)
+            .field("revision", &self.revision)
+            .field("url", &self.url)
+            .field("was_open", &self.was_open)
+            .field("retry_at", &self.retry_at)
+            .field("attempts", &self.attempts)
+            .field("announcer", &self.announcer)
+            .field("surface", &self.surface);
+        #[cfg(target_arch = "wasm32")]
+        s.field("wake", &self.wake.is_some());
+        s.finish_non_exhaustive()
+    }
+}
+
 impl Live {
     #[must_use]
     pub fn new(editor: Editor, wire: Wire) -> Self {
@@ -87,8 +114,23 @@ impl Live {
             retry_at: None,
             attempts: 0,
             announcer: Announcer::new("Editor"),
+            #[cfg(target_arch = "wasm32")]
+            wake: None,
             surface: [0.0; 4],
         }
+    }
+
+    /// Give the host something to be woken by.
+    ///
+    /// **The editor is only live once this is set.** Messages arrive on the
+    /// browser's event loop and an idle host has no reason to run, so without
+    /// it the socket is drained only when something else causes a frame — and
+    /// the symptom is a tab that updates the instant you touch it and never
+    /// otherwise. That looks like a network fault and is not one.
+    #[cfg(target_arch = "wasm32")]
+    pub fn woken_by(&mut self, wake: sync::Wake) {
+        self.link.transport_mut().on_message(wake.clone());
+        self.wake = Some(wake);
     }
 
     /// What this editor calls itself.
@@ -242,7 +284,14 @@ impl Live {
         // closing", holding an actor id for an editor that has already left.
         self.link.transport().close();
         match Wire::open(&self.url) {
-            Ok(wire) => *self.link.transport_mut() = wire,
+            Ok(mut wire) => {
+                // The new socket needs the same wake as the old one, or the
+                // tab goes quiet from here on.
+                if let Some(wake) = self.wake.clone() {
+                    wire.on_message(wake);
+                }
+                *self.link.transport_mut() = wire;
+            }
             Err(e) => web_sys::console::warn_1(&alloc_format(&format!(
                 "fresh: cannot reopen {}: {e}",
                 self.url

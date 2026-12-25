@@ -26,5 +26,5 @@ pub use link::{Link, OPTIMISTIC_ACTOR};
 pub use presence::{Announcer, Presence, Present};
 pub use room::{Reply, Room};
 #[cfg(target_arch = "wasm32")]
-pub use socket::SocketTransport;
+pub use socket::{SocketTransport, Wake};
 pub use transport::{Disconnected, Loopback, SendError, Transport};
