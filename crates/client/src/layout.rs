@@ -86,6 +86,26 @@ pub fn solve(
     active: Active,
     theme: &Theme,
 ) -> Vec<Rect> {
+    solve_with(
+        editor,
+        root,
+        space,
+        active,
+        &doc::jsx::Library::new(),
+        theme,
+    )
+}
+
+/// [`solve`], resolving instances against a library.
+#[must_use]
+pub fn solve_with(
+    editor: &Editor,
+    root: NodeId,
+    space: Space,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> Vec<Rect> {
     // A root that is not in the document lays out to nothing. It is reachable:
     // a collaborator can remove the frame the viewport was showing between one
     // frame and the next, and inventing a zero-sized box for it would draw a
@@ -101,6 +121,7 @@ pub fn solve(
         usize::MAX,
         Axis::Row,
         active,
+        library,
         theme,
         &mut nodes,
     );
@@ -229,10 +250,15 @@ fn flatten(
     parent: usize,
     parent_axis: Axis,
     active: Active,
+    library: &doc::jsx::Library,
     theme: &Theme,
     out: &mut Vec<Flat>,
 ) {
-    let layout = layout_of(editor, node, parent_axis, active, theme);
+    let layout = Layout::read(
+        &classes_with(editor, node, active, library, theme),
+        parent_axis,
+        theme,
+    );
     let axis = layout.axis;
     let index = out.len();
     out.push(Flat {
@@ -242,7 +268,7 @@ fn flatten(
         parent_axis,
     });
     for child in editor.children(node) {
-        flatten(editor, child, index, axis, active, theme, out);
+        flatten(editor, child, index, axis, active, library, theme, out);
     }
 }
 
@@ -276,8 +302,26 @@ pub fn classes_of(
     active: Active,
     theme: &Theme,
 ) -> doc::class::ClassList {
-    let class = editor.document().get(node, CLASS).unwrap_or_default();
-    let (classes, _) = parse(class, theme);
+    classes_with(editor, node, active, &doc::jsx::Library::new(), theme)
+}
+
+/// The same, resolving instances against a library.
+///
+/// Two entry points rather than one with an `Option`, because the common
+/// caller has no library and the one that does always has it. An instance is
+/// the only node whose classes are not simply its own, and composing them is
+/// `component::classes` — read-time, so an instance's own `class` stays
+/// overrides and nothing else (`0038-variants-and-components.md`).
+#[must_use]
+pub fn classes_with(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> doc::class::ClassList {
+    let class = crate::component::classes(editor, node, library, theme);
+    let (classes, _) = parse(&class, theme);
     resolved_list(&classes, &active)
 }
 

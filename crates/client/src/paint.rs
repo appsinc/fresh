@@ -34,6 +34,21 @@ pub fn fill(editor: &Editor, node: NodeId, active: Active, theme: &Theme) -> Rgb
     from_classes(&classes_of(editor, node, active, theme), theme)
 }
 
+/// The same, resolving an instance against a library.
+#[must_use]
+pub fn fill_with(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> Rgba {
+    from_classes(
+        &crate::layout::classes_with(editor, node, active, library, theme),
+        theme,
+    )
+}
+
 /// The `bg-*` colour in an already-resolved class list.
 #[must_use]
 pub fn from_classes(classes: &ClassList, theme: &Theme) -> Rgba {

@@ -25,4 +25,4 @@ pub use ids::{Ids, Reconciliation};
 pub use node::{Node, Tree};
 pub use parse::{Failure, Rule, parse_frame};
 pub use print::print_frame;
-pub use props::{Prop, PropType, Props};
+pub use props::{Prop, PropType, Props, quote, unquote};

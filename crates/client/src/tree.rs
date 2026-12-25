@@ -87,7 +87,14 @@ pub fn rows(editor: &Editor) -> Vec<Row> {
         // means a user can neither select nor delete it. That is correct for
         // the theme and would be a bug for anything else, which is why the
         // filter is one exact tag rather than a class of hidden nodes.
-        if editor.document().get(child, TAG) == Some(crate::theme::TAG_VALUE) {
+        // Reserved nodes are not layers: the theme (D-066) and component
+        // definitions (`0038`). A layer panel shows layers, so neither can be
+        // selected or deleted — correct for both, and a bug for anything else,
+        // which is why this is an exact list rather than a class of hidden tags.
+        if matches!(
+            editor.document().get(child, TAG),
+            Some(crate::theme::TAG_VALUE | crate::component::TAG_VALUE)
+        ) {
             continue;
         }
         walk(editor, child, 0, &mut out);
