@@ -66,11 +66,28 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Tools the harness shells out to
-        run: |
-          cargo install --locked worker-build --version 0.9.0
-          cargo install --locked wasm-bindgen-cli
-          cargo install --locked just
+      # Prebuilt binaries, not `cargo install`.
+      #
+      # Building these three from source took longer than every test in the
+      # suite put together and would have done so on every run. A gate people
+      # wait twenty minutes for is a gate people route around.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,wasm-bindgen-cli
+
+      # `worker-build` has no prebuilt release, so it is cached by version
+      # instead. The key pins the version: bumping it misses the cache once and
+      # then stays warm, which is the behaviour we want from a pin.
+      - name: Cache worker-build
+        id: worker-build-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/worker-build
+          key: worker-build-0.9.0-${{ runner.os }}
+
+      - name: Install worker-build
+        if: steps.worker-build-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked worker-build --version 0.9.0
 
       - name: Install apps/auth
         run: cd apps/auth && bun install --frozen-lockfile
