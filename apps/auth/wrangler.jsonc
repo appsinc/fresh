@@ -7,7 +7,7 @@
   // Postgres through Hyperdrive (D-029). Local dev points at docker/compose.yml.
   "hyperdrive": [
     { "binding": "FRESH_DB", "id": "ade1e311f2304b5ebb01a00cde42cb87", "localConnectionString": "postgresql://fresh:fresh@localhost:5433/fresh" }
-  ]
+  ],
 
   // Reached from apps/api over a service binding, never public HTTPS (D-031).
   // The binding is declared on the *caller*, so it lives in apps/api's wrangler config.
