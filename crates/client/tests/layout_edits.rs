@@ -1,8 +1,6 @@
 //! Layout edits: a command in, a reflow out, and an undo that puts it back.
 
-use client::layout::{
-    CLASS, Change, Space, change, layout_of, solve, to_auto_layout,
-};
+use client::layout::{CLASS, Change, Space, change, layout_of, solve, to_auto_layout};
 use client::{Command, Editor, Place, ROOT};
 use crdt::{NodeId, Op};
 use doc::layout::{Align, Axis, Dim, Justify, Sizing};
@@ -92,7 +90,10 @@ fn an_edit_replaces_its_own_utility_and_leaves_the_others() {
 
     let class = editor.document().get(row, CLASS).expect("a class");
     assert!(class.contains("gap-4"), "{class}");
-    assert!(!class.contains("gap-2"), "the old gap must be gone: {class}");
+    assert!(
+        !class.contains("gap-2"),
+        "the old gap must be gone: {class}"
+    );
     assert!(class.contains("p-3"), "{class}");
     assert!(class.contains("items-center"), "{class}");
 }
@@ -186,7 +187,12 @@ fn fill_is_written_against_the_parents_axis() {
 
     let row = add(&mut editor, ROOT, "flex flex-row");
     let in_row = add(&mut editor, row, "");
-    let command = change(&editor, in_row, Change::Size(Dim::Width, Sizing::Fill), &theme);
+    let command = change(
+        &editor,
+        in_row,
+        Change::Size(Dim::Width, Sizing::Fill),
+        &theme,
+    );
     editor.run(command).expect("fill");
     assert!(
         editor

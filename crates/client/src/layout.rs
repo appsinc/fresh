@@ -116,10 +116,14 @@ pub fn solve(editor: &Editor, root: NodeId, space: Space, theme: &Theme) -> Vec<
                 children_dirty |= *child_dirty;
             }
         }
+        let mut node_style = style(&nodes[index].layout, nodes[index].parent_axis);
+        if index == 0 {
+            anchor_root(&mut node_style, &nodes[0].layout, space);
+        }
         let (slot, was_dirty) = store.sync_node(
             nodes[index].node,
             u32::try_from(index).unwrap_or(u32::MAX),
-            style(&nodes[index].layout),
+            node_style,
             None,
             false,
             mark,
@@ -157,6 +161,31 @@ pub fn solve(editor: &Editor, root: NodeId, space: Space, theme: &Theme) -> Vec<
     out
 }
 
+/// Give the root a definite size, so percentages below it have something to
+/// resolve against.
+///
+/// **A percentage needs a definite containing block.** The root has no parent,
+/// so `Fill` lowered to `percent(1.0)` resolves to `auto` — and then every
+/// `w-full` beneath it inherits an indefinite width and collapses to its own
+/// content, which for a frame with no children is **zero**. That is what put
+/// `Button · Primary` on the canvas as a 0×40 rectangle: present, laid out, and
+/// invisible.
+///
+/// [`Space::Fixed`] is an artboard, and an artboard *is* the containing block.
+/// So a root that fills takes the artboard's size. A root that hugs still hugs,
+/// and a root with a length keeps it — neither needs a containing block.
+fn anchor_root(style: &mut LayoutStyle, layout: &Layout, space: Space) {
+    let Space::Fixed(width, height) = space else {
+        return;
+    };
+    if matches!(layout.width, Sizing::Fill) {
+        style.set_width(length(width));
+    }
+    if matches!(layout.height, Sizing::Fill) {
+        style.set_height(length(height));
+    }
+}
+
 /// A text leaf measures zero.
 ///
 /// Real text measurement is `0010-roadmap.md` item 6 and needs a font stack. A
@@ -173,6 +202,10 @@ struct Flat {
     /// Index into the same vector. `usize::MAX` for the root.
     parent: usize,
     layout: Layout,
+    /// The containing frame's axis. Carried rather than looked up because
+    /// `Fill` lowers differently along it and across it, and a `style()` that
+    /// could not see it got that wrong in a way only the render showed.
+    parent_axis: Axis,
 }
 
 fn flatten(
@@ -190,6 +223,7 @@ fn flatten(
         node,
         parent,
         layout,
+        parent_axis,
     });
     for child in editor.children(node) {
         flatten(editor, child, index, axis, theme, out);
@@ -213,7 +247,7 @@ pub fn layout_of(editor: &Editor, node: NodeId, parent_axis: Axis, theme: &Theme
 ///
 /// Every arm here is a claim that our model and CSS agree. Where they cannot,
 /// the model is what gives way — see the module docs.
-fn style(layout: &Layout) -> LayoutStyle {
+fn style(layout: &Layout, parent: Axis) -> LayoutStyle {
     let direction = match layout.axis {
         Axis::Row => FlexDirection::Row,
         Axis::RowReverse => FlexDirection::RowReverse,
@@ -255,17 +289,26 @@ fn style(layout: &Layout) -> LayoutStyle {
         Justify::Between => JustifyContent::SPACE_BETWEEN,
     });
 
-    // `Fill` along the parent's main axis is `flex-grow`, not a percentage —
-    // a percentage of a hugging parent is circular, and the engine resolves
-    // growth against the free space it has already computed.
+    // **`Fill` is not one thing.** Along the parent's main axis it is
+    // `flex-grow`, because the engine resolves growth against free space it has
+    // already computed and a percentage of a hugging parent would be circular.
+    // *Across* that axis it is `100%`, which is what `w-full` means.
+    //
+    // Lowering both to `grow` compiles, passes every unit test that does not
+    // look at a second axis, and puts a `w-full` child of a column in charge of
+    // the whole column's height — which is how it was found: by looking at the
+    // render, where the page stopped after its first two children.
     let mut grows = false;
+    let horizontal = parent.is_horizontal();
     match layout.width {
         Sizing::Fixed(px) => style.set_width(length(px)),
-        Sizing::Fill => grows = true,
+        Sizing::Fill if horizontal => grows = true,
+        Sizing::Fill => style.set_width(percent(1.0)),
         Sizing::Hug => {}
     }
     match layout.height {
         Sizing::Fixed(px) => style.set_height(length(px)),
+        Sizing::Fill if horizontal => style.set_height(percent(1.0)),
         Sizing::Fill => grows = true,
         Sizing::Hug => {}
     }

@@ -236,3 +236,68 @@ fn an_empty_document_solves_to_nothing_rather_than_panicking() {
     let editor = Editor::new(1);
     assert!(solve(&editor, 999_999, Space::Content, &theme()).is_empty());
 }
+
+#[test]
+fn fill_across_the_parents_axis_is_full_width_not_growth() {
+    // The defect this is named for: `Fill` lowered to `flex-grow` on both axes,
+    // so a `w-full` child of a **column** grew to own the column's whole
+    // height and every sibling after it disappeared. Every other test passed.
+    // It was found by looking at the render, so the test comes after the fix.
+    let mut editor = Editor::new(1);
+    let column = add(&mut editor, ROOT, "flex flex-col w-[200px] gap-2");
+    let a = add(&mut editor, column, "w-full h-5");
+    let b = add(&mut editor, column, "w-full h-5");
+
+    let rects = solve(&editor, column, Space::Fixed(200.0, 400.0), &theme());
+    assert_eq!(find(&rects, a).w, 200.0, "w-full is the parent's width");
+    assert_eq!(find(&rects, a).h, 20.0, "and must not eat the main axis");
+    assert_eq!(find(&rects, b).y, 28.0, "so the sibling still has a place");
+    assert_eq!(
+        find(&rects, column).h,
+        48.0,
+        "20 + 8 gap + 20, not the whole 400"
+    );
+}
+
+#[test]
+fn fill_along_the_parents_axis_still_grows() {
+    // The other half, so a fix in one direction cannot silently break this.
+    let mut editor = Editor::new(1);
+    let column = add(&mut editor, ROOT, "flex flex-col h-[300px] w-10");
+    let grower = add(&mut editor, column, "flex-1 w-10");
+    add(&mut editor, column, "w-10 h-5");
+
+    let rects = solve(&editor, column, Space::Fixed(40.0, 300.0), &theme());
+    assert_eq!(find(&rects, grower).h, 280.0, "300 less the fixed 20");
+}
+
+#[test]
+fn the_artboard_is_a_definite_containing_block_for_the_root() {
+    // A percentage needs a definite containing block. The root has no parent,
+    // so a `Fill` root resolved to `auto`, every `w-full` beneath it inherited
+    // an indefinite width, and a frame with no children collapsed to **zero** —
+    // laid out, present, and invisible. That is what `Button · Primary` was on
+    // the canvas until this landed.
+    let mut editor = Editor::new(1);
+    let page = add(&mut editor, ROOT, "flex flex-col w-full p-3");
+    let empty = add(&mut editor, page, "flex flex-row w-full h-5");
+
+    let rects = solve(&editor, page, Space::Fixed(560.0, 640.0), &theme());
+    assert_eq!(find(&rects, page).w, 560.0, "the root takes the artboard");
+    assert_eq!(
+        find(&rects, empty).w,
+        536.0,
+        "and a childless w-full frame is the content width, not zero"
+    );
+}
+
+#[test]
+fn a_hugging_root_still_hugs_inside_a_fixed_artboard() {
+    // The other half: anchoring the root must not force every root to fill.
+    let mut editor = Editor::new(1);
+    let frame = add(&mut editor, ROOT, "flex flex-row w-fit p-3");
+    add(&mut editor, frame, "w-10 h-5");
+
+    let rects = solve(&editor, frame, Space::Fixed(560.0, 640.0), &theme());
+    assert_eq!(find(&rects, frame).w, 64.0, "12 + 40 + 12");
+}
