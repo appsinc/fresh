@@ -44,6 +44,14 @@ struct State {
     /// [`live::Field::ALL`]. One index rather than a `Field` so the drawn row
     /// and the edited row cannot drift: both read the same table.
     field: usize,
+    /// The **document's** mode, which is not the editor's.
+    ///
+    /// `0013-design-conventions.md`: artwork does not follow the app theme. A
+    /// designer working in a dark editor on a light landing page is the normal
+    /// case, so `dark` and `mode_dark` are deliberately two fields that look
+    /// like one — the single place they could be wired together is the one
+    /// place they must not be.
+    mode_dark: bool,
     /// Bumped by every edit, so the compositor can tell a document change from
     /// a pan. A pan must reach stage five and nothing else
     /// (`0005-canvas-renderer.md`), and rebuilding the scene on every frame
@@ -71,9 +79,19 @@ impl Default for State {
             // artboard's own layer tree.
             editor: document::seeded(),
             field: 0,
+            mode_dark: false,
             edits: 0,
             canvas: false,
             view: canvas::View::default(),
+        }
+    }
+}
+
+impl State {
+    /// The variants in force for the document.
+    pub(crate) const fn active(&self) -> doc::Active {
+        doc::Active {
+            dark: self.mode_dark,
         }
     }
 }
@@ -87,12 +105,31 @@ impl canvas_host::HasView for State {
     /// counts from one and moves with every edit, so switching between the two
     /// screens is itself a change and the compositor rebuilds.
     fn scene_generation(&self) -> u64 {
-        if self.live { 1 + self.edits } else { 0 }
+        if self.live {
+            // The mode is part of what is drawn, so it has to move the counter
+            // or a mode switch would present the previous mode's instances.
+            1 + self.edits * 2 + u64::from(self.mode_dark)
+        } else {
+            0
+        }
     }
 
     fn build_scene(&self) -> canvas::Scene {
         if self.live {
-            document::scene(&self.editor)
+            // The palette is the *editor's*, which is why it is read here and
+            // not inside `document`: the artwork's colours come from the
+            // document and only its edge comes from the chrome.
+            let line = ui::tokens::Palette::new(self.dark).line_strong;
+            document::scene(
+                &self.editor,
+                self.active(),
+                [
+                    f32::from(line.r) / 255.0,
+                    f32::from(line.g) / 255.0,
+                    f32::from(line.b) / 255.0,
+                    1.0,
+                ],
+            )
         } else {
             canvas_host::demo_scene()
         }
@@ -348,6 +385,8 @@ const SCENES: &[Scene] = scenes![
     "canvas" => show_canvas,
     "live" => live::scene_live,
     "live-edited" => live::scene_edited,
+    "live-mode" => live::scene_mode,
+    "live-variable" => live::scene_variable,
 ];
 
 /// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
@@ -357,7 +396,7 @@ const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-const EXTRA_SCENES: usize = 6;
+const EXTRA_SCENES: usize = 10;
 
 /// Gallery navigation. Nothing here is product behaviour — it exists so the
 /// 64 screens can be browsed without rebuilding, and goes away with the

@@ -67,7 +67,7 @@ pub(super) fn left_rail(p: Palette, editor: &Editor) -> El {
 /// cannot be wrong in an interesting way and this one was: the fixture printed
 /// `"Button · Primary"` while the tree beside it highlighted `Order summary`.
 /// Reading the selection makes that disagreement unrepresentable.
-pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize) -> El {
+pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize, active: doc::Active) -> El {
     let Some(node) = editor.selection().key() else {
         return right_inspector(p, None);
     };
@@ -93,7 +93,7 @@ pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize) -> El {
     // row is the one `[` and `]` move, and both come from `live::Field::ALL`,
     // so the drawn row and the edited row cannot drift.
     let mut layout = col().key("al").w_full().gap(space::S2).px(space::S5);
-    for (index, (label, value)) in crate::document::layout_fields(editor, node)
+    for (index, (label, value)) in crate::document::layout_fields(editor, node, active)
         .into_iter()
         .enumerate()
     {
@@ -150,6 +150,8 @@ pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize) -> El {
                 .child(rune::icon(&ui::icon::DISTRIBUTE_H, 16.0).color(c(p.text_dim))),
             section_header("al-h", "AUTO LAYOUT", p),
             layout,
+            section_header("th-h", "THEME", p),
+            theme_swatches(p, editor, active),
             section_header("pos-h", "POSITION", p),
             fields,
         ],
@@ -164,6 +166,57 @@ const fn kind_icon(kind: Kind) -> &'static rune::Icon {
         Kind::Instance => &ui::icon::INSTANCE,
     }
 }
+
+/// D-27's swatch list, from the **document's** variables.
+///
+/// `0013-v1-screens.md` D-27 is *"Theme / tokens panel — the `@theme` editor"*.
+/// It drew `p.accent` and the rest of the editor's own palette, which is the
+/// same defect the layer rail had before #26 one panel along: a panel showing
+/// values nothing in the document holds.
+///
+/// Each swatch paints the value the **mode in force** resolves to, so the panel
+/// and the canvas cannot disagree about what a token currently means.
+fn theme_swatches(p: Palette, editor: &Editor, active: doc::Active) -> El {
+    let theme = crate::document::theme(editor);
+    let mut list = col().key("th").w_full().px(space::S5).gap(space::S1);
+    for (index, (name, value)) in crate::document::colour_tokens(&theme, active)
+        .into_iter()
+        .enumerate()
+    {
+        // `srgb_u8` rather than a float constructor, because it names the
+        // colour space — and the document's values are sRGB hex (D-065). The
+        // round-trip through f32 is exact for anything that came from a byte.
+        let swatch = client::paint::rgba(&value).unwrap_or(client::paint::NONE);
+        let byte = |v: f32| (v * 255.0).round() as u8;
+        list = list.child(
+            row()
+                .key(SWATCH_KEYS[index.min(SWATCH_KEYS.len() - 1)])
+                .w_full()
+                .center_y()
+                .gap(space::S4)
+                .h(24.0)
+                .child(
+                    el().key("s")
+                        .size(14.0, 14.0)
+                        .radius(4.0)
+                        .fill(rune::Color::srgb_u8(
+                            byte(swatch[0]),
+                            byte(swatch[1]),
+                            byte(swatch[2]),
+                        ))
+                        .border(1.0, c(p.line)),
+                )
+                .child(text(&name).font(body_style()).color(c(p.text_dim))),
+        );
+    }
+    list
+}
+
+/// Element keys for the swatch rows. Same reason as `LAYOUT_KEYS`: Rune wants a
+/// `&'static str` and the names come from the document.
+const SWATCH_KEYS: &[&str] = &[
+    "sw0", "sw1", "sw2", "sw3", "sw4", "sw5", "sw6", "sw7", "sw8", "sw9", "sw10", "sw11",
+];
 
 /// Element keys for the AUTO LAYOUT rows.
 ///
@@ -335,7 +388,12 @@ pub(super) fn node_selected(p: Palette) -> El {
                 .grow(1.0)
                 .child(left_rail(p, &crate::document::seeded()))
                 .child(canvas(p, true))
-                .child(live_inspector(p, &crate::document::seeded(), NO_FOCUS)),
+                .child(live_inspector(
+                    p,
+                    &crate::document::seeded(),
+                    NO_FOCUS,
+                    doc::Active::light(),
+                )),
         )
         .child(status_bar(p, "Saved 3 min ago"))
 }
@@ -389,10 +447,14 @@ pub(super) fn with_panels(
         .grow(1.0)
         .child(rail_override.unwrap_or_else(|| left_rail(p, &crate::document::seeded())))
         .child(canvas(p, true))
-        .child(
-            inspector_override
-                .unwrap_or_else(|| live_inspector(p, &crate::document::seeded(), NO_FOCUS)),
-        );
+        .child(inspector_override.unwrap_or_else(|| {
+            live_inspector(
+                p,
+                &crate::document::seeded(),
+                NO_FOCUS,
+                doc::Active::light(),
+            )
+        }));
 
     let mut stack = col()
         .key(key)
@@ -435,7 +497,7 @@ pub(super) fn live_canvas(p: Palette) -> El {
         )
 }
 
-pub(crate) fn live(p: Palette, editor: &Editor, field: usize) -> El {
+pub(crate) fn live(p: Palette, editor: &Editor, field: usize, active: doc::Active) -> El {
     col()
         .key("live")
         .w_full()
@@ -455,7 +517,7 @@ pub(crate) fn live(p: Palette, editor: &Editor, field: usize) -> El {
                 .grow(1.0)
                 .child(left_rail(p, editor))
                 .child(live_canvas(p))
-                .child(live_inspector(p, editor, field)),
+                .child(live_inspector(p, editor, field, active)),
         )
         .child(status_bar(p, &live_status(editor)))
 }
