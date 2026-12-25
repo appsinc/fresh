@@ -136,6 +136,11 @@ impl Live {
     /// socket can be thrown away and replaced without losing an edit.
     #[cfg(target_arch = "wasm32")]
     fn reopen(&mut self) {
+        // Close the old one first. Dropping it leaves a half-open socket until
+        // the browser collects it, and the room goes on fanning broadcasts at a
+        // connection nobody is reading — which it reports as "sending after
+        // closing", holding an actor id for an editor that has already left.
+        self.link.transport().close();
         match Wire::open(&self.url) {
             Ok(wire) => *self.link.transport_mut() = wire,
             Err(e) => web_sys::console::warn_1(&alloc_format(&format!(
