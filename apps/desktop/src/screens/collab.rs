@@ -236,7 +236,7 @@ pub(super) fn comments_sidebar(p: Palette) -> El {
                 .key("b")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(p))
+                .child(left_rail(p, &crate::document::seeded()))
                 .child(canvas(p, true))
                 .child(side),
         )

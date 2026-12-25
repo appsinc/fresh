@@ -1,35 +1,37 @@
 //! The editor screens. All three are the same shell with one difference each,
 //! which is exactly how `0013-v1-screens.md` describes them.
 
+use client::Editor;
+use client::tree::{self, Kind};
 use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::{
     artwork_frame, field_row, inspector, rail, section_header, tab, tab_bar, toolbar,
 };
-use ui::control::{Emphasis, body_style, button, tree_row, ui_style};
+use ui::control::{Emphasis, LayerKind, body_style, button, layer_row, tree_row, ui_style};
 use ui::tokens::{Palette, space};
 
-/// The fixture layer tree. Deleted when `crates/doc` can supply a real one.
-const LAYERS: &[(&str, u8, bool)] = &[
-    ("Checkout page", 0, false),
-    ("Header", 1, false),
-    ("Logo", 2, false),
-    ("Nav", 2, false),
-    ("Order summary", 1, true),
-    ("Heading", 2, false),
-    ("LineItem", 2, false),
-    ("Totals", 2, false),
-    ("Trust badges", 1, false),
-];
+/// `client`'s kind, as the one `ui` draws.
+///
+/// Two enums because `client` depends on `ui` and the arrow cannot point back.
+/// One `match` is a cheap price for an acyclic graph.
+const fn layer_kind(kind: Kind) -> LayerKind {
+    match kind {
+        Kind::Frame => LayerKind::Frame,
+        Kind::Text => LayerKind::Text,
+        Kind::Instance => LayerKind::Instance,
+    }
+}
 
-pub(super) fn left_rail(p: Palette) -> El {
+pub(super) fn left_rail(p: Palette, editor: &Editor) -> El {
     let mut layers = col().key("layers").w_full().gap(1.0).px(space::S3);
-    for (i, (label, depth, sel)) in LAYERS.iter().enumerate() {
-        layers = layers.child(tree_row(
+    for (i, row) in tree::rows(editor).into_iter().enumerate() {
+        layers = layers.child(layer_row(
             Box::leak(format!("l{i}").into_boxed_str()),
-            label,
-            *depth,
-            *sel,
+            &row.label,
+            row.depth,
+            layer_kind(row.kind),
+            row.selected,
             p,
         ));
     }
@@ -55,6 +57,65 @@ pub(super) fn left_rail(p: Palette) -> El {
             el().key("rule").w_full().h(1.0).fill(c(p.line)),
             section_header("layers-h", "LAYERS", p),
             layers,
+        ],
+    )
+}
+
+/// The inspector, reading the editor's selection.
+///
+/// It takes the `Editor` rather than a name, because a panel handed a string
+/// cannot be wrong in an interesting way and this one was: the fixture printed
+/// `"Button · Primary"` while the tree beside it highlighted `Order summary`.
+/// Reading the selection makes that disagreement unrepresentable.
+pub(super) fn live_inspector(p: Palette, editor: &Editor) -> El {
+    let Some(node) = editor.selection().key() else {
+        return right_inspector(p, None);
+    };
+    let name = editor
+        .document()
+        .get(node, tree::NAME)
+        .unwrap_or("Layer")
+        .to_string();
+
+    let mut fields = col().key("fields").w_full().gap(space::S2).px(space::S5);
+    for (key, label, value) in crate::document::inspector_fields(editor, node) {
+        fields = fields.child(field_row(key, label, &value, p));
+    }
+
+    inspector(
+        p,
+        vec![
+            row()
+                .key("ins-top")
+                .w_full()
+                .h(40.0)
+                .center_y()
+                .gap(space::S4)
+                .px(space::S5)
+                .child(text("100%").font(body_style()).color(c(p.text_dim)))
+                .child(button("share", "Share", Emphasis::Primary, p)),
+            row()
+                .key("node")
+                .w_full()
+                .h(32.0)
+                .center_y()
+                .gap(space::S3)
+                .px(space::S5)
+                .child(rune::icon(&ui::icon::INSTANCE, 14.0).color(c(p.accent)))
+                .child(text(&name).font(ui_style()).color(c(p.text))),
+            row()
+                .key("align")
+                .w_full()
+                .h(32.0)
+                .center_y()
+                .gap(space::S4)
+                .px(space::S5)
+                .child(rune::icon(&ui::icon::ALIGN_LEFT, 16.0).color(c(p.text_dim)))
+                .child(rune::icon(&ui::icon::ALIGN_CENTER, 16.0).color(c(p.text_dim)))
+                .child(rune::icon(&ui::icon::ALIGN_RIGHT, 16.0).color(c(p.text_dim)))
+                .child(rune::icon(&ui::icon::DISTRIBUTE_H, 16.0).color(c(p.text_dim))),
+            section_header("pos-h", "POSITION", p),
+            fields,
         ],
     )
 }
@@ -213,9 +274,9 @@ pub(super) fn node_selected(p: Palette) -> El {
                 .key("body")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(p))
+                .child(left_rail(p, &crate::document::seeded()))
                 .child(canvas(p, true))
-                .child(right_inspector(p, Some("Button · Primary"))),
+                .child(live_inspector(p, &crate::document::seeded())),
         )
         .child(status_bar(p, "Saved 3 min ago"))
 }
@@ -233,7 +294,7 @@ pub(super) fn nothing_selected(p: Palette) -> El {
                 .key("body")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(p))
+                .child(left_rail(p, &crate::document::seeded_unselected()))
                 .child(canvas(p, false))
                 .child(right_inspector(p, None)),
         )
@@ -267,9 +328,9 @@ pub(super) fn with_panels(
         .key("body")
         .w_full()
         .grow(1.0)
-        .child(rail_override.unwrap_or_else(|| left_rail(p)))
+        .child(rail_override.unwrap_or_else(|| left_rail(p, &crate::document::seeded())))
         .child(canvas(p, true))
-        .child(inspector_override.unwrap_or_else(|| right_inspector(p, Some("Button · Primary"))));
+        .child(inspector_override.unwrap_or_else(|| live_inspector(p, &crate::document::seeded())));
 
     let mut stack = col()
         .key(key)
@@ -284,4 +345,49 @@ pub(super) fn with_panels(
         stack = stack.child(o);
     }
     stack
+}
+
+/// **The live screen.** D-16, rendered from a document the `Editor` owns.
+///
+/// Same shell as [`node_selected`], and that is the point: what changed is
+/// where the layer tree and the inspector get their content, not how they look.
+/// The status bar says so, because a screenshot of this and a screenshot of the
+/// static D-16 are otherwise the same picture.
+pub(crate) fn live(p: Palette, editor: &Editor) -> El {
+    col()
+        .key("live")
+        .w_full()
+        .h_full()
+        .fill(c(p.bg))
+        .child(tab_bar(
+            p,
+            vec![
+                tab("t0", "Dashboard", false, p),
+                tab("t1", "Checkout flow", true, p),
+            ],
+        ))
+        .child(
+            row()
+                .key("body")
+                .w_full()
+                .grow(1.0)
+                .child(left_rail(p, editor))
+                .child(canvas(p, !editor.selection().is_empty()))
+                .child(live_inspector(p, editor)),
+        )
+        .child(status_bar(p, &live_status(editor)))
+}
+
+/// What the status bar says in live mode.
+///
+/// Names the undo depth, because the one thing a reader cannot see from a
+/// screenshot of an editing loop is whether the edit is undoable.
+fn live_status(editor: &Editor) -> String {
+    let undo = editor.history().undo_depth();
+    let selected = editor
+        .selection()
+        .key()
+        .and_then(|node| editor.document().get(node, tree::NAME))
+        .unwrap_or("nothing");
+    format!("live · {selected} selected · {undo} to undo")
 }
