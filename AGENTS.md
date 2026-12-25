@@ -289,6 +289,17 @@ Before reporting *anything* done:
    own pixel-exact chrome beside our fill in one image. A screenshot with nothing
    known-good in it is evidence that something is there and no evidence that it is right.
 
+7. **The thing that makes a defect invisible is usually the act of looking at it.** The
+   browser shell shipped a comment saying *"a document that only updates when you touch it
+   is not a collaborative one"* — and was exactly that, because it drained its socket from
+   a poll chain that does not keep running on wasm. Two-tab convergence screenshots did not
+   catch it: **the act of screenshotting the second tab was itself the input that drained
+   it.** The convergence was real and the liveness was an artefact of how it was being
+   observed. The same week, a test double used `break` where the code it doubled used `?`,
+   so its closed-socket test passed throughout a bug in that exact path. Before trusting a
+   green check, ask what the measurement itself supplies that production does not — a
+   frame, an event, an easier control flow — and take that away.
+
 **Where this leaves the rule.** Rules 1 to 4 all assume the thing in front of you is the
 thing you meant to look at, and rule 5 is the one that fails silently when it is not. So
 prefer a scripted comparison to a careful one wherever a reference exists: a pixel diff
