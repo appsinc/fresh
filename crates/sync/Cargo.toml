@@ -14,6 +14,15 @@ docwire.workspace = true
 
 # The offline, reconnect and conflict suite runs on every target the crate
 # claims. A bare #[test] on wasm32 registers with nothing and reports zero.
+# The socket transport is browser-only. `serde_json` is here rather than in the
+# shared set because only this file encodes: `docwire` owns the shape and this
+# owns putting it on a wire.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+serde_json.workspace = true
+wasm-bindgen.workspace = true
+web-sys = { version = "0.3", features = ["WebSocket", "MessageEvent", "BinaryType", "Event", "CloseEvent"] }
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test.workspace = true
 
@@ -23,6 +32,19 @@ wasm-bindgen-test.workspace = true
 # client on both targets.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 proptest.workspace = true
+
+# The development room (`examples/room.rs`), native only.
+#
+# **Declared here rather than in `[workspace.dependencies]` on purpose.** That
+# table is the one file every track writes, `paths.md` names it as the known
+# collision point, and `0035-rune-feature-budget` is about to rewrite it. A
+# dev-dependency used by exactly one example has no business adding to that
+# risk. The crate's own dependency set is unchanged, so the no-`tokio` contract
+# in the README still holds for everything that ships.
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+serde_json.workspace = true
+tokio-tungstenite = "0.24"
 
 [lints]
 workspace = true

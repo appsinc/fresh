@@ -146,6 +146,23 @@ web-serve: web
     @echo "http://localhost:8800"
     cd apps/web && python3 -m http.server 8800
 
+# A development document room, over a real WebSocket.
+#
+# `sync::Room` is the contract `apps/api`'s DocRoom implements; this serves it
+# on a socket so two browser tabs can converge without auth or Postgres. It is
+# **not** the Durable Object, and `crates/sync/src/room.rs` says why.
+room port="8810":
+    cargo run -p sync --example room -- {{port}}
+
+# Two browsers in one document: the room, then the editor.
+#
+# Run `just room` in one terminal and this in another, then open the printed URL
+# in two tabs. Both tabs default to ws://127.0.0.1:8810; `?room=` points one
+# somewhere else, which is the control that makes the convergence mean something.
+web-live: web
+    @echo "http://localhost:8800  (two tabs; needs 'just room' alongside)"
+    cd apps/web && python3 -m http.server 8800
+
 # What the bundle costs, measured rather than guessed.
 web-size: web
     @cd apps/web/dist && \

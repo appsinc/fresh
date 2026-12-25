@@ -28,27 +28,67 @@
 #![forbid(unsafe_code)]
 
 mod document;
+mod live;
 mod view;
 
 use rune::AppSpec;
 
-/// The shell's state.
+/// The shell's state: one document, live.
 ///
-/// One field, deliberately. This slice opens a document and renders it; editing
-/// is the next one, and a state that already carried editing concerns would be
-/// a shell with behaviour the desktop does not have.
+/// The `Editor` is the document — selection, history and command validation
+/// attached — and `sync::Link` owns the queue and the socket without a document
+/// of its own. Two documents in one app is a divergence a user finds for you.
 #[derive(Debug)]
 pub struct State {
-    pub editor: client::Editor,
+    pub live: live::Live,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self {
-            editor: document::seeded(),
-        }
+        let mut state = Self {
+            live: live::Live::new(document::seeded(), wire()),
+        };
+        state.live.connect();
+        state
     }
 }
+
+/// Where the room is.
+///
+/// `?room=` so two tabs can be pointed at the same development room, or at
+/// different ones to watch them *not* converge — which is the control that
+/// makes the convergence meaningful.
+#[cfg(target_arch = "wasm32")]
+fn wire() -> live::Wire {
+    let url = web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .and_then(|q| {
+            web_sys::UrlSearchParams::new_with_str(&q)
+                .ok()
+                .and_then(|p| p.get("room"))
+        })
+        .unwrap_or_else(|| "ws://127.0.0.1:8810".to_string());
+
+    // A socket that will not open is the offline state, not a crash: the editor
+    // works, edits queue, and the status strip says so.
+    live::Wire::open(&url).unwrap_or_else(|e| {
+        web_sys::console::warn_1(&format!("fresh: cannot open {url}: {e}").into());
+        live::Wire::open("ws://127.0.0.1:0").unwrap_or_else(|_| unreachable!("a closed socket"))
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wire() -> live::Wire {
+    live::Wire::default()
+}
+
+/// How often the shell looks at its socket.
+///
+/// 33ms, not 16: the drain is cheap but a frame is not, and nobody can see the
+/// difference between a collaborator's edit arriving in 16ms and in 33ms. It is
+/// a ceiling rather than a delay — a tick with nothing to do returns false and
+/// the frame is dropped before it paints.
+const TICK: core::time::Duration = core::time::Duration::from_millis(33);
 
 /// The browser entry point.
 ///
@@ -56,10 +96,22 @@ impl Default for State {
 /// host differs, the app does not.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen(start))]
 pub fn start() {
-    rune::run(AppSpec::new(
-        "Fresh",
-        (1200.0, 760.0),
-        State::default,
-        view::view,
-    ));
+    rune::run(AppSpec::<State> {
+        on_key: Some(view::on_key),
+        // The socket delivers on the browser's event loop, not on ours, so the
+        // callback fills a buffer and this is where it is drained. Returning
+        // true asks for a redraw, which is how a remote edit appears in a tab
+        // nobody is touching.
+        //
+        // **The wake is what keeps the poll running.** Without it the shell
+        // sleeps until local input, and a document that only updates when you
+        // touch it is not a collaborative one. `TICK` is therefore the worst
+        // case a remote edit waits, and the work it pays for is a `Vec` swap
+        // and a clock comparison.
+        poll: Some(|s: &mut State, now: f64, tx: &mut rune::Tx| {
+            tx.wake_after(TICK);
+            s.live.tick(now) > 0
+        }),
+        ..AppSpec::new("Fresh", (1200.0, 760.0), State::default, view::view)
+    });
 }

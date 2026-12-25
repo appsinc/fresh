@@ -22,8 +22,49 @@ This crate owns transport and durability, not semantics.
 - `transport.rs` — the `Transport` seam, plus `Loopback` so the offline tests never open a
   socket. The same client drives a browser WebSocket and a desktop socket, which is what
   stops the two shells forking.
+- `socket.rs` — a real `Transport` over a browser `WebSocket`. Browser-only: there is no
+  `WebSocket` on a native host and this crate does not own one.
 - `client.rs` — the local document, the outbound queue, connect/reconnect, and the four
   states D-53 designs: offline, syncing, synced, conflict.
+- `link.rs` — **the same queue with the document taken out.** `SyncClient` owns a
+  `Document` because a headless client has nothing else to own one; an *editor* already has
+  one, with selection, history and command validation attached, and two documents in one
+  app is a divergence a user finds for you. `apps/web` edits through `Link`.
+- `room.rs` — the room contract as a pure state machine, with the I/O taken out.
+
+## Why a room lives in the client crate
+
+Three things need to agree about what a room does: the development server
+(`examples/room.rs`), the socket integration test (`tests/socket.rs`), and the editor's own
+tests in `apps/web`. Each was holding its own transcription of one contract, free to drift.
+`room.rs` is that contract stated once — messages in, messages out, no socket, no runtime,
+no `tokio`.
+
+**It is not the Durable Object**, and must never be read as proof that the deployed path
+works. The deployed path is `GET /files/:id/document`, which authenticates through
+`apps/auth` and reads a file row from Postgres — a stack that has never run against real
+infrastructure (`0028-auth-deployment`) and which `apps/api` owns.
+
+## Why `flush` tracks what it already sent
+
+The editor calls `flush` on every frame. Without a sent-watermark it re-sends the entire
+queue each time, so an op waiting on a round trip goes out thirty times a second and the
+room's log grows by thirty copies of it. **The document still converges** — which is
+exactly why this was worth a test rather than a comment.
+
+## `tokio` is a dev-dependency, never a dependency
+
+`examples/room.rs` and `tests/socket.rs` need a runtime; nothing that ships does. Those
+declarations are inline in `Cargo.toml` rather than in `[workspace.dependencies]` on
+purpose: that table is the one file every track writes and `paths.md` names it as the known
+collision point.
+
+## What a real socket proves, and what it does not
+
+`tests/socket.rs` puts a TCP listener, a WebSocket handshake, JSON framing and two separate
+connections between two `Link`s, and asserts they converge. What it cannot cover is
+`socket.rs` itself — `web_sys` does not run natively, so **two browser tabs are that
+transport's only proof**, and `just room` plus `just web-live` is how they are run.
 
 ## Actor 0 is ours (D-062)
 
