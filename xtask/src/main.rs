@@ -6,6 +6,7 @@
 //!
 //! Run with `cargo xtask <command>`.
 
+mod migrate;
 mod tokens;
 
 use std::collections::BTreeSet;
@@ -29,13 +30,38 @@ fn main() -> ExitCode {
     match cmd.as_str() {
         "check" => run_checks(),
         "tokens" => generate_tokens(),
+        "migrate" => run_migrations(),
         "help" | "--help" | "-h" => {
             println!("cargo xtask check    run every architecture guardrail");
             println!("cargo xtask tokens   regenerate crates/ui/src/tokens.rs from tokens.css");
+            println!("cargo xtask migrate  apply apps/auth's and apps/api's migrations");
             ExitCode::SUCCESS
         }
         other => {
             eprintln!("unknown command: {other}\ntry: cargo xtask help");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `cargo xtask migrate` — bring the local database to the current schema.
+fn run_migrations() -> ExitCode {
+    let root = repo_root();
+    let url = migrate::url();
+    match migrate::run(&root, &url) {
+        Ok(applied) if applied.is_empty() => {
+            println!("migrations: already up to date");
+            ExitCode::SUCCESS
+        }
+        Ok(applied) => {
+            println!("migrations applied:");
+            for name in applied {
+                println!("  {name}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("migrate: {e}");
             ExitCode::FAILURE
         }
     }

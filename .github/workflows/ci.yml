@@ -1,0 +1,115 @@
+# The gate that did not exist.
+#
+# `AGENTS.md` has required `just ci` to be green before saying done since round
+# one, and until now nothing enforced it: there was no `.github/workflows` at
+# all, so the rule held exactly as often as somebody remembered it. It did not
+# hold — PR #31 merged six files that failed `fmt-check`, and `main` stayed red
+# until the next PR noticed.
+#
+# Runs on Linux. The desktop app is macOS-first (D-026), but nothing here opens
+# a window: the GPU and photon harnesses are deliberately excluded below.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A second push to the same branch makes the first run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # A failing build should say which crate, not scroll.
+  RUST_BACKTRACE: 1
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    services:
+      # The real thing, not a mock (AGENTS.md). Port 5433 to match
+      # docker/compose.yml, so DATABASE_URL is identical here and locally — a
+      # test that passes on one and not the other is worse than no test.
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: fresh
+          POSTGRES_PASSWORD: fresh
+          POSTGRES_DB: fresh
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U fresh"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal \
+            --component rustfmt,clippy
+          rustup default 1.100.0
+          rustup target add wasm32-unknown-unknown
+
+      # Rune is large and its build dominates a cold run.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ci-v1
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Tools the harness shells out to
+        run: |
+          cargo install --locked worker-build --version 0.9.0
+          cargo install --locked wasm-bindgen-cli
+          cargo install --locked just
+
+      - name: Install apps/auth
+        run: cd apps/auth && bun install --frozen-lockfile
+
+      # Fast gates first: a formatting failure should not wait on wasm.
+      - run: just fmt-check
+      - run: just lint
+      - run: just guard
+
+      - name: Migrate
+        run: just migrate
+
+      - run: just test
+      - run: just wasm
+      - run: just test-wasm
+      - run: just auth-check
+
+      # The exact canvas path against real Chrome. ubuntu-latest ships
+      # Chromium; `CHROME` names it because the harness looks for Chrome first.
+      - name: Canvas goldens
+        env:
+          CHROME: /usr/bin/chromium-browser
+        run: just goldens
+
+      # The three images a human needs when a golden moves.
+      - name: Golden artefacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: goldens
+          path: target/goldens
+          if-no-files-found: ignore
+
+      # The real stack: wrangler runs a real Durable Object and apps/auth,
+      # with the service binding between them.
+      - name: apps/api against the real stack
+        run: just test-live
+
+      # A failed live run is almost always the stack, not the assertion.
+      - name: Stack log
+        if: failure()
+        run: tail -200 target/auth.log target/api.log 2>/dev/null || true
