@@ -40,8 +40,10 @@ pub mod command;
 pub mod editor;
 pub mod history;
 pub mod selection;
+pub mod tree;
 
 pub use command::{Command, Place, Refusal};
 pub use editor::{Applied, Editor, ROOT};
 pub use history::{Entry, History};
 pub use selection::Selection;
+pub use tree::{Kind, Row};

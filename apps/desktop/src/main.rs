@@ -10,6 +10,8 @@
 #![forbid(unsafe_code)]
 
 mod canvas_host;
+mod document;
+mod live;
 mod screens;
 
 use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, row, text};
@@ -20,11 +22,21 @@ use ui::tokens::{Palette, space};
 /// One headless capture: a scene name and the state it puts the app in.
 type Scene = (&'static str, fn(&mut State));
 
-/// Throwaway. Real state arrives with `crates/client`.
-#[derive(Default)]
+/// The shell's state.
+///
+/// Most of it still exists to browse the 64 static screens. `editor` is the
+/// part that is not a gallery: a real document, owned by `crates/client`, that
+/// the live screen renders and the keyboard edits.
 struct State {
     dark: bool,
     screen: usize,
+    /// The live editor, and whether the shell is showing it.
+    ///
+    /// `live` sits beside `canvas` rather than inside the screen table for the
+    /// same reason: the 64 screens are `fn(Palette) -> El` static renders, and
+    /// this one is a function of state that changes under the keyboard.
+    live: bool,
+    editor: client::Editor,
     /// Show the GPU canvas instead of the gallery. Not a product mode — it is
     /// the spike surface for `0005-canvas-gpu-seam`.
     canvas: bool,
@@ -37,6 +49,22 @@ struct State {
     /// through `f.rt.state`. That is also what makes a pan a `Tx::live_only`
     /// change — it moves state the *canvas* reads, not state the view reads.
     view: canvas::View,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            dark: false,
+            screen: 0,
+            live: false,
+            // Seeded rather than empty: an editor opening on a blank document
+            // would make the live screen prove nothing, and the seed is the
+            // artboard's own layer tree.
+            editor: document::seeded(),
+            canvas: false,
+            view: canvas::View::default(),
+        }
+    }
 }
 
 impl canvas_host::HasView for State {
@@ -66,6 +94,9 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
 
     if s.canvas {
         return canvas_view(&p);
+    }
+    if s.live {
+        return live::live_view(s, p);
     }
 
     // A thin strip naming what you are looking at, so a screenshot is
@@ -166,13 +197,18 @@ fn canvas_view(p: &Palette) -> El {
         )
 }
 
+/// Scene setup for the GPU canvas spike.
+fn show_canvas(s: &mut State) {
+    s.canvas = true;
+}
+
 /// Expands `(index, key)` into a dark and a light scene per screen.
 ///
 /// `scenes` wants `fn(&mut State)`, so every entry must be a *non-capturing*
 /// closure — the index has to be substituted literally, which is why this is a
 /// macro and not a loop. `concat!` builds the key at compile time.
 macro_rules! scenes {
-    ($(($i:expr, $k:literal)),* $(,)? ; $($ck:literal),* $(,)?) => {
+    ($(($i:expr, $k:literal)),* $(,)? ; $($ck:literal => $setup:path),* $(,)?) => {
         &[$(
             (
                 concat!($k, "-dark"),
@@ -192,14 +228,14 @@ macro_rules! scenes {
             (
                 concat!($ck, "-dark"),
                 (|s: &mut State| {
-                    s.canvas = true;
+                    $setup(s);
                     s.dark = true;
                 }) as fn(&mut State),
             ),
             (
                 concat!($ck, "-light"),
                 (|s: &mut State| {
-                    s.canvas = true;
+                    $setup(s);
                     s.dark = false;
                 }) as fn(&mut State),
             ),
@@ -283,16 +319,19 @@ const SCENES: &[Scene] = scenes![
     // a shifted index turns a harness bug into what looks like a design
     // regression. Indices 0..=63 are unchanged.
     ;
-    "canvas",
+    "canvas" => show_canvas,
+    "live" => live::scene_live,
+    "live-edited" => live::scene_edited,
 ];
 
-/// Scenes that are not gallery screens. Kept as a count rather than a second
-/// table so `scenes_match_screens` can state exactly what it is allowing for.
+/// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
+/// Kept as a count rather than a second table so `scenes_match_screens` can
+/// state exactly what it is allowing for.
 ///
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-const EXTRA_SCENES: usize = 2;
+const EXTRA_SCENES: usize = 6;
 
 /// Gallery navigation. Nothing here is product behaviour — it exists so the
 /// 64 screens can be browsed without rebuilding, and goes away with the
@@ -342,6 +381,15 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
         return Handled::LiveOnly;
     }
 
+    // In live mode the arrows move the *selection* rather than the screen, which
+    // is what they mean in a layer panel. Everything else still passes through,
+    // so the theme key and the way out are where they always were.
+    if s.live
+        && let Some(handled) = live::live_key(s, key)
+    {
+        return handled;
+    }
+
     match key {
         // Wrapping at both ends matters more than it sounds: F-5 is the last
         // screen and D-01 the first, and they are the two you most want to
@@ -356,6 +404,9 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
         // does reach it, now that the `tooling` feature is on, but only for a
         // capture — this key is how you look at it by hand.
         Key::Text(c) if c.eq_ignore_ascii_case("c") => s.canvas = !s.canvas,
+        // The live screen is not one of the 64 either: it is D-16 driven by a
+        // document rather than by fixtures, and it changes under the keyboard.
+        Key::Text(c) if c.eq_ignore_ascii_case("e") => s.live = !s.live,
         _ => return Handled::No,
     }
     Handled::Commit
@@ -531,6 +582,23 @@ mod tests {
             STAGE_H,
             "the caption must be added to the window, never taken out of the stage",
         );
+    }
+
+    /// The non-gallery scenes must reach the mode they are named for.
+    ///
+    /// `live-dark` capturing the gallery would make the pull-request screenshot
+    /// a picture of the thing this change replaces, and look like a pass.
+    #[test]
+    fn the_extra_scenes_select_their_mode() {
+        for (key, set) in SCENES {
+            let mut s = State::default();
+            set(&mut s);
+            match *key {
+                k if k.starts_with("live") => assert!(s.live && !s.canvas, "{key}"),
+                "canvas-dark" | "canvas-light" => assert!(s.canvas && !s.live, "{key}"),
+                _ => assert!(!s.live && !s.canvas, "{key} is a gallery screen"),
+            }
+        }
     }
 
     /// A scene whose index points at the wrong screen silently captures the

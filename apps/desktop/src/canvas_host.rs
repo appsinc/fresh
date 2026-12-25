@@ -250,8 +250,7 @@ mod tests {
             State {
                 canvas: true,
                 dark: true,
-                screen: 0,
-                view: View::default(),
+                ..State::default()
             },
             view,
             (w as f32, h as f32),
@@ -376,8 +375,7 @@ mod tests {
             State {
                 canvas: false,
                 dark: true,
-                screen: 0,
-                view: View::default(),
+                ..State::default()
             },
             view,
             (w as f32, h as f32),

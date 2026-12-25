@@ -85,6 +85,15 @@ impl Editor {
         &self.history
     }
 
+    /// Forget the undo stack, keeping the document.
+    ///
+    /// For seeding: a document built by running commands has every one of them
+    /// on the stack, so without this the first undo a user presses starts
+    /// deleting content they never created.
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+    }
+
     /// A stamp from this actor, one lamport further on.
     fn stamp(&mut self) -> Stamp {
         self.clock += 1;
