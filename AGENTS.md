@@ -300,6 +300,16 @@ Before reporting *anything* done:
    green check, ask what the measurement itself supplies that production does not — a
    frame, an event, an easier control flow — and take that away.
 
+   **And the symmetric question: is the measurement looking at the thing you just
+   changed?** The same session hit the mirror image within the hour — the liveness fix was
+   correct, the browser was serving a cached module, and an hour went into re-reading
+   waker wiring that was already right. This branch hit a third variant: a scripted edit
+   silently matched nothing, so the old code still ran and its tests still passed, and the
+   feature "worked" for a while without existing. A stale asset, a cached build, a binary
+   that did not relink and an edit that did not apply all present as *"my change did
+   nothing"*, and all send you back to code that was never the problem. Before re-reading
+   the system, prove the apparatus is pointed at it.
+
 **Where this leaves the rule.** Rules 1 to 4 all assume the thing in front of you is the
 thing you meant to look at, and rule 5 is the one that fails silently when it is not. So
 prefer a scripted comparison to a careful one wherever a reference exists: a pixel diff
