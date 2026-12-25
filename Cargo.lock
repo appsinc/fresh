@@ -3012,6 +3012,14 @@ dependencies = [
 [[package]]
 name = "web"
 version = "0.1.0"
+dependencies = [
+ "client",
+ "crdt",
+ "doc",
+ "rune",
+ "ui",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "web-sys"

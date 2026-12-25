@@ -133,6 +133,25 @@ worktree-rm branch:
     rm -f "$dir/docs"
     git worktree remove "$dir"
 
+# The browser editor: wasm, bindings, and a static folder to serve.
+#
+# Rune creates the canvas itself, so index.html only boots the module.
+web:
+    cargo build -p web --target wasm32-unknown-unknown --release
+    wasm-bindgen --target web --no-typescript --out-dir apps/web/dist \
+        target/wasm32-unknown-unknown/release/web.wasm
+
+# Serve it. Any static server does; python is the one every machine has.
+web-serve: web
+    @echo "http://localhost:8800"
+    cd apps/web && python3 -m http.server 8800
+
+# What the bundle costs, measured rather than guessed.
+web-size: web
+    @cd apps/web/dist && \
+      printf 'raw      %s\n' "$(du -h web_bg.wasm | cut -f1)" && \
+      printf 'gzipped  %s\n' "$(gzip -9 -c web_bg.wasm | wc -c | awk '{printf "%.1f MB", $1/1048576}')"
+
 # The public Worker, under a real runtime.
 #
 # `--local-upstream` is not optional: miniflare serves one origin and rewrites

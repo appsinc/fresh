@@ -9,20 +9,62 @@ other: behaviour that exists in one and not the other is a prop, never a second 
 
 ## This is a build artifact, not a service
 
-It compiles to a wasm bundle. [`site`](../site/) is the Worker that serves it. Keeping
-those separate matters because they have different compile targets and entry points;
-keeping `site` and the share renderer *together* matters because both parse the document
-with `crates/doc` and must never drift apart.
+It compiles to a wasm bundle. [`site`](../site/) is the Worker that serves it.
+
+```sh
+just web          # build the bundle into apps/web/dist/
+just web-serve    # build it and serve apps/web/ on :8800
+just web-size     # what it costs
+```
+
+## What exists
+
+`document.rs` opens a **real JSX frame** through `crates/doc` and builds an `Editor` from
+it with `Command`s — not a hand-written seed. `view.rs` draws the layer tree from
+`client::tree::rows` using `ui::control::layer_row`. Neither file decides what a layer *is*
+or how one is drawn; if it ever does, that is the fork this crate exists not to be.
+
+**No editing yet.** This slice opens a document and renders it.
+
+## The two things that cannot be shared yet
+
+1. **The editor screen.** `apps/desktop`'s is `screens::editor::live`, inside a **binary**,
+   so this crate cannot import it. Until it moves into a library, "neither shell may fork
+   the other" is aspiration rather than structure. `apps/desktop` is not ours to change.
+2. **Rune's feature set.** `crates/ui` declares `rune.workspace = true`, which carries the
+   workspace's `tooling` feature and all 64 of Rune's defaults — spellcheck, PDF preview,
+   media, five image codecs. Cargo unifies features across the graph, so the
+   `default-features = false` in *this* manifest does nothing on its own. See below.
+
+## What the bundle costs
+
+Measured on the pinned rev, release, `wasm-opt --strip-debug -Oz`:
+
+| | raw | stripped | gzip -9 |
+|---|---|---|---|
+| as it builds today | 27.8 MB | 22.3 MB | **9.3 MB** |
+| with Rune's defaults trimmed in `crates/ui` too | 15.0 MB | 11.9 MB | **4.8 MB** |
+
+**Trimming is nearly half the bundle and it is one line in `crates/ui/Cargo.toml`.** That
+file belongs to another path, so this crate carries its own trimmed declaration — correct
+but inert until `ui` matches it.
+
+4.8 MB gzipped is still not shippable. The remaining levers, in Rune's own build script:
+`opt-level = "z"`, `panic = "abort"`, `-Z build-std` with `optimize_for_size`, and code
+splitting. None has been tried here.
 
 ## Rules
 
-- **No frontend framework** (D-030). Rune is the UI framework. React or Solid would mean
-  two UI systems competing for the same chrome.
+- **No frontend framework** (D-030). Rune is the UI framework.
 - No app logic. Reaching for state means it belongs in `crates/client`.
 - Platform differences go through [`crates/platform`](../../crates/platform/).
 
-## Status
+## The GPU path
 
-Rune grades its web GPU path **experimental** and falls back to the stable `CpuPainter`
-where WebGPU is absent, so the editor degrades rather than breaks (D-025). Share pages
-carry no wasm and ship at v1 regardless of this shell's readiness (D-026).
+Rune grades its web GPU path experimental and **a single build falls back to `CpuPainter`
+when WebGPU is absent** — the WebGL2 renderer was retired, so there is no second variant to
+build (D-025).
+
+Both paths are verified in a real browser. `?nogpu` hides `navigator.gpu` before the module
+loads, which is how the fallback is reachable on a machine that has WebGPU — and somewhere
+for a user with a misbehaving driver to go.
