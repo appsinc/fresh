@@ -1,14 +1,94 @@
-//! The MCP tool surface. Defined once.
+//! The tool surface. Defined once.
 //!
-//! `apps/desktop` serves it locally over stdio and localhost HTTP against the
-//! in-memory document; `apps/api` serves it remotely against the document's
-//! Durable Object. Same crate — that is what makes D-020's "byte-identical
-//! across both" a compile-time fact rather than a promise.
+//! `apps/desktop` serves this locally over stdio and localhost HTTP against
+//! the in-memory document; `apps/api` serves it remotely against the
+//! document's Durable Object. **The same crate, so "byte-identical across
+//! both transports" (D-020) is a compile-time fact rather than a promise kept
+//! by discipline.**
 //!
-//! This crate does not know whether it is local or remote. Transport and
-//! authorization belong to the apps; tool names, parameters and semantics
-//! belong here.
+//! Nothing here knows whether it is local or remote. Transport and
+//! authorization live in the apps; tool names, parameters and semantics live
+//! here. The crate takes a [`Host`] and never opens a socket, reads a file or
+//! names a platform type.
 //!
-//! Expose intent, not primitives (`docs/specs/0009-mcp-surface.md`).
+//! **Intent, not primitives** (`0009-mcp-surface.md`). A surface of
+//! `create_rect(x, y, w, h, fill)` is easy to build and useless in practice,
+//! because an agent composing an interface from rectangles has no notion of
+//! structure, rhythm or system.
+//!
+//! **Every mutating tool supports a dry run**, returning the diff it would
+//! apply. That is not a nicety for later: an agent will eventually try to
+//! wreck a live file, and preview is what makes an unlimited free surface safe
+//! to offer.
 
 #![forbid(unsafe_code)]
+
+pub mod diff;
+pub mod memory;
+pub mod protocol;
+pub mod server;
+pub mod tool;
+pub mod tools;
+
+pub use diff::{Change, Diff};
+pub use memory::MemoryHost;
+pub use protocol::{Request, Response, RpcError};
+pub use server::Server;
+pub use tool::{Tool, ToolError, ToolResult};
+
+use crdt::{Actor, Document, Lamport, Op};
+
+/// What the crate needs from whoever is hosting it.
+///
+/// Two implementations exist by design and must behave identically: the
+/// desktop app's in-memory document, and the Durable Object's. A third would
+/// be a mistake — the point of one trait is that a tool cannot tell them
+/// apart.
+///
+/// **Never a privileged path around the CRDT.** `apply` takes ops, so an MCP
+/// edit travels the same road as a GUI edit and merges the same way. A host
+/// that applied changes some other way would make MCP a second editor with
+/// its own bugs.
+pub trait Host {
+    /// The document as it stands.
+    fn document(&self) -> &Document;
+
+    /// Apply ops the tools produced.
+    ///
+    /// # Errors
+    /// Whatever the host's storage does when it cannot accept a write.
+    fn apply(&mut self, ops: &[Op]) -> Result<(), HostError>;
+
+    /// This connection's actor id, assigned by the host.
+    ///
+    /// Not a parameter the caller supplies: an agent that could name its own
+    /// actor could forge another editor's writes and win a last-writer-wins
+    /// tie-break on purpose.
+    fn actor(&self) -> Actor;
+
+    /// The next Lamport value for this connection.
+    fn next_lamport(&mut self) -> Lamport;
+
+    /// The token set the document is designed against, if the host has one.
+    ///
+    /// `None` is a real answer rather than an error: a document can be opened
+    /// before its theme is parsed, and a tool that needs tokens should say so
+    /// rather than inventing them.
+    fn theme(&self) -> Option<&doc::Theme> {
+        None
+    }
+}
+
+/// Why a host refused a write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostError {
+    pub message: String,
+}
+
+impl core::fmt::Display for HostError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl std::error::Error for HostError {}

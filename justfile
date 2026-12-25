@@ -156,4 +156,4 @@ db-down:
 # `cfg(not(wasm32))` for the fork reason above. The code under test is the same
 # either way, which is the point.
 test-wasm:
-    cargo test --target wasm32-unknown-unknown -p doc -p sync -p client
+    cargo test --target wasm32-unknown-unknown -p doc -p sync -p client -p mcp
