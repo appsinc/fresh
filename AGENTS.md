@@ -303,12 +303,23 @@ Before reporting *anything* done:
    **And the symmetric question: is the measurement looking at the thing you just
    changed?** The same session hit the mirror image within the hour — the liveness fix was
    correct, the browser was serving a cached module, and an hour went into re-reading
-   waker wiring that was already right. This branch hit a third variant: a scripted edit
+   waker wiring that was already right. This branch hit the worst variant: a scripted edit
    silently matched nothing, so the old code still ran and its tests still passed, and the
-   feature "worked" for a while without existing. A stale asset, a cached build, a binary
-   that did not relink and an edit that did not apply all present as *"my change did
-   nothing"*, and all send you back to code that was never the problem. Before re-reading
-   the system, prove the apparatus is pointed at it.
+   feature "worked" for a while without existing.
+
+   **That one is worst because it leaves no trace.** A stale asset and a cached build at
+   least leave the old artifact somewhere you can go and look at it. An edit that matched
+   nothing leaves a file that looks exactly like the file you meant to write, and no
+   version of reading the diff harder catches it — the diff is empty, and an empty diff is
+   indistinguishable from "no change was needed". It was found by tracing one value that
+   did not add up.
+
+   An edit that did not apply, a stale asset, a cached build, a binary that did not
+   relink: all present as *"my change did nothing"*, and all send you back to code that
+   was never the problem. **Before re-reading the system, prove the apparatus is pointed at
+   it** — a timestamp, a hash, or a deliberately wrong value you expect to watch fail. What
+   that buys is not catching the bug; it is not spending twenty minutes doubting code that
+   was correct the whole time.
 
 **Where this leaves the rule.** Rules 1 to 4 all assume the thing in front of you is the
 thing you meant to look at, and rule 5 is the one that fails silently when it is not. So
