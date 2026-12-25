@@ -1,0 +1,396 @@
+//! The layout pass: a document in, absolute rectangles out.
+//!
+//! `0034-auto-layout.md` is normative. Two decisions it records shape this file.
+//!
+//! **We drive a layout engine; we never write one.** `rune-layout` is a
+//! zero-dependency, `forbid(unsafe_code)` flexbox/grid/block solver. The exact
+//! render path is pixel-diffed against real Chrome (`0005-canvas-renderer.md`),
+//! so an approximation of flexbox fails that diff in ways that look like
+//! renderer bugs — and the roadmap's claim that *the design is not a picture of
+//! the layout, it is the layout* is only true if one engine produces both.
+//!
+//! **Layout is a view over the document**, exactly like [`crate::tree::rows`].
+//! It lives here rather than in `crates/canvas` because both shells need it
+//! identically and a copy in each would drift, and because it keeps the renderer
+//! free of any document type — the GPU path stays testable without a document at
+//! all.
+//!
+//! The constraint that follows from the first decision is worth stating: our
+//! model may only express what the engine can solve. A control we cannot lower
+//! to a `LayoutStyle` does not ship.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crdt::NodeId;
+use doc::class::parse;
+use doc::layout::{Align, Axis, Justify, Layout, Sizing, Wrap};
+use doc::theme::Theme;
+use rune_layout::prelude::*;
+
+use crate::editor::Editor;
+
+/// The property carrying a node's `className`.
+///
+/// Spelled the same as `doc::jsx::node::key::CLASS`, because it is the same key:
+/// the CRDT node and the document node are one bag of string properties, and a
+/// second spelling would be a second format.
+pub const CLASS: &str = "class";
+
+/// A laid-out node, in canvas space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rect {
+    pub node: NodeId,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// What space a frame is being laid out into.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Space {
+    /// A known box — an artboard, or a viewport.
+    Fixed(f32, f32),
+    /// Unbounded, so every frame hugs. What an inspector means by "Hug".
+    Content,
+}
+
+impl Space {
+    fn available(self) -> Size<AvailableSpace> {
+        match self {
+            Self::Fixed(w, h) => Size {
+                width: AvailableSpace::Definite(w),
+                height: AvailableSpace::Definite(h),
+            },
+            Self::Content => Size::MAX_CONTENT,
+        }
+    }
+}
+
+/// Lay out `root` and its descendants, returning absolute rectangles.
+///
+/// Rectangles come back in document order — the same order [`crate::tree::rows`]
+/// produces — so a caller holding both can zip them without a lookup.
+///
+/// **The engine reports a box relative to its parent**, which is what CSS means
+/// by a layout box. Canvas space is absolute, so offsets are accumulated on the
+/// way out. Forgetting that is the classic way to get a tree that looks right
+/// one level deep and collapses on the second.
+#[must_use]
+pub fn solve(editor: &Editor, root: NodeId, space: Space, theme: &Theme) -> Vec<Rect> {
+    // A root that is not in the document lays out to nothing. It is reachable:
+    // a collaborator can remove the frame the viewport was showing between one
+    // frame and the next, and inventing a zero-sized box for it would draw a
+    // node that no longer exists.
+    if !editor.is_live(root) {
+        return Vec::new();
+    }
+
+    let mut nodes = Vec::new();
+    flatten(editor, root, usize::MAX, Axis::Row, theme, &mut nodes);
+    if nodes.is_empty() {
+        return Vec::new();
+    }
+
+    let mut store = LayoutStore::new();
+    store.begin_commit();
+
+    // Post-order: a parent's `sync_node` needs its children's slots, so the
+    // children have to exist first. `flatten` emits pre-order, so this walks it
+    // backwards and the parent of every node is already behind us.
+    let mut slots: Vec<Option<SlotId>> = alloc::vec![None; nodes.len()];
+    let mut dirty: Vec<bool> = alloc::vec![false; nodes.len()];
+    for index in (0..nodes.len()).rev() {
+        let mark = store.begin_children();
+        let mut children_dirty = false;
+        for (child, slot) in nodes.iter().zip(&slots) {
+            if child.parent == index
+                && let Some(slot) = *slot
+            {
+                store.push_child(slot);
+            }
+        }
+        for (child, child_dirty) in nodes.iter().zip(&dirty) {
+            if child.parent == index {
+                children_dirty |= *child_dirty;
+            }
+        }
+        let (slot, was_dirty) = store.sync_node(
+            nodes[index].node,
+            u32::try_from(index).unwrap_or(u32::MAX),
+            style(&nodes[index].layout),
+            None,
+            false,
+            mark,
+            children_dirty,
+        );
+        slots[index] = Some(slot);
+        dirty[index] = was_dirty;
+    }
+    store.finish_flatten();
+
+    let Some(root_slot) = slots[0] else {
+        return Vec::new();
+    };
+    store.compute_layout(root_slot, space.available(), measure_leaf);
+
+    let mut out: Vec<Rect> = Vec::with_capacity(nodes.len());
+    for (index, node) in nodes.iter().enumerate() {
+        let Some(slot) = slots[index] else { continue };
+        let box_layout = store.layout(slot);
+        // The parent is always earlier in pre-order, so its absolute origin is
+        // already in `out` by the time we need it.
+        // The root's parent is `usize::MAX`, which no index reaches, so the
+        // same lookup handles it without a branch.
+        let (ox, oy) = out
+            .get(node.parent)
+            .map_or((0.0, 0.0), |parent: &Rect| (parent.x, parent.y));
+        out.push(Rect {
+            node: node.node,
+            x: ox + box_layout.x,
+            y: oy + box_layout.y,
+            w: box_layout.w,
+            h: box_layout.h,
+        });
+    }
+    out
+}
+
+/// A text leaf measures zero.
+///
+/// Real text measurement is `0010-roadmap.md` item 6 and needs a font stack. A
+/// leaf that measures zero is *visibly* wrong rather than subtly wrong, which is
+/// the right failure while it is missing — a guessed width would put a number on
+/// the canvas that nothing produced.
+fn measure_leaf(input: LayoutInput, _context: Option<usize>, st: &LayoutStyle) -> LayoutOutput {
+    rune_layout::compute_leaf_layout(input, st, |_, _| Size::ZERO)
+}
+
+/// One node, flattened with its parent's index and its resolved layout.
+struct Flat {
+    node: NodeId,
+    /// Index into the same vector. `usize::MAX` for the root.
+    parent: usize,
+    layout: Layout,
+}
+
+fn flatten(
+    editor: &Editor,
+    node: NodeId,
+    parent: usize,
+    parent_axis: Axis,
+    theme: &Theme,
+    out: &mut Vec<Flat>,
+) {
+    let layout = layout_of(editor, node, parent_axis, theme);
+    let axis = layout.axis;
+    let index = out.len();
+    out.push(Flat {
+        node,
+        parent,
+        layout,
+    });
+    for child in editor.children(node) {
+        flatten(editor, child, index, axis, theme, out);
+    }
+}
+
+/// A node's layout, read from its class string.
+///
+/// Parsed on every pass. `0034` names the cost and accepts it: a parse is a few
+/// hundred nanoseconds against a budget measured in milliseconds, and the
+/// alternative — caching layout beside the class — is the second writable source
+/// of truth the whole design exists to avoid.
+#[must_use]
+pub fn layout_of(editor: &Editor, node: NodeId, parent_axis: Axis, theme: &Theme) -> Layout {
+    let class = editor.document().get(node, CLASS).unwrap_or_default();
+    let (classes, _) = parse(class, theme);
+    Layout::read(&classes, parent_axis, theme)
+}
+
+/// Lower a [`Layout`] to the engine's style.
+///
+/// Every arm here is a claim that our model and CSS agree. Where they cannot,
+/// the model is what gives way — see the module docs.
+fn style(layout: &Layout) -> LayoutStyle {
+    let direction = match layout.axis {
+        Axis::Row => FlexDirection::Row,
+        Axis::RowReverse => FlexDirection::RowReverse,
+        Axis::Column => FlexDirection::Column,
+        Axis::ColumnReverse => FlexDirection::ColumnReverse,
+    };
+    let mut style = LayoutStyle::rune_base(direction);
+
+    if !layout.flex {
+        // Not a flex container. The engine's block solver is the honest
+        // fallback; a frame that is not auto layout still stacks its children.
+        style.set_display(Display::Block);
+    }
+
+    style.set_flex_wrap(match layout.wrap {
+        Wrap::None => FlexWrap::NoWrap,
+        Wrap::Wrap => FlexWrap::Wrap,
+        Wrap::Reverse => FlexWrap::WrapReverse,
+    });
+    style.set_gap(layout.gap.0, layout.gap.1);
+
+    let [top, right, bottom, left] = layout.padding;
+    style.set_pad_top(top);
+    style.set_pad_right(right);
+    style.set_pad_bottom(bottom);
+    style.set_pad_left(left);
+
+    style.set_align_items(match layout.align {
+        Align::Start => AlignItems::START,
+        Align::Center => AlignItems::CENTER,
+        Align::End => AlignItems::END,
+        Align::Stretch => AlignItems::STRETCH,
+        Align::Baseline => AlignItems::BASELINE,
+    });
+    style.set_justify_content(match layout.justify {
+        Justify::Start => JustifyContent::START,
+        Justify::Center => JustifyContent::CENTER,
+        Justify::End => JustifyContent::END,
+        Justify::Between => JustifyContent::SPACE_BETWEEN,
+    });
+
+    // `Fill` along the parent's main axis is `flex-grow`, not a percentage —
+    // a percentage of a hugging parent is circular, and the engine resolves
+    // growth against the free space it has already computed.
+    let mut grows = false;
+    match layout.width {
+        Sizing::Fixed(px) => style.set_width(length(px)),
+        Sizing::Fill => grows = true,
+        Sizing::Hug => {}
+    }
+    match layout.height {
+        Sizing::Fixed(px) => style.set_height(length(px)),
+        Sizing::Fill => grows = true,
+        Sizing::Hug => {}
+    }
+    if grows {
+        style.set_grow(1.0);
+    }
+    style
+}
+
+/// The class string a layout change produces for a node.
+///
+/// Returns the whole `className`, because that is what a [`crate::Command::Set`]
+/// carries. The merge is `doc`'s — `gap-4` → `gap-6` replaces, `p-6` survives —
+/// and nothing here does string surgery on a class list.
+#[must_use]
+pub fn rewrite(editor: &Editor, node: NodeId, utilities: &[&str], theme: &Theme) -> String {
+    let class = editor.document().get(node, CLASS).unwrap_or_default();
+    let (classes, _) = parse(class, theme);
+    doc::layout::apply(&classes, utilities, theme).text()
+}
+
+/// One edit the inspector can make.
+///
+/// Enumerable on purpose: every variant lowers to utilities that
+/// `0004-tailwind-subset.md` §3 already accepts, so a control that cannot be
+/// written here is a control that cannot be serialised, and that is a design
+/// problem to settle rather than a case to special-case later.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Change {
+    Direction(Axis),
+    Wrap(Wrap),
+    /// Both axes. A per-axis gap is `gap-x`/`gap-y` and is the same shape.
+    Gap(f32),
+    /// All four sides.
+    Padding(f32),
+    Align(Align),
+    Justify(Justify),
+    Size(doc::layout::Dim, Sizing),
+}
+
+/// The command that applies `change` to `node`.
+///
+/// A layout edit is a [`crate::Command::Set`] on `class` and nothing more. There
+/// is no layout-mutation path beside the command set, so undo, sync and MCP all
+/// see the same edit — which is the property that makes "all edits go through
+/// commands" worth having.
+#[must_use]
+pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> crate::Command {
+    let parent = parent_axis(editor, node, theme);
+    let utility = match change {
+        Change::Direction(axis) => axis.utility().into(),
+        Change::Wrap(wrap) => wrap.utility().into(),
+        Change::Gap(px) => doc::layout::spacing_utility("gap", px, theme),
+        Change::Padding(px) => doc::layout::spacing_utility("p", px, theme),
+        Change::Align(align) => align.utility().into(),
+        Change::Justify(justify) => justify.utility().into(),
+        Change::Size(dim, sizing) => doc::layout::sizing_utility(dim, sizing, parent, theme),
+    };
+    crate::Command::Set {
+        node,
+        key: CLASS.into(),
+        value: rewrite(editor, node, &[utility.as_str()], theme),
+    }
+}
+
+/// The axis of `node`'s parent — what `Fill` and `flex-1` are measured against.
+#[must_use]
+pub fn parent_axis(editor: &Editor, node: NodeId, theme: &Theme) -> Axis {
+    editor
+        .document()
+        .placement(node)
+        .map_or(Axis::Row, |(parent, _)| {
+            layout_of(editor, parent, Axis::Row, theme).axis
+        })
+}
+
+/// Convert a frame to auto layout.
+///
+/// `0010-roadmap.md` calls this the most-used command in Figma's equivalent, and
+/// it is what imported and pasted content needs.
+///
+/// It adds `flex` and a direction **and nothing else**. Gap and padding are not
+/// guessed: that is the layout inference D-033 and D-037 both declined, and a
+/// conversion that invented a 12px gap because the children happened to sit 12px
+/// apart would be a tool making up design decisions.
+///
+/// Returns `None` when the frame already is auto layout, so a caller can leave
+/// the control disabled rather than pushing a no-op onto the undo stack.
+#[must_use]
+pub fn to_auto_layout(editor: &Editor, node: NodeId, theme: &Theme) -> Option<crate::Command> {
+    if layout_of(editor, node, parent_axis(editor, node, theme), theme).flex {
+        return None;
+    }
+    let axis = infer_axis(editor, node, theme);
+    Some(crate::Command::Set {
+        node,
+        key: CLASS.into(),
+        value: rewrite(editor, node, &["flex", axis.utility()], theme),
+    })
+}
+
+/// Which way the children already run.
+///
+/// Measured from the layout they have *now*, not from a stored position: a
+/// block frame stacks its children down the page, so the honest reading of
+/// "convert this" is usually a column. Fewer than two children has no
+/// arrangement to read, so it takes CSS's default rather than inventing one.
+fn infer_axis(editor: &Editor, node: NodeId, theme: &Theme) -> Axis {
+    let rects = solve(editor, node, Space::Content, theme);
+    let children: Vec<&Rect> = editor
+        .children(node)
+        .iter()
+        .filter_map(|child| rects.iter().find(|r| r.node == *child))
+        .collect();
+    let (Some(first), Some(last)) = (children.first(), children.last()) else {
+        return Axis::Row;
+    };
+    if children.len() < 2 {
+        return Axis::Row;
+    }
+    let spread_x = (last.x - first.x).abs();
+    let spread_y = (last.y - first.y).abs();
+    if spread_x > spread_y {
+        Axis::Row
+    } else {
+        Axis::Column
+    }
+}
