@@ -43,6 +43,9 @@ impl Room {
         let mut out = Vec::new();
         for message in sent {
             match message {
+                // The fixture room is a sync room; MCP frames belong to the
+                // real one in apps/api and are not its business.
+                ClientMessage::Mcp { .. } => {}
                 ClientMessage::Sync => out.push(ServerMessage::Snapshot {
                     ops: self.log.clone(),
                 }),

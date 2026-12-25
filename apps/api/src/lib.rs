@@ -89,6 +89,10 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         // route authorizes before the stub is reached: a DO that authorized
         // itself would be a second place the rules live.
         .on_async("/files/:id/document", routes::document)
+        // One MCP call, authorized by role and by plan before it reaches the
+        // document. The surface behind it is crates/mcp — the same one
+        // apps/desktop serves locally.
+        .post_async("/files/:id/mcp", routes::mcp_call)
         .run(req, env)
         .await
 }

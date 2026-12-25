@@ -18,6 +18,7 @@
 
 use crdt::{Document, Op};
 use docwire::{ClientMessage, ServerMessage, WireOp};
+use mcp::{LogHost, Server as McpServer};
 use worker::*;
 
 /// Where the op log lives in DO storage.
@@ -39,12 +40,21 @@ impl DurableObject for DocRoom {
         Self { state, _env: env }
     }
 
-    async fn fetch(&self, req: Request) -> Result<Response> {
+    async fn fetch(&self, mut req: Request) -> Result<Response> {
         // The caller is already authorized by `apps/api` before the request
-        // reaches here (0033-api.md). The DO trusts the header because nothing
-        // but the Worker can address it — a Durable Object has no public
-        // route of its own.
+        // reaches here (0033-api.md). The DO trusts the Worker because nothing
+        // else can address it — a Durable Object has no public route of its
+        // own.
         let actor = self.assign_actor().await?;
+
+        // One MCP call over HTTP, for an agent harness that is not holding a
+        // socket open. The same server and the same host as the socket path;
+        // only the framing differs.
+        if req.path().ends_with("/mcp") {
+            let body = req.text().await?;
+            let reply = self.mcp_once(actor, &body).await?;
+            return Response::from_bytes(reply.into_bytes());
+        }
 
         let pair = WebSocketPair::new()?;
         let server = pair.server;
@@ -91,6 +101,7 @@ impl DurableObject for DocRoom {
         };
 
         match incoming {
+            ClientMessage::Mcp { request } => self.mcp(&ws, actor, &request).await,
             ClientMessage::Sync => {
                 let log = self.load_log().await?;
                 send(&ws, &ServerMessage::Snapshot { ops: log })
@@ -111,6 +122,63 @@ impl DurableObject for DocRoom {
 }
 
 impl DocRoom {
+    /// Serve one MCP request against this document.
+    ///
+    /// **The same `mcp::Server` the desktop app runs**, over the same
+    /// `LogHost` its suite is tested against. The transport's whole job is to
+    /// replay the log, hand the server a host, and persist what it staged —
+    /// which is what makes "byte-identical across both transports" (D-020)
+    /// structural rather than aspirational.
+    async fn mcp(&self, ws: &WebSocket, actor: u32, request: &str) -> Result<()> {
+        let reply = self.mcp_once(actor, request).await?;
+        if reply.is_empty() {
+            return Ok(());
+        }
+        ws.send_with_str(
+            &serde_json::to_string(&ServerMessage::Mcp { response: reply })
+                .map_err(|e| Error::RustError(e.to_string()))?,
+        )
+    }
+
+    /// Run one request and persist whatever it staged.
+    ///
+    /// Empty string for a notification, which takes no reply.
+    async fn mcp_once(&self, actor: u32, request: &str) -> Result<String> {
+        let log = self.load_log().await?;
+        let ops: Vec<Op> = log
+            .iter()
+            .filter_map(|w| w.clone().into_op(w.actor).ok())
+            .collect();
+
+        let mut server = McpServer::new(LogHost::replay(&ops, actor));
+        let Some(reply) = server.handle_text(request) else {
+            // A notification. Nothing to answer, and answering would be a
+            // protocol error some clients drop the connection over.
+            return Ok(String::new());
+        };
+
+        // Whatever the tool staged, and nothing if it was a read or a preview.
+        let staged = server.host_mut().take_pending();
+        if !staged.is_empty() {
+            let mut log = self.load_log().await?;
+            log.extend(staged.iter().map(WireOp::of));
+            self.state.storage().put(LOG_KEY, &log).await?;
+
+            // Other editors learn about an agent's edit exactly as they learn
+            // about a person's. MCP is not a privileged path around the CRDT,
+            // and it is not a silent one either.
+            let broadcast = serde_json::to_string(&ServerMessage::Ops {
+                ops: staged.iter().map(WireOp::of).collect(),
+            })
+            .map_err(|e| Error::RustError(e.to_string()))?;
+            for peer in self.state.get_websockets() {
+                let _ = peer.send_with_str(&broadcast);
+            }
+        }
+
+        Ok(reply)
+    }
+
     /// Validate, apply, persist, broadcast — in that order.
     ///
     /// Persisting before broadcasting matters: an editor told its op was

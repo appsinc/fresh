@@ -29,12 +29,14 @@ pub fn all() -> Vec<Tool> {
     vec![
         Tool {
             name: "get_document",
+            mutates: false,
             description: "The resolved node tree: every live node, its parent, and its \
                           properties. Start here — read before you write.",
             input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
         },
         Tool {
             name: "get_node",
+            mutates: false,
             description: "One node with its properties and children.",
             input_schema: json!({
                 "type": "object",
@@ -45,12 +47,14 @@ pub fn all() -> Vec<Tool> {
         },
         Tool {
             name: "get_tokens",
+            mutates: false,
             description: "The design token set this document is built against — colours, \
                           spacing, type. Style with these names, never with raw values.",
             input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
         },
         Tool {
             name: "set_properties",
+            mutates: true,
             description: "Set one or more properties on a node, as one undoable step. \
                           Pass dryRun to see the diff without applying it.",
             input_schema: json!({
@@ -70,6 +74,7 @@ pub fn all() -> Vec<Tool> {
         },
         Tool {
             name: "create_frame",
+            mutates: true,
             description: "Create a frame under a parent, optionally with properties. \
                           Frames are the structural unit; everything else lives inside one.",
             input_schema: json!({
@@ -85,6 +90,7 @@ pub fn all() -> Vec<Tool> {
         },
         Tool {
             name: "move_node",
+            mutates: true,
             description: "Reparent a node. Identity survives the move, so references and \
                           comments follow it.",
             input_schema: json!({
@@ -100,6 +106,7 @@ pub fn all() -> Vec<Tool> {
         },
         Tool {
             name: "remove_node",
+            mutates: true,
             description: "Remove a node and its descendants. Removal is permanent — undo \
                           re-creates under a new id rather than resurrecting this one.",
             input_schema: json!({
@@ -436,4 +443,17 @@ fn subtree(doc: &crdt::Document, root: NodeId) -> Vec<NodeId> {
         stack.extend(doc.children(node));
     }
     found
+}
+
+/// Whether a tool changes the document, by name.
+///
+/// The transport asks this before dispatching, so an unknown name is treated
+/// as mutating: refusing a read we do not recognise is recoverable, and
+/// allowing a write we do not recognise is not.
+#[must_use]
+pub fn mutates(name: &str) -> bool {
+    all()
+        .into_iter()
+        .find(|t| t.name == name)
+        .is_none_or(|t| t.mutates)
 }

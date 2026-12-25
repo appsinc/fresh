@@ -25,6 +25,7 @@ dependencies = [
  "futures-util",
  "getrandom",
  "ids",
+ "mcp",
  "serde_json",
  "store",
  "tokio-postgres",
