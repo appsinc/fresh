@@ -33,7 +33,7 @@
 use worker::{Env, Response};
 
 /// The binding name in `wrangler.jsonc`.
-pub(crate) const BINDING: &str = "MCP_LIMIT";
+pub(crate) const BINDING: &str = "FRESH_MCP_LIMIT";
 
 /// What the limiter said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

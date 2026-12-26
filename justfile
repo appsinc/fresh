@@ -264,7 +264,14 @@ dev-up: db-up migrate
     # wrong: under `set -euo pipefail` it takes the recipe down with it.
     up 8787 || (cd apps/auth && npx wrangler dev --port 8787 \
       > ../../target/auth.log 2>&1 </dev/null &)
+    # `vars` in wrangler.jsonc are the *deployed* identifiers, so the local
+    # stack overrides them here. Without this the local API advertises
+    # auth.freshdesign.ai, and a token minted on :8787 is refused for the wrong
+    # audience — which reads as a broken test rather than a misrouted one.
     up 8788 || (cd apps/api  && npx wrangler dev -c wrangler.jsonc --port 8788 \
+      --var API_RESOURCE:http://localhost:8788,http://localhost:8788/mcp \
+      --var MCP_RESOURCE:http://localhost:8788/mcp \
+      --var AUTH_URL:http://localhost:8787 \
       > ../../target/api.log 2>&1 </dev/null &)
     for i in $(seq 1 90); do
       sleep 2

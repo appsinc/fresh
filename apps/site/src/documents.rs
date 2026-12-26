@@ -184,7 +184,7 @@ impl<'a> Binding<'a> {
         method: worker::Method,
         body: Option<String>,
     ) -> Option<Resolved> {
-        let api = self.env.service("API").ok()?;
+        let api = self.env.service("FRESH_API").ok()?;
         let mut init = worker::RequestInit::new();
         init.with_method(method);
         if let Some(body) = body {

@@ -53,7 +53,7 @@ describe("assertEnv", () => {
   const complete = Object.fromEntries(REQUIRED_KEYS.map((k) => [k, "x"]));
   const withDb: Record<string, unknown> = {
     ...complete,
-    DB: { connectionString: "postgresql://x" },
+    FRESH_DB: { connectionString: "postgresql://x" },
   };
 
   it("accepts a complete environment", () => {
@@ -85,12 +85,12 @@ describe("assertEnv", () => {
   });
 
   it("reports a missing database binding first", () => {
-    const { DB, ...rest } = withDb;
+    const { FRESH_DB, ...rest } = withDb;
     try {
       assertEnv(rest as never);
       expect.unreachable("should have thrown");
     } catch (err) {
-      expect((err as MissingEnvError).missing[0]).toMatch(/^DB /);
+      expect((err as MissingEnvError).missing[0]).toMatch(/^FRESH_DB /);
     }
   });
 });

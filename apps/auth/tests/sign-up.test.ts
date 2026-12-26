@@ -17,7 +17,7 @@ let db: TestDb;
 const sent: Email[] = [];
 
 const env = {
-  DB: { connectionString: "unused — the pool is injected" },
+  FRESH_DB: { connectionString: "unused — the pool is injected" },
   BETTER_AUTH_SECRET: "test-secret-at-least-32-characters-long",
   BETTER_AUTH_URL: "http://localhost:8787",
   GITHUB_CLIENT_ID: "gh",
@@ -29,6 +29,7 @@ const env = {
   STRIPE_SEAT_PRICE_ID: "price_x",
   RESEND_API_KEY: "re_x",
   EMAIL_FROM: "Fresh <hello@example.test>",
+  EMAIL_REPLY_TO: "support@example.test",
   APP_URL: "http://localhost:5173",
   API_URL: "http://localhost:8788",
 } satisfies Env;

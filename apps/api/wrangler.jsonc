@@ -18,7 +18,7 @@
   // One Durable Object per document (0007-cloudflare.md). new_sqlite_classes puts
   // DO storage on SQLite, which is where the live CRDT lives.
   "durable_objects": {
-    "bindings": [{ "name": "DOC_ROOM", "class_name": "DocRoom" }]
+    "bindings": [{ "name": "FRESH_DOC_ROOM", "class_name": "DocRoom" }]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["DocRoom"] }
@@ -32,7 +32,7 @@
   // its own migrations; it reads apps/auth's membership tables and writes none
   // of them, which `cargo xtask check` enforces.
   "hyperdrive": [
-    { "binding": "DB", "id": "<set-after-provisioning>", "localConnectionString": "postgresql://fresh:fresh@localhost:5433/fresh" }
+    { "binding": "FRESH_DB", "id": "ade1e311f2304b5ebb01a00cde42cb87", "localConnectionString": "postgresql://fresh:fresh@localhost:5433/fresh" }
   ],
 
   // Rate limiting for **remote** MCP only (D-020). A local call runs in the
@@ -43,11 +43,11 @@
   // notices, low enough that an agent stuck in a loop stops costing us
   // Durable Object time within a second of getting stuck.
   "ratelimits": [
-    { "name": "MCP_LIMIT", "namespace_id": "1001", "simple": { "limit": 600, "period": 60 } }
+    { "name": "FRESH_MCP_LIMIT", "namespace_id": "1001", "simple": { "limit": 600, "period": 60 } }
   ],
 
   "services": [
-    { "binding": "AUTH", "service": "fresh-auth" }
+    { "binding": "FRESH_AUTH", "service": "fresh-auth" }
   ],
 
   "vars": {
@@ -55,13 +55,19 @@
     // separated. Two, because one server is two resources: the REST origin a
     // browser's token names, and the MCP endpoint an agent harness discovers.
     // A token for anything not on this list is refused (specs/0033-api.md).
-    "API_RESOURCE": "http://localhost:8788,http://localhost:8788/mcp",
+    "API_RESOURCE": "https://api.freshdesign.ai,https://api.freshdesign.ai/mcp",
     // The single identifier advertised in /.well-known/oauth-protected-resource.
     // RFC 9728 says `resource` is one value, so it cannot be the accept list
     // above: it is the MCP endpoint, which is what a harness discovers and
     // then asks for a token against.
-    "MCP_RESOURCE": "http://localhost:8788/mcp",
+    "MCP_RESOURCE": "https://api.freshdesign.ai/mcp",
     // Where that metadata points a harness to authorize.
-    "AUTH_URL": "http://localhost:8787"
-  }
+    "AUTH_URL": "https://auth.freshdesign.ai"
+  },
+
+  "routes": [
+    { "pattern": "api.freshdesign.ai", "custom_domain": true }
+  ],
+
+  "observability": { "enabled": true }
 }

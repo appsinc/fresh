@@ -19,7 +19,13 @@ use crate::page;
 /// cookie, where naming a parent domain from a subdomain had to be deliberate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Host {
-    /// The apex: the wasm editor, and the only origin allowed a session cookie.
+    /// The apex: marketing. **Never a cookie**, and never the editor.
+    ///
+    /// D-061 put the editor here because `.new` registry policy obliged the
+    /// apex to open a create flow. On `.ai` that obligation does not exist, so
+    /// the apex is free for a landing page and the editor moved to `app.`
+    Marketing,
+    /// `app.`: the wasm editor, and the only origin allowed a session cookie.
     App,
     /// `view.`: public share pages. **Never a cookie.**
     View,
@@ -32,8 +38,10 @@ impl Host {
         let host = host.split(':').next().unwrap_or(host);
         if host.starts_with("view.") {
             Self::View
-        } else {
+        } else if host.starts_with("app.") {
             Self::App
+        } else {
+            Self::Marketing
         }
     }
 

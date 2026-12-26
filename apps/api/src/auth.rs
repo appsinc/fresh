@@ -147,7 +147,7 @@ async fn with_jwks<T>(env: &Env, force: bool, f: impl FnOnce(&Jwks) -> T) -> T {
 /// Never public HTTPS: nothing we control reaches anything else we control
 /// over the internet.
 async fn load_jwks(env: &Env) -> Option<Jwks> {
-    let auth = env.service("AUTH").ok()?;
+    let auth = env.service("FRESH_AUTH").ok()?;
     let request = Request::new("https://auth/api/auth/jwks", worker::Method::Get).ok()?;
     let mut response = auth.fetch_request(request).await.ok()?;
     let body = response.text().await.ok()?;
@@ -163,7 +163,7 @@ async fn load_jwks(env: &Env) -> Option<Jwks> {
 /// would mean an outage in `apps/auth` takes the whole API down with it.
 async fn fetch_revocations(env: &Env) -> Revocations {
     let mut out = Revocations::new();
-    let Ok(auth) = env.service("AUTH") else {
+    let Ok(auth) = env.service("FRESH_AUTH") else {
         return out;
     };
     let Ok(request) = Request::new("https://auth/internal/revocations", worker::Method::Get) else {
@@ -202,7 +202,7 @@ async fn fetch_revocations(env: &Env) -> Revocations {
 /// continuing briefly for a workspace that has lapsed is a smaller harm than
 /// an entire paying team going read-only because of an unrelated outage.
 async fn fetch_plan(env: &Env, workspace_id: &str) -> Plan {
-    let Ok(auth) = env.service("AUTH") else {
+    let Ok(auth) = env.service("FRESH_AUTH") else {
         return Plan::Active;
     };
     let url = format!("https://auth/internal/workspace/{workspace_id}/plan");

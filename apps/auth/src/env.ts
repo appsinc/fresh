@@ -9,7 +9,7 @@
 
 export type Env = {
   /** Postgres through Hyperdrive (D-029). Local dev points at docker/compose.yml. */
-  DB: { connectionString: string };
+  FRESH_DB: { connectionString: string };
 
   BETTER_AUTH_SECRET: string;
   BETTER_AUTH_URL: string;
@@ -25,7 +25,10 @@ export type Env = {
   STRIPE_SEAT_PRICE_ID: string;
 
   RESEND_API_KEY: string;
+  /** The sending address. No mailbox behind it. */
   EMAIL_FROM: string;
+  /** Where a reply lands. A mailbox a person actually reads. */
+  EMAIL_REPLY_TO: string;
 
   /** Where a user lands after checkout or an accepted invitation. */
   APP_URL: string;
@@ -46,6 +49,7 @@ const REQUIRED = [
   "STRIPE_SEAT_PRICE_ID",
   "RESEND_API_KEY",
   "EMAIL_FROM",
+  "EMAIL_REPLY_TO",
   "APP_URL",
   "API_URL",
 ] as const satisfies readonly (keyof Env)[];
@@ -73,7 +77,7 @@ export function assertEnv(env: Partial<Env>): asserts env is Env {
     const v = env[k];
     return typeof v !== "string" || v.trim() === "";
   });
-  if (!env.DB?.connectionString) missing.unshift("DB (Hyperdrive binding)");
+  if (!env.FRESH_DB?.connectionString) missing.unshift("FRESH_DB (Hyperdrive binding)");
   if (missing.length > 0) throw new MissingEnvError(missing);
 }
 

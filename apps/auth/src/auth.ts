@@ -20,6 +20,7 @@ import type { Env } from "./env";
 import { db } from "./db";
 import { countSeats, roleLabel } from "./seats";
 import { syncSeats } from "./billing/seats-sync";
+import { handleStripeEvent } from "./billing/webhook";
 import { revoke, unrevoke } from "./revocations";
 import {
   paymentFailedEmail,
@@ -48,7 +49,7 @@ export function stripeFor(env: Env): Stripe {
 
 export function createAuth(env: Env, deps: AuthDeps = {}) {
   const pool = deps.pool ?? db(env);
-  const send = deps.sender ?? resendSender(env.RESEND_API_KEY, env.EMAIL_FROM);
+  const send = deps.sender ?? resendSender(env.RESEND_API_KEY, env.EMAIL_FROM, env.EMAIL_REPLY_TO);
   const stripeClient = deps.stripeClient ?? stripeFor(env);
 
   return betterAuth({
@@ -305,6 +306,21 @@ export function createAuth(env: Env, deps: AuthDeps = {}) {
           },
         },
         onEvent: async (event) => {
+          // **The ledger runs first, and it is the idempotency boundary.**
+          // Stripe retries on any non-2xx and re-sends on its own schedule, so
+          // without recording the event id a retry re-applies state and sends
+          // the dunning mail a second time.
+          //
+          // This hook is the *only* production caller of `handleStripeEvent`.
+          // It was missing until a real subscription was pushed through the
+          // deployed endpoint: Stripe reported 200 OK for every delivery while
+          // `stripe_event` stayed empty, because better-auth answers the
+          // request itself and our handler was never reached. The suite could
+          // not catch it — it calls `handleStripeEvent` directly, which proves
+          // the function and says nothing about whether anything invokes it.
+          const outcome = await handleStripeEvent(pool, event);
+          if (!outcome.applied) return;
+
           if (event.type === "invoice.payment_failed") {
             await onPaymentFailed(pool, send, env, event);
           }
