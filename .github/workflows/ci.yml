@@ -1,13 +1,40 @@
-# The gate that did not exist.
+# The gate, in parallel.
 #
 # `AGENTS.md` has required `just ci` to be green before saying done since round
-# one, and until now nothing enforced it: there was no `.github/workflows` at
-# all, so the rule held exactly as often as somebody remembered it. It did not
-# hold — PR #31 merged six files that failed `fmt-check`, and `main` stayed red
-# until the next PR noticed.
+# one. It still does — every recipe that ran serially in one job still runs
+# here, and none of them has been weakened. What changed is that they run at the
+# same time, so the wall clock is the slowest gate rather than the sum.
+#
+# ## Why it took thirteen minutes
+#
+# Measured on run 52021235050, the first that got far enough to measure:
+# `just lint` 248s, building `worker-build` from source 160s, reclaiming runner
+# disk 115s, `just guard` 56s — and that was *half* the run, with `test`,
+# `wasm`, `test-wasm`, `auth-check`, `goldens` and `test-live` still ahead.
+#
+# Four causes, all addressed:
+#
+# 1. **Nothing was ever cached.** `Swatinem/rust-cache` defaults to
+#    `cache-on-failure: false`, and this workspace's CI failed on every run for
+#    six consecutive merges — so every run rebuilt Rune's ~120 crates from cold,
+#    and the cache that would have fixed it was only written on a success that
+#    never came. The shared setup now caches on failure too.
+# 2. **One serial job.** Seven independent gates queued behind each other.
+# 3. **Linking.** `desktop` links ~120 rlibs with the default single-threaded
+#    linker. The shared setup uses mold, as Rune's own Linux CI does.
+# 4. **Everything ran for every change.** A README edit paid for a Rune build.
+#
+# ## What is skipped, and only what can be
+#
+# The `changes` job decides. The `rust` filter is deliberately broad — it
+# includes `assets/**` because tests read those files, and the justfile and
+# workflows because they decide what runs at all. Only a change touching none
+# of it skips the Rust gates, and only a change outside `apps/auth` skips the
+# TypeScript one. `live` runs for either, because it exercises `apps/api`
+# against `apps/auth` over the service binding.
 #
 # Runs on Linux. The desktop app is macOS-first (D-026), but nothing here opens
-# a window: the GPU and photon harnesses are deliberately excluded below.
+# a window — the release workflow is what builds on a Mac.
 name: ci
 
 on:
@@ -22,38 +49,146 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # A failing build should say which crate, not scroll.
   RUST_BACKTRACE: 1
-  # **Debug info off, because the linker died without it off.**
-  #
-  # Measured on the first run: linking `desktop` killed `cc` with
-  # `ld terminated with signal 7 [Bus error], core dumped`. That link line
-  # carries ~120 rlibs — Rune is most of them — and with full debug info the
-  # artefacts and the linker's own memory exceed what a runner has.
-  #
-  # `debug = 0` keeps every assertion and every test behaviour identical; it
-  # only removes the DWARF a human would need at a breakpoint, which nothing in
-  # CI does. `RUST_BACKTRACE` still names the function that panicked.
+  # **Debug info off, because the linker died without it off.** Measured on the
+  # first run: linking `desktop` killed `cc` with a bus error. `debug = 0` keeps
+  # every assertion and every test behaviour identical; it only removes the
+  # DWARF a human would need at a breakpoint, which nothing in CI does.
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
+  # Incremental compilation is a loss on a runner: it writes a large,
+  # cache-hostile directory that no later run reuses.
+  CARGO_INCREMENTAL: 0
 
 jobs:
-  ci:
+  # ---------------------------------------------------------------------------
+  # What this change could possibly have broken.
+  # ---------------------------------------------------------------------------
+  changes:
     runs-on: ubuntu-latest
-    # 90, not 45. Measured on the first run: the cold build reached `just
-    # test` at 22 minutes with wasm, test-wasm, auth-check, goldens and the
-    # live stack still ahead of it, each rebuilding a large tree — Rune is
-    # most of it, and the wasm steps build it again for another target.
-    #
-    # Warm runs are a fraction of this; the cache only exists after a run
-    # succeeds, so the ceiling has to clear the one that fills it. A timeout
-    # that kills the first green run is a cache that never warms.
-    timeout-minutes: 90
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      auth: ${{ steps.filter.outputs.auth }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            rust:
+              - '**/*.rs'
+              - '**/Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain*'
+              - 'justfile'
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
+              - 'crates/ui/tokens.css'
+              - 'docker/**'
+              - 'assets/**'
+            auth:
+              - 'apps/auth/**'
 
+  # ---------------------------------------------------------------------------
+  # Seconds, not minutes. This fails most often and costs least.
+  # ---------------------------------------------------------------------------
+  fmt:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache: native
+          components: rustfmt
+      - run: just fmt-check
+
+  # ---------------------------------------------------------------------------
+  # Clippy and the architecture guardrails, sharing one target directory.
+  #
+  # `cargo xtask check` runs `cargo tree` and `cargo check`, which is most of
+  # what clippy just did — so they sit in one job and reuse that work rather
+  # than paying for a second runner and a second compile of the same tree.
+  # ---------------------------------------------------------------------------
+  lint:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache: native
+          components: clippy
+          reclaim: "true"
+      - run: just lint
+      - run: just guard
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache: native
+          reclaim: "true"
+      # `just test` prefers nextest when it is installed, and nextest runs the
+      # suite across every core rather than one.
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-nextest }
+      - run: just test
+
+  # ---------------------------------------------------------------------------
+  # The portable crates on the targets they claim beyond native.
+  # ---------------------------------------------------------------------------
+  wasm:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache: wasm
+          targets: wasm32-unknown-unknown
+      - uses: taiki-e/install-action@v2
+        with: { tool: wasm-bindgen-cli }
+
+      # `worker-build` has no prebuilt release, so it is cached by version.
+      # Building it from source cost 160s of every run before this.
+      - name: Cache worker-build
+        id: worker-build-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/worker-build
+          key: worker-build-0.9.0-${{ runner.os }}
+      - name: Install worker-build
+        if: steps.worker-build-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked worker-build --version 0.9.0
+
+      - run: just wasm
+      - run: just test-wasm
+
+  # ---------------------------------------------------------------------------
+  # The one TypeScript package. No Rust in it, so it has no business waiting
+  # behind a Rune build.
+  # ---------------------------------------------------------------------------
+  auth:
+    needs: changes
+    if: needs.changes.outputs.auth == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       # The real thing, not a mock (AGENTS.md). Port 5433 to match
-      # docker/compose.yml, so DATABASE_URL is identical here and locally — a
-      # test that passes on one and not the other is worse than no test.
+      # docker/compose.yml, so DATABASE_URL is identical here and locally.
       postgres:
         image: postgres:18-alpine
         env:
@@ -63,118 +198,52 @@ jobs:
         ports: ["5433:5432"]
         options: >-
           --health-cmd "pg_isready -U fresh"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-
+          --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v4
-
-      # A runner ships ~25 GB of toolchains this build never touches, and the
-      # debug target directory for this workspace is large enough that the
-      # difference matters. Paired with `debug = 0` above: together they are
-      # why the link completes.
-      - name: Reclaim runner disk
-        run: |
-          df -h / | tail -1
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-                      /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
-          df -h / | tail -1
-
-      # **System libraries, before the first cargo invocation.**
-      #
-      # `crates/platform` enables keyring's `sync-secret-service`, whose Linux
-      # backend is the `dbus` crate — a C FFI binding whose build script runs
-      # `pkg-config dbus-1` and panics without it. That panic surfaces as
-      # `failed to run custom build command for libdbus-sys`, 450 lines into a
-      # clippy run, which reads as a Rust problem and is not one.
-      #
-      # The rest mirrors Rune's own Linux CI: xkbcommon and wayland are what its
-      # desktop shell builds against. `just goldens` installs the Vulkan stack
-      # later for the software rasteriser; these have to be here instead,
-      # because the first `cargo clippy` is what needs them.
-      - name: Linux system libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libdbus-1-dev libxkbcommon-dev libwayland-dev
-
-      - name: Rust toolchain
-        run: |
-          rustup toolchain install 1.100.0 --profile minimal \
-            --component rustfmt,clippy
-          rustup default 1.100.0
-          rustup target add wasm32-unknown-unknown
-
-      # Rune is large and its build dominates a cold run.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ci-v1
-
       - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      # Prebuilt binaries, not `cargo install`.
-      #
-      # Building these three from source took longer than every test in the
-      # suite put together and would have done so on every run. A gate people
-      # wait twenty minutes for is a gate people route around.
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just,wasm-bindgen-cli
-
-      # `worker-build` has no prebuilt release, so it is cached by version
-      # instead. The key pins the version: bumping it misses the cache once and
-      # then stays warm, which is the behaviour we want from a pin.
-      - name: Cache worker-build
-        id: worker-build-cache
+        with: { bun-version: latest }
+      - name: Cache bun modules
         uses: actions/cache@v4
         with:
-          path: ~/.cargo/bin/worker-build
-          key: worker-build-0.9.0-${{ runner.os }}
-
-      - name: Install worker-build
-        if: steps.worker-build-cache.outputs.cache-hit != 'true'
-        run: cargo install --locked worker-build --version 0.9.0
-
-      - name: Install apps/auth
-        run: cd apps/auth && bun install --frozen-lockfile
-
-      # Fast gates first: a formatting failure should not wait on wasm.
-      - run: just fmt-check
-      - run: just lint
-      - run: just guard
-
-      - name: Migrate
-        run: just migrate
-
-      - run: just test
-      - run: just wasm
-      - run: just test-wasm
+          path: apps/auth/node_modules
+          key: bun-${{ runner.os }}-${{ hashFiles('apps/auth/bun.lock') }}
+      # `just auth-check`, not the four commands inside it. A workflow that
+      # restates a recipe is a second copy that drifts the first time somebody
+      # changes one and not the other. `just` is a prebuilt download here — no
+      # Rust toolchain, because this job needs none.
+      - uses: taiki-e/install-action@v2
+        with: { tool: just }
+      - run: cd apps/auth && bun install --frozen-lockfile
       - run: just auth-check
 
-      # The exact canvas path against real Chrome.
-      #
+  # ---------------------------------------------------------------------------
+  # The exact canvas path, pixel-diffed against real Chrome.
+  # ---------------------------------------------------------------------------
+  goldens:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache: native
+          reclaim: "true"
+
       # A runner has no GPU, so Vulkan needs a software implementation —
-      # `mesa-vulkan-drivers` provides lavapipe, which is a real Vulkan device
-      # that happens to run on the CPU. Without it `request_adapter` finds
-      # nothing and the suite fails, correctly, with "no GPU adapter".
-      #
-      # Chrome is found from the harness's own candidate list rather than named
-      # here: runner images move it between releases, and a wrong `CHROME`
-      # would be a confusing failure rather than a missing one.
-      - name: GPU and browser for the goldens
+      # lavapipe is a real Vulkan device that happens to run on the CPU. Chrome
+      # is found from the harness's own candidate list: runner images move it
+      # between releases, and a wrong `CHROME` would be a confusing failure
+      # rather than a missing one.
+      - name: GPU for the goldens
         run: |
-          sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers vulkan-tools
+          sudo apt-get install -y -qq --no-install-recommends mesa-vulkan-drivers vulkan-tools
           vulkaninfo --summary 2>/dev/null | head -20 || true
-          which google-chrome google-chrome-stable chromium chromium-browser || true
 
-      - name: Canvas goldens
-        run: just goldens
+      - run: just goldens
 
-      # The three images a human needs when a golden moves.
       - name: Golden artefacts
         if: failure()
         uses: actions/upload-artifact@v4
@@ -183,12 +252,66 @@ jobs:
           path: target/goldens
           if-no-files-found: ignore
 
-      # The real stack: wrangler runs a real Durable Object and apps/auth,
-      # with the service binding between them.
-      - name: apps/api against the real stack
-        run: just test-live
+  # ---------------------------------------------------------------------------
+  # apps/api against the real stack: real Postgres, a real Durable Object and
+  # real tokens from apps/auth over the service binding. Nothing mocked
+  # (AGENTS.md). Runs for a change to either side of that binding.
+  # ---------------------------------------------------------------------------
+  live:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.auth == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: fresh
+          POSTGRES_PASSWORD: fresh
+          POSTGRES_DB: fresh
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U fresh"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache: native
+          reclaim: "true"
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: latest }
+      - name: Cache bun modules
+        uses: actions/cache@v4
+        with:
+          path: apps/auth/node_modules
+          key: bun-${{ runner.os }}-${{ hashFiles('apps/auth/bun.lock') }}
+      - run: cd apps/auth && bun install --frozen-lockfile
+      - run: just migrate
+      - run: just test-live
 
-      # A failed live run is almost always the stack, not the assertion.
       - name: Stack log
         if: failure()
         run: tail -200 target/auth.log target/api.log 2>/dev/null || true
+
+  # ---------------------------------------------------------------------------
+  # One check to require.
+  #
+  # Branch protection names this job rather than seven, so adding, splitting or
+  # skipping a gate never needs a settings change to stay enforced. A skipped
+  # job is a pass — the `changes` filter is what decided to skip it — but a
+  # failed or cancelled one is not.
+  # ---------------------------------------------------------------------------
+  ci:
+    needs: [changes, fmt, lint, test, wasm, auth, goldens, live]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every gate that ran, passed
+        run: |
+          echo '${{ toJSON(needs) }}'
+          if ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}; then
+            echo "::error::a gate did not pass"
+            exit 1
+          fi
+          echo ok

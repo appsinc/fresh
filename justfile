@@ -275,7 +275,17 @@ site-build:
 
 # --- local services ---------------------------------------------------------
 
+# Idempotent: a Postgres already listening on 5433 is the one we want.
+#
+# CI supplies its own through a service container, and `docker compose up`
+# would fail binding a port that is already allocated — which reads as a broken
+# compose file rather than a database that is already there.
 db-up:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if (exec 3<>/dev/tcp/127.0.0.1/5433) 2>/dev/null; then
+      echo "postgres already on 5433"; exit 0
+    fi
     docker compose -f docker/compose.yml up -d
 
 db-down:
