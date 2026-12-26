@@ -22,7 +22,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { freshDb, DATABASE_URL, type TestDb } from "./support/db";
+import { freshDb, workerConnectionString, type TestDb } from "./support/db";
 import { createAuth } from "../src/auth";
 import { inferApplicationType } from "../src/registration";
 import type { Env } from "../src/env";
@@ -63,10 +63,8 @@ beforeAll(async () => {
   db = await freshDb("mcpoauth");
   // The Worker builds its own pool from the binding, so it has to be pointed
   // at this file's schema or it would run against the shared one.
-  const url = new URL(DATABASE_URL);
-  url.searchParams.set("options", `-c search_path=${db.schema}`);
   env = {
-    FRESH_DB: { connectionString: url.toString() },
+    FRESH_DB: { connectionString: workerConnectionString(db.schema) },
     BETTER_AUTH_SECRET: "test-secret-at-least-32-characters-long",
     BETTER_AUTH_URL: AUTH_URL,
     GITHUB_CLIENT_ID: "gh",
@@ -614,5 +612,188 @@ describe("the consent screen", () => {
 
     expect(consentHtml).not.toContain("<script>alert");
     expect(consentHtml).toContain("&lt;script&gt;");
+  });
+});
+
+/**
+ * **Three ways in, and all three have to resume the same request.**
+ *
+ * For a week this screen offered email and password only, while GitHub and
+ * Google were configured, published and working — so the desktop app's own
+ * sign-in button led to a form a new user had no account for. The failure was
+ * not that social sign-in was broken; it was that nothing rendered it.
+ */
+describe("the sign-in screen", () => {
+  /** Walk an authorize request to the rendered screen, in either mode. */
+  async function screen(clientId: string, mode: "sign-in" | "sign-up" = "sign-in") {
+    const authorized = await fetchWorker(new Request(authorizeUrl(clientId)));
+    const url = new URL(authorized.headers.get("location")!, AUTH_URL);
+    const page = await fetchWorker(
+      new Request(`${AUTH_URL}/agent/${mode}${url.search}`, { headers: { accept: "text/html" } }),
+    );
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    return { html, query: hiddenQuery(html) };
+  }
+
+  it("offers GitHub, Google and a password, each carrying the signed query", async () => {
+    const { body: client } = await register({ client_name: "Fresh for macOS" });
+    const { html } = await screen(client.client_id!);
+
+    expect(html).toContain("Continue with GitHub");
+    expect(html).toContain("Continue with Google");
+    expect(html).toContain('type="password"');
+    // A form missing the hidden field would sign somebody in and strand them.
+    const forms = html.match(/<form[\s\S]*?<\/form>/g) ?? [];
+    expect(forms).toHaveLength(3);
+    for (const form of forms) expect(form).toContain('name="oauth_query"');
+  });
+
+  it("says continue, not that our own app wants permission", async () => {
+    const { body: client } = await register({ client_name: "Fresh for macOS" });
+    const { html } = await screen(client.client_id!);
+
+    expect(html).toContain("Continue to");
+    expect(html).toContain("Fresh for macOS");
+    expect(html).not.toContain("is asking to connect");
+  });
+
+  for (const [provider, host] of [
+    ["github", "github.com"],
+    ["google", "accounts.google.com"],
+  ] as const) {
+    it(`sends ${provider} to ${host} with the request still attached`, async () => {
+      const { body: client } = await register({ client_name: `Harness ${provider}` });
+      const { query } = await screen(client.client_id!);
+
+      const response = await fetchWorker(
+        new Request(`${AUTH_URL}/agent/social`, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ provider, oauth_query: query }),
+        }),
+      );
+
+      expect(response.status, await response.clone().text()).toBe(303);
+      expect(new URL(response.headers.get("location")!).host).toBe(host);
+
+      // **The redirect is the easy half.** What has to be true as well is that
+      // the authorization request rides across the provider round trip: the
+      // plugin puts it in the state record's `serverContext`, and the callback
+      // reads it back to resume `authorize`. Without it the callback creates a
+      // session and stops, leaving the agent waiting on a code that never
+      // comes — a failure a 303 to the right host looks perfectly fine in.
+      const { rows } = await db.pool.query<{ value: string }>(
+        `SELECT value FROM verification ORDER BY "createdAt" DESC LIMIT 1`,
+      );
+      expect(rows[0]?.value, "the state record must carry the request").toContain(
+        `client_id=${client.client_id}`,
+      );
+    });
+  }
+
+  it("refuses a provider the page did not offer", async () => {
+    const { body: client } = await register({ client_name: "Harness bogus" });
+    const { query } = await screen(client.client_id!);
+
+    const response = await fetchWorker(
+      new Request(`${AUTH_URL}/agent/social`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ provider: "evil", oauth_query: query }),
+      }),
+    );
+    expect(response.status).toBe(400);
+  });
+
+  it("lets a brand new account sign up and land on consent", async () => {
+    const { body: client } = await register({ client_name: "Harness signup" });
+    const { html, query } = await screen(client.client_id!, "sign-up");
+    expect(html).toContain("Create account");
+
+    const response = await fetchWorker(
+      new Request(`${AUTH_URL}/agent/sign-up`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          name: "New Person",
+          email: "brand-new@example.test",
+          password: PASSWORD,
+          oauth_query: query,
+        }),
+      }),
+    );
+
+    expect(response.status, await response.clone().text()).toBe(303);
+    expect(new URL(response.headers.get("location")!, AUTH_URL).pathname).toBe("/agent/consent");
+  });
+
+  it("offers sign-up from sign-in without restarting the request", async () => {
+    const { body: client } = await register({ client_name: "Harness switch" });
+    const { html, query } = await screen(client.client_id!);
+
+    const link = html.match(/href="\/agent\/sign-up\?([^"]*)"/);
+    expect(link, "sign-in must link to sign-up").toBeTruthy();
+    expect(link![1]!.replace(/&amp;/g, "&")).toBe(query);
+  });
+});
+
+/**
+ * The desktop app names its provider before a browser ever opens.
+ *
+ * Without this, every button on the desktop's own first screen led to the same
+ * page asking the same question again — three choices made twice, which is how
+ * one product starts to feel like two.
+ */
+describe("a client that already knows which provider it wants", () => {
+  it("goes straight there", async () => {
+    const { body: client } = await register({ client_name: "Fresh for macOS" });
+    const authorized = await fetchWorker(
+      new Request(`${authorizeUrl(client.client_id!)}&fresh_provider=github`),
+    );
+
+    expect(authorized.status).toBe(302);
+    const url = new URL(authorized.headers.get("location")!, AUTH_URL);
+    expect(url.pathname).toBe("/agent/sign-in");
+
+    const started = await fetchWorker(new Request(url, { headers: { accept: "text/html" } }));
+    expect(started.status, await started.clone().text()).toBe(303);
+    expect(new URL(started.headers.get("location")!).host).toBe("github.com");
+  });
+
+  it("is signed, so a forged link cannot choose a provider for somebody", async () => {
+    // Measured against better-auth 1.7.31 on 2026-12-26: `authorize` carries
+    // parameters it does not recognise into the signed query *and* names them
+    // in `ba_param`, so the hint is covered by the signature. That is the
+    // whole reason this is a query parameter rather than something smuggled
+    // in the path — and if a future version stops signing extras, this test
+    // fails rather than the hint quietly becoming attacker-controlled.
+    const { body: client } = await register({ client_name: "Fresh for macOS" });
+    const authorized = await fetchWorker(
+      new Request(`${authorizeUrl(client.client_id!)}&fresh_provider=google`),
+    );
+    const params = new URL(authorized.headers.get("location")!, AUTH_URL).searchParams;
+
+    expect(params.get("fresh_provider")).toBe("google");
+    expect(params.getAll("ba_param")).toContain("fresh_provider");
+
+    // Tampering with it must invalidate the whole query, not just the hint.
+    params.set("fresh_provider", "github");
+    const tampered = await fetchWorker(
+      new Request(`${AUTH_URL}/agent/sign-in?${params}`, { headers: { accept: "text/html" } }),
+    );
+    expect(tampered.status).toBe(400);
+  });
+
+  it("ignores a provider it does not have, rather than failing the sign-in", async () => {
+    const { body: client } = await register({ client_name: "Fresh for macOS" });
+    const authorized = await fetchWorker(
+      new Request(`${authorizeUrl(client.client_id!)}&fresh_provider=myspace`),
+    );
+    const url = new URL(authorized.headers.get("location")!, AUTH_URL);
+    const page = await fetchWorker(new Request(url, { headers: { accept: "text/html" } }));
+
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("Continue with GitHub");
   });
 });

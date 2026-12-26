@@ -79,6 +79,9 @@ function relay(response: Response, body: unknown): Response | null {
   return new Response(null, { status: 303, headers });
 }
 
+/** The providers this server is configured for. A form is not a source of truth. */
+const PROVIDERS = new Set(["github", "google"]);
+
 /** Parse a form post, tolerating either encoding a browser might send. */
 async function formBody(request: Request): Promise<Record<string, string>> {
   const form = await request.formData();
@@ -89,7 +92,43 @@ async function formBody(request: Request): Promise<Record<string, string>> {
   return out;
 }
 
-/** Mount `/agent/sign-in` and `/agent/consent`. */
+/**
+ * Hand a sign-in off to GitHub or Google.
+ *
+ * **`oauth_query` is the whole trick, here as everywhere else.** The provider
+ * plugin's before-hook sees it on any endpoint, stores the authorization
+ * request, and for `sign-in/social` additionally threads it through the round
+ * trip — so when the callback creates a session, its after-hook resumes
+ * `authorize` rather than landing on `callbackURL`. That is why nothing here
+ * constructs a return URL: constructing one would be guessing at state the
+ * plugin already holds, and guessing wrong strands the agent.
+ */
+async function startSocial(auth: Auth, env: Env, provider: string, oauthQuery: string): Promise<Response> {
+  const response = await auth.handler(
+    new Request(`${env.BETTER_AUTH_URL}/api/auth/sign-in/social`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        provider,
+        // Only reached if the resume above fails; the app is the right place
+        // to land somebody who is, by then, genuinely signed in.
+        callbackURL: env.APP_URL,
+        oauth_query: oauthQuery,
+      }),
+    }),
+  );
+
+  const relayed = response.ok
+    ? relay(response, await response.clone().json().catch(() => null))
+    : null;
+  return relayed ?? problem(
+    "That sign-in method is unavailable",
+    "Fresh could not reach the provider. Try email and password instead.",
+    502,
+  );
+}
+
+/** Mount `/agent/sign-in`, `/agent/sign-up`, `/agent/social` and `/agent/consent`. */
 export function agentRoutes(
   app: {
     get: (path: string, handler: (c: Context<{ Bindings: Env }>) => Promise<Response>) => unknown;
@@ -100,16 +139,102 @@ export function agentRoutes(
     pool: (env: Env) => Pool;
   },
 ): void {
-  app.get("/agent/sign-in", async (c) => {
-    const query = await signedQuery(c, c.env.BETTER_AUTH_SECRET);
-    if (!query) {
+  // Both modes render the same screen, so they share one handler. The signed
+  // query is carried on the link between them, which is why switching mode
+  // does not restart the authorization request.
+  for (const mode of ["sign-in", "sign-up"] as const) {
+    app.get(`/agent/${mode}`, async (c) => {
+      const query = await signedQuery(c, c.env.BETTER_AUTH_SECRET);
+      if (!query) {
+        return problem(
+          "This sign-in link is not valid",
+          "It was not produced by Fresh, or it has already expired.",
+        );
+      }
+      // **A client that already knows which provider it wants says so, and we
+      // do not ask again.** The desktop app offers GitHub, Google and a
+      // password on its own first screen, so by the time a browser opens the
+      // choice is usually already made; landing on a page that asks the same
+      // question is the seam that makes two halves of one product feel like
+      // two products.
+      //
+      // The hint rides in the authorize query, and `authorize` signs every
+      // parameter it is given — `ba_param=fresh_provider` is in the signature
+      // list, so `signedQuery` above has already established that Fresh issued
+      // it. A forged link cannot put a provider here.
+      const hint = query.get("fresh_provider");
+      if (hint && PROVIDERS.has(hint)) {
+        return startSocial(deps.auth(c.env), c.env, hint, query.toString());
+      }
+
+      const client = await clientName(deps.pool(c.env), query.get("client_id"));
+      return c.html(signInPage({ oauthQuery: query.toString(), clientName: client?.name, mode }));
+    });
+  }
+
+  /** GitHub or Google, from the page's own button. */
+  app.post("/agent/social", async (c) => {
+    const form = await formBody(c.req.raw);
+    const oauthQuery = form.oauth_query ?? "";
+    if (!(await verifyOAuthQueryParams(oauthQuery, c.env.BETTER_AUTH_SECRET))) {
       return problem(
-        "This sign-in link is not valid",
-        "It was not produced by Fresh, or it has already expired.",
+        "This sign-in could not be completed",
+        "The authorization request is missing or has expired.",
       );
     }
-    const client = await clientName(deps.pool(c.env), query.get("client_id"));
-    return c.html(signInPage({ oauthQuery: query.toString(), clientName: client?.name }));
+    // Allow-listed, not relayed: `provider` arrives from a form, and better-auth
+    // would otherwise be handed whatever string the page was edited to contain.
+    if (!PROVIDERS.has(form.provider ?? "")) {
+      return problem("Unknown sign-in method", "That provider is not one Fresh supports.");
+    }
+    return startSocial(deps.auth(c.env), c.env, form.provider ?? "", oauthQuery);
+  });
+
+  app.post("/agent/sign-up", async (c) => {
+    const form = await formBody(c.req.raw);
+    const oauthQuery = form.oauth_query ?? "";
+    if (!(await verifyOAuthQueryParams(oauthQuery, c.env.BETTER_AUTH_SECRET))) {
+      return problem(
+        "This sign-up could not be completed",
+        "The authorization request is missing or has expired.",
+      );
+    }
+
+    const response = await deps.auth(c.env).handler(
+      new Request(`${c.env.BETTER_AUTH_URL}/api/auth/sign-up/email`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: form.name ?? "",
+          email: form.email ?? "",
+          password: form.password ?? "",
+          oauth_query: oauthQuery,
+        }),
+      }),
+    );
+
+    if (!response.ok) {
+      // Here the specific reason is safe to show — unlike sign-in, where it
+      // would reveal whether an address has an account. On sign-up the person
+      // has already supplied the address, and "that is taken" is the only
+      // useful thing to say.
+      const detail = (await response.clone().json().catch(() => null)) as { message?: string } | null;
+      return new Response(
+        signInPage({
+          oauthQuery,
+          mode: "sign-up",
+          error: detail?.message ?? "That account could not be created.",
+          email: form.email,
+        }),
+        { status: response.status, headers: HTML },
+      );
+    }
+
+    const relayed = relay(response, await response.clone().json().catch(() => null));
+    return relayed ?? problem(
+      "Your account was created, but the request could not be resumed",
+      "The authorization request expired while you were signing up.",
+    );
   });
 
   app.post("/agent/sign-in", async (c) => {
