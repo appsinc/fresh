@@ -1,0 +1,83 @@
+name: Set up the workspace
+description: >
+  Toolchain, system libraries and the Cargo cache, shared by every CI job.
+  Written once here because the jobs run in parallel and would otherwise be
+  seven copies of the same fifteen lines, drifting.
+
+inputs:
+  cache:
+    description: >
+      The rust-cache shared key. Jobs that build the same target share one, so a
+      parallel fan-out restores one cache rather than filling the 10 GB budget
+      with near-identical copies.
+    required: true
+  targets:
+    description: Extra rustup targets, space separated.
+    required: false
+    default: ""
+  components:
+    description: Extra rustup components, comma separated.
+    required: false
+    default: ""
+  reclaim:
+    description: >
+      Delete the toolchains a runner ships and this build never touches. Only
+      worth its ~60s in jobs that build the whole native tree — linking
+      `desktop` pulls ~120 rlibs and ran the runner out of disk before.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Reclaim runner disk
+      if: inputs.reclaim == 'true'
+      shell: bash
+      run: |
+        df -h / | tail -1
+        # In parallel: these are ~11 GB between them and the serial version
+        # cost two minutes of every run.
+        ( sudo rm -rf /usr/local/lib/android & \
+          sudo rm -rf /usr/share/dotnet & \
+          wait ) || true
+        df -h / | tail -1
+
+    # `crates/platform` enables keyring's `sync-secret-service`, whose backend
+    # is the `dbus` C FFI crate: its build script runs `pkg-config dbus-1` and
+    # panics without it. xkbcommon and wayland mirror Rune's own Linux CI.
+    - name: Linux system libraries
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends \
+          pkg-config libdbus-1-dev libxkbcommon-dev libwayland-dev mold
+
+    - name: Rust toolchain
+      shell: bash
+      run: |
+        rustup toolchain install 1.100.0 --profile minimal \
+          ${{ inputs.components != '' && format('--component {0}', inputs.components) || '' }}
+        rustup default 1.100.0
+        for t in ${{ inputs.targets }}; do rustup target add "$t"; done
+
+    - uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ inputs.cache }}
+        # **The reason every run has been cold.** The default is false, and
+        # this workspace's CI failed on every run for six merges — so the cache
+        # was never written, and each run rebuilt Rune's ~120 crates from
+        # scratch. A cache that only saves when you no longer need it is not a
+        # cache.
+        cache-on-failure: true
+
+    # **mold, because linking is what the native jobs actually spend.**
+    # `desktop` links ~120 rlibs — Rune is most of them — and the default
+    # linker walks all of it single-threaded. Rune's own Linux CI uses mold for
+    # the same reason.
+    - name: Link with mold
+      shell: bash
+      run: echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: just

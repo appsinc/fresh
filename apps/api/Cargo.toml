@@ -31,3 +31,24 @@ workspace = true
 # worker-build emits the shim wrangler loads. Spike only; revisit when the app is real.
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false
+
+# **The live tests are not part of `cargo test --workspace`.**
+#
+# They talk to a real Durable Object and a real `apps/auth` over the service
+# binding, which `just test-live` starts and `just test` does not. Left in the
+# default set they fail seventeen times with "the local stack is required",
+# which is true, unactionable in that context, and indistinguishable from a
+# real regression — it is what turned the first green-ish CI run red.
+#
+# `test = false` removes them from the default set only. `just test-live` names
+# them explicitly with `--test live --test transports`, which still selects
+# them, so nothing is skipped — it moves to the gate that owns it.
+[[test]]
+name = "live"
+path = "tests/live.rs"
+test = false
+
+[[test]]
+name = "transports"
+path = "tests/transports.rs"
+test = false
