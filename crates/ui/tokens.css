@@ -1,4 +1,4 @@
-/* Exported from the Paper file Fresh (01MAF9NR5FA5ZFV80RWX55VNGR) on 2026-12-23
+/* Exported from the Paper file Fresh (01MAF9NR5FA5ZFV80RWX55VNGR) on 2026-12-26
  * with get_tokens(format: "tailwind").
  *
  * This file is the SOURCE. Do not hand-edit it and do not hand-edit the Rust it
@@ -28,11 +28,11 @@
   --color-text-lt: #11181C;
   --color-text-dim-lt: #52525B;
   --color-text-faint-lt: #8E8E96;
-  --color-accent: #006FEE;
-  --color-accent-bright: #338EF7;
-  --color-accent-dim: #002E62;
-  --color-accent-wash: #E6F1FE;
-  --color-accent-lt: #006FEE;
+  --color-accent: #34D399;
+  --color-accent-bright: #6EE7B7;
+  --color-accent-dim: #022C22;
+  --color-accent-wash: #ECFDF5;
+  --color-accent-lt: #047857;
   --color-accept: #17C964;
   --color-accept-bright: #45D483;
   --color-accept-dim: #052E16;
@@ -48,7 +48,9 @@
   --color-agent-dim: #2E1065;
   --color-agent-lt: #7E22CE;
   --color-select: #0D99FF;
-  --color-on-accent: #FFFFFF;
+  --color-on-accent: #022C22;
+  --color-on-accent-lt: #FFFFFF;
+  --color-knob: #FFFFFF;
   --font-ui: "Inter";
   --font-mono: "JetBrains Mono";
   /* Type scale, in points.
