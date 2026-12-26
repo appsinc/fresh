@@ -81,10 +81,22 @@ deny:
 # Signing with a stable identity is the whole difference between one
 # "Always Allow" and a prompt every time. No identity on the machine (CI, a
 # fresh checkout) is not an error: it builds and runs, and says what you lose.
+# **A bundle, not the bare binary.** `target/debug/desktop` is a loose Mach-O:
+# macOS has no Info.plist to read, so the Dock showed a blank placeholder
+# labelled `desktop`, and the process stayed a child of this shell so a Terminal
+# window sat under the app until it quit. `cargo xtask app` wraps the same
+# binary in `Fresh.app` with the real icon and identifier, and `open` hands it
+# to launchd.
 desktop:
-    cargo build -p desktop
-    just sign target/debug/desktop
-    ./target/debug/desktop
+    #!/usr/bin/env bash
+    set -euo pipefail
+    id=$(security find-identity -v -p codesigning 2>/dev/null | awk 'NR==1 && /\)/ {print $2}')
+    if [[ -n "${id:-}" ]]; then
+      cargo xtask app --sign "$id" --open
+    else
+      echo "no code-signing identity: the Keychain will prompt on every launch" >&2
+      cargo xtask app --open
+    fi
 
 # Sign a built binary with this machine's first code-signing identity.
 sign bin:
