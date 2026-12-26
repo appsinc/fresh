@@ -90,7 +90,7 @@ type Check = (&'static str, fn(&Path) -> Result<(), Vec<String>>);
 
 fn run_checks() -> ExitCode {
     let root = repo_root();
-    let checks: [Check; 10] = [
+    let checks: [Check; 11] = [
         ("renderer does not depend on rune", check_renderer_rune),
         ("portable crates stay portable", check_portable),
         ("apps/auth is the only JS package", check_single_js_package),
@@ -101,6 +101,7 @@ fn run_checks() -> ExitCode {
         ("the capability matrix does not overlap", check_matrix_split),
         ("apps/api writes no auth table", check_no_cross_writes),
         ("local MCP counts nothing", check_local_mcp_uncounted),
+        ("diagnostics reach stderr", check_diagnostics_reach_stderr),
     ];
 
     let mut failed = false;
@@ -625,4 +626,101 @@ fn rust_and_sql_files(base: &Path) -> Vec<std::path::PathBuf> {
         }
     }
     out
+}
+
+/// **A diagnostic that discards its own output.**
+///
+/// `cmd 2>/dev/null >&2` reads as "hide errors, report on stderr" and does
+/// neither: redirections apply left to right, so stderr goes to `/dev/null`
+/// and `>&2` then points stdout at where stderr *now* goes — the bin. The
+/// `dev-up` recipe did exactly this, so every CI failure reported "the stack
+/// did not come up" followed by an empty log, and three runs were spent
+/// chasing faults that the real log would have named.
+///
+/// Nothing catches this: the shell is happy, the recipe exits with the code it
+/// meant to, and the only symptom is silence where the explanation should be.
+fn discards_its_own_output(text: &str) -> Vec<(usize, String)> {
+    text.lines()
+        .enumerate()
+        .filter(|(_, l)| {
+            let l = l.trim();
+            !l.starts_with('#')
+                && l.contains("2>/dev/null")
+                && l.split("2>/dev/null").nth(1).is_some_and(|rest| {
+                    // `>&2` *after* stderr was silenced is the bug. The same
+                    // two pieces in the other order are correct and common.
+                    rest.contains(">&2")
+                })
+        })
+        .map(|(i, l)| (i + 1, l.trim().to_owned()))
+        .collect()
+}
+
+fn check_diagnostics_reach_stderr(root: &Path) -> Result<(), Vec<String>> {
+    let mut problems = Vec::new();
+    for rel in ["justfile"] {
+        let path = root.join(rel);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                problems.push(format!("{rel}: {e}"));
+                continue;
+            }
+        };
+        for (line, text) in discards_its_own_output(&text) {
+            problems.push(format!(
+                "{rel}:{line}: `2>/dev/null` before `>&2` sends both streams to \
+                 /dev/null — swap them: `>&2 2>/dev/null`\n          {text}"
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::discards_its_own_output;
+
+    /// **The exact line that cost three CI runs.**
+    #[test]
+    fn the_swallowed_log_is_caught() {
+        let found = discards_its_own_output("    tail -40 target/auth.log 2>/dev/null >&2 || true");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, 1, "reports the line number");
+    }
+
+    /// The correct order, and a comment describing the bug, are both fine.
+    ///
+    /// Without the comment exemption this guardrail would fail on the note
+    /// that explains it, which is the kind of rule people delete.
+    #[test]
+    fn the_right_order_and_its_documentation_pass() {
+        for ok in [
+            "tail -40 log >&2 2>/dev/null || true",
+            "    # `2>/dev/null >&2` sends stderr to /dev/null and *then* ...",
+            "curl -fsS -m 2 \"http://127.0.0.1:$1/health\" >/dev/null 2>&1",
+            "grep -q foo file 2>/dev/null",
+        ] {
+            assert!(discards_its_own_output(ok).is_empty(), "flagged: {ok}");
+        }
+    }
+
+    /// **The repo's own justfile is clean.** This is the regression itself.
+    #[test]
+    fn the_justfile_keeps_its_diagnostics() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask sits one level below the root")
+            .join("justfile");
+        let text = std::fs::read_to_string(&path).expect("readable");
+        let found = discards_its_own_output(&text);
+        assert!(
+            found.is_empty(),
+            "a diagnostic discards its output: {found:?}"
+        );
+    }
 }
