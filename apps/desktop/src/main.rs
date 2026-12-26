@@ -51,6 +51,10 @@ struct State {
     auth_auto: bool,
     /// Show D-01 rather than the gallery. True at launch: this is the first
     /// screen somebody who downloaded the app actually sees (D-079).
+    ///
+    /// Nothing in the product clears this yet — the offline escape was removed
+    /// deliberately, so an account is the only way past. Tests that want the
+    /// canvas set it false themselves.
     signin: bool,
     /// The live editor, and whether the shell is showing it.
     ///
@@ -158,11 +162,6 @@ impl State {
     fn sign_out(&mut self) {
         let _ = auth::sign_out();
         self.auth = signin::SignIn::Idle;
-    }
-
-    /// Local-first: the offline path must reach the app, not a dead end.
-    fn work_offline(&mut self) {
-        self.signin = false;
     }
 
     /// The editor with its local MCP transports running.

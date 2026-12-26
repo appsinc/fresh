@@ -123,24 +123,32 @@ pub mod fixed {
 }
 
 /// Type scale, in points.
+///
+/// **Raised to sit beside macOS rather than under it.** The old scale put body
+/// at 10pt against a system default of 13, which read as small on every screen
+/// and especially on a near-empty one like D-01. Each step keeps its old role
+/// and its old ordering; only the absolute size moved.
 pub mod text {
-    pub const BODY: f32 = 10.0;
-    pub const DISPLAY: f32 = 24.0;
-    pub const HEADING: f32 = 13.0;
-    pub const LABEL: f32 = 9.0;
-    pub const MICRO: f32 = 8.0;
-    pub const TITLE: f32 = 16.0;
-    pub const UI: f32 = 11.0;
+    pub const BODY: f32 = 13.0;
+    pub const DISPLAY: f32 = 32.0;
+    pub const HEADING: f32 = 16.0;
+    pub const LABEL: f32 = 11.0;
+    pub const MICRO: f32 = 10.0;
+    pub const TITLE: f32 = 20.0;
+    pub const UI: f32 = 13.0;
 }
 
 /// Line heights, in points.
+///
+/// Kept at roughly 1.3x so the rhythm survives the larger scale; `DISPLAY` is
+/// tighter because a headline that tall wants less air between lines, not more.
 pub mod leading {
-    pub const DISPLAY: f32 = 30.0;
-    pub const HEADING: f32 = 18.0;
-    pub const LABEL: f32 = 12.0;
-    pub const MICRO: f32 = 10.0;
-    pub const TITLE: f32 = 22.0;
-    pub const UI: f32 = 14.0;
+    pub const DISPLAY: f32 = 38.0;
+    pub const HEADING: f32 = 22.0;
+    pub const LABEL: f32 = 15.0;
+    pub const MICRO: f32 = 13.0;
+    pub const TITLE: f32 = 27.0;
+    pub const UI: f32 = 17.0;
 }
 
 /// The spacing scale.

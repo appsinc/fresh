@@ -12,7 +12,7 @@
 
 use rune::{El, col, row, text};
 use ui::c;
-use ui::control::{Emphasis, body_style, button, label_style, title_style};
+use ui::control::{Emphasis, body_style, button};
 use ui::tokens::{Palette, space};
 
 use crate::State;
@@ -49,48 +49,33 @@ const COLUMN: f32 = 320.0;
 
 /// D-01, wired.
 pub(crate) fn view(s: &State, p: Palette) -> El {
-    col()
-        .key("d01-live")
-        .w_full()
-        .h_full()
-        .fill(c(p.bg))
-        .child(
-            row()
-                .key("mark")
-                .w_full()
-                .padding(space::S8)
-                .child(rune::icon(&ui::icon::FRAME, 28.0).color(c(p.text))),
-        )
-        .child(
-            col()
-                .key("col")
-                .w_full()
-                .grow(1.0)
-                .center()
-                .gap(space::S7)
-                .child(
-                    col()
-                        .key("head")
-                        .w(COLUMN)
-                        .center()
-                        .gap(space::S5)
-                        .child(text(headline(&s.auth)).font(title_style()).color(c(p.text)))
-                        .child(
-                            text(subline(&s.auth))
-                                .font(body_style())
-                                .color(c(p.text_faint)),
-                        ),
-                )
-                .child(cta(s, p))
-                .child(alternatives(s, p)),
-        )
-}
-
-fn headline(auth: &SignIn) -> &'static str {
-    match auth {
-        SignIn::Done(_) => "You're in.",
-        _ => "Design is code.",
-    }
+    col().key("d01-live").w_full().h_full().fill(c(p.bg)).child(
+        col()
+            .key("col")
+            .w_full()
+            .grow(1.0)
+            .center()
+            .gap(space::S7)
+            .child(
+                col()
+                    .key("head")
+                    .w(COLUMN)
+                    .center()
+                    .gap(space::S5)
+                    // The mark *is* the headline. One Fresh logo, large,
+                    // on an otherwise empty frame -- a near-empty screen
+                    // can carry a mark or a sentence, and the mark says
+                    // the same thing without asking to be read.
+                    .child(rune::icon(&ui::icon::FRAME, 56.0).color(c(p.text)))
+                    .child(
+                        text(subline(&s.auth))
+                            .font(body_style())
+                            .color(c(p.text_faint)),
+                    ),
+            )
+            .child(cta(s, p))
+            .child(alternatives(s, p)),
+    )
 }
 
 fn subline(auth: &SignIn) -> String {
@@ -130,47 +115,28 @@ fn alternatives(s: &State, p: Palette) -> El {
         return col().key("alt").h(0.0);
     }
 
-    col()
-        .key("alt")
-        .center()
-        .gap(space::S7)
-        .child(
-            row()
-                .key("create")
-                .center()
-                .gap(space::S2)
-                .child(
-                    text("No account?")
-                        .font(body_style())
-                        .color(c(p.text_faint)),
-                )
-                .child(
-                    text("Create one")
-                        .key("create-link")
-                        .role("link")
-                        .label("Create one")
-                        .focusable(true)
-                        .font(body_style())
-                        .color(c(p.accent))
-                        // The same browser flow: /agent/sign-in is where an
-                        // account is created too, so there is no second screen
-                        // to send anyone to.
-                        .on_press(|st: &mut State| st.begin_sign_in()),
-                ),
-        )
-        .child(
-            col()
-                .key("offline")
-                .center()
-                .gap(space::S3)
-                .child(
-                    text("Or continue offline — your files stay on this Mac.")
-                        .font(label_style())
-                        .color(c(p.text_faint)),
-                )
-                .child(
-                    button("offline", "Work offline", Emphasis::Ghost, p)
-                        .on_press(|st: &mut State| st.work_offline()),
-                ),
-        )
+    col().key("alt").center().gap(space::S7).child(
+        row()
+            .key("create")
+            .center()
+            .gap(space::S2)
+            .child(
+                text("No account?")
+                    .font(body_style())
+                    .color(c(p.text_faint)),
+            )
+            .child(
+                text("Create one")
+                    .key("create-link")
+                    .role("link")
+                    .label("Create one")
+                    .focusable(true)
+                    .font(body_style())
+                    .color(c(p.accent))
+                    // The same browser flow: /agent/sign-in is where an
+                    // account is created too, so there is no second screen
+                    // to send anyone to.
+                    .on_press(|st: &mut State| st.begin_sign_in()),
+            ),
+    )
 }
