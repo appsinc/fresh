@@ -82,6 +82,42 @@ function relay(response: Response, body: unknown): Response | null {
 /** The providers this server is configured for. A form is not a source of truth. */
 const PROVIDERS = new Set(["github", "google"]);
 
+/**
+ * A request from this Worker to its own better-auth handler.
+ *
+ * **The `origin` header is not optional.** better-auth applies a CSRF check to
+ * state-changing requests that carry a session, and a `Request` built in code
+ * has no `Origin` — a browser adds one, nothing else does. Consent came back
+ * `403 Missing or null Origin`, and the screen told the person their request
+ * had expired, because every way the provider can decline to redirect arrives
+ * at the same branch.
+ *
+ * It passed every test and every deploy. The suite drives the real Worker, so
+ * it builds requests the same way and hits the same check — which better-auth
+ * does not enforce against a localhost base URL. The only thing that could
+ * have caught it is the thing that did: a browser, against production.
+ */
+function selfRequest(env: Env, path: string, body: unknown, cookie?: string): Request {
+  const self = new URL(env.BETTER_AUTH_URL).origin;
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    // **`referer` is the one that works; `origin` is here for completeness.**
+    // `Origin` is a forbidden request header and workerd enforces that — it is
+    // stripped from a `Request` built in code, so setting it deployed green
+    // and failed in exactly the same way. Under Node it is *not* stripped,
+    // which is why a test asserting only `origin` passes and proves nothing.
+    // better-auth accepts `origin || referer` (origin-check.mjs line 100).
+    origin: self,
+    referer: `${self}${path}`,
+  };
+  if (cookie) headers.cookie = cookie;
+  return new Request(`${env.BETTER_AUTH_URL}${path}`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
+}
+
 /** Parse a form post, tolerating either encoding a browser might send. */
 async function formBody(request: Request): Promise<Record<string, string>> {
   const form = await request.formData();
@@ -105,16 +141,12 @@ async function formBody(request: Request): Promise<Record<string, string>> {
  */
 async function startSocial(auth: Auth, env: Env, provider: string, oauthQuery: string): Promise<Response> {
   const response = await auth.handler(
-    new Request(`${env.BETTER_AUTH_URL}/api/auth/sign-in/social`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        provider,
-        // Only reached if the resume above fails; the app is the right place
-        // to land somebody who is, by then, genuinely signed in.
-        callbackURL: env.APP_URL,
-        oauth_query: oauthQuery,
-      }),
+    selfRequest(env, "/api/auth/sign-in/social", {
+      provider,
+      // Only reached if the resume above fails; the app is the right place
+      // to land somebody who is, by then, genuinely signed in.
+      callbackURL: env.APP_URL,
+      oauth_query: oauthQuery,
     }),
   );
 
@@ -201,15 +233,11 @@ export function agentRoutes(
     }
 
     const response = await deps.auth(c.env).handler(
-      new Request(`${c.env.BETTER_AUTH_URL}/api/auth/sign-up/email`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          name: form.name ?? "",
-          email: form.email ?? "",
-          password: form.password ?? "",
-          oauth_query: oauthQuery,
-        }),
+      selfRequest(c.env, "/api/auth/sign-up/email", {
+        name: form.name ?? "",
+        email: form.email ?? "",
+        password: form.password ?? "",
+        oauth_query: oauthQuery,
       }),
     );
 
@@ -250,14 +278,10 @@ export function agentRoutes(
     // `oauth_query` is what resumes the flow: the provider matches on its
     // presence and, once the session exists, redirects on to consent.
     const response = await deps.auth(c.env).handler(
-      new Request(`${c.env.BETTER_AUTH_URL}/api/auth/sign-in/email`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          email: form.email ?? "",
-          password: form.password ?? "",
-          oauth_query: oauthQuery,
-        }),
+      selfRequest(c.env, "/api/auth/sign-in/email", {
+        email: form.email ?? "",
+        password: form.password ?? "",
+        oauth_query: oauthQuery,
       }),
     );
 
@@ -335,20 +359,35 @@ export function agentRoutes(
     }
 
     const accept = form.decision === "allow";
-    const response = await deps.auth(c.env).handler(
-      new Request(`${c.env.BETTER_AUTH_URL}/api/auth/oauth2/consent`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          cookie: c.req.header("cookie") ?? "",
-        },
-        body: JSON.stringify({ accept, oauth_query: oauthQuery }),
-      }),
+    const sent = selfRequest(
+      c.env,
+      "/api/auth/oauth2/consent",
+      { accept, oauth_query: oauthQuery },
+      c.req.header("cookie") ?? "",
     );
+    const response = await deps.auth(c.env).handler(sent);
 
     const body = await response.clone().json().catch(() => null);
     const relayed = relay(response, body);
     if (relayed) return relayed;
+
+    // **Say what actually happened.** Below this line the screen tells the
+    // person the request expired, which is a guess: every way the provider can
+    // decline to produce a redirect arrives here looking identical. One of
+    // those was mistaken for an expiry for an hour, so the status and shape go
+    // to the log where the next person can read them. No `url` is logged —
+    // that one carries the authorization code.
+    console.error("consent produced no redirect", JSON.stringify({
+      // Which of the two survived construction is the first thing to know:
+      // one of them is dropped by the runtime and the other is not.
+      sentOrigin: sent.headers.get("origin"),
+      sentReferer: sent.headers.get("referer"),
+      status: response.status,
+      keys: body && typeof body === "object" ? Object.keys(body).sort() : typeof body,
+      error: (body as { error?: string; message?: string } | null)?.error
+        ?? (body as { message?: string } | null)?.message,
+      accept,
+    }));
 
     // A denial the provider could not turn into a redirect still has to read
     // as a finished decision rather than a failure — the person did choose.

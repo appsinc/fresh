@@ -28,6 +28,7 @@ import { inferApplicationType } from "../src/registration";
 import type { Env } from "../src/env";
 import type { SendResult } from "../src/email/send";
 import worker from "../src/index";
+import { agentRoutes } from "../src/agent/routes";
 
 let db: TestDb;
 
@@ -162,12 +163,12 @@ function hiddenQuery(html: string): string {
  * Everything from an authorize request to an access token, through the pages.
  * Returns the token response, so each test can assert on a different part.
  */
-async function connect(email: string, clientId: string) {
+async function connect(email: string, clientId: string, redirect: string = REDIRECT) {
   const cookies = jar();
 
   // 1. The harness opens the browser at `authorize`. Signed out, so this
   //    lands on sign-in with the signed query attached.
-  const authorized = await fetchWorker(new Request(authorizeUrl(clientId)));
+  const authorized = await fetchWorker(new Request(authorizeUrl(clientId, { redirect_uri: redirect })));
   expect(authorized.status).toBe(302);
   const loginUrl = new URL(authorized.headers.get("location")!);
   expect(loginUrl.pathname).toBe("/agent/sign-in");
@@ -208,7 +209,7 @@ async function connect(email: string, clientId: string) {
   );
   expect(allowed.status, "allowing must redirect to the client").toBe(303);
   const callback = new URL(allowed.headers.get("location")!);
-  expect(callback.origin).toBe(new URL(REDIRECT).origin);
+  expect(callback.origin).toBe(new URL(redirect).origin);
   expect(callback.searchParams.get("state")).toBe("harness-state");
   const code = callback.searchParams.get("code");
   expect(code, "the callback must carry an authorization code").toBeTruthy();
@@ -221,7 +222,7 @@ async function connect(email: string, clientId: string) {
       body: new URLSearchParams({
         grant_type: "authorization_code",
         code: code!,
-        redirect_uri: REDIRECT,
+        redirect_uri: redirect,
         client_id: clientId,
         code_verifier: VERIFIER,
         resource: RESOURCE,
@@ -795,5 +796,152 @@ describe("a client that already knows which provider it wants", () => {
 
     expect(page.status).toBe(200);
     expect(await page.text()).toContain("Continue with GitHub");
+  });
+});
+
+/**
+ * Every request this Worker builds for better-auth carries an `Origin`.
+ *
+ * **This is the test that did not exist.** Consent came back
+ * `403 Missing or null Origin` in production while every test here passed:
+ * better-auth applies a CSRF check to state-changing requests carrying a
+ * session, a `Request` built in code has no `Origin` unless you set one, and
+ * the check is not enforced against a localhost base URL — so the suite drove
+ * the same broken path and saw nothing. The person was told their request had
+ * expired, which it had not.
+ *
+ * It asserts on the request we hand the provider rather than on the answer,
+ * because the answer is only wrong on a host these tests do not run against.
+ */
+describe("the requests this Worker makes to better-auth", () => {
+  /** A stand-in provider that records what it was handed. */
+  function spy() {
+    const seen: Request[] = [];
+    return {
+      seen,
+      auth: {
+        handler: async (request: Request) => {
+          seen.push(request);
+          return new Response(JSON.stringify({ url: `${APP_URL}/after`, redirect: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    };
+  }
+
+  async function routed(path: string, body: Record<string, string>) {
+    const { Hono } = await import("hono");
+    const probe = spy();
+    const app = new Hono<{ Bindings: Env }>();
+    agentRoutes(app as never, { auth: () => probe.auth, pool: () => db.pool });
+
+    const response = await app.fetch(
+      new Request(`${AUTH_URL}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(body),
+      }),
+      env,
+    );
+    return { response, sent: probe.seen[0] };
+  }
+
+  /** A genuine signed query, because every one of these verifies it first. */
+  async function signedQuery() {
+    const { body: client } = await register({ client_name: "Origin probe" });
+    const authorized = await fetchWorker(new Request(authorizeUrl(client.client_id!)));
+    return new URL(authorized.headers.get("location")!, AUTH_URL).search.slice(1);
+  }
+
+  it("sets it on sign-in, sign-up, social and consent alike", async () => {
+    const query = await signedQuery();
+    const cases: Array<[string, Record<string, string>]> = [
+      ["/agent/sign-in", { email: "a@example.test", password: PASSWORD, oauth_query: query }],
+      ["/agent/sign-up", { name: "A", email: "b@example.test", password: PASSWORD, oauth_query: query }],
+      ["/agent/social", { provider: "github", oauth_query: query }],
+      ["/agent/consent", { decision: "allow", oauth_query: query }],
+    ];
+
+    for (const [path, body] of cases) {
+      const { sent } = await routed(path, body);
+      expect(sent, `${path} never called the provider`).toBeTruthy();
+      // **Assert `referer`, not just `origin`.** `Origin` is a forbidden
+      // request header: workerd strips it from a constructed `Request` and
+      // Node does not, so an `origin`-only assertion is green here and means
+      // nothing in production. `referer` survives both, and better-auth
+      // accepts either.
+      expect(sent!.headers.get("referer"), `${path} sent no Referer`)
+        .toMatch(new RegExp(`^${new URL(AUTH_URL).origin}/`));
+      expect(sent!.headers.get("origin"), `${path} sent no Origin`).toBe(new URL(AUTH_URL).origin);
+    }
+  });
+
+  it("passes the browser's cookie on to consent, which needs the session", async () => {
+    const query = await signedQuery();
+    const { Hono } = await import("hono");
+    const probe = spy();
+    const app = new Hono<{ Bindings: Env }>();
+    agentRoutes(app as never, { auth: () => probe.auth, pool: () => db.pool });
+
+    await app.fetch(
+      new Request(`${AUTH_URL}/agent/consent`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: "probe-session=abc",
+        },
+        body: new URLSearchParams({ decision: "allow", oauth_query: query }),
+      }),
+      env,
+    );
+    expect(probe.seen[0]!.headers.get("cookie")).toBe("probe-session=abc");
+  });
+});
+
+/**
+ * The desktop binds a **different port every launch** than the one it
+ * registered, and both halves of the flow have to accept that.
+ *
+ * `apps/desktop/src/auth.rs` registers once, caches the client id in the
+ * keychain, and then binds port 0 — the OS picks. Re-registering per launch
+ * would mean a new `oauthClient` row every time somebody opens the app.
+ *
+ * Two different rules make it work, which is why it needs a test rather than a
+ * note: `/authorize` matches a native client's redirect while **ignoring the
+ * loopback port** (RFC 8252 §7.3), and the token endpoint compares against the
+ * redirect bound to the *code*, not against the registered list. Either one
+ * tightening would break sign-in for every user on every launch, and nothing
+ * else here would notice.
+ */
+describe("a native client that binds a different port than it registered", () => {
+  it("authorizes and exchanges on the port it actually bound", async () => {
+    const email = await account("ephemeral-port@example.test");
+    const { body: client } = await register({
+      client_name: "Fresh for macOS",
+      redirect_uris: ["http://127.0.0.1:51734/callback"],
+    });
+
+    const bound = "http://127.0.0.1:51790/callback";
+    const { token, body } = await connect(email, client.client_id!, bound);
+
+    expect(token.status, await token.clone().text()).toBe(200);
+    expect(body.access_token, "a bound port must still yield a token").toBeTruthy();
+    expect(body.refresh_token, "offline_access was requested").toBeTruthy();
+  });
+
+  it("still refuses a redirect that is not loopback at all", async () => {
+    // The port is flexible; the host is not. Without this, "ignores the port"
+    // could quietly become "ignores the redirect".
+    const { body: client } = await register({
+      client_name: "Fresh for macOS",
+      redirect_uris: ["http://127.0.0.1:51734/callback"],
+    });
+    const response = await fetchWorker(
+      new Request(authorizeUrl(client.client_id!, { redirect_uri: "https://evil.example/callback" })),
+    );
+    const location = response.headers.get("location") ?? "";
+    expect(location).not.toContain("evil.example");
   });
 });
