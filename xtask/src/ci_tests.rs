@@ -186,3 +186,32 @@ fn the_workflow_lets_only_building_jobs_save() {
         "these poison a shared cache key: {found:?}"
     );
 }
+
+/// Every job in `ci.yml` is accounted for, with its cache key and runs.
+///
+/// Printed rather than asserted job-by-job: the parse is indentation-based, so
+/// the risk is not a wrong answer but a silently partial one, and the counts
+/// are what make that visible.
+#[test]
+fn the_parse_sees_every_job() {
+    let text = std::fs::read_to_string(root().join(".github/workflows/ci.yml")).expect("readable");
+    let jobs = super::jobs_of(&text);
+    let names: Vec<&str> = jobs.iter().map(|j| j.name.as_str()).collect();
+    for expected in [
+        "changes", "fmt", "lint", "test", "wasm", "auth", "goldens", "live", "ci",
+    ] {
+        assert!(
+            names.contains(&expected),
+            "the parse missed `{expected}`: {names:?}"
+        );
+    }
+    // Every job that asks for a cache must run something, or the key it claims
+    // is one nothing filled.
+    for job in jobs.iter().filter(|j| j.cache.is_some()) {
+        assert!(
+            !job.runs.is_empty(),
+            "`{}` takes a cache but the parse found no run steps for it",
+            job.name
+        );
+    }
+}
