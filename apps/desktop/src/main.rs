@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+mod auth;
 mod canvas_host;
 mod document;
 mod inspector;

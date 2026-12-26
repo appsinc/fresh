@@ -77,6 +77,7 @@ apiauth = { path = "crates/apiauth" }
 docwire = { path = "crates/docwire" }
 ids = { path = "crates/ids" }
 mcp = { path = "crates/mcp" }
+platform = { path = "crates/platform" }
 store = { path = "crates/store" }
 jwt-compact = { version = "0.8", default-features = false, features = ["ed25519-dalek"] }
 # The concrete key type jwt-compact verifies with; it does not re-export it.
@@ -91,7 +92,7 @@ sha2 = "0.10"
 # Blocking HTTP for the desktop's auth calls. Deliberately not reqwest: a
 # second async runtime inside Rune's event loop buys nothing for a handful of
 # requests on a background thread.
-ureq = "3"
+ureq = { version = "3", features = ["json"] }
 base64ct = { version = "1", features = ["alloc"] }
 
 # Postgres from the Worker. `worker::Socket` implements tokio's AsyncRead and

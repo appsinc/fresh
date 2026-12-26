@@ -1,0 +1,564 @@
+//! Sign-in, against the deployed auth server.
+//!
+//! The desktop has no browser cookie jar, so it does not get a second auth
+//! system: it completes the **same OAuth 2.1 flow an agent harness does**, in
+//! the system browser with PKCE and a loopback redirect, and keeps the refresh
+//! token in the platform keychain (`0028-auth-and-identity.md`). One flow, two
+//! clients.
+//!
+//! **Production is the default** (D-080). `FRESH_AUTH_URL` overrides it, which
+//! is what lets the test harness point at `just dev-up` — a hardcoded constant
+//! would fail the tests and a required variable would fail the developer.
+//!
+//! Three facts about the deployed server, each measured against it rather than
+//! assumed, because each one changes the design:
+//!
+//! - **PKCE is `S256` only**, and the token endpoint accepts
+//!   `token_endpoint_auth_method: none`. We are a public client; there is no
+//!   secret to ship and nothing to leak from the binary.
+//! - **Registration is dynamic** (RFC 7591) and infers `application_type:
+//!   native` from a loopback redirect, so we never send a client secret.
+//! - **Any loopback port is accepted.** Measured: registering `:51734` and
+//!   authorizing `:51735` both reach the sign-in page with the redirect
+//!   carried through. So we register **once** and bind an ephemeral port per
+//!   launch, rather than re-registering every run.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64ct::{Base64UrlUnpadded, Encoding};
+use sha2::{Digest, Sha256};
+
+/// Where the account lives when nobody says otherwise (D-080).
+const PRODUCTION: &str = "https://auth.freshdesign.ai";
+
+/// Keychain accounts. Stable strings — renaming one orphans a live session.
+const ACCOUNT_CLIENT: &str = "oauth-client-id";
+const ACCOUNT_REFRESH: &str = "refresh-token";
+
+/// How long to wait for the person to finish in their browser.
+///
+/// Generous on purpose: they may be creating an account, confirming an email,
+/// or finding a password. Too short reads as "the app is broken".
+const BROWSER_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// A signed-in session. The refresh token is the part that outlives the process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Session {
+    pub(crate) access_token: String,
+    pub(crate) refresh_token: Option<String>,
+    /// Unix seconds. Compared against the clock, never counted down.
+    pub(crate) expires_at: u64,
+}
+
+impl Session {
+    /// Whether the access token is worth sending.
+    ///
+    /// Thirty seconds of slack: a token that expires mid-flight is a failure
+    /// the user cannot act on, and refreshing slightly early costs nothing.
+    pub(crate) fn is_fresh(&self, now: u64) -> bool {
+        self.expires_at > now.saturating_add(30)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AuthError {
+    /// The person closed the browser, or took longer than we wait.
+    Abandoned,
+    /// The callback did not match the request we made. Treated as hostile.
+    StateMismatch,
+    /// The server said no, with its own words.
+    Server(String),
+    /// Network, keychain, or the browser would not open.
+    Local(String),
+}
+
+impl std::fmt::Display for AuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Abandoned => f.write_str("sign-in was not completed"),
+            Self::StateMismatch => f.write_str("the sign-in reply did not match the request"),
+            Self::Server(m) => write!(f, "auth server: {m}"),
+            Self::Local(m) => write!(f, "{m}"),
+        }
+    }
+}
+
+/// The auth server this build talks to. Production unless told otherwise.
+pub(crate) fn base_url() -> String {
+    std::env::var("FRESH_AUTH_URL").unwrap_or_else(|_| PRODUCTION.to_owned())
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn random_b64(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    getrandom::fill(&mut buf).expect("the OS always has randomness");
+    Base64UrlUnpadded::encode_string(&buf)
+}
+
+/// A PKCE verifier and its `S256` challenge.
+///
+/// The verifier never leaves this process; the challenge is what the browser
+/// carries. That asymmetry is the whole point — an attacker who intercepts the
+/// authorization code cannot spend it without the verifier.
+pub(crate) fn pkce() -> (String, String) {
+    let verifier = random_b64(32);
+    let challenge = Base64UrlUnpadded::encode_string(&Sha256::digest(verifier.as_bytes()));
+    (verifier, challenge)
+}
+
+/// Percent-encode everything a query value must not contain literally.
+fn q(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// The URL the browser is sent to.
+pub(crate) fn authorize_url(
+    base: &str,
+    client_id: &str,
+    redirect: &str,
+    challenge: &str,
+    state: &str,
+) -> String {
+    format!(
+        "{base}/api/auth/oauth2/authorize?response_type=code&client_id={}\
+&redirect_uri={}&code_challenge={}&code_challenge_method=S256\
+&scope={}&state={}",
+        q(client_id),
+        q(redirect),
+        q(challenge),
+        q("openid profile email offline_access"),
+        q(state),
+    )
+}
+
+/// Pull the authorization code out of the browser's callback request line.
+///
+/// **`state` is checked before the code is returned.** A reply that does not
+/// match the request we made is not a slow browser, it is somebody else's
+/// redirect, and spending that code would be the confused-deputy bug the
+/// parameter exists to prevent.
+pub(crate) fn parse_callback(
+    request_line: &str,
+    expected_state: &str,
+) -> Result<String, AuthError> {
+    let target = request_line
+        .split_whitespace()
+        .nth(1)
+        .ok_or_else(|| AuthError::Local("unreadable callback".to_owned()))?;
+    let query = target.split_once('?').map(|(_, q)| q).unwrap_or("");
+
+    let mut code = None;
+    let mut state = None;
+    let mut error = None;
+    for pair in query.split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
+        let v = percent_decode(v);
+        match k {
+            "code" => code = Some(v),
+            "state" => state = Some(v),
+            "error" => error = Some(v),
+            _ => {}
+        }
+    }
+
+    if let Some(e) = error {
+        return Err(AuthError::Server(e));
+    }
+    if state.as_deref() != Some(expected_state) {
+        return Err(AuthError::StateMismatch);
+    }
+    code.ok_or(AuthError::Abandoned)
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+                match u8::from_str_radix(hex, 16) {
+                    Ok(b) => {
+                        out.push(b);
+                        i += 3;
+                    }
+                    Err(_) => {
+                        out.push(bytes[i]);
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// What the browser shows once the code is back, so the tab is not left blank.
+fn closing_page() -> String {
+    let body = "<!doctype html><meta charset=utf-8><title>Fresh</title>\
+<style>body{font:15px -apple-system,system-ui,sans-serif;background:#0D0D0E;color:#ECEDEE;\
+display:grid;place-items:center;height:100vh;margin:0}p{color:#A1A1AA;font-size:13px}</style>\
+<div><h2>You're signed in.</h2><p>You can close this tab and go back to Fresh.</p></div>";
+    format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\n\
+content-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+fn respond(mut stream: TcpStream, page: &str) {
+    let _ = stream.write_all(page.as_bytes());
+    let _ = stream.flush();
+}
+
+/// Bind an ephemeral loopback port and wait for the browser to come back.
+fn wait_for_code(listener: &TcpListener, expected_state: &str) -> Result<String, AuthError> {
+    listener
+        .set_nonblocking(false)
+        .map_err(|e| AuthError::Local(e.to_string()))?;
+
+    let deadline = std::time::Instant::now() + BROWSER_TIMEOUT;
+    for incoming in listener.incoming() {
+        if std::time::Instant::now() > deadline {
+            return Err(AuthError::Abandoned);
+        }
+        let stream = incoming.map_err(|e| AuthError::Local(e.to_string()))?;
+        let mut line = String::new();
+        {
+            let mut reader = BufReader::new(&stream);
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+        }
+        // A browser may fetch /favicon.ico on the same listener. Ignore
+        // anything that is not the callback rather than failing the sign-in.
+        if !line.contains("/callback") {
+            respond(
+                stream,
+                "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n",
+            );
+            continue;
+        }
+        let result = parse_callback(&line, expected_state);
+        respond(stream, &closing_page());
+        return result;
+    }
+    Err(AuthError::Abandoned)
+}
+
+/// The client this installation registered, registering it on first use.
+///
+/// Registered **once** and kept, not per launch: the server accepts any
+/// loopback port (measured), so there is nothing about a new port that needs a
+/// new client, and re-registering would leave one dead `oauthClient` row per
+/// run. The id is not a secret — a public client has none — but the keychain
+/// is already the right place for per-install state.
+fn registered_client(base: &str) -> Result<String, AuthError> {
+    if let Some(id) = platform::secret::load(ACCOUNT_CLIENT).map_err(local)? {
+        return Ok(id);
+    }
+
+    // A concrete loopback port, which is the shape proven to authorize from
+    // any other port. `application_type` is inferred server-side from the
+    // loopback redirect, so it is deliberately not sent.
+    let body = serde_json::json!({
+        "client_name": "Fresh for macOS",
+        "redirect_uris": ["http://127.0.0.1:51734/callback"],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+    });
+
+    let mut reply = ureq::post(format!("{base}/api/auth/oauth2/register"))
+        .send_json(&body)
+        .map_err(server)?;
+    let json: serde_json::Value = reply.body_mut().read_json().map_err(server)?;
+    let id = json
+        .get("client_id")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| AuthError::Server("registration returned no client_id".to_owned()))?
+        .to_owned();
+
+    platform::secret::store(ACCOUNT_CLIENT, &id).map_err(local)?;
+    Ok(id)
+}
+
+fn local(e: impl std::fmt::Display) -> AuthError {
+    AuthError::Local(e.to_string())
+}
+
+fn server(e: impl std::fmt::Display) -> AuthError {
+    AuthError::Server(e.to_string())
+}
+
+/// Turn a token response into a `Session`, keeping the refresh token if one
+/// came back. A refresh response may omit it, which means "keep using the one
+/// you have" — dropping it there would sign the user out an hour later.
+fn session_from(
+    json: &serde_json::Value,
+    fallback_refresh: Option<String>,
+) -> Result<Session, AuthError> {
+    let access_token = json
+        .get("access_token")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| {
+            let msg = json
+                .get("error_description")
+                .or_else(|| json.get("error"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("no access_token in the reply");
+            AuthError::Server(msg.to_owned())
+        })?
+        .to_owned();
+
+    let refresh_token = json
+        .get("refresh_token")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .or(fallback_refresh);
+
+    let expires_in = json
+        .get("expires_in")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(900);
+
+    Ok(Session {
+        access_token,
+        refresh_token,
+        expires_at: now_secs().saturating_add(expires_in),
+    })
+}
+
+fn exchange(
+    base: &str,
+    client_id: &str,
+    code: &str,
+    verifier: &str,
+    redirect: &str,
+) -> Result<Session, AuthError> {
+    let mut reply = ureq::post(format!("{base}/api/auth/oauth2/token"))
+        .send_form([
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", redirect),
+            ("client_id", client_id),
+            ("code_verifier", verifier),
+        ])
+        .map_err(server)?;
+    let json: serde_json::Value = reply.body_mut().read_json().map_err(server)?;
+    session_from(&json, None)
+}
+
+fn refresh(base: &str, client_id: &str, refresh_token: &str) -> Result<Session, AuthError> {
+    let mut reply = ureq::post(format!("{base}/api/auth/oauth2/token"))
+        .send_form([
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+            ("client_id", client_id),
+        ])
+        .map_err(server)?;
+    let json: serde_json::Value = reply.body_mut().read_json().map_err(server)?;
+    session_from(&json, Some(refresh_token.to_owned()))
+}
+
+/// Sign in, opening the system browser. **Blocks** until the person finishes
+/// or gives up, so callers run it off the UI thread.
+pub(crate) fn sign_in() -> Result<Session, AuthError> {
+    let base = base_url();
+    let client_id = registered_client(&base)?;
+
+    // Port 0 lets the OS choose, and we read back what it chose. Binding
+    // before opening the browser means the listener is already accepting when
+    // the redirect arrives — the other order loses fast redirects.
+    let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).map_err(local)?;
+    let port = listener.local_addr().map_err(local)?.port();
+    let redirect = format!("http://127.0.0.1:{port}/callback");
+
+    let (verifier, challenge) = pkce();
+    let state = random_b64(16);
+
+    platform::browser::open(&authorize_url(
+        &base, &client_id, &redirect, &challenge, &state,
+    ))
+    .map_err(local)?;
+
+    let code = wait_for_code(&listener, &state)?;
+    let session = exchange(&base, &client_id, &code, &verifier, &redirect)?;
+
+    if let Some(token) = session.refresh_token.as_deref() {
+        platform::secret::store(ACCOUNT_REFRESH, token).map_err(local)?;
+    }
+    Ok(session)
+}
+
+/// Resume a session from the keychain without showing a browser.
+///
+/// `Ok(None)` means nobody has signed in on this machine. A refresh token the
+/// server rejects is **discarded**, not retried: a revoked session that keeps
+/// failing at launch is worse than one that asks you to sign in again.
+pub(crate) fn resume() -> Result<Option<Session>, AuthError> {
+    let Some(token) = platform::secret::load(ACCOUNT_REFRESH).map_err(local)? else {
+        return Ok(None);
+    };
+    let base = base_url();
+    let client_id = registered_client(&base)?;
+
+    match refresh(&base, &client_id, &token) {
+        Ok(session) => {
+            if let Some(rotated) = session.refresh_token.as_deref() {
+                if rotated != token {
+                    platform::secret::store(ACCOUNT_REFRESH, rotated).map_err(local)?;
+                }
+            }
+            Ok(Some(session))
+        }
+        Err(AuthError::Server(_)) => {
+            let _ = platform::secret::delete(ACCOUNT_REFRESH);
+            Ok(None)
+        }
+        Err(other) => Err(other),
+    }
+}
+
+/// Forget the session. Keeps the registered client id — it is not a
+/// credential, and re-registering on every sign-out litters `oauthClient`.
+pub(crate) fn sign_out() -> Result<(), AuthError> {
+    platform::secret::delete(ACCOUNT_REFRESH).map_err(local)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_verifier_and_its_challenge_are_not_the_same_value() {
+        let (verifier, challenge) = pkce();
+        assert_ne!(
+            verifier, challenge,
+            "sending the verifier would defeat PKCE"
+        );
+        // RFC 7636: 43..=128 characters for the verifier.
+        assert!(
+            (43..=128).contains(&verifier.len()),
+            "len {}",
+            verifier.len()
+        );
+        // S256 of 32 bytes, base64url unpadded.
+        assert_eq!(challenge.len(), 43);
+        assert!(!challenge.contains('='), "unpadded");
+        assert!(
+            !challenge.contains('+') && !challenge.contains('/'),
+            "url alphabet"
+        );
+    }
+
+    #[test]
+    fn two_sign_ins_never_share_a_verifier() {
+        assert_ne!(pkce().0, pkce().0);
+    }
+
+    #[test]
+    fn the_challenge_is_the_sha256_of_the_verifier() {
+        let (verifier, challenge) = pkce();
+        let expected = Base64UrlUnpadded::encode_string(&Sha256::digest(verifier.as_bytes()));
+        assert_eq!(challenge, expected);
+    }
+
+    #[test]
+    fn a_callback_yields_its_code() {
+        let line = "GET /callback?code=abc123&state=st-1 HTTP/1.1";
+        assert_eq!(parse_callback(line, "st-1"), Ok("abc123".to_owned()));
+    }
+
+    #[test]
+    fn a_reply_for_a_different_request_is_refused() {
+        // Somebody else's redirect arriving at our listener. Spending this
+        // code is the confused-deputy bug `state` exists to prevent.
+        let line = "GET /callback?code=abc123&state=somebody-else HTTP/1.1";
+        assert_eq!(parse_callback(line, "st-1"), Err(AuthError::StateMismatch));
+    }
+
+    #[test]
+    fn a_missing_state_is_refused_rather_than_trusted() {
+        let line = "GET /callback?code=abc123 HTTP/1.1";
+        assert_eq!(parse_callback(line, "st-1"), Err(AuthError::StateMismatch));
+    }
+
+    #[test]
+    fn the_servers_error_survives_to_the_caller() {
+        let line = "GET /callback?error=access_denied&state=st-1 HTTP/1.1";
+        assert_eq!(
+            parse_callback(line, "st-1"),
+            Err(AuthError::Server("access_denied".to_owned()))
+        );
+    }
+
+    #[test]
+    fn an_authorize_url_carries_pkce_and_the_loopback_redirect() {
+        let url = authorize_url(
+            "https://auth.freshdesign.ai",
+            "cid",
+            "http://127.0.0.1:51734/callback",
+            "chal",
+            "st",
+        );
+        assert!(url.contains("code_challenge_method=S256"));
+        assert!(url.contains("code_challenge=chal"));
+        assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A51734%2Fcallback"));
+        assert!(
+            url.contains("offline_access"),
+            "no refresh token without it"
+        );
+        assert!(!url.contains("client_secret"), "public client");
+    }
+
+    #[test]
+    fn a_session_about_to_expire_is_not_fresh() {
+        let s = Session {
+            access_token: "a".into(),
+            refresh_token: None,
+            expires_at: 1_000,
+        };
+        assert!(s.is_fresh(900));
+        // Inside the slack window: refresh rather than send a token that dies
+        // in flight.
+        assert!(!s.is_fresh(980));
+        assert!(!s.is_fresh(1_100));
+    }
+
+    #[test]
+    fn production_is_the_default_target() {
+        // D-080. Only an explicit override leaves production.
+        if std::env::var_os("FRESH_AUTH_URL").is_none() {
+            assert_eq!(base_url(), "https://auth.freshdesign.ai");
+        }
+    }
+}

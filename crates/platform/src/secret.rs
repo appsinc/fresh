@@ -49,13 +49,13 @@ mod imp {
         keyring::Entry::new(SERVICE, account).map_err(|e| SecretError::Store(e.to_string()))
     }
 
-    pub fn store(account: &str, secret: &str) -> Result<(), SecretError> {
+    pub(super) fn store(account: &str, secret: &str) -> Result<(), SecretError> {
         entry(account)?
             .set_password(secret)
             .map_err(|e| SecretError::Store(e.to_string()))
     }
 
-    pub fn load(account: &str) -> Result<Option<String>, SecretError> {
+    pub(super) fn load(account: &str) -> Result<Option<String>, SecretError> {
         match entry(account)?.get_password() {
             Ok(v) => Ok(Some(v)),
             // A missing entry is an answer, not a failure: first launch has none.
@@ -64,7 +64,7 @@ mod imp {
         }
     }
 
-    pub fn delete(account: &str) -> Result<(), SecretError> {
+    pub(super) fn delete(account: &str) -> Result<(), SecretError> {
         match entry(account)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(SecretError::Store(e.to_string())),
@@ -76,13 +76,13 @@ mod imp {
 mod imp {
     use super::SecretError;
 
-    pub fn store(_account: &str, _secret: &str) -> Result<(), SecretError> {
+    pub(super) fn store(_account: &str, _secret: &str) -> Result<(), SecretError> {
         Err(SecretError::Unsupported)
     }
-    pub fn load(_account: &str) -> Result<Option<String>, SecretError> {
+    pub(super) fn load(_account: &str) -> Result<Option<String>, SecretError> {
         Err(SecretError::Unsupported)
     }
-    pub fn delete(_account: &str) -> Result<(), SecretError> {
+    pub(super) fn delete(_account: &str) -> Result<(), SecretError> {
         Err(SecretError::Unsupported)
     }
 }

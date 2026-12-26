@@ -12,6 +12,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod browser;
 pub mod secret;
 
 /// Which host the code is running on. Callers branch on behaviour, never on `cfg`.
