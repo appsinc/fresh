@@ -300,9 +300,14 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v4
+      # **wasm32, because `apps/api` is a Rust Worker.** Its wrangler build
+      # command is `worker-build --release`, which compiles to
+      # wasm32-unknown-unknown. Without the target the stack never comes up and
+      # the only symptom is a three-minute wait and an empty log.
       - uses: ./.github/actions/setup
         with:
           cache: native
+          targets: wasm32-unknown-unknown
           reclaim: "true"
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: latest }
@@ -312,6 +317,20 @@ jobs:
           path: apps/auth/node_modules
           key: bun-${{ runner.os }}-${{ hashFiles('apps/auth/bun.lock') }}
       - run: cd apps/auth && bun install --frozen-lockfile
+
+      # `apps/api`'s build command installs worker-build itself, which is 160s
+      # of `cargo install` every run. Shared with the `wasm` job's key, so
+      # whichever runs first pays for it once.
+      - name: Cache worker-build
+        id: worker-build-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/worker-build
+          key: worker-build-0.9.0-${{ runner.os }}
+      - name: Install worker-build
+        if: steps.worker-build-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked worker-build --version 0.9.0
+
       - run: just migrate
       - run: just test-live
 
