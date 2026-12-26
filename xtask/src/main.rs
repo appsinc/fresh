@@ -6,7 +6,10 @@
 //!
 //! Run with `cargo xtask <command>`.
 
+mod app;
+mod dmg;
 mod migrate;
+mod release;
 mod tokens;
 
 use std::collections::BTreeSet;
@@ -31,10 +34,25 @@ fn main() -> ExitCode {
         "check" => run_checks(),
         "tokens" => generate_tokens(),
         "migrate" => run_migrations(),
+        "release" => release::run(&std::env::args().skip(2).collect::<Vec<_>>()),
+        "app" => app::run(&std::env::args().skip(2).collect::<Vec<_>>()),
+        "dmg" => dmg::run(&std::env::args().skip(2).collect::<Vec<_>>()),
         "help" | "--help" | "-h" => {
             println!("cargo xtask check    run every architecture guardrail");
             println!("cargo xtask tokens   regenerate crates/ui/src/tokens.rs from tokens.css");
             println!("cargo xtask migrate  apply apps/auth's and apps/api's migrations");
+            println!();
+            println!("cargo xtask release plan      the next version and its changelog, to stdout");
+            println!(
+                "cargo xtask release prepare   write that version into Cargo.toml and CHANGELOG.md"
+            );
+            println!("cargo xtask app [--release] [--sign <id>] [--open]");
+            println!(
+                "                              build Fresh.app — the bundle macOS needs for a name and an icon"
+            );
+            println!(
+                "cargo xtask dmg --app <path>  assemble the styled disk image around a built .app"
+            );
             ExitCode::SUCCESS
         }
         other => {
