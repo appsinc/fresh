@@ -14,19 +14,24 @@ free and unlimited including unlimited MCP; team collaboration is paid. The back
 entirely Cloudflare — Durable Objects for real-time collaboration, Artifacts for
 git-compatible version control, R2 for assets, Workers for the API and public share links.
 
-**Status as of 2026-12-24: the client shell renders, the backend does not exist yet.** All
-64 v1 screens are drawn and render natively in both themes, over fixtures. `crates/ui` and
-`crates/crdt` are real; `crates/doc`, `crates/canvas`, `crates/mcp`, `crates/sync`,
-`apps/api` and `apps/auth` are scaffolded directories with contracts in their READMEs. The
-next big piece is **auth and identity** (`docs/specs/0028-auth-and-identity.md`); the
-critical path for the editor is the **document plane** (`crates/doc`). `docs/handoff.md`
-has the tracks.
+**Status as of 2026-12-25: the backend is deployed and nobody has ever used it.** All three
+Workers are live on `freshdesign.ai` — `auth.` mints tokens, `api.` serves documents over a
+real Durable Object, the apex and `view.` are served by `fresh-site` — against real Postgres
+through Hyperdrive, with Stripe and transactional email working. `select count(*) from
+"user"` returns **0**: the only thing that has ever exercised production is `curl`.
+
+Meanwhile **all 64 v1 screens are static renders**. `apps/desktop` has no HTTP client, no
+keychain, and does not depend on `crates/sync`; `apps/desktop/src/main.rs:7` says it in the
+file. A designer still cannot sign in, make a workspace, or save a design.
+
+That gap is what **D-079** exists to close, and it decides what you work on — see below.
 
 **v1 ships macOS + web. v1.1 adds Windows + Linux** (D-026).
 
 | Before you | Read |
 | --- | --- |
 | do anything at all | `docs/todos/01-in-progress/`, and the spec each open todo links |
+| decide what to build next | **D-079** above — the next screen decides it, not the backlog |
 | start a session when others may be running | `docs/handoff.md` — which track is free, what it owns, and how to claim it |
 | create, move, or edit a spec, todo, or any other doc | `docs/AGENTS.md` |
 | write any code at all | `docs/specs/0014-system-design.md`, the README of the `apps/` or `crates/` directory you are in, and **Testing** below |
@@ -39,6 +44,41 @@ has the tracks.
 | touch auth, teams, or tokens | `docs/specs/0014-system-design.md` (**The auth ↔ api contract**) |
 | design, build or review a screen | `docs/specs/0013-design-conventions.md`, `docs/specs/0013-v1-screens.md`, `docs/specs/0013-figma-parity.md` |
 | argue about scope | `docs/specs/0001-product.md`, `docs/specs/0010-roadmap.md`, `docs/specs/0000-decisions.md` |
+
+## How we work: one screen at a time (D-079)
+
+**Development is driven by the desktop app.** Take the next screen in the inventory, make it
+actually work, then take the one after it. Build backend, API and other apps **to serve the
+screen in hand** — never ahead of it.
+
+**A screen is done when it works, not when it renders.** Done means a person using the built
+desktop app can complete that screen's job against the deployed services, and the state it
+produced survives a restart. A screen that paints correctly over a fixture has not been
+started.
+
+Three rules follow, and they are the point of the decision rather than decoration:
+
+1. **Backend work needs a screen to justify it.** A todo no current screen needs goes to
+   `docs/todos/03-backlog/`, however obviously correct it is. We have a deployed backend with
+   no users in it because this rule did not exist.
+2. **Ship proof it ran.** A screenshot of the **built app** in both themes, plus the state it
+   wrote — a row, a token, a file. Not a headless render of a fixture. `just dev-up` gives you
+   the whole backend locally with no credentials; production is one `wrangler deploy` away.
+3. **One todo per screen**, named for it, not shipped until that screen works end to end.
+
+The order is the screen inventory in `docs/specs/0013-v1-screens.md`: `D-01 Login`,
+`D-02 Create account`, `D-03 First-run welcome`, `D-04 Connect your agent`, and on. The batch
+build order in that spec is superseded.
+
+**Why, in one line:** nothing demanded the work, so nothing checked it — and the two defects
+that reached production (D-075, D-077) were invisible to a green suite *and* a green deploy,
+surfacing only when something real ran. A screen refuses to work until it has what it needs,
+which is a better specification than our guess about what the backend will want.
+
+**What this does not relax.** The subset specs still gate the editor (D-003, D-019), the
+canvas is still not Rune elements (D-005), and **Testing** below still applies — a screen that
+works with no tests is not shipped either. D-079 changes what you pick up, not what counts as
+finished.
 
 ## Docs and product workflow
 
