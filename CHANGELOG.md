@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.1-pre.1 — 2026-12-26
+
+### Fixed
+
+- **ci** — grant the paths filter permission to read the pull request
+- **api** — the live tests leave the default workspace suite
+
+### Performance
+
+- **ci** — run the gates in parallel, and cache what was never cached
 ## 0.1.0-pre.1 — 2026-12-26
 
 ### Added
