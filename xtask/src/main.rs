@@ -91,7 +91,7 @@ type Check = (&'static str, fn(&Path) -> Result<(), Vec<String>>);
 
 fn run_checks() -> ExitCode {
     let root = repo_root();
-    let checks: [Check; 12] = [
+    let checks: [Check; 13] = [
         ("renderer does not depend on rune", check_renderer_rune),
         ("portable crates stay portable", check_portable),
         ("apps/auth is the only JS package", check_single_js_package),
@@ -107,6 +107,7 @@ fn run_checks() -> ExitCode {
             ci::check_diagnostics_reach_stderr,
         ),
         ("CI rustflags are target-scoped", ci::check_rustflags_scoped),
+        ("cache savers actually build", ci::check_cache_savers_build),
     ];
 
     let mut failed = false;

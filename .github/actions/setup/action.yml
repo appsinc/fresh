@@ -19,6 +19,14 @@ inputs:
     description: Extra rustup components, comma separated.
     required: false
     default: ""
+  save:
+    description: >
+      Whether this job may write the shared cache. A job that compiles nothing
+      must not: it finishes first, finds no cache, and claims the key with a
+      bare registry index — and cache keys are immutable, so every job that
+      builds then restores that and reports a hit.
+    required: false
+    default: "true"
   reclaim:
     description: >
       Delete the toolchains a runner ships and this build never touches. Only
@@ -63,12 +71,21 @@ runs:
     - uses: Swatinem/rust-cache@v2
       with:
         shared-key: ${{ inputs.cache }}
-        # **The reason every run has been cold.** The default is false, and
-        # this workspace's CI failed on every run for six merges — so the cache
-        # was never written, and each run rebuilt Rune's ~120 crates from
-        # scratch. A cache that only saves when you no longer need it is not a
-        # cache.
+        # **v1 abandons a poisoned entry.** Under v0 the `fmt` job shared the
+        # `native` key, and `cargo fmt --check` compiles nothing: fmt found no
+        # cache, ran for 32s and saved 534 MB of bare registry index. Keys are
+        # immutable, so lint, test, goldens and live then restored *that*,
+        # printed "Cache hit", and rebuilt all 317 crates from proc-macro2 —
+        # 52 of them Rune's. Six minutes of every warm job was a cold build
+        # wearing a cache hit's clothes. `save` below stops it recurring;
+        # this bump is what drops the entry already out there.
+        prefix-key: v1
+        # **The reason every run before that was cold.** The default is false,
+        # and this workspace's CI failed on every run for six merges — so the
+        # cache was never written at all. A cache that only saves when you no
+        # longer need it is not a cache.
         cache-on-failure: true
+        save-if: ${{ inputs.save == 'true' }}
 
     # **mold, because linking is what the native jobs actually spend.**
     # `desktop` links ~120 rlibs — Rune is most of them — and the default

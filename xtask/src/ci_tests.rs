@@ -98,3 +98,91 @@ fn the_ci_configuration_scopes_its_rustflags() {
         "only {checked} yaml files found under .github"
     );
 }
+
+/// **The job layout that cost six minutes of every warm run.**
+///
+/// `fmt` shared the `native` key with four building jobs and saved an empty
+/// cache under it. Reconstructed here from the shape, not the file, so the
+/// test still describes the bug after the file is fixed.
+#[test]
+fn a_non_building_saver_is_caught() {
+    let poisoned = r#"
+  fmt:
+    steps:
+      - uses: ./.github/actions/setup
+        with:
+          cache: native
+      - run: just fmt-check
+  lint:
+    steps:
+      - uses: ./.github/actions/setup
+        with:
+          cache: native
+      - run: just lint
+"#;
+    assert_eq!(super::non_building_savers(poisoned), vec!["fmt".to_owned()]);
+}
+
+/// Three shapes that are fine, and must not be flagged.
+#[test]
+fn building_and_opted_out_jobs_pass() {
+    // fmt, but opted out of saving.
+    let fixed = r#"
+  fmt:
+    steps:
+      - uses: ./.github/actions/setup
+        with:
+          cache: native
+          save: "false"
+      - run: just fmt-check
+  lint:
+    steps:
+      - uses: ./.github/actions/setup
+        with:
+          cache: native
+      - run: just lint
+"#;
+    assert!(super::non_building_savers(fixed).is_empty());
+
+    // fmt on a key nobody else uses cannot poison anything.
+    let private = r#"
+  fmt:
+    steps:
+      - uses: ./.github/actions/setup
+        with:
+          cache: fmt-only
+      - run: just fmt-check
+  lint:
+    steps:
+      - uses: ./.github/actions/setup
+        with:
+          cache: native
+      - run: just lint
+"#;
+    assert!(super::non_building_savers(private).is_empty());
+}
+
+/// **The repo's own ci.yml.** This is the regression.
+///
+/// The parse is asserted as well as the result: a selector that silently
+/// matched nothing would pass this vacuously, which is how a guardrail stops
+/// guarding without anyone noticing.
+#[test]
+fn the_workflow_lets_only_building_jobs_save() {
+    let text = std::fs::read_to_string(root().join(".github/workflows/ci.yml")).expect("readable");
+    let jobs = super::jobs_of(&text);
+    assert!(
+        jobs.len() >= 7,
+        "the parse found only {} jobs — did the layout change?",
+        jobs.len()
+    );
+    assert!(
+        jobs.iter().any(|j| j.name == "fmt"),
+        "fmt is the job this rule exists for and the parse missed it"
+    );
+    let found = super::non_building_savers(&text);
+    assert!(
+        found.is_empty(),
+        "these poison a shared cache key: {found:?}"
+    );
+}

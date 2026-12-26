@@ -112,6 +112,9 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache: native
+          # `cargo fmt --check` compiles nothing, so this job must not write the
+          # shared key — it finishes first and would claim it with an empty cache.
+          save: "false"
           components: rustfmt
       - run: just fmt-check
 

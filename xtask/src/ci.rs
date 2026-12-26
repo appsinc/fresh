@@ -133,6 +133,106 @@ fn yaml_under(dir: &Path) -> Vec<std::path::PathBuf> {
     out
 }
 
+/// A CI job, reduced to the three things this module needs to judge it.
+struct Job {
+    name: String,
+    cache: Option<String>,
+    saves: bool,
+    runs: Vec<String>,
+}
+
+/// Parse `ci.yml` by indentation: two spaces names a job, deeper is its body.
+///
+/// A real YAML parse would be better and is not worth a dependency in xtask for
+/// three fields. The shape is checked rather than assumed — `jobs_of` returning
+/// nothing fails the test that calls it.
+fn jobs_of(text: &str) -> Vec<Job> {
+    let mut jobs: Vec<Job> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim_end();
+        let indent = trimmed.len() - trimmed.trim_start().len();
+        let body = trimmed.trim();
+        if body.is_empty() || body.starts_with('#') {
+            continue;
+        }
+        if indent == 2 && body.ends_with(':') && !body.contains(' ') {
+            jobs.push(Job {
+                name: body.trim_end_matches(':').to_owned(),
+                cache: None,
+                saves: true,
+                runs: Vec::new(),
+            });
+        } else if let Some(job) = jobs.last_mut() {
+            if let Some(key) = body.strip_prefix("cache: ") {
+                job.cache = Some(key.trim().to_owned());
+            } else if body.starts_with("save: ") {
+                job.saves = !body.contains("false");
+            } else if let Some(cmd) = body.strip_prefix("- run: ").or(body.strip_prefix("run: ")) {
+                job.runs.push(cmd.trim().to_owned());
+            }
+        }
+    }
+    jobs
+}
+
+/// **A job that compiles nothing must not write a shared cache key.**
+///
+/// `fmt` runs `cargo fmt --check`, which builds nothing. It shared the
+/// `native` key with four jobs that do build, and because it finishes first it
+/// found no cache, ran for 32s, and saved 534 MB of bare registry index. Cache
+/// keys are immutable, so every build job afterwards restored that, printed
+/// "Cache hit", and compiled all 317 crates from `proc-macro2` — 52 of them
+/// Rune's.
+///
+/// The symptom is the worst kind: the cache reports a hit, the job succeeds,
+/// and the only evidence is six minutes that a warm run should not have spent.
+fn non_building_savers(text: &str) -> Vec<String> {
+    let jobs = jobs_of(text);
+    let mut shared: std::collections::BTreeMap<&str, usize> = Default::default();
+    for job in &jobs {
+        if let Some(key) = job.cache.as_deref() {
+            *shared.entry(key).or_default() += 1;
+        }
+    }
+    jobs.iter()
+        .filter(|j| {
+            let Some(key) = j.cache.as_deref() else {
+                return false;
+            };
+            // Only a key more than one job uses can be poisoned for someone else.
+            shared.get(key).copied().unwrap_or(0) > 1
+                && j.saves
+                // A job builds unless every step it runs is a format check.
+                && !j.runs.is_empty()
+                && j.runs.iter().all(|r| r.contains("fmt"))
+        })
+        .map(|j| j.name.clone())
+        .collect()
+}
+
+pub(crate) fn check_cache_savers_build(root: &Path) -> Result<(), Vec<String>> {
+    let path = root.join(".github/workflows/ci.yml");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) => return Err(vec![format!(".github/workflows/ci.yml: {e}")]),
+    };
+    let problems: Vec<String> = non_building_savers(&text)
+        .into_iter()
+        .map(|job| {
+            format!(
+                "ci.yml: job `{job}` compiles nothing but may write a shared cache key. \
+                 It finishes first, claims the key with an empty cache, and every job \
+                 that does build then restores it and reports a hit. Set save: \"false\"."
+            )
+        })
+        .collect();
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
 #[cfg(test)]
 #[path = "ci_tests.rs"]
 mod tests;
