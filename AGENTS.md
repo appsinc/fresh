@@ -14,15 +14,24 @@ free and unlimited including unlimited MCP; team collaboration is paid. The back
 entirely Cloudflare — Durable Objects for real-time collaboration, Artifacts for
 git-compatible version control, R2 for assets, Workers for the API and public share links.
 
-**Status as of 2026-12-25: the backend is deployed and nobody has ever used it.** All three
-Workers are live on `freshdesign.ai` — `auth.` mints tokens, `api.` serves documents over a
-real Durable Object, the apex and `view.` are served by `fresh-site` — against real Postgres
-through Hyperdrive, with Stripe and transactional email working. `select count(*) from
-"user"` returns **0**: the only thing that has ever exercised production is `curl`.
+**Status as of 2026-12-26: production has its first real account, and the built app has not
+yet made one.** All three Workers are live on `freshdesign.ai` — `auth.` mints tokens,
+`api.` serves documents over a real Durable Object, the apex and `view.` are served by
+`fresh-site` — against real Postgres through Hyperdrive, with Stripe and transactional
+email working. `select count(*) from "user"` now returns **1**: a GitHub sign-in completed
+through a browser on 2026-12-26, which created the user, the workspace, the membership and
+an access token.
 
-Meanwhile **all 64 v1 screens are static renders**. `apps/desktop` has no HTTP client, no
-keychain, and does not depend on `crates/sync`; `apps/desktop/src/main.rs:7` says it in the
-file. A designer still cannot sign in, make a workspace, or save a design.
+**Mind the gap in that sentence.** The whole flow was driven by a script that imitates
+`apps/desktop/src/auth.rs` — dynamic registration, PKCE, a loopback listener — not by the
+desktop binary. The server half is proven; **nobody has yet signed in from the app itself**,
+which is what D-079 means by done. Two defects were in the way and both are fixed: a GitHub
+client id transcribed with a `0` for the `O` (a 404 from GitHub), and `403 Missing or null
+Origin` on consent (D-082). Both passed every test and every deploy.
+
+Meanwhile **the other 63 v1 screens are static renders**. `apps/desktop` now has an HTTP
+client, the keychain and a working D-01; it still does not depend on `crates/sync`. A
+designer still cannot make a workspace or save a design.
 
 That gap is what **D-079** exists to close, and it decides what you work on — see below.
 
