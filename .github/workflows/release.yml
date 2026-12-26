@@ -1,0 +1,313 @@
+# Ship.
+#
+# **As hands-off as the signing keys allow.** Every push to `main` asks whether
+# the commits since the last tag add up to a release. If they do, this builds a
+# universal, signed, notarized, stapled `Fresh.app`, wraps it in the styled disk
+# image, and publishes a GitHub Release with a changelog generated from the
+# commit messages. Nobody types a version number.
+#
+# The one thing it will not do is release *nothing*. A `docs:`-only merge has no
+# releasable commits, `cargo xtask release plan` says so, and the run stops at
+# the first job. That is what makes it safe to arm on every push.
+#
+# ## Before the first run
+#
+# Six secrets. Without them the build still runs and still produces a DMG — it
+# is ad-hoc signed, not notarized, and macOS will refuse to open it on anyone
+# else's machine. `notarize` below says so out loud rather than shipping
+# something that looks fine until a stranger downloads it.
+#
+# | Secret | What it is |
+# |---|---|
+# | `MACOS_CERT_P12` | Developer ID Application certificate, `base64 -i cert.p12` |
+# | `MACOS_CERT_PASSWORD` | the password that `.p12` was exported with |
+# | `MACOS_KEYCHAIN_PASSWORD` | any string; it unlocks the throwaway runner keychain |
+# | `APPLE_NOTARY_KEY` | App Store Connect API key, `base64 -i AuthKey_XXX.p8` |
+# | `APPLE_NOTARY_KEY_ID` | the key's ID, e.g. `A1B2C3D4E5` |
+# | `APPLE_NOTARY_ISSUER_ID` | the issuer UUID from App Store Connect |
+#
+# An API key rather than an Apple ID and app-specific password: `notarytool`
+# prefers it, it does not expire when somebody changes their password, and it
+# is not a credential that can log into anything else.
+name: release
+
+on:
+  push:
+    branches: [main]
+  # A manual run for a release that the commits would not have produced — the
+  # first one, or a rebuild after a notarization outage.
+  workflow_dispatch:
+    inputs:
+      stable:
+        description: "Cut a stable version instead of a -pre"
+        type: boolean
+        default: false
+
+# Two releases racing produce two tags for one commit.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Is there a release here at all?
+  # ---------------------------------------------------------------------------
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      # The whole history and every tag: the planner reads the commits since the
+      # last one, and a shallow clone has neither.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Rust toolchain
+        run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
+
+      - name: What would ship
+        id: plan
+        run: |
+          set -euo pipefail
+          FLAGS=""
+          if [ "${{ inputs.stable }}" = "true" ]; then FLAGS="--stable"; fi
+          cargo run -q -p xtask -- release plan $FLAGS | tee plan.txt
+
+          if grep -q '^version=' plan.txt; then
+            {
+              grep '^version='    plan.txt
+              grep '^tag='        plan.txt
+              grep '^prerelease=' plan.txt
+              echo "release=true"
+            } >> "$GITHUB_OUTPUT"
+            # The notes are multi-line, so they travel as a file rather than an
+            # output: a `>>$GITHUB_OUTPUT` with newlines in it truncates at the
+            # first one and the release body silently loses everything after
+            # the heading.
+            sed -n '/^--- notes ---$/,$p' plan.txt | tail -n +2 > NOTES.md
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing releasable. Stopping." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.release == 'true'
+        with:
+          name: notes
+          path: NOTES.md
+
+  # ---------------------------------------------------------------------------
+  # The thing people download.
+  # ---------------------------------------------------------------------------
+  macos:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    # Apple silicon, so the arm64 half is native and only the x86_64 half is
+    # cross-compiled.
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-v1
+
+      # The same pinned version the release will be tagged with, so the
+      # Info.plist inside the shipped bundle matches the download's name.
+      - name: Write the version into the manifest
+        run: cargo run -q -p xtask -- release prepare --version '${{ needs.plan.outputs.version }}'
+
+      # **Universal, not arm64-only.** An Intel Mac that downloads an arm64-only
+      # build gets "application cannot be opened", which reads as a broken
+      # download rather than an unsupported machine.
+      - name: Build both architectures
+        run: |
+          cargo build -p desktop --release --target aarch64-apple-darwin
+          cargo build -p desktop --release --target x86_64-apple-darwin
+          mkdir -p target/release
+          lipo -create -output target/release/desktop \
+            target/aarch64-apple-darwin/release/desktop \
+            target/x86_64-apple-darwin/release/desktop
+          lipo -info target/release/desktop
+
+      # A throwaway keychain, unlocked for this job only. Importing into the
+      # login keychain would leave the certificate on a shared runner image.
+      # **`secrets` is not readable from a step's own `if`.** Reading it into an
+      # output first is the supported way to branch on whether a key exists,
+      # and it keeps the value itself out of every later condition.
+      - name: What can this run sign with
+        id: have
+        env:
+          CERT: ${{ secrets.MACOS_CERT_P12 }}
+          NOTARY: ${{ secrets.APPLE_NOTARY_KEY }}
+        run: |
+          {
+            echo "cert=$([ -n "$CERT" ] && echo true || echo false)"
+            echo "notary=$([ -n "$NOTARY" ] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Import the signing certificate
+        id: cert
+        if: steps.have.outputs.cert == 'true'
+        run: |
+          set -euo pipefail
+          echo "${{ secrets.MACOS_CERT_P12 }}" | base64 --decode > /tmp/cert.p12
+          security create-keychain -p "${{ secrets.MACOS_KEYCHAIN_PASSWORD }}" build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p "${{ secrets.MACOS_KEYCHAIN_PASSWORD }}" build.keychain
+          security set-keychain-settings -t 3600 -u build.keychain
+          security import /tmp/cert.p12 -k build.keychain \
+            -P "${{ secrets.MACOS_CERT_PASSWORD }}" -T /usr/bin/codesign
+          # Without this, codesign blocks on a UI prompt no runner can answer
+          # and the job hangs until the timeout rather than failing.
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "${{ secrets.MACOS_KEYCHAIN_PASSWORD }}" build.keychain >/dev/null
+          rm -f /tmp/cert.p12
+          IDENTITY=$(security find-identity -v -p codesigning build.keychain \
+            | awk 'NR==1 && /\)/ {print $2}')
+          echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+          security find-identity -v -p codesigning build.keychain | head -3
+
+      - name: Bundle Fresh.app
+        run: |
+          set -euo pipefail
+          ID='${{ steps.cert.outputs.identity }}'
+          if [ -n "$ID" ]; then
+            cargo run -q -p xtask -- app --release --sign "$ID"
+          else
+            echo "::warning::No signing certificate. The build is ad-hoc signed and will not open on another Mac."
+            cargo run -q -p xtask -- app --release
+          fi
+
+      # Notarization is Apple telling us the bundle is safe to hand to a
+      # stranger. `--wait` blocks until the answer, so a rejection fails the job
+      # instead of producing an artifact nobody can open.
+      - name: Notarize and staple
+        if: steps.cert.outputs.identity != '' && steps.have.outputs.notary == 'true'
+        run: |
+          set -euo pipefail
+          echo "${{ secrets.APPLE_NOTARY_KEY }}" | base64 --decode > /tmp/notary.p8
+          ditto -c -k --keepParent target/release/Fresh.app /tmp/Fresh-notarize.zip
+          xcrun notarytool submit /tmp/Fresh-notarize.zip \
+            --key /tmp/notary.p8 \
+            --key-id '${{ secrets.APPLE_NOTARY_KEY_ID }}' \
+            --issuer '${{ secrets.APPLE_NOTARY_ISSUER_ID }}' \
+            --wait --timeout 30m
+          # Stapled to the bundle so Gatekeeper can validate it offline, which
+          # is the case that matters: the first launch is often before the
+          # machine has a network.
+          xcrun stapler staple target/release/Fresh.app
+          xcrun stapler validate target/release/Fresh.app
+          rm -f /tmp/notary.p8 /tmp/Fresh-notarize.zip
+
+      - name: Assemble the disk image
+        run: |
+          set -euo pipefail
+          ID='${{ steps.cert.outputs.identity }}'
+          ARGS=(--app target/release/Fresh.app --out "target/release/Fresh-${{ needs.plan.outputs.version }}.dmg")
+          if [ -n "$ID" ]; then ARGS+=(--sign "$ID"); fi
+          cargo run -q -p xtask -- dmg "${ARGS[@]}"
+
+      # Staple the image too. The app inside it carries its own ticket, but a
+      # user who copies the DMG to another machine hands Gatekeeper the
+      # container first.
+      - name: Staple the image
+        if: steps.cert.outputs.identity != '' && steps.have.outputs.notary == 'true'
+        run: |
+          set -euo pipefail
+          echo "${{ secrets.APPLE_NOTARY_KEY }}" | base64 --decode > /tmp/notary.p8
+          xcrun notarytool submit "target/release/Fresh-${{ needs.plan.outputs.version }}.dmg" \
+            --key /tmp/notary.p8 \
+            --key-id '${{ secrets.APPLE_NOTARY_KEY_ID }}' \
+            --issuer '${{ secrets.APPLE_NOTARY_ISSUER_ID }}' \
+            --wait --timeout 30m
+          xcrun stapler staple "target/release/Fresh-${{ needs.plan.outputs.version }}.dmg"
+          rm -f /tmp/notary.p8
+
+      - name: Checksum
+        working-directory: target/release
+        run: shasum -a 256 "Fresh-${{ needs.plan.outputs.version }}.dmg" > "Fresh-${{ needs.plan.outputs.version }}.dmg.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            target/release/Fresh-*.dmg
+            target/release/Fresh-*.dmg.sha256
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Tag it, write it down, publish it.
+  # ---------------------------------------------------------------------------
+  publish:
+    needs: [plan, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # The default token's pushes do not trigger workflows, which is what
+          # stops this run's own version commit from starting another release.
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/download-artifact@v4
+        with: { name: macos, path: dist }
+      - uses: actions/download-artifact@v4
+        with: { name: notes, path: . }
+
+      - name: Rust toolchain
+        run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
+
+      # The same command the build ran, so the committed version and the one
+      # inside the shipped bundle cannot disagree.
+      # Pinned to what `plan` decided, not recomputed: a merge landing between
+      # the two jobs would otherwise tag a version that disagrees with the one
+      # already built into the bundle.
+      - name: Write the version and the changelog
+        run: |
+          cargo run -q -p xtask -- release prepare --version '${{ needs.plan.outputs.version }}'
+          # The lock file carries workspace member versions, so it moves with
+          # the bump. Committing a stale one makes the next `--locked` build fail.
+          cargo update --workspace --offline || cargo update --workspace
+
+      - name: Commit and tag
+        run: |
+          set -euo pipefail
+          git config user.name  "fresh-release[bot]"
+          git config user.email "release@freshdesign.ai"
+          git add Cargo.toml Cargo.lock CHANGELOG.md
+          git commit -m "chore(release): ${{ needs.plan.outputs.version }}"
+          git tag -a "${{ needs.plan.outputs.tag }}" -m "${{ needs.plan.outputs.version }}"
+          git push origin HEAD:main --follow-tags
+
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.plan.outputs.tag }}
+          name: ${{ needs.plan.outputs.version }}
+          body_path: NOTES.md
+          # Everything below 1.0.0 is a prerelease, which is what the download
+          # page needs to say while the product is not finished.
+          prerelease: ${{ needs.plan.outputs.prerelease == 'true' }}
+          files: dist/*
+          fail_on_unmatched_files: true
