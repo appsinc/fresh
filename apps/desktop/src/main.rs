@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 mod auth;
+mod brand;
 mod canvas_host;
 mod document;
 mod inspector;
@@ -151,12 +152,12 @@ impl State {
     /// Open the browser and start listening. Returns immediately: the flow
     /// blocks on a person, and blocking the UI thread on a person is how an
     /// app earns a spinning beachball.
-    fn begin_sign_in(&mut self) {
+    fn begin_sign_in(&mut self, provider: signin::Provider) {
         if matches!(self.auth, signin::SignIn::Waiting) {
             return;
         }
         self.auth = signin::SignIn::Waiting;
-        self.auth_rx = Some(spawn(self.waker.clone(), auth::sign_in));
+        self.auth_rx = Some(spawn(self.waker.clone(), move || auth::sign_in(provider)));
     }
 
     fn sign_out(&mut self) {
@@ -604,7 +605,9 @@ fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
 /// Run `job` off the UI thread and wake the shell when it answers.
 fn spawn<T: Send + 'static>(
     waker: Option<rune::Waker>,
-    job: fn() -> T,
+    // `FnOnce`, not a bare `fn` pointer: the caller chooses a provider before
+    // the thread starts, and that choice has to travel with the job.
+    job: impl FnOnce() -> T + Send + 'static,
 ) -> std::sync::mpsc::Receiver<T> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {

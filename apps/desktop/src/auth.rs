@@ -30,6 +30,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64ct::{Base64UrlUnpadded, Encoding};
 use sha2::{Digest, Sha256};
 
+use crate::signin::Provider;
+
 /// Where the account lives when nobody says otherwise (D-080).
 const PRODUCTION: &str = "https://auth.freshdesign.ai";
 
@@ -125,11 +127,23 @@ pub(crate) fn authorize_url(
     redirect: &str,
     challenge: &str,
     state: &str,
+    provider: Provider,
 ) -> String {
+    // **The hint is a parameter of the authorization request, deliberately.**
+    // `authorize` signs every parameter it is handed and names them all in
+    // `ba_param`, so this arrives at the sign-in page already proven to have
+    // come from us — a forged link cannot choose somebody's provider for them.
+    // Measured against better-auth 1.7.31; `apps/auth` has the test that fails
+    // if a future version stops signing what it does not recognise.
+    let hint = match provider {
+        Provider::GitHub => "&fresh_provider=github",
+        Provider::Google => "&fresh_provider=google",
+        Provider::Any => "",
+    };
     format!(
         "{base}/api/auth/oauth2/authorize?response_type=code&client_id={}\
 &redirect_uri={}&code_challenge={}&code_challenge_method=S256\
-&scope={}&state={}",
+&scope={}&state={}{hint}",
         q(client_id),
         q(redirect),
         q(challenge),
@@ -381,7 +395,7 @@ fn refresh(base: &str, client_id: &str, refresh_token: &str) -> Result<Session, 
 
 /// Sign in, opening the system browser. **Blocks** until the person finishes
 /// or gives up, so callers run it off the UI thread.
-pub(crate) fn sign_in() -> Result<Session, AuthError> {
+pub(crate) fn sign_in(provider: Provider) -> Result<Session, AuthError> {
     let base = base_url();
     let client_id = registered_client(&base)?;
 
@@ -396,7 +410,7 @@ pub(crate) fn sign_in() -> Result<Session, AuthError> {
     let state = random_b64(16);
 
     platform::browser::open(&authorize_url(
-        &base, &client_id, &redirect, &challenge, &state,
+        &base, &client_id, &redirect, &challenge, &state, provider,
     ))
     .map_err(local)?;
 
@@ -511,15 +525,20 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_authorize_url_carries_pkce_and_the_loopback_redirect() {
-        let url = authorize_url(
+    fn probe(provider: Provider) -> String {
+        authorize_url(
             "https://auth.freshdesign.ai",
             "cid",
             "http://127.0.0.1:51734/callback",
             "chal",
             "st",
-        );
+            provider,
+        )
+    }
+
+    #[test]
+    fn an_authorize_url_carries_pkce_and_the_loopback_redirect() {
+        let url = probe(Provider::Any);
         assert!(url.contains("code_challenge_method=S256"));
         assert!(url.contains("code_challenge=chal"));
         assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A51734%2Fcallback"));
@@ -528,6 +547,22 @@ mod tests {
             "no refresh token without it"
         );
         assert!(!url.contains("client_secret"), "public client");
+    }
+
+    #[test]
+    fn a_named_provider_rides_the_authorize_request() {
+        // The button the person pressed on *this* screen is what decides the
+        // page the browser opens on. Asking again in the browser is the seam
+        // that makes one product feel like two.
+        assert!(probe(Provider::GitHub).contains("fresh_provider=github"));
+        assert!(probe(Provider::Google).contains("fresh_provider=google"));
+    }
+
+    #[test]
+    fn no_provider_means_no_parameter_at_all() {
+        // Not `fresh_provider=`, which is a value the server would have to
+        // know to ignore. The absent case has to be genuinely absent.
+        assert!(!probe(Provider::Any).contains("fresh_provider"));
     }
 
     #[test]
