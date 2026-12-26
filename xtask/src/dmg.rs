@@ -61,6 +61,11 @@ pub(crate) struct Plan {
     pub(crate) out: PathBuf,
     /// A `.DS_Store` to copy in instead of scripting Finder.
     pub(crate) ds_store: Option<PathBuf>,
+    /// Copy the laid-out volume's `.DS_Store` back out to here.
+    ///
+    /// How the committed layout is produced: run once on a Mac with a Finder
+    /// session, keep the file, and every headless run after that copies it in.
+    pub(crate) emit_ds_store: Option<PathBuf>,
 }
 
 impl Plan {
@@ -76,12 +81,11 @@ impl Plan {
     ///
     /// Pure, so the geometry can be asserted without a Mac, a mounted volume or
     /// a window server — which is the only way this is testable at all.
-    pub(crate) fn applescript(&self) -> String {
+    pub(crate) fn applescript(&self, volume: &str) -> String {
         let (w, h) = WINDOW;
         let (ax, ay) = APP_AT;
         let (dx, dy) = APPLICATIONS_AT;
         let app = self.app_name();
-        let volume = &self.volume;
         format!(
             r#"tell application "Finder"
   tell disk "{volume}"
@@ -233,39 +237,101 @@ pub(crate) fn build(plan: &Plan) -> Result<PathBuf, String> {
     let rw = work.join("rw.dmg");
     sh("hdiutil", &plan.create_args(&staging, &rw))?;
 
-    let mount = work.join("mnt");
-    std::fs::create_dir_all(&mount).map_err(|e| format!("could not make a mount point: {e}"))?;
-    sh(
+    // **Mounted where Finder can see it, and browsable.**
+    //
+    // The first version passed `-nobrowse` and a `-mountpoint` under the build
+    // directory. `-nobrowse` is precisely the flag that hides a volume from
+    // Finder, and a volume outside `/Volumes` is not one of Finder's `disk`
+    // objects either — so `tell disk "Fresh"` failed with `-1728`, "can't get
+    // object". That error reads as "this machine has no Finder", and it was
+    // reported as such; it was the mount flags all along.
+    //
+    // The mount point is read back from `hdiutil` rather than assumed to be
+    // `/Volumes/Fresh`: a stale volume of the same name makes macOS mount this
+    // one as `Fresh 1`, and styling the wrong volume would silently produce an
+    // unstyled image.
+    // A volume of this name left over from an interrupted run would make macOS
+    // mount this one as `Fresh 1`, and the committed layout's background alias
+    // resolves by volume name — so the image would build, ship, and open with
+    // a plain white window.
+    let _ = sh(
+        "hdiutil",
+        &[
+            "detach".into(),
+            format!("/Volumes/{}", plan.volume),
+            "-force".into(),
+        ],
+    );
+
+    let attached = sh(
         "hdiutil",
         &[
             "attach".into(),
             rw.display().to_string(),
-            "-mountpoint".into(),
-            mount.display().to_string(),
-            "-nobrowse".into(),
+            "-readwrite".into(),
+            "-noverify".into(),
+            "-noautoopen".into(),
         ],
     )?;
+    let mount = PathBuf::from(
+        attached
+            .lines()
+            .filter_map(|l| l.split('\t').next_back())
+            .map(str::trim)
+            .find(|m| m.starts_with("/Volumes/"))
+            .ok_or_else(|| format!("hdiutil attached nothing under /Volumes:\n{attached}"))?,
+    );
+    let volume = mount
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| plan.volume.clone());
+    if volume != plan.volume {
+        let _ = sh("hdiutil", &["detach".into(), mount.display().to_string()]);
+        return Err(format!(
+            "mounted as {volume:?}, not {:?} — another volume of that name is \
+             still attached. The background alias resolves by volume name, so \
+             the image would open with a plain white window.",
+            plan.volume
+        ));
+    }
 
     let laid_out = match &plan.ds_store {
         // A `.DS_Store` built once by hand, for a runner with no Finder.
         Some(src) => std::fs::copy(src, mount.join(".DS_Store"))
             .map(|_| "committed .DS_Store")
             .map_err(|e| format!("could not copy {}: {e}", src.display())),
-        None => sh("osascript", &["-e".into(), plan.applescript()])
+        None => sh("osascript", &["-e".into(), plan.applescript(&volume)])
             .map(|_| "Finder")
             .map_err(|e| {
                 format!(
-                    "{e}\n\nFinder scripting is unavailable on this machine. Build the \
-                     layout once where it is, commit the volume's .DS_Store, and pass \
-                     --ds-store."
+                    "{e}\n\nFinder could not lay the volume out. A headless runner has no \
+                     Finder session at all, which is why the committed layout exists: \
+                     regenerate it on a Mac with\n\
+                     \x20 cargo xtask dmg --app <app> --relayout --emit-ds-store \
+                     assets/Installer/dmg.DS_Store"
                 )
             }),
     };
+    // Keep the layout Finder just wrote, before the volume goes away. This is
+    // the whole regeneration story: a runner with no Finder cannot produce one,
+    // so somebody with a Mac produces it once and commits it.
+    let emitted = plan.emit_ds_store.as_ref().map(|dst| {
+        dst.parent()
+            .map(|d| std::fs::create_dir_all(d).map_err(|e| e.to_string()))
+            .transpose()
+            .and_then(|_| {
+                std::fs::copy(mount.join(".DS_Store"), dst)
+                    .map(|_| ())
+                    .map_err(|e| format!("could not keep the layout: {e}"))
+            })
+    });
+
     // Detach either way: a mounted volume left behind fails the next run with a
     // message about the *image*, which sends you looking in the wrong place.
     let detached = sh("hdiutil", &["detach".into(), mount.display().to_string()]);
     let laid_out = laid_out?;
     detached?;
+    emitted.transpose()?;
 
     sh("hdiutil", &plan.convert_args(&rw))?;
     let _ = std::fs::remove_dir_all(&work);
@@ -300,6 +366,7 @@ mod tests;
 pub(crate) fn run(args: &[String]) -> std::process::ExitCode {
     use std::process::ExitCode;
 
+    let has = |f: &str| args.iter().any(|a| a == f);
     let flag = |name: &str| -> Option<String> {
         args.iter()
             .position(|a| a == name)
@@ -309,8 +376,13 @@ pub(crate) fn run(args: &[String]) -> std::process::ExitCode {
 
     let Some(app) = flag("--app") else {
         eprintln!(
-            "cargo xtask dmg --app <Fresh.app> [--out <Fresh.dmg>] \
-             [--sign <identity>] [--ds-store <file>]"
+            "cargo xtask dmg --app <Fresh.app> [--out <Fresh.dmg>] [--sign <identity>]\n\
+             \n\
+             Layout:\n\
+             \x20 (default)              use assets/Installer/dmg.DS_Store when it exists\n\
+             \x20 --relayout            drive Finder instead, ignoring the committed layout\n\
+             \x20 --ds-store <file>     use a specific layout file\n\
+             \x20 --emit-ds-store <f>   keep the laid-out volume's .DS_Store (needs Finder)"
         );
         return ExitCode::FAILURE;
     };
@@ -326,7 +398,15 @@ pub(crate) fn run(args: &[String]) -> std::process::ExitCode {
         volume: "Fresh".to_owned(),
         background: root.join("assets/Installer/dmg-background.png"),
         out,
-        ds_store: flag("--ds-store").map(PathBuf::from),
+        ds_store: flag("--ds-store").map(PathBuf::from).or_else(|| {
+            // The committed layout is the default when it exists, because the
+            // machine that *can* script Finder is the exception. A runner has
+            // no Finder session at all: `tell application "Finder"` fails with
+            // -1728, "can't get object", which reads as a missing disk.
+            let committed = root.join("assets/Installer/dmg.DS_Store");
+            (!has("--relayout") && committed.is_file()).then_some(committed)
+        }),
+        emit_ds_store: flag("--emit-ds-store").map(PathBuf::from),
     };
 
     match build(&plan) {

@@ -81,6 +81,24 @@ jobs:
                       /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
           df -h / | tail -1
 
+      # **System libraries, before the first cargo invocation.**
+      #
+      # `crates/platform` enables keyring's `sync-secret-service`, whose Linux
+      # backend is the `dbus` crate — a C FFI binding whose build script runs
+      # `pkg-config dbus-1` and panics without it. That panic surfaces as
+      # `failed to run custom build command for libdbus-sys`, 450 lines into a
+      # clippy run, which reads as a Rust problem and is not one.
+      #
+      # The rest mirrors Rune's own Linux CI: xkbcommon and wayland are what its
+      # desktop shell builds against. `just goldens` installs the Vulkan stack
+      # later for the software rasteriser; these have to be here instead,
+      # because the first `cargo clippy` is what needs them.
+      - name: Linux system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libdbus-1-dev libxkbcommon-dev libwayland-dev
+
       - name: Rust toolchain
         run: |
           rustup toolchain install 1.100.0 --profile minimal \
