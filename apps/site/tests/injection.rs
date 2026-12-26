@@ -71,9 +71,14 @@ fn dangerous_url_schemes_are_dropped() {
         "data:text/html,<script>alert(1)</script>",
         "vbscript:msgbox(1)",
     ] {
-        let html = rendered(&frame(&format!(r#"<a href="{url}">link</a>"#)));
-        assert!(!html.contains("href="), "{url} should be dropped: {html}");
-        assert!(html.contains("link"), "but the text stays");
+        // `page_region`, not the whole document: the shell carries its own
+        // `<link rel="icon" href=...>`, so searching everything for `href=`
+        // finds the favicon and proves nothing about the attacker's anchor.
+        // That is the trap this file's `page_region` helper already warns about
+        // for tags; it applies to attributes too.
+        let page = page_region(&rendered(&frame(&format!(r#"<a href="{url}">link</a>"#))));
+        assert!(!page.contains("href="), "{url} should be dropped: {page}");
+        assert!(page.contains("link"), "but the text stays");
     }
 }
 
