@@ -98,6 +98,36 @@ desktop:
       cargo xtask app --open
     fi
 
+# --- shipping ------------------------------------------------------------
+#
+# The release pipeline runs itself on every push to `main` — these are for
+# looking at what it would do, and for reproducing a build locally.
+
+# What the next release would be, and the changelog it would carry.
+#
+# Reads the Conventional Commits since the last tag. Prints nothing to release
+# when there is nothing to release, which is what makes the workflow safe to arm
+# on every push.
+plan:
+    cargo xtask release plan
+
+# The signed, notarized-shaped artifact, built the way CI builds it.
+#
+# Without a Developer ID this produces an ad-hoc signed image that runs here and
+# nowhere else — which is the honest local result, not a broken one.
+dmg:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    id=$(security find-identity -v -p codesigning 2>/dev/null | awk 'NR==1 && /\)/ {print $2}')
+    if [[ -n "${id:-}" ]]; then
+      cargo xtask app --release --sign "$id"
+      cargo xtask dmg --app target/release/Fresh.app --sign "$id"
+    else
+      echo "no code-signing identity: this image will not open on another Mac" >&2
+      cargo xtask app --release
+      cargo xtask dmg --app target/release/Fresh.app
+    fi
+
 # Sign a built binary with this machine's first code-signing identity.
 sign bin:
     #!/usr/bin/env bash
