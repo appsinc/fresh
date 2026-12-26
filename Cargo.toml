@@ -85,6 +85,13 @@ ed25519-dalek = { version = "2", default-features = false }
 chrono = { version = "0.4", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# PKCE S256. sha2 is already in the tree via ed25519-dalek; naming it directly
+# keeps the version ours rather than a transitive accident.
+sha2 = "0.10"
+# Blocking HTTP for the desktop's auth calls. Deliberately not reqwest: a
+# second async runtime inside Rune's event loop buys nothing for a handful of
+# requests on a background thread.
+ureq = "3"
 base64ct = { version = "1", features = ["alloc"] }
 
 # Postgres from the Worker. `worker::Socket` implements tokio's AsyncRead and
@@ -94,6 +101,10 @@ tokio-postgres = { version = "0.7", default-features = false }
 # Pulled in by tokio-postgres; declared here so the wasm backend is explicit
 # rather than inherited. Pairs with the rustflag in .cargo/config.toml.
 getrandom = { version = "0.4", features = ["wasm_js"] }
+# The desktop's token store. Wraps macOS Keychain now, Windows Credential
+# Manager and Linux Secret Service for v1.1 (D-026) -- which is why it lives
+# behind `crates/platform` rather than in `apps/desktop`.
+keyring = "3"
 futures-util = { version = "0.3", default-features = false }
 
 # The JSX front end (D-019). Chosen because it is pure Rust and already in Rune's

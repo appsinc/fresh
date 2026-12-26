@@ -12,6 +12,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod secret;
+
 /// Which host the code is running on. Callers branch on behaviour, never on `cfg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Host {

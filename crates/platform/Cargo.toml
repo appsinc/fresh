@@ -8,6 +8,11 @@ publish.workspace = true
 
 [dependencies]
 
+# The OS credential store, native only. Browser and Worker wasm have no
+# keychain and must not pretend to: `secret` answers `Unsupported` there
+# rather than inventing a store (see src/secret.rs).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+keyring = { workspace = true, features = ["apple-native", "windows-native", "sync-secret-service"] }
 
 [lints]
 workspace = true
