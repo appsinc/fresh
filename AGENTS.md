@@ -70,6 +70,18 @@ The order is the screen inventory in `docs/specs/0013-v1-screens.md`: `D-01 Logi
 `D-02 Create account`, `D-03 First-run welcome`, `D-04 Connect your agent`, and on. The batch
 build order in that spec is superseded.
 
+**Point at production while you work (D-080).** The app's defaults are
+`auth.freshdesign.ai`, `api.freshdesign.ai`, `app.freshdesign.ai`. There are no customers, and
+a local stack has twice told us something was fine when it was not — D-075's Hyperdrive cache
+does not exist in `docker/compose.yml`, and D-077's unreachable handler was perfectly green
+locally. Leaving production should take a deliberate override; reaching it should not.
+
+**CI is the exception, and keeps its own stack.** `just dev-up` and `just test-live` stay on
+Docker Postgres and `wrangler dev` — CI runs on every push and must not share a database with
+the session you are clicking through. **Humans develop against production, automation tests
+against a local stack.** This reverses the moment somebody who is not us signs in; see D-080
+for the trigger.
+
 **Why, in one line:** nothing demanded the work, so nothing checked it — and the two defects
 that reached production (D-075, D-077) were invisible to a green suite *and* a green deploy,
 surfacing only when something real ran. A screen refuses to work until it has what it needs,
