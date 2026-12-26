@@ -56,7 +56,10 @@ fn the_tailwind_subset_becomes_real_css() {
     // `p-8` resolves through the theme's spacing scale rather than a guess.
     assert!(reply.html.contains("padding:24px"), "p-8 is --spacing-8");
     assert!(reply.html.contains("background-color:#141416"), "bg-bg");
-    assert!(reply.html.contains("font-size:16px"), "text-title");
+    // 20px is `--text-title`, raised with the rest of the scale on
+    // 2026-12-26. The literal is deliberate: deriving it from the token would
+    // make this assertion agree with itself rather than with the stylesheet.
+    assert!(reply.html.contains("font-size:20px"), "text-title");
 }
 
 /// A class the emitter cannot express is reported, never silently dropped —
