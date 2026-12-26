@@ -487,7 +487,7 @@ const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-const EXTRA_SCENES: usize = 16;
+const EXTRA_SCENES: usize = 22;
 
 /// Gallery navigation. Nothing here is product behaviour — it exists so the
 /// 64 screens can be browsed without rebuilding, and goes away with the
@@ -847,6 +847,13 @@ mod tests {
             let mut s = State::default();
             set(&mut s);
             match *key {
+                k if k.starts_with("signin") => {
+                    assert!(s.signin && !s.live && !s.canvas, "{key} is the gate");
+                    // A capture that reached the network would not be
+                    // reproducible, and that is how six scenes became two
+                    // distinct images.
+                    assert!(!s.auth_auto, "{key} must not resume over the network");
+                }
                 k if k.starts_with("live") => assert!(s.live && !s.canvas, "{key}"),
                 "canvas-dark" | "canvas-light" => assert!(s.canvas && !s.live, "{key}"),
                 _ => assert!(!s.live && !s.canvas, "{key} is a gallery screen"),
