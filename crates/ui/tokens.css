@@ -51,24 +51,34 @@
   --color-on-accent: #FFFFFF;
   --font-ui: "Inter";
   --font-mono: "JetBrains Mono";
-  --text-micro: 8px;
-  --text-label: 9px;
-  --text-body: 10px;
-  --text-ui: 11px;
-  --text-heading: 13px;
-  --text-title: 16px;
-  --text-display: 24px;
+  /* Type scale, in points.
+
+     Raised on 2026-12-26 to sit beside macOS rather than under it. The old
+     scale put body at 10px against a system default of 13, which read as small
+     on every screen and especially on a near-empty one like D-01. Each step
+     keeps its old role and its old ordering; only the absolute size moved.
+
+     Line heights stay at roughly 1.3x so the rhythm survives the larger
+     scale. The display leading is tighter on purpose: a headline that tall
+     wants less air between its lines, not more. */
+  --text-micro: 10px;
+  --text-label: 11px;
+  --text-body: 13px;
+  --text-ui: 13px;
+  --text-heading: 16px;
+  --text-title: 20px;
+  --text-display: 32px;
   --font-weight-regular: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
   --tracking-tight: -0.01em;
   --tracking-caps: 0.06em;
-  --leading-micro: 10px;
-  --leading-label: 12px;
-  --leading-ui: 14px;
-  --leading-heading: 18px;
-  --leading-title: 22px;
-  --leading-display: 30px;
+  --leading-micro: 13px;
+  --leading-label: 15px;
+  --leading-ui: 17px;
+  --leading-heading: 22px;
+  --leading-title: 27px;
+  --leading-display: 38px;
   --opacity-disabled: 40%;
   --opacity-muted: 60%;
   --breakpoint-sm: 390px;
