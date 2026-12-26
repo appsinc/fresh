@@ -142,6 +142,65 @@ pub(crate) fn scene_signin_failed(s: &mut State) {
     ));
 }
 
+/// The splash, posed at one moment of its beat.
+///
+/// **Six captures of one second**, because that second is the screen. A single
+/// "splash" screenshot would show one frame of an animation and say nothing
+/// about the four beats either side of it — and the beats are what was designed.
+///
+/// The pose is set rather than played. `Splash::at` leaves the clock stopped, so
+/// these render identically on any machine; a scene that let the animation run
+/// would capture whatever that machine managed between launching and snapping,
+/// which is the trap six sign-in scenes already fell into (`main.rs`,
+/// `auth_auto`).
+fn scene_splash_at(s: &mut State, splash: crate::splash::Splash) {
+    s.signin = true;
+    s.splash_on = true;
+    s.splash = splash;
+    // The status line reads the sign-in state, so a capture that reached the
+    // network would caption itself differently on each run.
+    s.auth = crate::signin::SignIn::Waiting;
+    s.auth_rx = None;
+    s.auth_auto = false;
+}
+
+/// The outline, roughly halfway round, with no paint in it yet. The pen-tool
+/// moment, and the reason the mark is geometry rather than a PNG.
+pub(crate) fn scene_splash_trace(s: &mut State) {
+    scene_splash_at(s, crate::splash::Splash::at(0.34));
+}
+
+/// The outline closed and the gradients flooding in behind it.
+pub(crate) fn scene_splash_fill(s: &mut State) {
+    scene_splash_at(s, crate::splash::Splash::at(0.66));
+}
+
+/// Selected: the crop marks landing around the finished mark.
+pub(crate) fn scene_splash_select(s: &mut State) {
+    scene_splash_at(s, crate::splash::Splash::at(0.92));
+}
+
+/// The whole lockup, at rest. The frame a reviewer will compare to the icon.
+pub(crate) fn scene_splash(s: &mut State) {
+    scene_splash_at(s, crate::splash::Splash::at(1.45));
+}
+
+/// Mid hand-off: the marks sweeping out, the lockup shrinking toward the size
+/// D-01 is about to draw it at.
+pub(crate) fn scene_splash_leaving(s: &mut State) {
+    scene_splash_at(s, crate::splash::Splash::leaving_at(1.45, 0.12));
+}
+
+/// Launch with nothing to restore, so the status line says so.
+///
+/// A separate scene because this is the string a first-time user reads, and
+/// the one the old screen got wrong — it told them to finish in a browser that
+/// had never been opened.
+pub(crate) fn scene_splash_ready(s: &mut State) {
+    scene_splash_at(s, crate::splash::Splash::at(1.45));
+    s.auth = crate::signin::SignIn::Idle;
+}
+
 // ---------------------------------------------------------------------------
 // The scene table.
 //
@@ -154,6 +213,23 @@ use crate::{Scene, show_canvas};
 
 /// Expands `(index, key)` into a dark and a light scene per screen.
 ///
+/// **Every scene starts with the splash off, before its own setup runs.** A
+/// scene is a still of one screen; the launch animation is something the
+/// *application* plays, and `State::serving` turns it on. Scenes are applied
+/// after that constructor, so without this line every one of the 128 gallery
+/// captures and all six sign-in captures would render the splash's first frame
+/// instead — which at `elapsed = 0` is an empty background. It is cleared
+/// before `$setup` rather than after, so the six splash scenes can turn it back
+/// on for themselves.
+///
+/// **A gallery scene clears the sign-in gate for the same reason, and that one
+/// was broken for three commits.** `signin` became `true` by default when D-01
+/// was wired up, and `view` returns D-01 before it reaches the gallery — so
+/// every one of the 128 screen captures silently became a byte-identical
+/// picture of the login screen. `scenes_match_screens` went on passing, because
+/// it checks which screen the scene *selects* and never what the frame
+/// contains.
+///
 /// `scenes` wants `fn(&mut State)`, so every entry must be a *non-capturing*
 /// closure — the index has to be substituted literally, which is why this is a
 /// macro and not a loop. `concat!` builds the key at compile time.
@@ -163,6 +239,8 @@ macro_rules! scenes {
             (
                 concat!($k, "-dark"),
                 (|s: &mut State| {
+                    s.splash_on = false;
+                    s.signin = false;
                     s.screen = $i;
                     s.theme = crate::theme::Theme::Dark;
                 }) as fn(&mut State),
@@ -170,6 +248,8 @@ macro_rules! scenes {
             (
                 concat!($k, "-light"),
                 (|s: &mut State| {
+                    s.splash_on = false;
+                    s.signin = false;
                     s.screen = $i;
                     s.theme = crate::theme::Theme::Light;
                 }) as fn(&mut State),
@@ -178,6 +258,7 @@ macro_rules! scenes {
             (
                 concat!($ck, "-dark"),
                 (|s: &mut State| {
+                    s.splash_on = false;
                     $setup(s);
                     s.theme = crate::theme::Theme::Dark;
                 }) as fn(&mut State),
@@ -185,6 +266,7 @@ macro_rules! scenes {
             (
                 concat!($ck, "-light"),
                 (|s: &mut State| {
+                    s.splash_on = false;
                     $setup(s);
                     s.theme = crate::theme::Theme::Light;
                 }) as fn(&mut State),
@@ -270,6 +352,12 @@ pub(crate) const SCENES: &[Scene] = scenes![
     // regression. Indices 0..=63 are unchanged.
     ;
     "canvas" => show_canvas,
+    "splash-trace" => scene_splash_trace,
+    "splash-fill" => scene_splash_fill,
+    "splash-select" => scene_splash_select,
+    "splash" => scene_splash,
+    "splash-leaving" => scene_splash_leaving,
+    "splash-ready" => scene_splash_ready,
     "signin" => scene_signin,
     "signin-waiting" => scene_signin_waiting,
     "signin-failed" => scene_signin_failed,
@@ -289,4 +377,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 22;
+pub(crate) const EXTRA_SCENES: usize = 34;
