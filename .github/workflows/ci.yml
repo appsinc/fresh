@@ -128,11 +128,26 @@ jobs:
       - run: just lint
       - run: just guard
 
+  # `crates/store`'s tests talk to real Postgres — `support.rs` panics naming
+  # `just db-up` without one — so the suite needs the service container even
+  # though the live stack belongs to the `live` job. Nothing here is mocked
+  # (AGENTS.md); what is split is which gate owns which dependency.
   test:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: fresh
+          POSTGRES_PASSWORD: fresh
+          POSTGRES_DB: fresh
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U fresh"
+          --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -143,6 +158,7 @@ jobs:
       # suite across every core rather than one.
       - uses: taiki-e/install-action@v2
         with: { tool: cargo-nextest }
+      - run: just migrate
       - run: just test
 
   # ---------------------------------------------------------------------------
