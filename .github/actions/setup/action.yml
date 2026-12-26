@@ -74,9 +74,17 @@ runs:
     # `desktop` links ~120 rlibs — Rune is most of them — and the default
     # linker walks all of it single-threaded. Rune's own Linux CI uses mold for
     # the same reason.
+    #
+    # **Scoped to the host triple, not global `RUSTFLAGS`.** A global one also
+    # reaches `wasm32-unknown-unknown`, whose linker is `rust-lld` and which
+    # rejects the flag outright — `rust-lld: error: unknown argument:
+    # -fuse-ld=mold`. That broke `wasm` and `test-wasm` while leaving every
+    # native job green, so the failure looked unrelated to the linker change.
     - name: Link with mold
       shell: bash
-      run: echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+      run: |
+        echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" \
+          >> "$GITHUB_ENV"
 
     - uses: taiki-e/install-action@v2
       with:
