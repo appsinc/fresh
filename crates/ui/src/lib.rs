@@ -86,8 +86,61 @@ mod tests {
     // palette and cannot flip with the theme.
     #[test]
     fn fixed_colours_are_outside_the_palette() {
-        assert_eq!(fixed::ON_ACCENT, Color::rgba(255, 255, 255, 255));
         assert_eq!(fixed::SELECT.a, 255);
+        // A switch knob is a physical object, white on either track, so it is
+        // outside the palette too — and deliberately **not** `on_accent`, which
+        // is emerald-950 in the dark theme and would have turned the knob into
+        // a dark disc on a `#3A3A40` OFF track the moment the accent moved.
+        //
+        // The knob has never had a luminance step against either track (white
+        // on `#D4D4D8` is 1.48:1), which is true of every platform switch: the
+        // disc is read from its shadow and its position. `control::toggle` now
+        // draws that shadow, which it did not before.
+        assert_eq!(fixed::KNOB, Color::rgba(255, 255, 255, 255));
+    }
+
+    /// WCAG 2.1 relative luminance.
+    fn luminance(c: Color) -> f64 {
+        let ch = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.040_45 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b)
+    }
+
+    /// WCAG 2.1 contrast ratio between two opaque colours.
+    fn contrast(a: Color, b: Color) -> f64 {
+        let (x, y) = (luminance(a), luminance(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// **The accent has to be legible doing both of its jobs, in both themes.**
+    ///
+    /// This replaces an assertion that pinned `ON_ACCENT` to white. Pinning the
+    /// value said nothing about whether the pairing worked — and it did not:
+    /// white on a bright accent is 1.9:1. Asserting the *relationship* is what
+    /// makes the next accent change safe, and it is the check that would have
+    /// caught the old blue, whose 11px label sat at 3.95:1 on the dark ground.
+    ///
+    /// 4.5 is the AA threshold for text under 18pt, which every one of these is.
+    #[test]
+    fn the_accent_is_legible_as_text_and_as_a_fill() {
+        for (name, p) in [("dark", Palette::DARK), ("light", Palette::LIGHT)] {
+            let as_text = contrast(p.accent, p.bg);
+            assert!(
+                as_text >= 4.5,
+                "{name}: the accent is a label on the page ground — {as_text:.2}:1"
+            );
+            let on_fill = contrast(p.on_accent, p.accent);
+            assert!(
+                on_fill >= 4.5,
+                "{name}: on_accent is text sitting on the accent fill — {on_fill:.2}:1"
+            );
+        }
     }
 
     // Ordering and alpha are asserted at compile time above. This pins the exact

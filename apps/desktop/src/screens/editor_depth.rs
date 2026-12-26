@@ -6,7 +6,7 @@ use ui::chrome::{field_row, inspector, rail, section_header};
 use ui::control::{
     Emphasis, body_style, button, chip, field, label_style, toggle, tree_row, ui_style,
 };
-use ui::tokens::{Palette, fixed, radius, space};
+use ui::tokens::{Palette, radius, space};
 use ui::{c, clear};
 
 use super::editor::{left_rail, with_panels};
@@ -112,11 +112,7 @@ pub(super) fn frame_drawing(p: Palette) -> El {
         .px(space::S4)
         .radius(radius::CONTROL)
         .fill(c(p.accent))
-        .child(
-            text("1440 × 900")
-                .font(label_style())
-                .color(c(fixed::ON_ACCENT)),
-        );
+        .child(text("1440 × 900").font(label_style()).color(c(p.on_accent)));
     with_panels(
         p,
         "d20",
@@ -573,7 +569,7 @@ pub(super) fn breakpoint_bar(p: Palette) -> El {
             .radius(radius::CONTROL)
             .fill(if on { c(p.accent) } else { clear() })
             .child(text(label).font(label_style()).color(c(if on {
-                fixed::ON_ACCENT
+                p.on_accent
             } else {
                 p.text_faint
             })))
@@ -611,7 +607,7 @@ pub(super) fn state_switcher(p: Palette) -> El {
             .radius(radius::CONTROL)
             .fill(if on { c(p.accent) } else { clear() })
             .child(text(label).font(label_style()).color(c(if on {
-                fixed::ON_ACCENT
+                p.on_accent
             } else {
                 p.text_faint
             })))

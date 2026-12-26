@@ -35,11 +35,7 @@ pub(super) fn side(p: Palette, active: &str) -> El {
                         .size(24.0, 24.0)
                         .radius(12.0)
                         .fill(c(p.accent))
-                        .child(
-                            text("PD")
-                                .font(label_style())
-                                .color(c(ui::tokens::fixed::ON_ACCENT)),
-                        ),
+                        .child(text("PD").font(label_style()).color(c(p.on_accent))),
                 )
                 .child(text("Puru Dahal").font(body_style()).color(c(p.text))),
             col()

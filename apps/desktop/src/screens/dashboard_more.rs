@@ -4,7 +4,7 @@ use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::section_header;
 use ui::control::{Emphasis, body_style, button, chip, field, label_style, title_style, ui_style};
-use ui::tokens::{Palette, fixed, radius, space};
+use ui::tokens::{Palette, radius, space};
 
 use super::dashboard::{card, frame, header};
 
@@ -267,7 +267,7 @@ pub(super) fn invite(p: Palette) -> El {
                     .size(26.0, 26.0)
                     .radius(13.0)
                     .fill(c(p.accent))
-                    .child(text(init).font(label_style()).color(c(fixed::ON_ACCENT))),
+                    .child(text(init).font(label_style()).color(c(p.on_accent))),
             )
             .child(text(name).font(body_style()).color(c(p.text)))
             .child(row().key("sp").grow(1.0))
