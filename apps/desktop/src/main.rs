@@ -19,6 +19,7 @@ mod mcp;
 mod scenes;
 mod screens;
 mod signin;
+mod splash;
 mod theme;
 
 use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, row, text};
@@ -59,6 +60,15 @@ struct State {
     /// deliberately, so an account is the only way past. Tests that want the
     /// canvas set it false themselves.
     signin: bool,
+    /// The launch animation, and whether this process plays one.
+    ///
+    /// **Off in `default`, on in [`State::serving`]** — the same seam the local
+    /// MCP transports use, and for the same reason. `default` is what 45 tests
+    /// and all 128 gallery scenes construct, and a constructor that started an
+    /// animation as a side effect would put a half-drawn logo in front of every
+    /// one of them. Playing a splash is something the *application* does.
+    splash_on: bool,
+    splash: splash::Splash,
     /// The live editor, and whether the shell is showing it.
     ///
     /// `live` sits beside `canvas` rather than inside the screen table for the
@@ -129,6 +139,8 @@ impl Default for State {
             // D-01 is what somebody who downloaded the app sees first. The
             // gallery is still a keypress away for us (D-079).
             signin: true,
+            splash_on: false,
+            splash: splash::Splash::default(),
             // Seeded rather than empty: an editor opening on a blank document
             // would make the live screen prove nothing, and the seed is the
             // artboard's own layer tree.
@@ -174,8 +186,11 @@ impl State {
     /// constructing the state does — which keeps the sockets out of every test
     /// without a `cfg!(test)` anywhere near the production path.
     fn serving() -> Self {
-        let state = Self::default();
+        let mut state = Self::default();
         mcp::serve(&state.agent);
+        // The one process that is a person launching the app is the one process
+        // that plays the launch animation.
+        state.splash_on = true;
         state
     }
 }
@@ -243,6 +258,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = s.theme.is_dark(cx.system_dark());
     let p = Palette::new(dark);
 
+    // In front of everything, including the gate: the splash is what covers the
+    // launch work that decides whether the gate is even needed.
+    if s.splash_on && !s.splash.done() {
+        return splash::view(&s.splash, &s.auth, p, dark);
+    }
     if s.signin {
         return signin::view(s, p);
     }
@@ -514,11 +534,16 @@ fn setup(s: &mut State, waker: rune::Waker) {
 /// Returns `true` only when something changed, so an idle app still draws
 /// nothing — `poll` runs every frame and committing on every one of them would
 /// rebuild the tree sixty times a second for no reason.
-fn poll(s: &mut State, _now: f64, _tx: &mut Tx) -> bool {
+fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     use std::sync::mpsc::TryRecvError;
 
+    // The splash first, because it is the only thing on screen while it runs
+    // and it has to keep drawing whether or not the auth thread has anything
+    // to say.
+    let animating = splash::poll(s, now, tx);
+
     let Some(rx) = s.auth_rx.as_ref() else {
-        return false;
+        return animating;
     };
     match rx.try_recv() {
         Ok(Ok(session)) => {
@@ -538,7 +563,7 @@ fn poll(s: &mut State, _now: f64, _tx: &mut Tx) -> bool {
             s.auth_rx = None;
             true
         }
-        Err(TryRecvError::Empty) => false,
+        Err(TryRecvError::Empty) => animating,
         Err(TryRecvError::Disconnected) => {
             s.auth = signin::SignIn::Failed("Sign-in stopped unexpectedly.".to_owned());
             s.auth_rx = None;
@@ -723,6 +748,16 @@ mod tests {
             let mut s = State::default();
             set(&mut s);
             match *key {
+                k if k.starts_with("splash") => {
+                    assert!(s.splash_on, "{key} plays the splash");
+                    assert!(!s.splash.done(), "{key} is a frame you can still see");
+                    assert!(
+                        s.splash.is_posed(),
+                        "{key} must be posed, or the clock advances it to zero \
+                         before the frame is taken and the capture is blank"
+                    );
+                    assert!(!s.auth_auto, "{key} must not resume over the network");
+                }
                 k if k.starts_with("signin") => {
                     assert!(s.signin && !s.live && !s.canvas, "{key} is the gate");
                     // A capture that reached the network would not be
@@ -732,7 +767,18 @@ mod tests {
                 }
                 k if k.starts_with("live") => assert!(s.live && !s.canvas, "{key}"),
                 "canvas-dark" | "canvas-light" => assert!(s.canvas && !s.live, "{key}"),
-                _ => assert!(!s.live && !s.canvas, "{key} is a gallery screen"),
+                _ => {
+                    assert!(!s.live && !s.canvas, "{key} is a gallery screen");
+                    // **What the frame contains, not just which screen was
+                    // selected.** `view` returns the splash before the gate and
+                    // the gate before the gallery, so a gallery scene that left
+                    // either standing captures that instead — which is exactly
+                    // what happened: 128 captures, all byte-identical pictures
+                    // of D-01, while this test passed because `s.screen` was
+                    // right the whole time.
+                    assert!(!s.signin, "{key} must clear the sign-in gate");
+                    assert!(!s.splash_on, "{key} must clear the splash");
+                }
             }
         }
     }
