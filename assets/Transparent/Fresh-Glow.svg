@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100" role="img" aria-label="Fresh" fill="none">
+  <title>Fresh — Glow</title>
+  <defs>
+    <radialGradient id="FreshGlow" cx="0.57" cy="0.57" r="0.69">
+      <stop offset="0" stop-color="#F7FF9D"/>
+      <stop offset="0.26" stop-color="#D4FF36"/>
+      <stop offset="0.43" stop-color="#96FF27"/>
+      <stop offset="0.6" stop-color="#2EFF6D"/>
+      <stop offset="0.75" stop-color="#00FBA4"/>
+      <stop offset="0.91" stop-color="#00C8B8"/>
+      <stop offset="1" stop-color="#00A5B6"/>
+    </radialGradient>
+    <radialGradient id="TealEdge" cx="0.02" cy="1.04" r="0.4">
+      <stop offset="0" stop-color="#0065B2" stop-opacity="0.44"/>
+      <stop offset="0.54" stop-color="#0086AB" stop-opacity="0.1232"/>
+      <stop offset="1" stop-color="#009DB1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="MintLight" cx="0.22" cy="0.02" r="0.47">
+      <stop offset="0" stop-color="#20FFDA" stop-opacity="0.57"/>
+      <stop offset="1" stop-color="#00E5D3" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="LimeDot" cx="0.4" cy="0.23" r="0.88">
+      <stop offset="0" stop-color="#F4FF8D"/>
+      <stop offset="0.23" stop-color="#DEFF49"/>
+      <stop offset="0.54" stop-color="#BEFF27"/>
+      <stop offset="0.74" stop-color="#87FF3F"/>
+      <stop offset="1" stop-color="#19FAA1"/>
+    </radialGradient>
+  </defs>
+  <g id="Fresh">
+    <path fill="url(#FreshGlow)" d="M0 100V38C0 17.013 17.013 0 38 0H100L64 36H50Q36 36 36 50V64Z"/>
+    <path fill="url(#TealEdge)" d="M0 100V38C0 17.013 17.013 0 38 0H100L64 36H50Q36 36 36 50V64Z"/>
+    <path fill="url(#MintLight)" d="M0 100V38C0 17.013 17.013 0 38 0H100L64 36H50Q36 36 36 50V64Z"/>
+    <circle cx="61" cy="61" r="16.5" fill="url(#LimeDot)"/>
+  </g>
+</svg>
