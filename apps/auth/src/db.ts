@@ -37,7 +37,25 @@ import type { Env } from "./env";
 
 export function db(env: Env): Pool {
   // Deliberately not memoised. See above — the cache was the bug.
-  return new Pool({ connectionString: env.FRESH_DB.connectionString, max: 1 });
+  return new Pool({
+    connectionString: env.FRESH_DB.connectionString,
+    max: 1,
+    // **A per-request pool has to let go of its connection by itself.**
+    // On Workers the runtime closes it when the request's I/O context ends,
+    // so this changes nothing there. Under Node — which is where the tests
+    // drive the real Worker — nothing ends the context, so every request
+    // leaked one idle connection and a sixty-request flow ran Postgres out of
+    // clients partway through. That surfaced as a 500 from whatever endpoint
+    // happened to be next, which reads as a broken route rather than an
+    // exhausted database, and cost an hour of reading a correct handler.
+    //
+    // One second, because the pool is already finished with the connection by
+    // the time anything is waiting on it. Note this is the *client* closing an
+    // idle socket: Postgres killing it instead (`idle_session_timeout`) also
+    // frees the slot, but arrives as an error event on a pool nobody is
+    // holding, which is how one fix turned into fifty-six unhandled errors.
+    idleTimeoutMillis: 1_000,
+  });
 }
 
 /** Tests make and discard pools; isolates do not. */

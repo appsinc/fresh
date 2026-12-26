@@ -54,6 +54,19 @@ export async function freshDb(label: string): Promise<TestDb> {
   };
 }
 
+/**
+ * The connection string to hand the **Worker**, as a binding would.
+ *
+ * The Worker builds its own pool from the binding, so it has to be pointed at
+ * this file's schema or it would run against the shared one. Reclaiming those
+ * pools is `db()`'s job, not this one's — see `idleTimeoutMillis` there.
+ */
+export function workerConnectionString(schema: string): string {
+  const url = new URL(DATABASE_URL);
+  url.searchParams.set("options", `-c search_path=${schema}`);
+  return url.toString();
+}
+
 /** A user and a workspace: the state most other tests start from. */
 export async function seedWorkspace(
   pool: Pool,
