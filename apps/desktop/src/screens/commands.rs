@@ -4,7 +4,7 @@
 use rune::{El, col, el, row, text};
 use ui::chrome::section_header;
 use ui::control::{Emphasis, body_style, button, field, label_style, ui_style};
-use ui::tokens::{Color, Palette, fixed, radius, space};
+use ui::tokens::{Color, Palette, radius, space};
 use ui::{c, clear};
 
 use super::shell::{editor_with, modal};
@@ -27,13 +27,13 @@ fn palette_overlay(
                 .px(space::S5)
                 .fill(if i == 0 { c(p.accent) } else { clear() })
                 .child(text(*name).font(body_style()).color(c(if i == 0 {
-                    fixed::ON_ACCENT
+                    p.on_accent
                 } else {
                     p.text
                 })))
                 .child(row().key("s").grow(1.0))
                 .child(text(*hint).font(label_style()).color(c(if i == 0 {
-                    fixed::ON_ACCENT
+                    p.on_accent
                 } else {
                     p.text_faint
                 }))),
@@ -146,13 +146,13 @@ fn context_menu(p: Palette, key: &'static str, items: &[(&'static str, &'static 
                 .radius(radius::CONTROL)
                 .fill(if first { c(p.accent) } else { clear() })
                 .child(text(*l).font(body_style()).color(c(if first {
-                    fixed::ON_ACCENT
+                    p.on_accent
                 } else {
                     p.text
                 })))
                 .child(row().key("s").grow(1.0))
                 .child(text(*k).font(label_style()).color(c(if first {
-                    fixed::ON_ACCENT
+                    p.on_accent
                 } else {
                     p.text_faint
                 }))),

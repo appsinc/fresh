@@ -100,6 +100,9 @@ const STANDOFF: f32 = 7.0;
 const INSET: f32 = 28.0;
 /// macOS control height for a primary action. Matches D-01.
 const ACTION: f32 = 40.0;
+/// The mark's size in the lockup. The splash's hand-off ends here, so the two
+/// screens have to agree — `splash::tests` asserts they do.
+pub(crate) const LOCKUP_MARK: f32 = 40.0;
 
 /// Which sign-in to start. The desktop names its provider so the browser does
 /// not land on a page asking the same question again — `fresh_provider` on the
@@ -223,13 +226,20 @@ fn marks(p: Palette) -> El {
 }
 
 /// Mark over wordmark. The logo, not a tagline.
+///
+/// **The real mark, at the size the splash hands it over at.** This drew
+/// `ui::icon::FRAME` first — a generic grid glyph standing in for the logo on
+/// the one screen that is nothing but the logo. The splash shrinks its lockup to
+/// 40 points and dissolves; D-01 draws the same geometry at 40 points in the
+/// same place, so what the eye sees is the mark settling rather than one picture
+/// being swapped for another.
 fn lockup(p: Palette) -> El {
     col()
         .key("lockup")
         .w_full()
         .center()
         .gap(space::S3)
-        .child(rune::icon(&ui::icon::FRAME, 40.0).color(c(p.text)))
+        .child(crate::splash::finished_mark(LOCKUP_MARK))
         .child(text("Fresh").font(title_style()).color(c(p.text)))
 }
 

@@ -24,6 +24,9 @@ fn shell(title: &str, head: &str, body: &str) -> String {
 <head>\
 <meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+<link rel=\"icon\" href=\"https://cdn.freshdesign.ai/web/favicon.svg\" type=\"image/svg+xml\">\
+<link rel=\"alternate icon\" href=\"https://cdn.freshdesign.ai/web/favicon.ico\" sizes=\"any\">\
+<link rel=\"apple-touch-icon\" href=\"https://cdn.freshdesign.ai/web/apple-touch-icon.png\">\
 <title>{title}</title>\
 <style>\
 *,*::before,*::after{{box-sizing:border-box}}\
@@ -38,7 +41,7 @@ border-bottom:1px solid #FFFFFF14;font-size:11px;color:#A1A1AA}}\
 #gate input{{width:100%;padding:8px 10px;margin:12px 0;border-radius:4px;\
 border:1px solid #3A3A40;background:#141416;color:#ECEDEE;font-size:13px}}\
 #gate button{{width:100%;padding:8px 10px;border:0;border-radius:4px;\
-background:#006FEE;color:#fff;font-size:13px;font-weight:600;cursor:pointer}}\
+background:#34D399;color:#022C22;font-size:13px;font-weight:600;cursor:pointer}}\
 #gate .why{{color:#A1A1AA;font-size:11px}}\
 #gate .wrong{{color:#F54180;font-size:11px;margin-top:8px}}\
 </style>{head}</head>\

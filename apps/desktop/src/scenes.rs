@@ -141,3 +141,240 @@ pub(crate) fn scene_signin_failed(s: &mut State) {
         "invalid_grant".to_owned(),
     ));
 }
+
+/// The splash, posed at one moment of its beat.
+///
+/// **Six captures of one second**, because that second is the screen. A single
+/// "splash" screenshot would show one frame of an animation and say nothing
+/// about the four beats either side of it — and the beats are what was designed.
+///
+/// The pose is set rather than played. `Splash::at` leaves the clock stopped, so
+/// these render identically on any machine; a scene that let the animation run
+/// would capture whatever that machine managed between launching and snapping,
+/// which is the trap six sign-in scenes already fell into (`main.rs`,
+/// `auth_auto`).
+fn scene_splash_at(s: &mut State, splash: crate::splash::Splash) {
+    s.signin = true;
+    s.splash_on = true;
+    s.splash = splash;
+    // The status line reads the sign-in state, so a capture that reached the
+    // network would caption itself differently on each run.
+    s.auth = crate::signin::SignIn::Waiting;
+    s.auth_rx = None;
+    s.auth_auto = false;
+}
+
+/// The outline, roughly halfway round, with no paint in it yet. The pen-tool
+/// moment, and the reason the mark is geometry rather than a PNG.
+pub(crate) fn scene_splash_trace(s: &mut State) {
+    scene_splash_at(s, crate::splash::Splash::at(0.34));
+}
+
+/// The outline closed and the gradients flooding in behind it.
+pub(crate) fn scene_splash_fill(s: &mut State) {
+    scene_splash_at(s, crate::splash::Splash::at(0.66));
+}
+
+/// Selected: the crop marks landing around the finished mark.
+pub(crate) fn scene_splash_select(s: &mut State) {
+    scene_splash_at(s, crate::splash::Splash::at(0.92));
+}
+
+/// The whole lockup, at rest. The frame a reviewer will compare to the icon.
+pub(crate) fn scene_splash(s: &mut State) {
+    scene_splash_at(s, crate::splash::Splash::at(1.45));
+}
+
+/// Mid hand-off: the marks sweeping out, the lockup shrinking toward the size
+/// D-01 is about to draw it at.
+pub(crate) fn scene_splash_leaving(s: &mut State) {
+    scene_splash_at(s, crate::splash::Splash::leaving_at(1.45, 0.12));
+}
+
+/// Launch with nothing to restore, so the status line says so.
+///
+/// A separate scene because this is the string a first-time user reads, and
+/// the one the old screen got wrong — it told them to finish in a browser that
+/// had never been opened.
+pub(crate) fn scene_splash_ready(s: &mut State) {
+    scene_splash_at(s, crate::splash::Splash::at(1.45));
+    s.auth = crate::signin::SignIn::Idle;
+}
+
+// ---------------------------------------------------------------------------
+// The scene table.
+//
+// Moved out of `main.rs` when that file crossed the 800-line cap. It belongs
+// here anyway: this module is where a scene's setup lives, and the table is
+// the index of them.
+// ---------------------------------------------------------------------------
+
+use crate::{Scene, show_canvas};
+
+/// Expands `(index, key)` into a dark and a light scene per screen.
+///
+/// **Every scene starts with the splash off, before its own setup runs.** A
+/// scene is a still of one screen; the launch animation is something the
+/// *application* plays, and `State::serving` turns it on. Scenes are applied
+/// after that constructor, so without this line every one of the 128 gallery
+/// captures and all six sign-in captures would render the splash's first frame
+/// instead — which at `elapsed = 0` is an empty background. It is cleared
+/// before `$setup` rather than after, so the six splash scenes can turn it back
+/// on for themselves.
+///
+/// **A gallery scene clears the sign-in gate for the same reason, and that one
+/// was broken for three commits.** `signin` became `true` by default when D-01
+/// was wired up, and `view` returns D-01 before it reaches the gallery — so
+/// every one of the 128 screen captures silently became a byte-identical
+/// picture of the login screen. `scenes_match_screens` went on passing, because
+/// it checks which screen the scene *selects* and never what the frame
+/// contains.
+///
+/// `scenes` wants `fn(&mut State)`, so every entry must be a *non-capturing*
+/// closure — the index has to be substituted literally, which is why this is a
+/// macro and not a loop. `concat!` builds the key at compile time.
+macro_rules! scenes {
+    ($(($i:expr, $k:literal)),* $(,)? ; $($ck:literal => $setup:path),* $(,)?) => {
+        &[$(
+            (
+                concat!($k, "-dark"),
+                (|s: &mut State| {
+                    s.splash_on = false;
+                    s.signin = false;
+                    s.screen = $i;
+                    s.theme = crate::theme::Theme::Dark;
+                }) as fn(&mut State),
+            ),
+            (
+                concat!($k, "-light"),
+                (|s: &mut State| {
+                    s.splash_on = false;
+                    s.signin = false;
+                    s.screen = $i;
+                    s.theme = crate::theme::Theme::Light;
+                }) as fn(&mut State),
+            ),
+        )* $(
+            (
+                concat!($ck, "-dark"),
+                (|s: &mut State| {
+                    s.splash_on = false;
+                    $setup(s);
+                    s.theme = crate::theme::Theme::Dark;
+                }) as fn(&mut State),
+            ),
+            (
+                concat!($ck, "-light"),
+                (|s: &mut State| {
+                    s.splash_on = false;
+                    $setup(s);
+                    s.theme = crate::theme::Theme::Light;
+                }) as fn(&mut State),
+            ),
+        )*]
+    };
+}
+
+/// Two scenes per screen, so `--snap --scene <key>-<theme>` captures any of the
+/// 64 designed screens headlessly. This is what makes the pull-request
+/// screenshot rule a command rather than a chore.
+///
+/// Keep the order identical to [`screens::SCREENS`] — `scenes_match_screens`
+/// fails the build's test run if it drifts.
+pub(crate) const SCENES: &[Scene] = scenes![
+    (0, "d01"),
+    (1, "d02"),
+    (2, "d03"),
+    (3, "d04"),
+    (4, "d04b"),
+    (5, "d05"),
+    (6, "d06"),
+    (7, "d07"),
+    (8, "d08"),
+    (9, "d09"),
+    (10, "d10"),
+    (11, "d11"),
+    (12, "d12"),
+    (13, "d13"),
+    (14, "d14"),
+    (15, "d15"),
+    (16, "d16"),
+    (17, "d16f"),
+    (18, "d17"),
+    (19, "d18"),
+    (20, "d19"),
+    (21, "d20"),
+    (22, "d21"),
+    (23, "d22"),
+    (24, "d23"),
+    (25, "d24"),
+    (26, "d25"),
+    (27, "d26"),
+    (28, "d27"),
+    (29, "d28"),
+    (30, "d29"),
+    (31, "d30"),
+    (32, "d31"),
+    (33, "d32"),
+    (34, "d33"),
+    (35, "d34"),
+    (36, "d35"),
+    (37, "d36"),
+    (38, "d37"),
+    (39, "d47"),
+    (40, "d48"),
+    (41, "d49"),
+    (42, "d50"),
+    (43, "d51"),
+    (44, "d52"),
+    (45, "d53"),
+    (46, "d54"),
+    (47, "d55"),
+    (48, "d56"),
+    (49, "d57"),
+    (50, "d58"),
+    (51, "d59"),
+    (52, "d60"),
+    (53, "d61"),
+    (54, "d62"),
+    (55, "d63"),
+    (56, "d64"),
+    (57, "d65"),
+    (58, "d66"),
+    (59, "f1"),
+    (60, "f2"),
+    (61, "f3"),
+    (62, "f4"),
+    (63, "f5"),
+    // Scenes past the gallery's 64 screens. **Appended, never inserted** —
+    // `0013-screen-fidelity` diffs `--scene <key>` captures against artboards, so
+    // a shifted index turns a harness bug into what looks like a design
+    // regression. Indices 0..=63 are unchanged.
+    ;
+    "canvas" => show_canvas,
+    "splash-trace" => scene_splash_trace,
+    "splash-fill" => scene_splash_fill,
+    "splash-select" => scene_splash_select,
+    "splash" => scene_splash,
+    "splash-leaving" => scene_splash_leaving,
+    "splash-ready" => scene_splash_ready,
+    "signin" => scene_signin,
+    "signin-waiting" => scene_signin_waiting,
+    "signin-failed" => scene_signin_failed,
+    "live" => scene_live,
+    "live-edited" => scene_edited,
+    "live-mode" => scene_mode,
+    "live-variable" => scene_variable,
+    "live-overridden" => scene_overridden,
+    "live-variant" => scene_variant,
+    "live-swapped" => scene_swapped,
+];
+
+/// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
+/// Kept as a count rather than a second table so `scenes_match_screens` can
+/// state exactly what it is allowing for.
+///
+/// `cfg(test)` because only that assertion reads it. It is a constant, not a
+/// branch: nothing about the built program changes.
+#[cfg(test)]
+pub(crate) const EXTRA_SCENES: usize = 34;

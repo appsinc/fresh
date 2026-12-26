@@ -1,4 +1,4 @@
-/* Exported from the Paper file Fresh (01MAF9NR5FA5ZFV80RWX55VNGR) on 2026-12-23
+/* Exported from the Paper file Fresh (01MAF9NR5FA5ZFV80RWX55VNGR) on 2026-12-26
  * with get_tokens(format: "tailwind").
  *
  * This file is the SOURCE. Do not hand-edit it and do not hand-edit the Rust it
@@ -28,11 +28,11 @@
   --color-text-lt: #11181C;
   --color-text-dim-lt: #52525B;
   --color-text-faint-lt: #8E8E96;
-  --color-accent: #006FEE;
-  --color-accent-bright: #338EF7;
-  --color-accent-dim: #002E62;
-  --color-accent-wash: #E6F1FE;
-  --color-accent-lt: #006FEE;
+  --color-accent: #34D399;
+  --color-accent-bright: #6EE7B7;
+  --color-accent-dim: #022C22;
+  --color-accent-wash: #ECFDF5;
+  --color-accent-lt: #047857;
   --color-accept: #17C964;
   --color-accept-bright: #45D483;
   --color-accept-dim: #052E16;
@@ -48,27 +48,39 @@
   --color-agent-dim: #2E1065;
   --color-agent-lt: #7E22CE;
   --color-select: #0D99FF;
-  --color-on-accent: #FFFFFF;
+  --color-on-accent: #022C22;
+  --color-on-accent-lt: #FFFFFF;
+  --color-knob: #FFFFFF;
   --font-ui: "Inter";
   --font-mono: "JetBrains Mono";
-  --text-micro: 8px;
-  --text-label: 9px;
-  --text-body: 10px;
-  --text-ui: 11px;
-  --text-heading: 13px;
-  --text-title: 16px;
-  --text-display: 24px;
+  /* Type scale, in points.
+
+     Raised on 2026-12-26 to sit beside macOS rather than under it. The old
+     scale put body at 10px against a system default of 13, which read as small
+     on every screen and especially on a near-empty one like D-01. Each step
+     keeps its old role and its old ordering; only the absolute size moved.
+
+     Line heights stay at roughly 1.3x so the rhythm survives the larger
+     scale. The display leading is tighter on purpose: a headline that tall
+     wants less air between its lines, not more. */
+  --text-micro: 10px;
+  --text-label: 11px;
+  --text-body: 13px;
+  --text-ui: 13px;
+  --text-heading: 16px;
+  --text-title: 20px;
+  --text-display: 32px;
   --font-weight-regular: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
   --tracking-tight: -0.01em;
   --tracking-caps: 0.06em;
-  --leading-micro: 10px;
-  --leading-label: 12px;
-  --leading-ui: 14px;
-  --leading-heading: 18px;
-  --leading-title: 22px;
-  --leading-display: 30px;
+  --leading-micro: 13px;
+  --leading-label: 15px;
+  --leading-ui: 17px;
+  --leading-heading: 22px;
+  --leading-title: 27px;
+  --leading-display: 38px;
   --opacity-disabled: 40%;
   --opacity-muted: 60%;
   --breakpoint-sm: 390px;

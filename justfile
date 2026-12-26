@@ -70,8 +70,35 @@ deny:
 
 # --- running things ---------------------------------------------------------
 
+# **Signed, or the Keychain asks for your login password every launch.**
+#
+# A Keychain item's ACL names the code identity of the app that created it.
+# `cargo build` leaves an ad-hoc, linker-signed binary whose identity is a
+# cdhash — a different one after every build — so the ACL can never match and
+# macOS falls back to asking. Nothing you have installed does this, because
+# nothing you have installed is relinked between launches.
+#
+# Signing with a stable identity is the whole difference between one
+# "Always Allow" and a prompt every time. No identity on the machine (CI, a
+# fresh checkout) is not an error: it builds and runs, and says what you lose.
 desktop:
-    cargo run -p desktop
+    cargo build -p desktop
+    just sign target/debug/desktop
+    ./target/debug/desktop
+
+# Sign a built binary with this machine's first code-signing identity.
+sign bin:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ "$(uname)" == "Darwin" ]] || exit 0
+    id=$(security find-identity -v -p codesigning 2>/dev/null | awk 'NR==1 && /\)/ {print $2}')
+    if [[ -z "${id:-}" ]]; then
+      echo "no code-signing identity: the Keychain will prompt on every launch" >&2
+      exit 0
+    fi
+    # The identifier is fixed to the Keychain service name so the ACL, the
+    # bundle and the stored secret all agree on what this application is.
+    codesign --force --sign "$id" --identifier ai.freshdesign.fresh "{{bin}}"
 
 # The TypeScript Worker — the only JS package in the repo.
 auth:

@@ -50,13 +50,14 @@ import type { ReactNode } from "react";
  * from the `fresh-cdn` R2 bucket under `emails/`. Re-upload after changing
  * either file, or the mail keeps serving the old one — they are published with
  * a one-year immutable cache, so a changed logo wants a new filename rather
- * than an overwrite.
+ * than an overwrite. That is why the Fresh lockup landed as
+ * `fresh-wordmark*.png` beside the old `fresh-logo*.png` rather than replacing
+ * it in place.
  *
- * **This is an `r2.dev` development URL.** Cloudflare rate-limits those and
- * does not intend them for production traffic, so this has to move to a custom
- * domain on the bucket before launch. Email is the worst place to discover a
- * rate limit: the image fails for the recipient, silently, long after we sent
- * it.
+ * **Now a custom domain**, `cdn.freshdesign.ai`. It was an `r2.dev` URL, which
+ * Cloudflare rate-limits and does not intend for production traffic — and email
+ * is the worst place to discover a rate limit, because the image fails for the
+ * recipient silently, long after we sent it.
  *
  * Deliberately **not** `process.env`. This Worker takes a validated `Env`
  * object (`src/env.ts`) rather than reading ambient globals, and `process.env`
@@ -65,7 +66,7 @@ import type { ReactNode } from "react";
  * preview server; a deployment serving assets from somewhere else calls
  * `setAssetBase` once at startup.
  */
-const DEFAULT_ASSET_BASE = "https://pub-bdbf0583b5734e44acab414dbb803248.r2.dev/emails";
+const DEFAULT_ASSET_BASE = "https://cdn.freshdesign.ai/emails";
 
 let assetBase = DEFAULT_ASSET_BASE;
 
@@ -92,10 +93,16 @@ export const palette = {
   muted: "#71717A",
   faint: "#9A9AA2",
   line: "#E4E4E7",
-  /** The logo's red. Fills and the 12px eyebrow only — it is ~3.3:1 on white. */
-  brand: "#FF2121",
-  /** The readable red, for the eyebrow. 5.2:1 on white. */
-  brandText: "#D11208",
+  /**
+   * The brand green for fills. Tailwind emerald-600, the same ramp the product
+   * accent comes from (D-084) — the logo's old red survived a rename and was
+   * still being sent on every transactional email.
+   *
+   * 3.77:1 on white, so it is a fill and never text.
+   */
+  brand: "#059669",
+  /** The readable green, for the eyebrow. Emerald-700, 5.48:1 on white. */
+  brandText: "#047857",
   caution: "#936316",
   cautionWash: "#FEF8EC",
   reject: "#A3093D",
@@ -137,8 +144,8 @@ export const tailwindConfig: TailwindConfig = {
  * The masthead treatment, and which one a template gets is a product decision
  * rather than a styling one (`0032-billing.md`).
  *
- * `brand` is a full-bleed red block. **Nothing uses it.** At 600px wide the
- * brand red reads as an alert before it reads as identity, which made the
+ * `brand` is a full-bleed green block. **Nothing uses it.** At 600px wide a
+ * saturated masthead reads as a banner before it reads as identity, which made the
  * welcome and invitation emails look like something had gone wrong. It is kept
  * for marketing mail, which is a different medium with a different contract.
  */
@@ -184,10 +191,12 @@ export function Layout({
                 }`}
               >
                 <Img
-                  src={assetUrl(reversed ? "fresh-logo-reversed.png" : "fresh-logo.png")}
+                  src={assetUrl(
+                    reversed ? "fresh-wordmark-reversed.png" : "fresh-wordmark.png",
+                  )}
                   alt="Fresh"
-                  width={128}
-                  height={31}
+                  width={93}
+                  height={34}
                   className="block border-0"
                 />
                 {eyebrow ? (

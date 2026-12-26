@@ -302,7 +302,30 @@ fn generate_tokens() -> ExitCode {
 
 // ---- helpers ---------------------------------------------------------------
 
+/// The workspace root, resolved when the task **runs**.
+///
+/// **Not `env!("CARGO_MANIFEST_DIR")`**, which is baked in when the binary is
+/// compiled. A cached `xtask` therefore carried the path the checkout had at
+/// build time, and this repository was renamed `canvas` to `fresh` — so every
+/// guardrail went on reporting against a directory that no longer existed.
+/// `cargo xtask check` printed four `ok` lines and two failures about missing
+/// files, and `cargo xtask tokens` refused to read `crates/ui/tokens.css`. Both
+/// looked like broken checks rather than a stale binary.
+///
+/// Walking up from the current directory for the workspace manifest is right
+/// whenever it runs, and cannot go stale.
 fn repo_root() -> PathBuf {
+    let start = std::env::current_dir().expect("a current directory");
+    for dir in start.ancestors() {
+        let manifest = dir.join("Cargo.toml");
+        if manifest.is_file()
+            && std::fs::read_to_string(&manifest).is_ok_and(|t| t.contains("[workspace]"))
+        {
+            return dir.to_path_buf();
+        }
+    }
+    // A build-time fallback, so running the task from outside the tree still
+    // does something defensible rather than panicking.
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("xtask lives one level below the root")

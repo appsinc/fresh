@@ -49,6 +49,7 @@ pub struct Palette {
     pub caution: Color,
     pub line: Color,
     pub line_strong: Color,
+    pub on_accent: Color,
     pub panel: Color,
     pub raised: Color,
     pub reject: Color,
@@ -60,7 +61,7 @@ pub struct Palette {
 
 impl Palette {
     pub const DARK: Self = Self {
-        accent: Color::rgba(0, 111, 238, 255),
+        accent: Color::rgba(52, 211, 153, 255),
         accept: Color::rgba(23, 201, 100, 255),
         agent: Color::rgba(168, 85, 247, 255),
         bg: Color::rgba(20, 20, 22, 255),
@@ -68,6 +69,7 @@ impl Palette {
         caution: Color::rgba(245, 165, 36, 255),
         line: Color::rgba(255, 255, 255, 20),
         line_strong: Color::rgba(58, 58, 64, 255),
+        on_accent: Color::rgba(2, 44, 34, 255),
         panel: Color::rgba(28, 28, 31, 255),
         raised: Color::rgba(46, 46, 51, 255),
         reject: Color::rgba(194, 14, 77, 255),
@@ -78,7 +80,7 @@ impl Palette {
     };
 
     pub const LIGHT: Self = Self {
-        accent: Color::rgba(0, 111, 238, 255),
+        accent: Color::rgba(4, 120, 87, 255),
         accept: Color::rgba(14, 121, 60, 255),
         agent: Color::rgba(126, 34, 206, 255),
         bg: Color::rgba(255, 255, 255, 255),
@@ -86,6 +88,7 @@ impl Palette {
         caution: Color::rgba(147, 99, 22, 255),
         line: Color::rgba(17, 17, 17, 24),
         line_strong: Color::rgba(212, 212, 216, 255),
+        on_accent: Color::rgba(255, 255, 255, 255),
         panel: Color::rgba(250, 250, 250, 255),
         raised: Color::rgba(255, 255, 255, 255),
         reject: Color::rgba(163, 9, 61, 255),
@@ -109,25 +112,20 @@ impl Palette {
 /// identity, not chrome, so it must not flip with the theme.
 pub mod fixed {
     use super::Color;
-    pub const ACCENT_BRIGHT: Color = Color::rgba(51, 142, 247, 255);
-    pub const ACCENT_DIM: Color = Color::rgba(0, 46, 98, 255);
-    pub const ACCENT_WASH: Color = Color::rgba(230, 241, 254, 255);
+    pub const ACCENT_BRIGHT: Color = Color::rgba(110, 231, 183, 255);
+    pub const ACCENT_DIM: Color = Color::rgba(2, 44, 34, 255);
+    pub const ACCENT_WASH: Color = Color::rgba(236, 253, 245, 255);
     pub const ACCEPT_BRIGHT: Color = Color::rgba(69, 212, 131, 255);
     pub const ACCEPT_DIM: Color = Color::rgba(5, 46, 22, 255);
     pub const AGENT_DIM: Color = Color::rgba(46, 16, 101, 255);
     pub const CAUTION_DIM: Color = Color::rgba(69, 26, 3, 255);
-    pub const ON_ACCENT: Color = Color::rgba(255, 255, 255, 255);
+    pub const KNOB: Color = Color::rgba(255, 255, 255, 255);
     pub const REJECT_BRIGHT: Color = Color::rgba(245, 65, 128, 255);
     pub const REJECT_DIM: Color = Color::rgba(76, 5, 25, 255);
     pub const SELECT: Color = Color::rgba(13, 153, 255, 255);
 }
 
 /// Type scale, in points.
-///
-/// **Raised to sit beside macOS rather than under it.** The old scale put body
-/// at 10pt against a system default of 13, which read as small on every screen
-/// and especially on a near-empty one like D-01. Each step keeps its old role
-/// and its old ordering; only the absolute size moved.
 pub mod text {
     pub const BODY: f32 = 13.0;
     pub const DISPLAY: f32 = 32.0;
@@ -139,9 +137,6 @@ pub mod text {
 }
 
 /// Line heights, in points.
-///
-/// Kept at roughly 1.3x so the rhythm survives the larger scale; `DISPLAY` is
-/// tighter because a headline that tall wants less air between lines, not more.
 pub mod leading {
     pub const DISPLAY: f32 = 38.0;
     pub const HEADING: f32 = 22.0;

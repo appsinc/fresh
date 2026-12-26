@@ -152,7 +152,7 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
 /// Built here rather than in `screens` because it is a function of `State` and
 /// every entry in that table is `fn(Palette) -> El`. Keeping the signature is
 /// what lets the other 64 stay static renders.
-pub(crate) fn live_view(s: &State, p: Palette) -> El {
+pub(crate) fn live_view(s: &State, p: Palette, dark: bool) -> El {
     col()
         // Keyed as a canvas root so `canvas_host` can find its presented width
         // and derive the point-to-pixel scale. Get this wrong and the canvas
@@ -187,7 +187,7 @@ pub(crate) fn live_view(s: &State, p: Palette) -> El {
                         .color(c(p.text_faint)),
                 )
                 .child(
-                    text(if s.dark { "dark" } else { "light" })
+                    text(s.theme.caption(dark))
                         .font(body_style())
                         .color(c(p.text_faint)),
                 ),
@@ -448,9 +448,9 @@ mod live_tests {
     #[test]
     fn the_theme_key_still_works_inside_live_mode() {
         let mut s = live();
-        let dark = s.dark;
+        let before = s.theme;
         assert_eq!(navigate(&mut s, &Key::Text("t".into())), Handled::Commit);
-        assert_ne!(s.dark, dark);
+        assert_ne!(s.theme, before);
         assert!(s.live, "the theme key must not drop out of live mode");
     }
 
@@ -509,15 +509,15 @@ mod live_tests {
         // The pair that must never be wired together: `t` is the editor's
         // theme, `m` is the artwork's mode.
         let mut s = live();
-        let chrome = s.dark;
+        let chrome = s.theme;
         assert!(!s.mode_dark);
 
         assert_eq!(navigate(&mut s, &Key::Text("m".into())), Handled::Commit);
         assert!(s.mode_dark, "the document's mode flipped");
-        assert_eq!(s.dark, chrome, "the editor's theme did not");
+        assert_eq!(s.theme, chrome, "the editor's theme did not");
 
         assert_eq!(navigate(&mut s, &Key::Text("t".into())), Handled::Commit);
-        assert_ne!(s.dark, chrome, "the chrome flipped");
+        assert_ne!(s.theme, chrome, "the chrome flipped");
         assert!(s.mode_dark, "and the document's mode did not");
     }
 
@@ -606,7 +606,7 @@ mod live_tests {
         let mut moded = State::default();
         crate::scenes::scene_mode(&mut moded);
 
-        assert_eq!(plain.dark, moded.dark, "the chrome is identical");
+        assert_eq!(plain.theme, moded.theme, "the chrome is identical");
         assert_ne!(plain.mode_dark, moded.mode_dark);
         let page = crate::document::page(&plain.editor).expect("a page");
         let theme = crate::document::theme(&plain.editor);

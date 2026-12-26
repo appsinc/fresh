@@ -5,7 +5,7 @@ use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::{section_header, tab, tab_bar};
 use ui::control::{Emphasis, body_style, button, chip, field, label_style, toggle, ui_style};
-use ui::tokens::{Color, Palette, fixed, radius, space};
+use ui::tokens::{Color, Palette, radius, space};
 
 use super::editor::{canvas, left_rail, status_bar};
 use super::shell::{editor_with, modal};
@@ -16,6 +16,11 @@ const MIRA: Color = Color::rgba(0xFF, 0x8A, 0x3D, 255);
 const THEO: Color = Color::rgba(0x00, 0xC2, 0xD1, 255);
 const PIN: Color = Color::rgba(0xFF, 0xC5, 0x3D, 255);
 const INK: Color = Color::rgba(0x1A, 0x12, 0x08, 255);
+/// The other half of the pair above. Literal for the same reason: it is paper
+/// against a collaborator's identity colour, not text on our accent — which is
+/// what it borrowed before `on_accent` became a value that differs per theme
+/// and would have turned these initials emerald-950 in the dark editor.
+const PAPER: Color = Color::rgba(0xFF, 0xFF, 0xFF, 255);
 
 fn avatar(k: &'static str, init: &'static str, fill: Color, dark_text: bool) -> El {
     row()
@@ -27,7 +32,7 @@ fn avatar(k: &'static str, init: &'static str, fill: Color, dark_text: bool) -> 
         .child(
             text(init)
                 .font(ui::control::label_style())
-                .color(c(if dark_text { INK } else { fixed::ON_ACCENT })),
+                .color(c(if dark_text { INK } else { PAPER })),
         )
 }
 

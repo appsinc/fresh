@@ -52,45 +52,179 @@ export function escapeHtml(value: string): string {
  * Both themes are defined at token level and the body paints an explicit
  * background, so the page does not borrow a ground from the browser.
  */
-function page(title: string, body: string): string {
+/**
+ * The Fresh mark, inline.
+ *
+ * **Inline because this page loads nothing from anywhere.** No stylesheet, no
+ * font, no image host — an OAuth page opened by somebody else's harness has to
+ * render on a locked-down browser with no network beyond the document itself,
+ * and the brand is the first thing a CSP or an offline cache would silently
+ * drop.
+ *
+ * The geometry is `assets/Transparent/Fresh-Glow.svg`, which is the same path
+ * and the same four radial gradients the desktop app compiles into
+ * `splash/mark.rs`. One logo, drawn from one source, on both platforms.
+ */
+const MARK = (size: number): string =>
+  `<svg class="mark" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true" fill="none">
+<defs>
+<radialGradient id="fg" cx=".57" cy=".57" r=".69">
+<stop offset="0" stop-color="#F7FF9D"/><stop offset=".26" stop-color="#D4FF36"/>
+<stop offset=".43" stop-color="#96FF27"/><stop offset=".6" stop-color="#2EFF6D"/>
+<stop offset=".75" stop-color="#00FBA4"/><stop offset=".91" stop-color="#00C8B8"/>
+<stop offset="1" stop-color="#00A5B6"/></radialGradient>
+<radialGradient id="fe" cx=".02" cy="1.04" r=".4">
+<stop offset="0" stop-color="#0065B2" stop-opacity=".44"/>
+<stop offset=".54" stop-color="#0086AB" stop-opacity=".1232"/>
+<stop offset="1" stop-color="#009DB1" stop-opacity="0"/></radialGradient>
+<radialGradient id="fm" cx=".22" cy=".02" r=".47">
+<stop offset="0" stop-color="#20FFDA" stop-opacity=".57"/>
+<stop offset="1" stop-color="#00E5D3" stop-opacity="0"/></radialGradient>
+<radialGradient id="fb" cx=".4" cy=".23" r=".88">
+<stop offset="0" stop-color="#F4FF8D"/><stop offset=".23" stop-color="#DEFF49"/>
+<stop offset=".54" stop-color="#BEFF27"/><stop offset=".74" stop-color="#87FF3F"/>
+<stop offset="1" stop-color="#19FAA1"/></radialGradient>
+</defs>
+<path d="M0 100V38C0 17.013 17.013 0 38 0H100L64 36H50Q36 36 36 50V64Z" fill="url(#fg)"/>
+<path d="M0 100V38C0 17.013 17.013 0 38 0H100L64 36H50Q36 36 36 50V64Z" fill="url(#fe)"/>
+<path d="M0 100V38C0 17.013 17.013 0 38 0H100L64 36H50Q36 36 36 50V64Z" fill="url(#fm)"/>
+<circle cx="61" cy="61" r="16.5" fill="url(#fb)"/></svg>`;
+
+/**
+ * The tab icon, as a data URI.
+ *
+ * The same drawing on the brand's own plate, because a favicon sits on whatever
+ * the browser's tab strip happens to be and the mark alone disappears on a dark
+ * one. `assets/Web/favicon.svg` is this file; it is inlined for the same reason
+ * `MARK` is.
+ */
+const FAVICON =
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">` +
+      `<defs><radialGradient id="g" cx=".57" cy=".57" r=".69">` +
+      `<stop offset="0" stop-color="#F7FF9D"/><stop offset=".43" stop-color="#96FF27"/>` +
+      `<stop offset=".75" stop-color="#00FBA4"/><stop offset="1" stop-color="#00A5B6"/>` +
+      `</radialGradient><radialGradient id="b" cx=".4" cy=".23" r=".88">` +
+      `<stop offset="0" stop-color="#F4FF8D"/><stop offset=".54" stop-color="#BEFF27"/>` +
+      `<stop offset="1" stop-color="#19FAA1"/></radialGradient></defs>` +
+      `<rect width="100" height="100" rx="22" fill="#041719"/>` +
+      `<g transform="translate(23.05 23.05) scale(.6172)">` +
+      `<path d="M0 100V38C0 17.013 17.013 0 38 0H100L64 36H50Q36 36 36 50V64Z" fill="url(#g)"/>` +
+      `<circle cx="61" cy="61" r="16.5" fill="url(#b)"/></g></svg>`,
+  );
+
+/**
+ * The shared chrome: palette, type and the card both pages sit in.
+ *
+ * **The card is a selected frame, and it says so.** A sign-in box with a
+ * hairline and a centred stack is what every OAuth page ships; it tells a
+ * designer nothing about what they are signing in to. This one is drawn the way
+ * Fresh draws anything — a frame outlined in the selection colour, named on a
+ * tab above its top-left corner, with crop marks at its corners. It is the same
+ * construction as `apps/desktop/src/signin.rs`, deliberately: an agent's browser
+ * and the editor's own gate should look like one product, because they are the
+ * same flow with two front doors (D-063).
+ *
+ * The palette is `docs/specs/0013-design-conventions.md`, with one deliberate
+ * departure: the 10px workhorse size is for design-tool chrome, and this is an
+ * ordinary web page read at arm's length in somebody else's browser, so it is
+ * set at web sizes.
+ *
+ * Both themes are defined at token level and the body paints an explicit
+ * background, so the page does not borrow a ground from the browser.
+ */
+function page(title: string, body: string, frameName = "Sign in"): string {
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="${FAVICON}">
 <title>${escapeHtml(title)}</title>
 <style>
 :root {
   --bg: #FFFFFF; --panel: #FAFAFA; --well: #F1F1F3;
   --line: #11111118; --line-strong: #D4D4D8;
   --text: #11181C; --text-dim: #52525B; --text-faint: #8E8E96;
-  --accent: #006FEE; --agent: #7E22CE; --reject: #A3093D;
+  --accent: #047857; --on-accent: #FFFFFF; --reject: #A3093D;
+  --ink: #11181C; --on-ink: #FFFFFF;
+  --plate: #041719;
   --shadow: 0 1px 2px #11111810, 0 8px 24px #11111814;
+  --bloom: radial-gradient(44% 40% at 50% 38%, #04785712, transparent 70%);
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #141416; --panel: #1C1C1F; --well: #262629;
     --line: #FFFFFF14; --line-strong: #3A3A40;
     --text: #ECEDEE; --text-dim: #A1A1AA; --text-faint: #71717A;
-    --accent: #006FEE; --agent: #A855F7; --reject: #F54180;
+    --accent: #34D399; --on-accent: #022C22; --reject: #F54180;
+    /* Ink and paper swap, so the recommended action is the highest-contrast
+       object on the card either way - the same rule signin.rs follows, and
+       for the same reason: a weight that depends on which way the palette runs
+       is not a weight. */
+    --ink: #ECEDEE; --on-ink: #141416;
     --shadow: 0 1px 2px #00000040, 0 8px 24px #00000050;
+    --bloom: radial-gradient(44% 40% at 50% 38%, #34D3991F, transparent 70%);
   }
 }
 * { box-sizing: border-box; }
 body {
   margin: 0; min-height: 100vh; padding: 24px;
   display: flex; align-items: center; justify-content: center;
-  background: var(--bg); color: var(--text);
+  background: var(--bg); background-image: var(--bloom); color: var(--text);
   font: 15px/1.55 ui-sans-serif, -apple-system, "Inter", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
-main {
-  width: 100%; max-width: 27rem;
-  background: var(--panel); border: 1px solid var(--line);
+
+/* The frame: a name tab, the surface it names, and crop marks outside it. */
+.frame { width: 100%; max-width: 27rem; }
+.tab {
+  display: block; margin: 0 0 15px 2px;
+  font-size: 0.75rem; font-weight: 600; letter-spacing: 0.01em;
+  color: var(--accent);
+}
+.surface {
+  position: relative;
+  background: var(--panel); border: 1px solid var(--accent);
   border-radius: 14px; box-shadow: var(--shadow);
   padding: 28px;
 }
+/* Corner marks, drawn outside the surface so nothing paints over them: two
+   strokes meeting at each corner, as in the editor. A crop mark is already
+   ours — the Fresh logo is four of them.
+
+   Four corners needs four pseudo-elements, so the surface supplies two and the
+   wrapper around it supplies the other two. The first attempt used only the
+   surface's own ::before and ::after, which drew the top-left and bottom-right
+   and read as a rendering glitch rather than as a selection. */
+.framed { position: relative; }
+.surface::before, .surface::after,
+.framed::before, .framed::after {
+  content: ""; position: absolute; pointer-events: none;
+  width: 18px; height: 18px; border: 0 solid var(--accent);
+}
+.surface::before { top: -8px; left: -8px;
+  border-top-width: 1.5px; border-left-width: 1.5px; border-top-left-radius: 3px; }
+.surface::after { bottom: -8px; right: -8px;
+  border-bottom-width: 1.5px; border-right-width: 1.5px; border-bottom-right-radius: 3px; }
+.framed::before { top: -8px; right: -8px;
+  border-top-width: 1.5px; border-right-width: 1.5px; border-top-right-radius: 3px; }
+.framed::after { bottom: -8px; left: -8px;
+  border-bottom-width: 1.5px; border-left-width: 1.5px; border-bottom-left-radius: 3px; }
+
+/* The lockup: the mark on the brand's own plate, at the icon's own geometry. */
+.lockup { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 2px 0 22px; }
+.plate {
+  width: 56px; height: 56px; border-radius: 12.3px;
+  background: var(--plate);
+  display: grid; place-items: center;
+}
+.plate .mark { display: block; }
+.wordmark { font-size: 1.0625rem; font-weight: 640; letter-spacing: -0.014em; color: var(--text); }
+
 h1 { margin: 0 0 6px; font-size: 1.25rem; font-weight: 650; letter-spacing: -0.012em; text-wrap: balance; }
 p { margin: 0 0 14px; color: var(--text-dim); }
 .lede { margin-bottom: 20px; }
@@ -106,16 +240,27 @@ li { margin-bottom: 4px; }
 button {
   flex: 1; padding: 10px 16px; border-radius: 9px; font: inherit; font-weight: 560;
   cursor: pointer; border: 1px solid transparent; text-align: center;
+  transition: background-color .12s ease, border-color .12s ease, opacity .12s ease;
 }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:focus-visible, input:focus-visible, a:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px;
+}
 form.social { margin: 0 0 .5rem; }
 button.wide { width: 100%; display: flex; align-items: center; justify-content: center; gap: .5rem; }
 button.wide svg { flex: none; }
 .or { display: flex; align-items: center; gap: .75rem; margin: 1.25rem 0; color: var(--text-faint); font-size: .8125rem; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .switch { font-size: .875rem; margin: 1rem 0 0; }
-.primary { background: var(--agent); color: #FFFFFF; }
-.secondary { background: transparent; color: var(--text-dim); border-color: var(--line-strong); }
+a { color: var(--accent); text-underline-offset: 2px; }
+
+/* **Ink, not the accent.** The recommended action carries its weight through
+   contrast rather than colour, so the accent is left to mean one thing on this
+   page: the frame is selected. It also inverts with the theme, which keeps it
+   the highest-contrast object on the card in both. */
+.primary { background: var(--ink); color: var(--on-ink); }
+.primary:hover { opacity: .88; }
+.secondary { background: transparent; color: var(--text); border-color: var(--line-strong); }
+.secondary:hover { border-color: var(--text-faint); }
 label { display: block; margin-bottom: 12px; font-size: 0.875rem; color: var(--text-dim); }
 input {
   display: block; width: 100%; margin-top: 5px; padding: 9px 11px;
@@ -128,12 +273,22 @@ input {
 }
 .footnote { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid var(--line);
             font-size: 0.8125rem; color: var(--text-faint); }
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }
 </style>
 </head>
 <body>
-<main>
+<div class="frame">
+<span class="tab">${escapeHtml(frameName)}</span>
+<div class="framed">
+<main class="surface">
+<div class="lockup">
+  <span class="plate">${MARK(38)}</span>
+  <span class="wordmark">Fresh</span>
+</div>
 ${body}
 </main>
+</div>
+</div>
 </body>
 </html>
 `;
@@ -202,6 +357,7 @@ export function consentPage(input: {
 </form>
 <p class="footnote">An agent can never do more than your role allows, and this
 grant covers one workspace. Anything it changes is a change you can see and undo.</p>`,
+    "Allow access",
   );
 }
 
@@ -277,6 +433,7 @@ ${social("google", "Continue with Google", GOOGLE_MARK)}
 <p class="footnote">You are signing in to Fresh. Your password is never shared
 with the application you are continuing to, and a password you type into GitHub
 or Google is never seen by Fresh.</p>`,
+    signUp ? "Create account" : "Sign in",
   );
 }
 
@@ -307,5 +464,6 @@ export function problemPage(summary: string, detail: string): string {
     `<h1>${escapeHtml(summary)}</h1>
 <p>${escapeHtml(detail)}</p>
 <p class="footnote">Ask the agent to start the connection again.</p>`,
+    "Stopped",
   );
 }

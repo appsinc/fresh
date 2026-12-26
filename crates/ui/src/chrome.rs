@@ -128,11 +128,7 @@ pub fn toolbar(p: Palette, active: usize) -> El {
                 .size(30.0, 30.0)
                 .radius(radius::CONTROL)
                 .fill(if on { c(p.accent) } else { clear() })
-                .child(rune::icon(glyph, 16.0).color(c(if on {
-                    crate::tokens::fixed::ON_ACCENT
-                } else {
-                    p.text_dim
-                }))),
+                .child(rune::icon(glyph, 16.0).color(c(if on { p.on_accent } else { p.text_dim }))),
         );
     }
     dock

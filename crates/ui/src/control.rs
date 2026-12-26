@@ -66,7 +66,7 @@ pub enum Emphasis {
 #[must_use]
 pub fn button(key: &str, label: &str, emphasis: Emphasis, p: Palette) -> El {
     let (fill, fg, border) = match emphasis {
-        Emphasis::Primary => (c(p.accent), c(fixed::ON_ACCENT), None),
+        Emphasis::Primary => (c(p.accent), c(p.on_accent), None),
         Emphasis::Secondary => (c(p.panel), c(p.text), Some(c(p.line_strong))),
         Emphasis::Ghost => (clear(), c(p.text_dim), None),
     };
@@ -142,7 +142,22 @@ pub fn toggle(key: &str, on: bool, label: &str, p: Palette) -> El {
         .key("knob")
         .size(14.0, 14.0)
         .radius(7.0)
-        .fill(c(fixed::ON_ACCENT))
+        // **`KNOB`, not `on_accent`.** The knob also sits on the OFF track
+        // (`line_strong`), where the dark theme's on-accent — emerald-950 —
+        // would be a dark disc on a dark bar. A switch knob is a physical
+        // object, not text on an accent.
+        .fill(c(fixed::KNOB))
+        // **The knob reads by its edge, not by its luminance.** White on an
+        // emerald ON track is 1.9:1, which is what every platform switch ships
+        // — and every one of them casts a shadow to give the disc a boundary.
+        // Without it the knob dissolves into the track at the one moment it is
+        // meant to be reporting state.
+        .box_shadows_slice(&[rune::Shadow::core_animation(
+            0.0,
+            1.0,
+            1.5,
+            rune::Color::srgba_u8(0, 0, 0, 64),
+        )])
         .absolute(if on { 17.0 } else { 3.0 }, 3.0);
 
     el().key(key)
