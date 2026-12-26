@@ -284,6 +284,9 @@ mod tests {
         let mut rt = Runtime::new(
             State {
                 canvas: true,
+                // Past the sign-in gate: this test wants the canvas, and
+                // D-01 now stands in front of it at launch.
+                signin: false,
                 dark: true,
                 ..State::default()
             },
@@ -468,6 +471,8 @@ mod tests {
             State {
                 live: true,
                 dark: true,
+                // Past the sign-in gate, same as the canvas tests above.
+                signin: false,
                 ..State::default()
             },
             view,

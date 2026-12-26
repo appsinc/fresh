@@ -112,3 +112,32 @@ pub(crate) fn scene_edited(s: &mut State) {
         crate::navigate(s, &Key::Text("]".into()));
     }
 }
+
+/// D-01 as the app actually opens it: the gate, nobody signed in.
+///
+/// A scene rather than the default state, because the default runs `setup`,
+/// which reaches the network — a capture must not depend on what production
+/// answers while it is being taken.
+pub(crate) fn scene_signin(s: &mut State) {
+    s.signin = true;
+    s.auth = crate::signin::SignIn::Idle;
+    s.auth_rx = None;
+    // A capture must not depend on what production answers while it is taken.
+    s.auth_auto = false;
+}
+
+/// Waiting on the browser. The state a person stares at while they type a
+/// password somewhere else, so it has to say something.
+pub(crate) fn scene_signin_waiting(s: &mut State) {
+    scene_signin(s);
+    s.auth = crate::signin::SignIn::Waiting;
+}
+
+/// Sign-in refused. Worth a scene of its own: an error state nobody has
+/// looked at is an error state nobody has designed.
+pub(crate) fn scene_signin_failed(s: &mut State) {
+    scene_signin(s);
+    s.auth = crate::signin::SignIn::describe(&crate::auth::AuthError::Server(
+        "invalid_grant".to_owned(),
+    ));
+}

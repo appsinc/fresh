@@ -52,16 +52,6 @@ pub(crate) struct Session {
     pub(crate) expires_at: u64,
 }
 
-impl Session {
-    /// Whether the access token is worth sending.
-    ///
-    /// Thirty seconds of slack: a token that expires mid-flight is a failure
-    /// the user cannot act on, and refreshing slightly early costs nothing.
-    pub(crate) fn is_fresh(&self, now: u64) -> bool {
-        self.expires_at > now.saturating_add(30)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AuthError {
     /// The person closed the browser, or took longer than we wait.
@@ -433,10 +423,10 @@ pub(crate) fn resume() -> Result<Option<Session>, AuthError> {
 
     match refresh(&base, &client_id, &token) {
         Ok(session) => {
-            if let Some(rotated) = session.refresh_token.as_deref() {
-                if rotated != token {
-                    platform::secret::store(ACCOUNT_REFRESH, rotated).map_err(local)?;
-                }
+            // Rotated tokens must replace the stored one, or the next launch
+            // presents a token the server has already retired.
+            if let Some(rotated) = session.refresh_token.as_deref().filter(|r| *r != token) {
+                platform::secret::store(ACCOUNT_REFRESH, rotated).map_err(local)?;
             }
             Ok(Some(session))
         }
@@ -538,20 +528,6 @@ mod tests {
             "no refresh token without it"
         );
         assert!(!url.contains("client_secret"), "public client");
-    }
-
-    #[test]
-    fn a_session_about_to_expire_is_not_fresh() {
-        let s = Session {
-            access_token: "a".into(),
-            refresh_token: None,
-            expires_at: 1_000,
-        };
-        assert!(s.is_fresh(900));
-        // Inside the slack window: refresh rather than send a token that dies
-        // in flight.
-        assert!(!s.is_fresh(980));
-        assert!(!s.is_fresh(1_100));
     }
 
     #[test]

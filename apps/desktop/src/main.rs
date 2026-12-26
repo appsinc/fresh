@@ -17,6 +17,7 @@ mod live;
 mod mcp;
 mod scenes;
 mod screens;
+mod signin;
 
 use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, row, text};
 use ui::c;
@@ -34,6 +35,23 @@ type Scene = (&'static str, fn(&mut State));
 struct State {
     dark: bool,
     screen: usize,
+    /// Sign-in, which is a screen you watch rather than one you look at.
+    auth: signin::SignIn,
+    /// The browser runs in another process, so the answer comes back on a
+    /// thread. `poll` drains this; `waker` is what makes the window repaint
+    /// without waiting for a keystroke.
+    auth_rx: Option<std::sync::mpsc::Receiver<Result<auth::Session, auth::AuthError>>>,
+    waker: Option<rune::Waker>,
+    /// Whether launch may reach the network to resume a session.
+    ///
+    /// A scene sets this false. `setup` runs *after* the scene is applied, so
+    /// without it every sign-in capture resolved back to Idle before the frame
+    /// was taken — six scenes, two distinct images, and a screenshot of a
+    /// state nobody had actually rendered.
+    auth_auto: bool,
+    /// Show D-01 rather than the gallery. True at launch: this is the first
+    /// screen somebody who downloaded the app actually sees (D-079).
+    signin: bool,
     /// The live editor, and whether the shell is showing it.
     ///
     /// `live` sits beside `canvas` rather than inside the screen table for the
@@ -97,6 +115,13 @@ impl Default for State {
             dark: false,
             screen: 0,
             live: false,
+            auth: signin::SignIn::default(),
+            auth_rx: None,
+            waker: None,
+            auth_auto: true,
+            // D-01 is what somebody who downloaded the app sees first. The
+            // gallery is still a keypress away for us (D-079).
+            signin: true,
             // Seeded rather than empty: an editor opening on a blank document
             // would make the live screen prove nothing, and the seed is the
             // artboard's own layer tree.
@@ -117,6 +142,27 @@ impl State {
         doc::Active {
             dark: self.mode_dark,
         }
+    }
+
+    /// Open the browser and start listening. Returns immediately: the flow
+    /// blocks on a person, and blocking the UI thread on a person is how an
+    /// app earns a spinning beachball.
+    fn begin_sign_in(&mut self) {
+        if matches!(self.auth, signin::SignIn::Waiting) {
+            return;
+        }
+        self.auth = signin::SignIn::Waiting;
+        self.auth_rx = Some(spawn(self.waker.clone(), auth::sign_in));
+    }
+
+    fn sign_out(&mut self) {
+        let _ = auth::sign_out();
+        self.auth = signin::SignIn::Idle;
+    }
+
+    /// Local-first: the offline path must reach the app, not a dead end.
+    fn work_offline(&mut self) {
+        self.signin = false;
     }
 
     /// The editor with its local MCP transports running.
@@ -191,6 +237,9 @@ const CAPTION_H: f32 = 22.0;
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let p = Palette::new(s.dark);
 
+    if s.signin {
+        return signin::view(s, p);
+    }
     if s.canvas {
         return canvas_view(&p);
     }
@@ -419,6 +468,9 @@ const SCENES: &[Scene] = scenes![
     // regression. Indices 0..=63 are unchanged.
     ;
     "canvas" => show_canvas,
+    "signin" => scenes::scene_signin,
+    "signin-waiting" => scenes::scene_signin_waiting,
+    "signin-failed" => scenes::scene_signin_failed,
     "live" => scenes::scene_live,
     "live-edited" => scenes::scene_edited,
     "live-mode" => scenes::scene_mode,
@@ -550,6 +602,82 @@ fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
+/// Run `job` off the UI thread and wake the shell when it answers.
+fn spawn<T: Send + 'static>(
+    waker: Option<rune::Waker>,
+    job: fn() -> T,
+) -> std::sync::mpsc::Receiver<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let answer = job();
+        // Send before waking: the wake is what makes `poll` look, so a wake
+        // that arrives first just finds an empty channel and tries again.
+        let _ = tx.send(answer);
+        if let Some(wake) = waker {
+            wake();
+        }
+    });
+    rx
+}
+
+/// Keep the waker, and try to resume a session without showing a browser.
+///
+/// Somebody who signed in yesterday should find the app already signed in.
+fn setup(s: &mut State, waker: rune::Waker) {
+    s.waker = Some(waker.clone());
+    if !s.auth_auto {
+        return;
+    }
+    s.auth = signin::SignIn::Waiting;
+    s.auth_rx = Some(spawn(Some(waker), || {
+        // `resume` answers `Ok(None)` when nobody has ever signed in here,
+        // which is not an error and must not be shown as one.
+        match auth::resume() {
+            Ok(Some(session)) => Ok(session),
+            Ok(None) => Err(auth::AuthError::Abandoned),
+            Err(e) => Err(e),
+        }
+    }));
+}
+
+/// Collect whatever the auth thread has finished.
+///
+/// Returns `true` only when something changed, so an idle app still draws
+/// nothing — `poll` runs every frame and committing on every one of them would
+/// rebuild the tree sixty times a second for no reason.
+fn poll(s: &mut State, _now: f64, _tx: &mut Tx) -> bool {
+    use std::sync::mpsc::TryRecvError;
+
+    let Some(rx) = s.auth_rx.as_ref() else {
+        return false;
+    };
+    match rx.try_recv() {
+        Ok(Ok(session)) => {
+            s.auth = signin::SignIn::Done(session);
+            s.auth_rx = None;
+            true
+        }
+        // A resume that found nothing lands here as `Abandoned`, and the
+        // honest screen for that is the idle one, not an error.
+        Ok(Err(auth::AuthError::Abandoned)) if matches!(s.auth, signin::SignIn::Waiting) => {
+            s.auth = signin::SignIn::Idle;
+            s.auth_rx = None;
+            true
+        }
+        Ok(Err(e)) => {
+            s.auth = signin::SignIn::describe(&e);
+            s.auth_rx = None;
+            true
+        }
+        Err(TryRecvError::Empty) => false,
+        Err(TryRecvError::Disconnected) => {
+            s.auth = signin::SignIn::Failed("Sign-in stopped unexpectedly.".to_owned());
+            s.auth_rx = None;
+            true
+        }
+    }
+}
+
 fn main() {
     // `App::new(..).compositor(..)` rather than `rune::run(..)`: the compositor is
     // how our own GPU draw gets into Rune's pass, and `rune::run` has no seam for
@@ -557,6 +685,8 @@ fn main() {
     App::new(AppSpec::<State> {
         scenes: SCENES,
         on_key: Some(on_key),
+        setup: Some(setup),
+        poll: Some(poll),
         // The stage at its designed size, plus the caption stacked above it.
         ..AppSpec::new(
             "Fresh",
