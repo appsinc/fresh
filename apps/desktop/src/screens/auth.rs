@@ -10,25 +10,92 @@ use ui::tokens::{Palette, radius, space};
 /// **D-01** — login. The offline path is offered: we are local-first, and
 /// sign-in must never be a wall.
 pub(super) fn login(p: Palette) -> El {
+    // The centred column is 320 wide, which is what makes the button
+    // full-width rather than hugging its label.
+    const COLUMN: f32 = 320.0;
+
     col()
         .key("d01")
         .w_full()
         .h_full()
-        .center()
-        .gap(space::S7)
         .fill(c(p.bg))
-        .child(rune::icon(&ui::icon::FRAME, 28.0).color(c(p.text)))
-        .child(text("Design is code.").font(title_style()).color(c(p.text)))
+        // The mark anchors the frame from the top-left at a 24px inset. It is
+        // not part of the centred column — a near-empty screen needs one fixed
+        // point, and centring the mark too leaves nothing holding the corner.
         .child(
-            text("Log in or create an account")
-                .font(body_style())
-                .color(c(p.text_faint)),
+            row()
+                .key("mark")
+                .w_full()
+                .padding(space::S8)
+                .child(rune::icon(&ui::icon::FRAME, 28.0).color(c(p.text))),
         )
-        .child(button("login", "Log in with browser", Emphasis::Primary, p))
         .child(
-            text("Or continue offline — your files stay on this Mac.")
-                .font(label_style())
-                .color(c(p.text_faint)),
+            col()
+                .key("col")
+                .w_full()
+                .grow(1.0)
+                .center()
+                .gap(space::S7)
+                .child(
+                    col()
+                        .key("head")
+                        .w(COLUMN)
+                        .center()
+                        .gap(space::S5)
+                        .child(text("Design is code.").font(title_style()).color(c(p.text)))
+                        .child(
+                            text("Log in or create an account")
+                                .font(body_style())
+                                .color(c(p.text_faint)),
+                        ),
+                )
+                // 40px and full-width, per D-01. `ui::control::button` is 28px
+                // and hugs its label because that is right for a toolbar; the
+                // screen asks for the size it wants rather than the shared
+                // component growing a variant for one caller.
+                .child(
+                    col().key("cta").w(COLUMN).child(
+                        button("login", "Log in with browser", Emphasis::Primary, p)
+                            .w_full()
+                            .h(40.0),
+                    ),
+                )
+                // Without this a new person has nowhere to go from the first
+                // screen they ever see.
+                .child(
+                    row()
+                        .key("alt")
+                        .center()
+                        .gap(space::S2)
+                        .child(
+                            text("No account?")
+                                .font(body_style())
+                                .color(c(p.text_faint)),
+                        )
+                        .child(
+                            text("Create one")
+                                .key("create")
+                                .role("link")
+                                .label("Create one")
+                                .focusable(true)
+                                .font(body_style())
+                                .color(c(p.accent)),
+                        ),
+                )
+                // **The offline path has to be offered, not merely mentioned.**
+                // The sentence alone was a wall with a sign on it.
+                .child(
+                    col()
+                        .key("offline")
+                        .center()
+                        .gap(space::S3)
+                        .child(
+                            text("Or continue offline — your files stay on this Mac.")
+                                .font(label_style())
+                                .color(c(p.text_faint)),
+                        )
+                        .child(button("offline", "Work offline", Emphasis::Ghost, p)),
+                ),
         )
 }
 
