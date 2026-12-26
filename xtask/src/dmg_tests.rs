@@ -17,6 +17,7 @@ fn plan() -> Plan {
         background: PathBuf::from("assets/Installer/dmg-background.png"),
         out: PathBuf::from("/tmp/out/Fresh.dmg"),
         ds_store: None,
+        emit_ds_store: None,
     }
 }
 
@@ -48,7 +49,7 @@ fn the_geometry_matches_the_artwork() {
 /// mistake.
 #[test]
 fn the_window_allows_for_the_title_bar() {
-    let script = plan().applescript();
+    let script = plan().applescript("Fresh");
     let bounds = script
         .lines()
         .find(|l| l.contains("bounds of container window"))
@@ -70,7 +71,7 @@ fn the_window_allows_for_the_title_bar() {
 fn the_script_positions_the_actual_app() {
     let mut p = plan();
     p.app = PathBuf::from("/build/Fresh Nightly.app");
-    let script = p.applescript();
+    let script = p.applescript("Fresh");
     assert!(
         script.contains(r#"set position of item "Fresh Nightly.app""#),
         "{script}"
@@ -86,7 +87,7 @@ fn the_script_positions_the_actual_app() {
 /// rather than an error.
 #[test]
 fn the_background_is_an_hfs_path() {
-    let script = plan().applescript();
+    let script = plan().applescript("Fresh");
     assert!(
         script.contains(r#"file ".background:background.tiff""#),
         "{script}"
@@ -154,4 +155,86 @@ fn the_committed_backgrounds_are_a_retina_pair() {
         (WINDOW.0 * 2, WINDOW.1 * 2),
         "the 2x is exactly twice it"
     );
+}
+
+/// Read every `Iloc` (icon location) record out of a `.DS_Store`.
+///
+/// A record is `len(u32) name(UTF-16BE) structId(4cc) dataType(4cc) value`, and
+/// an `Iloc` value is a 16-byte blob whose first two big-endian words are x and
+/// y. Scanning for the marker is enough: a full B-tree walk would test the
+/// parser rather than the layout.
+fn icon_positions(bytes: &[u8]) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(at) = bytes[i..].windows(4).position(|w| w == b"Iloc") {
+        let at = i + at;
+        if bytes.get(at + 4..at + 8) == Some(b"blob")
+            && let (Some(x), Some(y)) = (bytes.get(at + 12..at + 16), bytes.get(at + 16..at + 20))
+        {
+            out.push((
+                u32::from_be_bytes(x.try_into().unwrap()),
+                u32::from_be_bytes(y.try_into().unwrap()),
+            ));
+        }
+        i = at + 4;
+    }
+    out.sort_unstable();
+    out
+}
+
+/// **The committed layout still matches the constants and the artwork.**
+///
+/// A headless runner has no Finder session, so it cannot lay a volume out —
+/// `assets/Installer/dmg.DS_Store` is the layout, produced once on a Mac and
+/// copied in by every release. The risk that creates is a silent one: move an
+/// icon in `dmg.rs`, and the background art and the shipped layout go on
+/// agreeing with each other while both disagree with the code.
+///
+/// Regenerate with:
+/// `cargo xtask dmg --app <app> --relayout --emit-ds-store assets/Installer/dmg.DS_Store`
+#[test]
+fn the_committed_layout_matches_the_geometry() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask sits one level below the root")
+        .join("assets/Installer/dmg.DS_Store");
+    assert!(
+        path.is_file(),
+        "missing {} — every headless release depends on it",
+        path.display()
+    );
+    let bytes = std::fs::read(&path).expect("readable");
+    assert_eq!(&bytes[4..8], b"Bud1", "not a .DS_Store");
+
+    let mut want = [
+        (APP_AT.0 as u32, APP_AT.1 as u32),
+        (APPLICATIONS_AT.0 as u32, APPLICATIONS_AT.1 as u32),
+    ];
+    want.sort_unstable();
+    assert_eq!(
+        icon_positions(&bytes),
+        want,
+        "the committed layout disagrees with dmg.rs — regenerate it"
+    );
+
+    // The window settings and icon-view options, which carry the bounds, the
+    // icon size and the background picture. Without `icvp` the volume opens
+    // with a plain white background and the artwork never appears.
+    for record in [b"bwsp", b"icvp"] {
+        assert!(
+            bytes.windows(4).any(|w| w == record),
+            "{} has no {} record",
+            path.display(),
+            std::str::from_utf8(record).unwrap()
+        );
+    }
+
+    // Both items are named in it, so neither was dropped by a partial run.
+    for name in ["Fresh.app", "Applications"] {
+        let utf16: Vec<u8> = name.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert!(
+            bytes.windows(utf16.len()).any(|w| w == utf16),
+            "{name} is not in the layout"
+        );
+    }
 }
