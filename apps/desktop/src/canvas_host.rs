@@ -130,7 +130,7 @@ pub(crate) trait HasView {
     ///
     /// Called only when [`HasView::scene_generation`] has moved, so it may be
     /// as expensive as laying the document out — which is exactly what it is.
-    fn build_scene(&self) -> Scene;
+    fn build_scene(&self, dark: bool) -> Scene;
 }
 
 impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
@@ -152,7 +152,9 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
         // never reaches here, which is the whole point of the counter.
         let generation = f.rt.state.scene_generation();
         if self.generation != Some(generation) {
-            self.scene = f.rt.state.build_scene();
+            // The palette is the editor's, so the compositor has to resolve
+            // the appearance the same way the view does.
+            self.scene = f.rt.state.build_scene(f.rt.env().system_dark);
             self.generation = Some(generation);
             self.uploaded = false;
         }
@@ -287,7 +289,7 @@ mod tests {
                 // Past the sign-in gate: this test wants the canvas, and
                 // D-01 now stands in front of it at launch.
                 signin: false,
-                dark: true,
+                theme: crate::theme::Theme::Dark,
                 ..State::default()
             },
             view,
@@ -412,7 +414,7 @@ mod tests {
             // canvas: false — a gallery screen, which is what 64 of 65 scenes are.
             State {
                 canvas: false,
-                dark: true,
+                theme: crate::theme::Theme::Dark,
                 ..State::default()
             },
             view,
@@ -470,7 +472,7 @@ mod tests {
         let mut rt = Runtime::new(
             State {
                 live: true,
-                dark: true,
+                theme: crate::theme::Theme::Dark,
                 // Past the sign-in gate, same as the canvas tests above.
                 signin: false,
                 ..State::default()

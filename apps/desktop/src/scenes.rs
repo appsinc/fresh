@@ -141,3 +141,152 @@ pub(crate) fn scene_signin_failed(s: &mut State) {
         "invalid_grant".to_owned(),
     ));
 }
+
+// ---------------------------------------------------------------------------
+// The scene table.
+//
+// Moved out of `main.rs` when that file crossed the 800-line cap. It belongs
+// here anyway: this module is where a scene's setup lives, and the table is
+// the index of them.
+// ---------------------------------------------------------------------------
+
+use crate::{Scene, show_canvas};
+
+/// Expands `(index, key)` into a dark and a light scene per screen.
+///
+/// `scenes` wants `fn(&mut State)`, so every entry must be a *non-capturing*
+/// closure — the index has to be substituted literally, which is why this is a
+/// macro and not a loop. `concat!` builds the key at compile time.
+macro_rules! scenes {
+    ($(($i:expr, $k:literal)),* $(,)? ; $($ck:literal => $setup:path),* $(,)?) => {
+        &[$(
+            (
+                concat!($k, "-dark"),
+                (|s: &mut State| {
+                    s.screen = $i;
+                    s.theme = crate::theme::Theme::Dark;
+                }) as fn(&mut State),
+            ),
+            (
+                concat!($k, "-light"),
+                (|s: &mut State| {
+                    s.screen = $i;
+                    s.theme = crate::theme::Theme::Light;
+                }) as fn(&mut State),
+            ),
+        )* $(
+            (
+                concat!($ck, "-dark"),
+                (|s: &mut State| {
+                    $setup(s);
+                    s.theme = crate::theme::Theme::Dark;
+                }) as fn(&mut State),
+            ),
+            (
+                concat!($ck, "-light"),
+                (|s: &mut State| {
+                    $setup(s);
+                    s.theme = crate::theme::Theme::Light;
+                }) as fn(&mut State),
+            ),
+        )*]
+    };
+}
+
+/// Two scenes per screen, so `--snap --scene <key>-<theme>` captures any of the
+/// 64 designed screens headlessly. This is what makes the pull-request
+/// screenshot rule a command rather than a chore.
+///
+/// Keep the order identical to [`screens::SCREENS`] — `scenes_match_screens`
+/// fails the build's test run if it drifts.
+pub(crate) const SCENES: &[Scene] = scenes![
+    (0, "d01"),
+    (1, "d02"),
+    (2, "d03"),
+    (3, "d04"),
+    (4, "d04b"),
+    (5, "d05"),
+    (6, "d06"),
+    (7, "d07"),
+    (8, "d08"),
+    (9, "d09"),
+    (10, "d10"),
+    (11, "d11"),
+    (12, "d12"),
+    (13, "d13"),
+    (14, "d14"),
+    (15, "d15"),
+    (16, "d16"),
+    (17, "d16f"),
+    (18, "d17"),
+    (19, "d18"),
+    (20, "d19"),
+    (21, "d20"),
+    (22, "d21"),
+    (23, "d22"),
+    (24, "d23"),
+    (25, "d24"),
+    (26, "d25"),
+    (27, "d26"),
+    (28, "d27"),
+    (29, "d28"),
+    (30, "d29"),
+    (31, "d30"),
+    (32, "d31"),
+    (33, "d32"),
+    (34, "d33"),
+    (35, "d34"),
+    (36, "d35"),
+    (37, "d36"),
+    (38, "d37"),
+    (39, "d47"),
+    (40, "d48"),
+    (41, "d49"),
+    (42, "d50"),
+    (43, "d51"),
+    (44, "d52"),
+    (45, "d53"),
+    (46, "d54"),
+    (47, "d55"),
+    (48, "d56"),
+    (49, "d57"),
+    (50, "d58"),
+    (51, "d59"),
+    (52, "d60"),
+    (53, "d61"),
+    (54, "d62"),
+    (55, "d63"),
+    (56, "d64"),
+    (57, "d65"),
+    (58, "d66"),
+    (59, "f1"),
+    (60, "f2"),
+    (61, "f3"),
+    (62, "f4"),
+    (63, "f5"),
+    // Scenes past the gallery's 64 screens. **Appended, never inserted** —
+    // `0013-screen-fidelity` diffs `--scene <key>` captures against artboards, so
+    // a shifted index turns a harness bug into what looks like a design
+    // regression. Indices 0..=63 are unchanged.
+    ;
+    "canvas" => show_canvas,
+    "signin" => scene_signin,
+    "signin-waiting" => scene_signin_waiting,
+    "signin-failed" => scene_signin_failed,
+    "live" => scene_live,
+    "live-edited" => scene_edited,
+    "live-mode" => scene_mode,
+    "live-variable" => scene_variable,
+    "live-overridden" => scene_overridden,
+    "live-variant" => scene_variant,
+    "live-swapped" => scene_swapped,
+];
+
+/// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
+/// Kept as a count rather than a second table so `scenes_match_screens` can
+/// state exactly what it is allowing for.
+///
+/// `cfg(test)` because only that assertion reads it. It is a constant, not a
+/// branch: nothing about the built program changes.
+#[cfg(test)]
+pub(crate) const EXTRA_SCENES: usize = 22;

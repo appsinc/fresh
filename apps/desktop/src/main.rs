@@ -19,6 +19,7 @@ mod mcp;
 mod scenes;
 mod screens;
 mod signin;
+mod theme;
 
 use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, row, text};
 use ui::c;
@@ -34,7 +35,8 @@ type Scene = (&'static str, fn(&mut State));
 /// part that is not a gallery: a real document, owned by `crates/client`, that
 /// the live screen renders and the keyboard edits.
 struct State {
-    dark: bool,
+    /// What appearance was asked for. `System` follows macOS.
+    theme: theme::Theme,
     screen: usize,
     /// Sign-in, which is a screen you watch rather than one you look at.
     auth: signin::SignIn,
@@ -117,7 +119,7 @@ impl Default for State {
         let agent = mcp::LocalDoc::default();
         agent.seed(&seed);
         Self {
-            dark: false,
+            theme: theme::Theme::System,
             screen: 0,
             live: false,
             auth: signin::SignIn::default(),
@@ -196,12 +198,12 @@ impl canvas_host::HasView for State {
         }
     }
 
-    fn build_scene(&self) -> canvas::Scene {
+    fn build_scene(&self, dark: bool) -> canvas::Scene {
         if self.live {
             // The palette is the *editor's*, which is why it is read here and
             // not inside `document`: the artwork's colours come from the
             // document and only its edge comes from the chrome.
-            let line = ui::tokens::Palette::new(self.dark).line_strong;
+            let line = ui::tokens::Palette::new(dark).line_strong;
             document::scene(
                 &self.editor,
                 self.active(),
@@ -234,8 +236,12 @@ const STAGE_H: f32 = 900.0;
 /// artboard, and wrong in all 128 at once.
 const CAPTION_H: f32 = 22.0;
 
-fn view(s: &State, _: &mut Cx<State>) -> El {
-    let p = Palette::new(s.dark);
+fn view(s: &State, cx: &mut Cx<State>) -> El {
+    // **The OS preference is read here, every frame, rather than cached.**
+    // macOS can change appearance while the window is open; a value copied
+    // into state at launch is right once and then quietly wrong.
+    let dark = s.theme.is_dark(cx.system_dark());
+    let p = Palette::new(dark);
 
     if s.signin {
         return signin::view(s, p);
@@ -244,7 +250,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         return canvas_view(&p);
     }
     if s.live {
-        return live::live_view(s, p);
+        return live::live_view(s, p, dark);
     }
 
     // A thin strip naming what you are looking at, so a screenshot is
@@ -274,7 +280,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
                 .color(c(p.text_faint)),
         )
         .child(
-            text(if s.dark { "dark" } else { "light" })
+            text(s.theme.caption(dark))
                 .font(body_style())
                 .color(c(p.text_faint)),
         );
@@ -346,148 +352,9 @@ fn canvas_view(p: &Palette) -> El {
 }
 
 /// Scene setup for the GPU canvas spike.
-fn show_canvas(s: &mut State) {
+pub(crate) fn show_canvas(s: &mut State) {
     s.canvas = true;
 }
-
-/// Expands `(index, key)` into a dark and a light scene per screen.
-///
-/// `scenes` wants `fn(&mut State)`, so every entry must be a *non-capturing*
-/// closure — the index has to be substituted literally, which is why this is a
-/// macro and not a loop. `concat!` builds the key at compile time.
-macro_rules! scenes {
-    ($(($i:expr, $k:literal)),* $(,)? ; $($ck:literal => $setup:path),* $(,)?) => {
-        &[$(
-            (
-                concat!($k, "-dark"),
-                (|s: &mut State| {
-                    s.screen = $i;
-                    s.dark = true;
-                }) as fn(&mut State),
-            ),
-            (
-                concat!($k, "-light"),
-                (|s: &mut State| {
-                    s.screen = $i;
-                    s.dark = false;
-                }) as fn(&mut State),
-            ),
-        )* $(
-            (
-                concat!($ck, "-dark"),
-                (|s: &mut State| {
-                    $setup(s);
-                    s.dark = true;
-                }) as fn(&mut State),
-            ),
-            (
-                concat!($ck, "-light"),
-                (|s: &mut State| {
-                    $setup(s);
-                    s.dark = false;
-                }) as fn(&mut State),
-            ),
-        )*]
-    };
-}
-
-/// Two scenes per screen, so `--snap --scene <key>-<theme>` captures any of the
-/// 64 designed screens headlessly. This is what makes the pull-request
-/// screenshot rule a command rather than a chore.
-///
-/// Keep the order identical to [`screens::SCREENS`] — `scenes_match_screens`
-/// fails the build's test run if it drifts.
-const SCENES: &[Scene] = scenes![
-    (0, "d01"),
-    (1, "d02"),
-    (2, "d03"),
-    (3, "d04"),
-    (4, "d04b"),
-    (5, "d05"),
-    (6, "d06"),
-    (7, "d07"),
-    (8, "d08"),
-    (9, "d09"),
-    (10, "d10"),
-    (11, "d11"),
-    (12, "d12"),
-    (13, "d13"),
-    (14, "d14"),
-    (15, "d15"),
-    (16, "d16"),
-    (17, "d16f"),
-    (18, "d17"),
-    (19, "d18"),
-    (20, "d19"),
-    (21, "d20"),
-    (22, "d21"),
-    (23, "d22"),
-    (24, "d23"),
-    (25, "d24"),
-    (26, "d25"),
-    (27, "d26"),
-    (28, "d27"),
-    (29, "d28"),
-    (30, "d29"),
-    (31, "d30"),
-    (32, "d31"),
-    (33, "d32"),
-    (34, "d33"),
-    (35, "d34"),
-    (36, "d35"),
-    (37, "d36"),
-    (38, "d37"),
-    (39, "d47"),
-    (40, "d48"),
-    (41, "d49"),
-    (42, "d50"),
-    (43, "d51"),
-    (44, "d52"),
-    (45, "d53"),
-    (46, "d54"),
-    (47, "d55"),
-    (48, "d56"),
-    (49, "d57"),
-    (50, "d58"),
-    (51, "d59"),
-    (52, "d60"),
-    (53, "d61"),
-    (54, "d62"),
-    (55, "d63"),
-    (56, "d64"),
-    (57, "d65"),
-    (58, "d66"),
-    (59, "f1"),
-    (60, "f2"),
-    (61, "f3"),
-    (62, "f4"),
-    (63, "f5"),
-    // Scenes past the gallery's 64 screens. **Appended, never inserted** —
-    // `0013-screen-fidelity` diffs `--scene <key>` captures against artboards, so
-    // a shifted index turns a harness bug into what looks like a design
-    // regression. Indices 0..=63 are unchanged.
-    ;
-    "canvas" => show_canvas,
-    "signin" => scenes::scene_signin,
-    "signin-waiting" => scenes::scene_signin_waiting,
-    "signin-failed" => scenes::scene_signin_failed,
-    "live" => scenes::scene_live,
-    "live-edited" => scenes::scene_edited,
-    "live-mode" => scenes::scene_mode,
-    "live-variable" => scenes::scene_variable,
-    "live-overridden" => scenes::scene_overridden,
-    "live-variant" => scenes::scene_variant,
-    "live-swapped" => scenes::scene_swapped,
-];
-
-/// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
-/// Kept as a count rather than a second table so `scenes_match_screens` can
-/// state exactly what it is allowing for.
-///
-/// `cfg(test)` because only that assertion reads it. It is a constant, not a
-/// branch: nothing about the built program changes.
-#[cfg(test)]
-const EXTRA_SCENES: usize = 22;
 
 /// Gallery navigation. Nothing here is product behaviour — it exists so the
 /// 64 screens can be browsed without rebuilding, and goes away with the
@@ -525,7 +392,7 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
             Key::Text(c) if c == "+" || c == "=" => s.view.zoom *= 1.25,
             Key::Text(c) if c == "-" => s.view.zoom /= 1.25,
             Key::Text(c) if c.eq_ignore_ascii_case("t") => {
-                s.dark = !s.dark;
+                s.theme = s.theme.next();
                 return Handled::Commit;
             }
             Key::Text(c) if c.eq_ignore_ascii_case("c") => {
@@ -554,7 +421,7 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
         Key::Left | Key::Up => s.screen = if s.screen == 0 { last } else { s.screen - 1 },
         Key::Home => s.screen = 0,
         Key::End => s.screen = last,
-        Key::Text(c) if c.eq_ignore_ascii_case("t") => s.dark = !s.dark,
+        Key::Text(c) if c.eq_ignore_ascii_case("t") => s.theme = s.theme.next(),
         // The canvas is not one of the 64 designed screens, so an arrow walk
         // never reaches it and a window opens on the default state. `--scene`
         // does reach it, now that the `tooling` feature is on, but only for a
@@ -685,7 +552,7 @@ fn main() {
     // how our own GPU draw gets into Rune's pass, and `rune::run` has no seam for
     // one. Everything else about the spec is unchanged.
     App::new(AppSpec::<State> {
-        scenes: SCENES,
+        scenes: scenes::SCENES,
         on_key: Some(on_key),
         setup: Some(setup),
         poll: Some(poll),
@@ -704,7 +571,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        CAPTION_H, Handled, Key, SCENES, STAGE_H, STAGE_W, State, navigate, screens::SCREENS,
+        CAPTION_H, Handled, Key, STAGE_H, STAGE_W, State, navigate, scenes::SCENES,
+        screens::SCREENS, theme,
     };
 
     /// Both ends wrap. Without this the gallery dead-ends on D-01 and F-5,
@@ -766,25 +634,31 @@ mod tests {
     }
 
     #[test]
-    fn t_toggles_the_theme_and_unknown_keys_pass_through() {
+    fn t_cycles_the_theme_and_unknown_keys_pass_through() {
         let mut s = State::default();
-        let dark = s.dark;
+        assert_eq!(s.theme, theme::Theme::System, "launch follows the system");
+
         assert_ne!(
             navigate(&mut s, &Key::Text("T".into())),
             Handled::No,
             "upper case too"
         );
-        assert_ne!(s.dark, dark);
-        assert_ne!(navigate(&mut s, &Key::Text("t".into())), Handled::No);
-        assert_eq!(s.dark, dark, "and back");
+        assert_ne!(s.theme, theme::Theme::System);
 
-        let before = (s.screen, s.dark);
+        // Three presses, not two: `System` is a third state, and it has to be
+        // reachable from the keyboard rather than only at launch.
+        for _ in 0..2 {
+            assert_ne!(navigate(&mut s, &Key::Text("t".into())), Handled::No);
+        }
+        assert_eq!(s.theme, theme::Theme::System, "and back to the system");
+
+        let before = (s.screen, s.theme);
         assert_eq!(
             navigate(&mut s, &Key::Text("q".into())),
             Handled::No,
             "a key we do not bind must not be consumed"
         );
-        assert_eq!((s.screen, s.dark), before, "and must change nothing");
+        assert_eq!((s.screen, s.theme), before, "and must change nothing");
     }
 
     /// **Panning the canvas must not ask for a commit.** The canvas is not built
@@ -869,7 +743,7 @@ mod tests {
     fn scenes_match_screens() {
         assert_eq!(
             SCENES.len(),
-            SCREENS.len() * 2 + super::EXTRA_SCENES,
+            SCREENS.len() * 2 + super::scenes::EXTRA_SCENES,
             "one dark and one light each, plus the non-gallery scenes"
         );
         for (i, screen) in SCREENS.iter().enumerate() {
@@ -880,10 +754,10 @@ mod tests {
             let mut s = State::default();
             (dark.1)(&mut s);
             assert_eq!(s.screen, i, "{} points at the wrong screen", dark.0);
-            assert!(s.dark);
+            assert_eq!(s.theme, theme::Theme::Dark);
             (light.1)(&mut s);
             assert_eq!(s.screen, i, "{} points at the wrong screen", light.0);
-            assert!(!s.dark);
+            assert_eq!(s.theme, theme::Theme::Light);
         }
     }
 }
