@@ -201,7 +201,9 @@ fn a_frame_the_protocol_does_not_have_is_kept_rather_than_dropped() {
     });
 
     let mut socket = NativeSocket::connect(&format!("ws://127.0.0.1:{port}"), None);
-    until("both frames to be refused", || socket.undecodable().len() >= 2);
+    until("both frames to be refused", || {
+        socket.undecodable().len() >= 2
+    });
     assert!(socket.poll().is_empty(), "nothing decodable arrived");
 }
 
@@ -248,7 +250,7 @@ fn a_read_timeout_is_reported_as_the_loop_expects() {
     stream
         .set_read_timeout(Some(Duration::from_millis(20)))
         .expect("a timeout");
-    let error = (&stream).peek(&mut [0u8; 1]).expect_err("nothing to read");
+    let error = stream.peek(&mut [0u8; 1]).expect_err("nothing to read");
     assert!(
         matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
         "a timed-out read reported {:?}, which the pump treats as fatal",

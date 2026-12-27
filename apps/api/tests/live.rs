@@ -362,7 +362,10 @@ fn a_new_account_lands_in_a_file_that_was_made_for_it() {
     assert_eq!(body["file"]["folderId"], body["project"]["id"]);
 
     let name = body["file"]["name"].as_str().expect("a name");
-    assert_ne!(name, "Untitled", "a file nobody can tell apart from the next");
+    assert_ne!(
+        name, "Untitled",
+        "a file nobody can tell apart from the next"
+    );
     assert_eq!(
         name.split(' ').count(),
         2,
@@ -371,7 +374,9 @@ fn a_new_account_lands_in_a_file_that_was_made_for_it() {
 
     // And it is a real row: readable by id, through Hyperdrive, afterwards.
     let id = body["file"]["id"].as_str().expect("an id");
-    let fetched = Call::get(API, format!("/files/{id}")).bearer(&person.token).send();
+    let fetched = Call::get(API, format!("/files/{id}"))
+        .bearer(&person.token)
+        .send();
     assert_eq!(fetched.status, 200, "{}", fetched.body);
     assert_eq!(fetched.json()["name"], json!(name));
 }
@@ -410,8 +415,13 @@ fn one_persons_landing_is_never_another_persons_file() {
     assert_eq!(his.json()["created"], json!(true), "{}", his.body);
 
     // Bob's token must not reach the file the landing made for Alice.
-    let id = hers.json()["file"]["id"].as_str().expect("an id").to_owned();
-    let peek = Call::get(API, format!("/files/{id}")).bearer(&bob.token).send();
+    let id = hers.json()["file"]["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let peek = Call::get(API, format!("/files/{id}"))
+        .bearer(&bob.token)
+        .send();
     assert_eq!(peek.status, 404, "{}", peek.body);
 }
 

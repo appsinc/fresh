@@ -21,7 +21,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{MessageEvent, WebSocket};
 
-use crate::transport::{SendError, Transport};
+use crate::transport::{Reopen, SendError, Transport};
 
 /// What the socket's callbacks write and `poll` reads.
 ///
@@ -173,6 +173,28 @@ impl SocketTransport {
 impl Drop for SocketTransport {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+/// Reopening replaces the socket and **carries the wake across**.
+///
+/// A new socket has a new inbox and therefore no callback, and a transport
+/// that cannot wake the host is a tab that silently stops updating from the
+/// moment it reconnects — the exact failure `handoff.md` records. Doing it
+/// here rather than in the caller means no shell can forget.
+impl Reopen for SocketTransport {
+    fn reopen(&mut self) -> Result<(), String> {
+        // Closed first, deliberately: dropping it leaves a half-open socket
+        // until the browser collects it, and the room goes on fanning
+        // broadcasts at a connection nobody is reading.
+        self.close();
+        let wake = self.inbox.borrow().wake.clone();
+        let mut fresh = Self::open(&self.url())?;
+        if let Some(wake) = wake {
+            fresh.on_message(wake);
+        }
+        *self = fresh;
+        Ok(())
     }
 }
 

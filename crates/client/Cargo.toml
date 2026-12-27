@@ -13,7 +13,13 @@ publish.workspace = true
 rune-layout.workspace = true
 crdt.workspace = true
 doc.workspace = true
-# Wired as code lands: canvas, doc, mcp, platform, sync, ui
+# The queue, the transports and presence. `live` is the state machine between
+# a document and its room, and it is here rather than in a shell because
+# `apps/web` and `apps/desktop` may not fork each other — before this it lived
+# in the browser shell and the desktop had no copy at all (D-086).
+docwire.workspace = true
+sync.workspace = true
+# Wired as code lands: canvas, mcp, platform, ui
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test.workspace = true

@@ -294,8 +294,10 @@ version = "0.1.7-pre.1"
 dependencies = [
  "crdt",
  "doc",
+ "docwire",
  "proptest",
  "rune-layout",
+ "sync",
  "wasm-bindgen-test",
 ]
 

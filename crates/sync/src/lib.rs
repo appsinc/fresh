@@ -26,11 +26,11 @@ pub mod socket;
 pub mod transport;
 
 pub use client::{LOCAL_ACTOR, Status, SyncClient};
+pub use link::{Link, OPTIMISTIC_ACTOR};
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{NativeSocket, NativeWake};
-pub use link::{Link, OPTIMISTIC_ACTOR};
 pub use presence::{Announcer, Presence, Present};
 pub use room::{Reply, Room};
 #[cfg(target_arch = "wasm32")]
 pub use socket::{SocketTransport, Wake};
-pub use transport::{Disconnected, Loopback, SendError, Transport};
+pub use transport::{Disconnected, Loopback, Reopen, SendError, Transport};

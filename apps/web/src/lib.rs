@@ -28,7 +28,6 @@
 #![forbid(unsafe_code)]
 
 mod document;
-mod live;
 mod peers;
 mod view;
 
@@ -41,13 +40,27 @@ use rune::AppSpec;
 /// of its own. Two documents in one app is a divergence a user finds for you.
 #[derive(Debug)]
 pub struct State {
-    pub live: live::Live,
+    pub live: client::Live<Wire>,
 }
+
+/// The transport this build uses.
+///
+/// A browser gets a real socket. A native build — which exists so the state
+/// machine is testable with `cargo test` rather than only in a browser — gets
+/// the in-process `Loopback`, the same `Transport` the offline suite uses.
+///
+/// The machine around it is `client::Live`, shared with `apps/desktop`: the
+/// two shells may not fork, and reconnection with a backoff is exactly the
+/// kind of behaviour that diverges when they do (D-086).
+#[cfg(target_arch = "wasm32")]
+pub type Wire = sync::SocketTransport;
+#[cfg(not(target_arch = "wasm32"))]
+pub type Wire = sync::Loopback;
 
 impl Default for State {
     fn default() -> Self {
         let mut state = Self {
-            live: live::Live::new(document::seeded(), wire()),
+            live: client::Live::new(document::seeded(), wire(), room()),
         };
         state.live.set_name(name());
         state.live.connect();
@@ -95,20 +108,29 @@ fn query(key: &str) -> Option<String> {
 /// different ones to watch them *not* converge — which is the control that
 /// makes the convergence meaningful.
 #[cfg(target_arch = "wasm32")]
-fn wire() -> live::Wire {
-    let url = query("room").unwrap_or_else(|| "ws://127.0.0.1:8810".to_string());
+fn room() -> String {
+    query("room").unwrap_or_else(|| "ws://127.0.0.1:8810".to_string())
+}
 
+#[cfg(not(target_arch = "wasm32"))]
+fn room() -> String {
+    "loopback".to_string()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn wire() -> Wire {
+    let url = room();
     // A socket that will not open is the offline state, not a crash: the editor
     // works, edits queue, and the status strip says so.
-    live::Wire::open(&url).unwrap_or_else(|e| {
+    Wire::open(&url).unwrap_or_else(|e| {
         web_sys::console::warn_1(&format!("fresh: cannot open {url}: {e}").into());
-        live::Wire::open("ws://127.0.0.1:0").unwrap_or_else(|_| unreachable!("a closed socket"))
+        Wire::open("ws://127.0.0.1:0").unwrap_or_else(|_| unreachable!("a closed socket"))
     })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn wire() -> live::Wire {
-    live::Wire::default()
+fn wire() -> Wire {
+    Wire::default()
 }
 
 /// Rune's waker as the plain callback `crates/sync` takes.
@@ -149,7 +171,7 @@ pub fn start() {
         // true of this shell until a three-tab run showed it.
         #[cfg(target_arch = "wasm32")]
         setup: Some(|s: &mut State, waker: rune::Waker| {
-            s.live.woken_by(alloc_wake(waker));
+            s.live.transport_mut().on_message(alloc_wake(waker));
         }),
         // The socket delivers on the browser's event loop, not on ours, so the
         // callback fills a buffer and this is where it is drained. Returning

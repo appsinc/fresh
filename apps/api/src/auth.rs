@@ -295,7 +295,10 @@ pub(crate) async fn fetch_identity(
 
     let string = |value: &serde_json::Value| value.as_str().map(std::string::ToString::to_string);
     Identity {
-        user_name: parsed.get("user").and_then(|u| u.get("name")).and_then(string),
+        user_name: parsed
+            .get("user")
+            .and_then(|u| u.get("name"))
+            .and_then(string),
         email: parsed
             .get("user")
             .and_then(|u| u.get("email"))

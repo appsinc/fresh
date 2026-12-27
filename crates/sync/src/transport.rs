@@ -47,6 +47,26 @@ pub trait Transport {
     fn poll(&mut self) -> Vec<ServerMessage>;
 }
 
+/// Build the link again after it has dropped.
+///
+/// Separate from [`Transport`] because reconnecting is the one thing only the
+/// concrete transport can do — a browser socket is replaced, a native one is
+/// dialled again, and the in-process `Loopback` simply opens. Before this trait
+/// the state machine around it carried a `cfg` for each, which meant the shells
+/// could not share it and the desktop had none at all.
+///
+/// **A transport keeps its own wake across a reopen.** The alternative — the
+/// caller re-attaching it — is a silently dead link the first time somebody
+/// forgets, which is exactly the bug `apps/web` recorded against itself.
+pub trait Reopen: Transport {
+    /// Try the room again, in place. Any queue lives in [`crate::Link`], not
+    /// here, so nothing is lost by replacing the transport underneath it.
+    ///
+    /// # Errors
+    /// What to tell a person when another attempt cannot even be started.
+    fn reopen(&mut self) -> Result<(), String>;
+}
+
 /// A transport that is never open, for a client that has not connected yet.
 ///
 /// Not a test fixture: starting offline is the honest default for a local-first
@@ -66,6 +86,14 @@ impl Transport for Disconnected {
 
     fn poll(&mut self) -> Vec<ServerMessage> {
         Vec::new()
+    }
+}
+
+/// Nothing to reopen: a client with no transport stays offline, which is a
+/// state and not a failure.
+impl Reopen for Disconnected {
+    fn reopen(&mut self) -> Result<(), String> {
+        Ok(())
     }
 }
 
@@ -131,6 +159,16 @@ impl Transport for Loopback {
 
     fn poll(&mut self) -> Vec<ServerMessage> {
         core::mem::take(&mut self.inbound)
+    }
+}
+
+/// There is no socket to rebuild, so the link is simply opened again. The
+/// state machine above it is identical either way, which is what makes a
+/// reconnect testable with `cargo test` and no network.
+impl Reopen for Loopback {
+    fn reopen(&mut self) -> Result<(), String> {
+        self.reconnect();
+        Ok(())
     }
 }
 

@@ -45,7 +45,7 @@ use tungstenite::client::IntoClientRequest;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
-use crate::transport::{SendError, Transport};
+use crate::transport::{Reopen, SendError, Transport};
 
 /// How long the worker waits on the socket before looking at the outbound
 /// queue again.
@@ -108,6 +108,9 @@ impl Shared {
 /// A link to a document's room over a native WebSocket.
 pub struct NativeSocket {
     url: String,
+    /// Kept so the link can be dialled again without the shell holding the
+    /// credential on its behalf.
+    bearer: Option<String>,
     outbound: Sender<Message>,
     shared: Arc<Shared>,
 }
@@ -168,6 +171,7 @@ impl NativeSocket {
 
         Self {
             url: url.to_string(),
+            bearer: bearer.map(ToString::to_string),
             outbound,
             shared,
         }
@@ -219,6 +223,25 @@ impl NativeSocket {
 impl Drop for NativeSocket {
     fn drop(&mut self) {
         self.shared.shutdown.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Dialling again, with the wake carried across.
+///
+/// A fresh socket has a fresh inbox and therefore no callback, and a transport
+/// that cannot wake the host is an editor that silently stops updating from
+/// the moment it reconnects. Doing it here means no shell can forget.
+impl Reopen for NativeSocket {
+    fn reopen(&mut self) -> Result<(), String> {
+        let wake = self.shared.wake.lock().ok().and_then(|w| w.clone());
+        let mut fresh = Self::connect(&self.url, self.bearer.as_deref());
+        if let Some(wake) = wake {
+            fresh.on_message(wake);
+        }
+        // Assigning drops the old transport, whose `Drop` asks its thread to
+        // close — so the previous socket goes without being waited on.
+        *self = fresh;
+        Ok(())
     }
 }
 
