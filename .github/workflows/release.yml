@@ -69,7 +69,7 @@ jobs:
     steps:
       # The whole history and every tag: the planner reads the commits since the
       # last one, and a shallow clone has neither.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -101,7 +101,7 @@ jobs:
             echo "Nothing releasable. Stopping." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.plan.outputs.release == 'true'
         with:
           name: notes
@@ -118,7 +118,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -248,7 +248,7 @@ jobs:
         working-directory: target/release
         run: shasum -a 256 "Fresh-${{ needs.plan.outputs.version }}.dmg" > "Fresh-${{ needs.plan.outputs.version }}.dmg.sha256"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: |
@@ -263,16 +263,16 @@ jobs:
     needs: [plan, macos]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           # The default token's pushes do not trigger workflows, which is what
           # stops this run's own version commit from starting another release.
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: macos, path: dist }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: notes, path: . }
 
       - name: Rust toolchain
@@ -301,7 +301,7 @@ jobs:
           git push origin HEAD:main --follow-tags
 
       - name: Publish
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.plan.outputs.tag }}
           name: ${{ needs.plan.outputs.version }}

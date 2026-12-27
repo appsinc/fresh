@@ -263,3 +263,62 @@ fn a_shared_cache_key_is_caught() {
         "{found:?}"
     );
 }
+
+/// **The paste that brings the deprecation back.**
+///
+/// `actions/checkout@v4` is the line in every example on the internet and in
+/// every model's memory. It reads as current and is not.
+#[test]
+fn a_node20_action_pin_is_caught() {
+    let used = super::actions_used("      - uses: actions/checkout@v4\n");
+    assert_eq!(used, vec![("actions/checkout".to_owned(), 4)]);
+}
+
+/// The parser reads every spelling a workflow actually uses, and skips the
+/// ones that have no major to compare.
+#[test]
+fn the_uses_parser_reads_what_workflows_write() {
+    let text = "
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: ./.github/actions/setup
+      - uses: some/action@3f1c0a9d2b
+      - uses: oven-sh/setup-bun@v2.2.0
+";
+    let used = super::actions_used(text);
+    assert!(
+        used.contains(&("actions/checkout".to_owned(), 7)),
+        "{used:?}"
+    );
+    // A minor-pinned tag still yields its major.
+    assert!(
+        used.contains(&("oven-sh/setup-bun".to_owned(), 2)),
+        "{used:?}"
+    );
+    // A local action and a SHA pin have no major and must not be invented.
+    assert_eq!(used.len(), 2, "{used:?}");
+}
+
+/// **Every action in this repo is on a Node 24 major.**
+///
+/// Asserts the sweep found something: a renamed directory would otherwise make
+/// this pass by walking nothing, which is how a guardrail quietly stops
+/// guarding.
+#[test]
+fn the_repo_pins_only_node24_actions() {
+    let mut checked = 0;
+    for path in super::yaml_under(&root().join(".github")) {
+        let text = std::fs::read_to_string(&path).expect("readable");
+        for (name, major) in super::actions_used(&text) {
+            if let Some((_, min)) = super::NODE24_MAJOR.iter().find(|(n, _)| *n == name) {
+                assert!(
+                    major >= *min,
+                    "{}: {name}@v{major} is below the Node 24 major v{min}",
+                    path.display()
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 10, "only {checked} known action uses found");
+}

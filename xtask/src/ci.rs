@@ -115,6 +115,82 @@ pub(crate) fn check_rustflags_scoped(root: &Path) -> Result<(), Vec<String>> {
     }
 }
 
+/// **The lowest major of each action that runs on Node 24.**
+///
+/// Node 20 reached end of life, and GitHub now forces those actions onto Node
+/// 24 anyway while annotating every run with a deprecation warning — so the
+/// old pin is not merely dated, it is already running on a runtime it was not
+/// built for. These are minimums, not pins: a newer major is fine, a older one
+/// is the warning coming back.
+///
+/// Recorded because the failure is a paste. `actions/checkout@v4` is the line
+/// in every example on the internet and in every model's memory, and it reads
+/// as correct right up until a run annotates it.
+const NODE24_MAJOR: &[(&str, u32)] = &[
+    ("actions/checkout", 5),
+    ("actions/cache", 5),
+    ("actions/upload-artifact", 6),
+    ("actions/download-artifact", 7),
+    ("dorny/paths-filter", 4),
+    ("softprops/action-gh-release", 3),
+    ("Swatinem/rust-cache", 2),
+    ("oven-sh/setup-bun", 2),
+];
+
+/// Every `uses:` in a workflow, as (action, major), skipping local and SHA pins.
+fn actions_used(text: &str) -> Vec<(String, u32)> {
+    text.lines()
+        .filter_map(|l| {
+            let t = l.trim();
+            let spec = t
+                .strip_prefix("- uses:")
+                .or(t.strip_prefix("uses:"))?
+                .trim();
+            let (name, version) = spec.split_once('@')?;
+            // `./.github/actions/...` is ours, and a SHA pin has no major to read.
+            let major = version.trim().strip_prefix('v')?;
+            let major = major.split('.').next()?.parse().ok()?;
+            Some((name.trim().to_owned(), major))
+        })
+        .collect()
+}
+
+pub(crate) fn check_actions_on_node24(root: &Path) -> Result<(), Vec<String>> {
+    let mut problems = Vec::new();
+    let mut seen = 0usize;
+    for path in yaml_under(&root.join(".github")) {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        for (name, major) in actions_used(&text) {
+            let Some((_, min)) = NODE24_MAJOR.iter().find(|(n, _)| *n == name) else {
+                continue;
+            };
+            seen += 1;
+            if major < *min {
+                problems.push(format!(
+                    "{rel}: {name}@v{major} targets Node 20 — GitHub forces it onto \
+                     Node 24 and annotates every run. Use v{min} or newer."
+                ));
+            }
+        }
+    }
+    // A rename or a reindent that made this match nothing would pass silently.
+    if seen == 0 {
+        problems.push("no known actions found under .github — did the layout change?".into());
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
 /// Every `.yml`/`.yaml` under a directory, recursively, in a stable order.
 fn yaml_under(dir: &Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
