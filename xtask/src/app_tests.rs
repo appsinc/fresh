@@ -202,3 +202,52 @@ fn the_shipped_icon_exists() {
         head.len()
     );
 }
+
+/// **The icon sits on Apple's grid, with margin.**
+///
+/// The second defect in this file's subject: the first shipped `.icns` was
+/// built from *transparent* art, so the Dock showed a bare mark among
+/// squircles. The replacement was plated but **full-bleed** — 100% of its
+/// canvas — so in Finder it rendered larger than every neighbour and touched
+/// the edges of its 128pt slot while the Applications folder beside it had air
+/// around it. Both looked fine in isolation and wrong in a row.
+#[test]
+fn the_icon_leaves_the_margin_the_grid_expects() {
+    use super::{ICON_BODY, ICON_CANVAS};
+    assert_eq!(ICON_CANVAS, 1024);
+    assert_eq!(ICON_BODY, 824, "Apple's macOS icon body size");
+
+    // Centred: the margin divides evenly, or the art is off by half a pixel at
+    // every size the family is resampled to.
+    assert_eq!(
+        (ICON_CANVAS - ICON_BODY) % 2,
+        0,
+        "the margin must halve evenly"
+    );
+
+    let pct = 100.0 * f64::from(ICON_BODY) / f64::from(ICON_CANVAS);
+    assert!(
+        (80.0..=86.0).contains(&pct),
+        "the body is {pct:.1}% of the canvas — full-bleed art reads as a \
+         different size from every icon beside it"
+    );
+}
+
+/// The gridded source is committed at the canvas size, beside the `.icns`.
+///
+/// The `.icns` is a container and says nothing about margin on its own, so the
+/// source it was built from is what a reviewer can actually check.
+#[test]
+fn the_gridded_source_is_committed() {
+    let png = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask sits one level below the root")
+        .join("assets/App/Fresh-App-Grid-1024.png");
+    assert!(png.is_file(), "missing {}", png.display());
+    let bytes = std::fs::read(&png).expect("readable");
+    assert_eq!(&bytes[1..4], b"PNG", "not a PNG");
+    // PNG: 8-byte signature, then IHDR's length+type, then width/height.
+    let w = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+    let h = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+    assert_eq!((w, h), (super::ICON_CANVAS, super::ICON_CANVAS));
+}

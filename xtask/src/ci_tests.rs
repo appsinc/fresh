@@ -215,3 +215,51 @@ fn the_parse_sees_every_job() {
         );
     }
 }
+
+/// **No two jobs share a cache key.**
+///
+/// This is the rule that makes the poisoning structurally impossible rather
+/// than merely guarded against: with per-job keys, a job that builds little
+/// can only ever starve itself.
+#[test]
+fn every_job_owns_its_cache_key() {
+    let text = std::fs::read_to_string(root().join(".github/workflows/ci.yml")).expect("readable");
+    let clashes = super::shared_cache_keys(&text);
+    assert!(clashes.is_empty(), "{clashes:?}");
+
+    // The check must be looking at real keys, not an empty parse.
+    let keys: Vec<String> = super::jobs_of(&text)
+        .into_iter()
+        .filter_map(|j| j.cache)
+        .collect();
+    assert!(
+        keys.len() >= 5,
+        "only {} cached jobs found: {keys:?}",
+        keys.len()
+    );
+}
+
+/// Two jobs on one key is caught.
+#[test]
+fn a_shared_cache_key_is_caught() {
+    let shared = "
+  lint:
+    steps:
+      - uses: ./.github/actions/setup
+        with:
+          cache: native
+      - run: just lint
+  test:
+    steps:
+      - uses: ./.github/actions/setup
+        with:
+          cache: native
+      - run: just test
+";
+    let found = super::shared_cache_keys(shared);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("lint") && found[0].contains("test"),
+        "{found:?}"
+    );
+}

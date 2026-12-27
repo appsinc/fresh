@@ -210,13 +210,38 @@ fn non_building_savers(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// **Two jobs must not share a cache key.**
+///
+/// Cache keys are immutable, so a shared key is owned by whichever job
+/// finishes first — and that job is, by definition, the one that built the
+/// least. `fmt` claimed `native` with a bare registry index; once that was
+/// fixed `live` claimed it at five minutes with almost none of the native tree
+/// in it. `lint`, `test` and `goldens` each restored it, printed "Cache hit",
+/// and compiled 317 crates from `proc-macro2` anyway.
+///
+/// The symptom is silence: the cache reports a hit and the job succeeds. Only
+/// the clock says anything is wrong, and a slow CI job never looks like a bug.
+fn shared_cache_keys(text: &str) -> Vec<String> {
+    let mut by_key: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for job in jobs_of(text) {
+        if let Some(key) = job.cache {
+            by_key.entry(key).or_default().push(job.name);
+        }
+    }
+    by_key
+        .into_iter()
+        .filter(|(_, jobs)| jobs.len() > 1)
+        .map(|(key, jobs)| format!("`{key}` is claimed by {}", jobs.join(", ")))
+        .collect()
+}
+
 pub(crate) fn check_cache_savers_build(root: &Path) -> Result<(), Vec<String>> {
     let path = root.join(".github/workflows/ci.yml");
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) => return Err(vec![format!(".github/workflows/ci.yml: {e}")]),
     };
-    let problems: Vec<String> = non_building_savers(&text)
+    let mut problems: Vec<String> = non_building_savers(&text)
         .into_iter()
         .map(|job| {
             format!(
@@ -226,6 +251,14 @@ pub(crate) fn check_cache_savers_build(root: &Path) -> Result<(), Vec<String>> {
             )
         })
         .collect();
+    problems.extend(shared_cache_keys(&text).into_iter().map(|clash| {
+        format!(
+            "ci.yml: {clash}. A shared key is owned by whichever job finishes first — \
+             the one that built the least — and keys are immutable, so every other job \
+             restores its cache, reports a hit, and rebuilds anyway. Give each job its \
+             own key."
+        )
+    }));
     if problems.is_empty() {
         Ok(())
     } else {

@@ -185,3 +185,47 @@ proptest! {
         prop_assert_eq!(classes.len(), input.split_whitespace().count());
     }
 }
+
+/// **Canonical means one spelling, not a stable one.**
+///
+/// `0004-tailwind-subset.md`: "Any other order parses and is rewritten to
+/// canonical order on serialise." Two orderings of the same two utilities must
+/// therefore converge — and they must converge on the one CSS produces, where
+/// the shorthand is emitted first so the directional wins. Tailwind's own
+/// stylesheet orders `padding` before `padding-top` for exactly this reason,
+/// which is why `class="pt-6 p-4"` and `class="p-4 pt-6"` render identically
+/// in a browser.
+///
+/// This failed in both directions before the fix: `order` was derived from
+/// pointer identity in `STEMS`, so it silently fell back to `0` on one target
+/// (leaving written order untouched, so the two never converged) and resolved
+/// on another to `STEMS`' *matching* order, which is longest-first and so puts
+/// `pt` before `p` — making the shorthand win.
+#[test]
+fn conflicting_utilities_converge_on_one_canonical_spelling() {
+    let theme = doc::theme::Theme::parse(
+        "@theme {\n  --spacing-2: 8px;\n  --spacing-4: 16px;\n  --spacing-6: 24px;\n}\n",
+    );
+    for (a, b) in [
+        ("flex p-4 pt-6", "flex pt-6 p-4"),
+        ("p-4 px-2", "px-2 p-4"),
+        ("m-4 mt-6", "mt-6 m-4"),
+    ] {
+        let one = doc::class::parse(a, &theme).0.text();
+        let two = doc::class::parse(b, &theme).0.text();
+        assert_eq!(one, two, "`{a}` and `{b}` must serialise the same");
+    }
+}
+
+/// The shorthand is written **before** the side it is overridden by.
+#[test]
+fn a_shorthand_serialises_before_the_sides_that_override_it() {
+    let theme =
+        doc::theme::Theme::parse("@theme {\n  --spacing-4: 16px;\n  --spacing-6: 24px;\n}\n");
+    let text = doc::class::parse("pt-6 p-4", &theme).0.text();
+    let (p, pt) = (
+        text.find("p-4").expect("p-4 is kept"),
+        text.find("pt-6").expect("pt-6 is kept"),
+    );
+    assert!(p < pt, "the shorthand must come first, got {text:?}");
+}

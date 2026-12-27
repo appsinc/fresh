@@ -163,6 +163,25 @@ const BARE_GROUPS: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// How many shorthands override this stem — its depth in the cascade.
+///
+/// `p` is overridden by nothing (0), `px` by `p` (1), `pt` by `p` and `py` (2).
+/// Canonical serialisation orders ascending by this, so a shorthand is always
+/// written *before* the sides that override it and the narrower utility wins —
+/// which is what Tailwind's own stylesheet does, and why `class="pt-6 p-4"`
+/// and `class="p-4 pt-6"` render identically in a browser.
+///
+/// **Not the `STEMS` index.** That array is ordered longest-first so matching
+/// can prefer `pt` over `p` on `pt-6`, and matching order is the *opposite* of
+/// cascade order for this family. One array cannot serve both.
+#[must_use]
+pub fn override_depth(name: &str) -> usize {
+    SHORTHANDS
+        .iter()
+        .filter(|(_, overridden)| overridden.contains(&name))
+        .count()
+}
+
 /// Shorthand stems, and the stems each one also writes.
 ///
 /// Directional on purpose: `p` overrides `px`, and `px` does **not** override
