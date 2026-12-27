@@ -29,9 +29,17 @@ which is what D-079 means by done. Two defects were in the way and both are fixe
 client id transcribed with a `0` for the `O` (a 404 from GitHub), and `403 Missing or null
 Origin` on consent (D-082). Both passed every test and every deploy.
 
-Meanwhile **the other 63 v1 screens are static renders**. `apps/desktop` now has an HTTP
-client, the keychain and a working D-01; it still does not depend on `crates/sync`. A
-designer still cannot make a workspace or save a design.
+**What signing in now reaches (D-086).** The app opens a *document*, not a gate: a new
+account is given a project and a file the product names — `Inventive quartz` — and lands in
+the editor on it, with D-06 one key away listing what is really in the workspace. The
+desktop has an HTTP client, the keychain, a working D-01 and, for the first time, a
+**WebSocket to a document's Durable Object** through `crates/sync`. An edit made there
+survives a reconnect, proven from the desktop's own transport against the real route in
+`apps/api`'s live suite.
+
+Mind the gap in *that* sentence too: it is proven against `just dev-up`, and **production
+has neither `POST /start` nor `/internal/identity` deployed**. Meanwhile **the other 60-odd
+v1 screens are still static renders**, and nothing yet renames, moves or deletes a file.
 
 That gap is what **D-079** exists to close, and it decides what you work on — see below.
 
@@ -75,8 +83,10 @@ Three rules follow, and they are the point of the decision rather than decoratio
    the whole backend locally with no credentials; production is one `wrangler deploy` away.
 3. **One todo per screen**, named for it, not shipped until that screen works end to end.
 
-The order is the screen inventory in `docs/specs/0013-v1-screens.md`: `D-01 Login`,
-`D-02 Create account`, `D-03 First-run welcome`, `D-04 Connect your agent`, and on. The batch
+The order is the screen inventory in `docs/specs/0013-v1-screens.md`, as **D-086** reorders
+it: `D-01 Login`, then the landing — the editor on a real file, with `D-06 Dashboard` behind
+it — and then `D-04 Connect your agent`. `D-02 Create account` and `D-03 First-run welcome`
+move behind the landing, because sign-in opens a document rather than a gate. The batch
 build order in that spec is superseded.
 
 **Point at production while you work (D-080).** The app's defaults are
