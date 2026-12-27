@@ -200,7 +200,10 @@ pub(crate) fn check_actions_on_node24(root: &Path) -> Result<(), Vec<String>> {
 /// is left to fail.
 fn orphaned_suites(ci: &str, justfile: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for suite in ["goldens"] {
+    // **The same list the selector uses.** A second copy here would drift, and
+    // the drift is silent in the worst direction: the selector keeps a crate
+    // out of `just test` while this check no longer knows to look for its job.
+    for &suite in crate::affected::OWN_SUITE {
         let recipe = format!("just {suite}");
         if !ci.contains(&recipe) {
             out.push(format!(

@@ -50,7 +50,7 @@ const GLOBAL: &[&str] = &[
 /// Before this, `--workspace` swept `goldens` into the `test` job as well, so
 /// the suite ran twice: once in the job equipped for it, once in a job that
 /// could only fail.
-const OWN_SUITE: &[&str] = &["goldens"];
+pub(crate) const OWN_SUITE: &[&str] = &["goldens"];
 
 /// What to run, once the changed paths have been read.
 #[derive(Debug, PartialEq, Eq)]
