@@ -39,14 +39,14 @@ const TOLERANCE: u8 = 9;
 /// place the two renderers legitimately disagree.
 const MAX_DIFFERING: f64 = 0.04;
 
-fn artefact_dir(case: &str) -> std::path::PathBuf {
+fn artifact_dir(case: &str) -> std::path::PathBuf {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(|p| p.parent())
         .expect("the crate sits two levels under the root")
         .join("target/goldens")
         .join(case);
-    std::fs::create_dir_all(&dir).expect("artefact dir");
+    std::fs::create_dir_all(&dir).expect("artifact dir");
     dir
 }
 
@@ -60,7 +60,7 @@ fn the_canvas_paints_what_a_browser_paints() {
 
     let mut failures = Vec::new();
     for case in scene::cases() {
-        let dir = artefact_dir(case.name);
+        let dir = artifact_dir(case.name);
 
         let ours = offscreen::render(
             &gpu,
@@ -196,13 +196,13 @@ fn the_comparison_notices_a_wrong_colour() {
 
 #[test]
 fn the_png_encoder_round_trips_through_chrome() {
-    // Our encoder writes the artefacts a human reads on failure. If it were
+    // Our encoder writes the artifacts a human reads on failure. If it were
     // wrong, a real mismatch would be reported with unreadable evidence.
     // Chrome is the independent decoder: it opens our PNG and screenshots it.
     let Some(binary) = chrome::find() else {
         panic!("these tests need real Chrome — install it, or set CHROME to its path");
     };
-    let dir = artefact_dir("png-roundtrip");
+    let dir = artifact_dir("png-roundtrip");
 
     let mut pixels = Vec::new();
     for y in 0..8_u32 {
