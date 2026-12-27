@@ -6,6 +6,7 @@
 //!
 //! Run with `cargo xtask <command>`.
 
+mod affected;
 mod app;
 mod ci;
 mod dmg;
@@ -37,6 +38,7 @@ fn main() -> ExitCode {
         "migrate" => run_migrations(),
         "release" => release::run(&std::env::args().skip(2).collect::<Vec<_>>()),
         "app" => app::run(&std::env::args().skip(2).collect::<Vec<_>>()),
+        "affected" => affected::run(&std::env::args().skip(2).collect::<Vec<_>>()),
         "dmg" => dmg::run(&std::env::args().skip(2).collect::<Vec<_>>()),
         "help" | "--help" | "-h" => {
             println!("cargo xtask check    run every architecture guardrail");

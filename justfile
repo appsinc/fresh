@@ -26,6 +26,32 @@ lint:
 test:
     @if command -v cargo-nextest >/dev/null 2>&1; then cargo nextest run --workspace; else cargo test --workspace; fi
 
+# The suite, narrowed to what a change can have broken.
+#
+# **The cost here is the build, not the tests.** The whole suite runs in about
+# two and a half seconds; the minutes go on compiling 313 crates to get to it.
+# So this selects *crates to compile and test*, not tests to run — a change in
+# `xtask` compiles 1 crate instead of 313, in `desktop` 185.
+#
+# **It narrows backwards.** A change to `doc` does not mean "test doc": every
+# crate that compiles against it has had its behaviour changed underneath, so
+# the selection is the change plus everything that depends on it. And it fails
+# open — an unrecognised path, an empty diff, or any error at all selects the
+# whole workspace, because running too much costs minutes while running too
+# little reports green on code nobody compiled.
+#
+# `just test` stays the full run, and main uses it.
+test-affected base="origin/main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=$(cargo xtask affected --base "{{base}}")
+    echo "cargo nextest run $args"
+    if command -v cargo-nextest >/dev/null 2>&1; then
+      cargo nextest run $args
+    else
+      cargo test $args
+    fi
+
 # Everything CI runs. Run before you push.
 #
 # `test-live` is last because it is the only step needing Docker and wrangler;
