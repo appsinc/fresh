@@ -161,7 +161,12 @@ jobs:
           --health-cmd "pg_isready -U fresh"
           --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
+      # **Full history, because the selection is a diff.** `test-affected`
+      # compares against the merge base, and a shallow clone has no merge base
+      # to compare against — it would fail open and run everything, silently
+      # turning the narrowing off rather than reporting that it could not.
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
       - uses: ./.github/actions/setup
         with:
           cache: test
@@ -171,7 +176,22 @@ jobs:
       - uses: taiki-e/install-action@v2
         with: { tool: cargo-nextest }
       - run: just migrate
-      - run: just test
+
+      # **A pull request tests what it changed; main tests everything.**
+      #
+      # The selection is sound — it takes the change plus every crate that
+      # depends on it — but soundness rests on a dependency graph, and a graph
+      # is a model of the build rather than the build itself. Running the full
+      # suite on every merge means anything a model got wrong is caught on
+      # main, in the commit that caused it, instead of surfacing in a release.
+      #
+      # The cost of that choice is one full run per merge, not per push.
+      - name: Tests (narrowed to the change)
+        if: github.event_name == 'pull_request'
+        run: just test-affected "origin/${{ github.base_ref }}"
+      - name: Tests (everything)
+        if: github.event_name != 'pull_request'
+        run: just test
 
   # ---------------------------------------------------------------------------
   # The portable crates on the targets they claim beyond native.
