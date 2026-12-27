@@ -196,7 +196,17 @@ jobs:
         id: worker-build-cache
         uses: actions/cache@v4
         with:
-          path: ~/.cargo/bin/worker-build
+          # **The registry files, not just the binary.** `cargo install` keys
+          # off `.crates.toml`: with the binary restored and no record of
+          # installing it, cargo refuses with `error: binary ``worker-build``
+          # already exists in destination` — and `apps/api`'s build command
+          # joins the install to the build with `&&`, so the build never ran.
+          # Restoring the record too makes cargo's own idempotency work: it
+          # prints "already installed" and exits 0.
+          path: |
+            ~/.cargo/bin/worker-build
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
           key: worker-build-0.9.0-${{ runner.os }}
       - name: Install worker-build
         if: steps.worker-build-cache.outputs.cache-hit != 'true'
@@ -328,7 +338,17 @@ jobs:
         id: worker-build-cache
         uses: actions/cache@v4
         with:
-          path: ~/.cargo/bin/worker-build
+          # **The registry files, not just the binary.** `cargo install` keys
+          # off `.crates.toml`: with the binary restored and no record of
+          # installing it, cargo refuses with `error: binary ``worker-build``
+          # already exists in destination` — and `apps/api`'s build command
+          # joins the install to the build with `&&`, so the build never ran.
+          # Restoring the record too makes cargo's own idempotency work: it
+          # prints "already installed" and exits 0.
+          path: |
+            ~/.cargo/bin/worker-build
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
           key: worker-build-0.9.0-${{ runner.os }}
       - name: Install worker-build
         if: steps.worker-build-cache.outputs.cache-hit != 'true'
