@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.2-pre.1 — 2026-12-26
+
+### Fixed
+
+- **ci** — scope mold to the host triple, not every target
+- **ci** — give the live job the wasm target and a cached worker-build
+- **ci** — stop the dev-up diagnostic discarding its own log
+
+### Performance
+
+- **ci** — stop fmt poisoning the shared build cache
 ## 0.1.1-pre.1 — 2026-12-26
 
 ### Fixed
