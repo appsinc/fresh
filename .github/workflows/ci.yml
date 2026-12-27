@@ -80,8 +80,8 @@ jobs:
       rust: ${{ steps.filter.outputs.rust }}
       auth: ${{ steps.filter.outputs.auth }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dorny/paths-filter@v3
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
         id: filter
         with:
           filters: |
@@ -108,7 +108,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           cache: fmt
@@ -131,7 +131,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           cache: lint
@@ -161,7 +161,7 @@ jobs:
           --health-cmd "pg_isready -U fresh"
           --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           cache: test
@@ -182,7 +182,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           cache: wasm
@@ -194,7 +194,7 @@ jobs:
       # Building it from source cost 160s of every run before this.
       - name: Cache worker-build
         id: worker-build-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           # **The registry files, not just the binary.** `cargo install` keys
           # off `.crates.toml`: with the binary restored and no record of
@@ -238,11 +238,11 @@ jobs:
           --health-cmd "pg_isready -U fresh"
           --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: latest }
       - name: Cache bun modules
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: apps/auth/node_modules
           key: bun-${{ runner.os }}-${{ hashFiles('apps/auth/bun.lock') }}
@@ -264,7 +264,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           cache: goldens
@@ -282,9 +282,9 @@ jobs:
 
       - run: just goldens
 
-      - name: Golden artefacts
+      - name: Golden artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: goldens
           path: target/goldens
@@ -312,7 +312,7 @@ jobs:
           --health-cmd "pg_isready -U fresh"
           --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # **wasm32, because `apps/api` is a Rust Worker.** Its wrangler build
       # command is `worker-build --release`, which compiles to
       # wasm32-unknown-unknown. Without the target the stack never comes up and
@@ -325,7 +325,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: latest }
       - name: Cache bun modules
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: apps/auth/node_modules
           key: bun-${{ runner.os }}-${{ hashFiles('apps/auth/bun.lock') }}
@@ -336,7 +336,7 @@ jobs:
       # whichever runs first pays for it once.
       - name: Cache worker-build
         id: worker-build-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           # **The registry files, not just the binary.** `cargo install` keys
           # off `.crates.toml`: with the binary restored and no record of

@@ -58,7 +58,7 @@ impl Image {
     pub fn to_png(&self) -> Vec<u8> {
         let mut raw = Vec::with_capacity(self.pixels.len() + self.height as usize);
         for y in 0..self.height {
-            // Filter byte 0: no filtering. The point is a readable artefact,
+            // Filter byte 0: no filtering. The point is a readable artifact,
             // not a small one.
             raw.push(0);
             let start = (y as usize) * (self.width as usize) * 4;
