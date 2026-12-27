@@ -126,7 +126,28 @@ pub fn delete(account: &str) -> Result<(), SecretError> {
     imp::delete(account)
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+/// **Not on Linux, and the reason is not laziness.**
+///
+/// These exercise the host's real credential store. The Secret Service needs a
+/// daemon that owns `org.freedesktop.secrets` *and* a default collection, and
+/// a headless runner has neither. gnome-keyring will not create one without a
+/// GUI prompt — verified on Ubuntu 24.04: `--unlock` only unlocks a login
+/// keyring that already exists, and `CreateCollection` over D-Bus returns a
+/// prompt object that `gcr-prompter` then fails to display. The only way
+/// through is committing a pre-made keyring fixture, which is a credential
+/// store in the repository.
+///
+/// So they run where v1 ships — macOS, on the `platform` job, which greps its
+/// own output to prove the round trip really ran. Linux coverage lands with
+/// the Linux port itself (D-026, v1.1), which is when the fixture is worth
+/// building. `is_absent` above already carries the one Linux difference this
+/// search turned up.
+///
+/// **The exclusion is on the module, not the test.** Putting it on the `#[test]`
+/// left `use super::*` behind with nothing to use it, which is a hard error
+/// under `-D warnings` — and only on Linux, so a macOS clippy run says it is
+/// fine.
+#[cfg(all(test, not(target_arch = "wasm32"), not(target_os = "linux")))]
 mod tests {
     use super::*;
 
@@ -136,21 +157,6 @@ mod tests {
     /// Keychain accepts and returns the token, and a fake store would answer
     /// a question nobody asked. Uses its own account name so it cannot read or
     /// clobber a developer's real session.
-    ///
-    /// **Not on Linux, and the reason is not laziness.** The Secret Service
-    /// needs a daemon that owns `org.freedesktop.secrets` *and* a default
-    /// collection, and a headless runner has neither. gnome-keyring will not
-    /// create one without a GUI prompt — verified on Ubuntu 24.04:
-    /// `--unlock` only unlocks a login keyring that already exists, and
-    /// `CreateCollection` over D-Bus returns a prompt object that `gcr-prompter`
-    /// then fails to display. The only way through is committing a pre-made
-    /// keyring fixture, which is a credential store in the repository.
-    ///
-    /// So this runs where v1 ships — macOS, on the `platform` job — and Linux
-    /// coverage lands with the Linux port itself (D-026, v1.1), which is when
-    /// the fixture is worth building. `is_absent` above already carries the
-    /// one Linux difference this found.
-    #[cfg(not(target_os = "linux"))]
     #[test]
     fn a_secret_survives_a_round_trip_and_can_be_deleted() {
         let account = "test-round-trip";
