@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3-pre.1 — 2026-12-26
+
+### Fixed
+
+- **ci** — cache cargo's install record with the worker-build binary
 ## 0.1.2-pre.1 — 2026-12-26
 
 ### Fixed
