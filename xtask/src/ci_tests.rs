@@ -322,3 +322,27 @@ fn the_repo_pins_only_node24_actions() {
     }
     assert!(checked >= 10, "only {checked} known action uses found");
 }
+
+/// **An excluded suite that nothing runs is coverage silently gone.**
+#[test]
+fn an_orphaned_suite_is_caught() {
+    let good_just = "\ntest:\n    cargo nextest run --workspace --exclude goldens\n\ngoldens:\n    cargo test -p goldens\n";
+    let good_ci = "      - run: just goldens\n";
+    assert!(super::orphaned_suites(good_ci, good_just).is_empty());
+
+    // The job was deleted — nothing runs the suite at all.
+    assert!(!super::orphaned_suites("", good_just).is_empty());
+    // The exclusion was dropped — it runs twice, and fails without a GPU.
+    let no_exclude =
+        "\ntest:\n    cargo nextest run --workspace\n\ngoldens:\n    cargo test -p goldens\n";
+    assert!(!super::orphaned_suites(good_ci, no_exclude).is_empty());
+}
+
+/// The repo itself is wired correctly.
+#[test]
+fn the_excluded_suites_still_run_somewhere() {
+    let ci = std::fs::read_to_string(root().join(".github/workflows/ci.yml")).expect("readable");
+    let justfile = std::fs::read_to_string(root().join("justfile")).expect("readable");
+    let found = super::orphaned_suites(&ci, &justfile);
+    assert!(found.is_empty(), "{found:?}");
+}

@@ -51,6 +51,7 @@ fn crates(p: &Plan) -> BTreeSet<String> {
     match p {
         Plan::Crates(c) => c.clone(),
         Plan::Workspace(why) => panic!("expected a narrowed plan, got the workspace: {why}"),
+        Plan::Nothing => panic!("expected a narrowed plan, got nothing to run"),
     }
 }
 
@@ -199,7 +200,9 @@ fn the_owner_is_the_longest_matching_directory() {
 fn the_plan_turns_into_nextest_arguments() {
     assert_eq!(
         Plan::Workspace("x".into()).args(),
-        vec!["--workspace".to_owned()]
+        // `--exclude goldens` rides along: its tests need a real GPU adapter
+        // and belong to the job that installs one.
+        vec!["--workspace", "--exclude", "goldens"]
     );
     let args = Plan::Crates(BTreeSet::from(["doc".to_owned(), "web".to_owned()])).args();
     assert_eq!(args, vec!["-p", "doc", "-p", "web"]);
@@ -228,4 +231,56 @@ fn inversion_keeps_the_transitive_closure() {
     assert!(on_doc.contains("web"), "{on_doc:?}");
     // A crate nothing depends on has an entry, and it is empty.
     assert_eq!(rev.get("desktop"), Some(&BTreeSet::new()));
+}
+
+/// **`goldens` is never run by the general suite.**
+///
+/// It renders through a real GPU adapter, and only its own job installs one.
+/// `--workspace` swept it into the `test` job too, where it failed with `no
+/// GPU adapter — these tests need a real one` — and the goldens job had
+/// already run it properly, so the duplicate could only ever fail.
+#[test]
+fn the_gpu_suite_is_left_to_its_own_job() {
+    // Reached as a dependent of a change, it is dropped...
+    let got = crates(&plan(
+        &["crates/canvas/src/lib.rs".into()],
+        &{
+            let mut d = dirs();
+            d.insert("crates/goldens/".into(), "goldens".into());
+            d
+        },
+        &invert(&{
+            let mut g = graph();
+            g.insert("goldens".to_owned(), BTreeSet::from(["canvas".to_owned()]));
+            g
+        }),
+    ));
+    assert!(!got.contains("goldens"), "{got:?}");
+    assert!(got.contains("canvas") && got.contains("desktop"), "{got:?}");
+
+    // ...and the whole-workspace plan excludes it explicitly, because
+    // `--workspace` would otherwise include it.
+    let args = Plan::Workspace("x".into()).args();
+    assert_eq!(
+        args,
+        vec!["--workspace", "--exclude", "goldens"],
+        "{args:?}"
+    );
+}
+
+/// A change only the GPU suite covers runs nothing here, rather than everything.
+///
+/// `cargo nextest run` with no `-p` is not "no crates", so an empty selection
+/// has to be a decision the recipe can act on, not an empty argument list
+/// handed to cargo.
+#[test]
+fn a_gpu_only_change_selects_nothing() {
+    let mut d = dirs();
+    d.insert("crates/goldens/".into(), "goldens".into());
+    let mut g = graph();
+    g.insert("goldens".to_owned(), BTreeSet::new());
+
+    let got = plan(&["crates/goldens/tests/golden.rs".into()], &d, &invert(&g));
+    assert_eq!(got, Plan::Nothing, "{got:?}");
+    assert!(got.args().is_empty(), "an empty plan passes no arguments");
 }

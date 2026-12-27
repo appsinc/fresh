@@ -93,7 +93,7 @@ type Check = (&'static str, fn(&Path) -> Result<(), Vec<String>>);
 
 fn run_checks() -> ExitCode {
     let root = repo_root();
-    let checks: [Check; 15] = [
+    let checks: [Check; 16] = [
         ("renderer does not depend on rune", check_renderer_rune),
         ("portable crates stay portable", check_portable),
         ("apps/auth is the only JS package", check_single_js_package),
@@ -112,6 +112,10 @@ fn run_checks() -> ExitCode {
         ("cache savers actually build", ci::check_cache_savers_build),
         ("the icon source is the grid canvas", app::check_icon_grid),
         ("actions run on node 24", ci::check_actions_on_node24),
+        (
+            "no excluded suite is orphaned",
+            ci::check_no_orphaned_suites,
+        ),
     ];
 
     let mut failed = false;

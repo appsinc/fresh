@@ -23,8 +23,13 @@ lint:
     cargo clippy --workspace --all-targets -- -D warnings
 
 # Tests. Uses nextest when installed, falls back to cargo test.
+# **`goldens` is excluded, and has its own recipe.** It renders through a real
+# GPU adapter; CI has none, so `just goldens` runs in a job that installs
+# lavapipe first. Swept in here it fails with `no GPU adapter — these tests
+# need a real one`, in a job that was never set up to have one — and it ran
+# twice, since the goldens job already covers it. `just ci` runs both.
 test:
-    @if command -v cargo-nextest >/dev/null 2>&1; then cargo nextest run --workspace; else cargo test --workspace; fi
+    @if command -v cargo-nextest >/dev/null 2>&1; then cargo nextest run --workspace --exclude goldens; else cargo test --workspace --exclude goldens; fi
 
 # The suite, narrowed to what a change can have broken.
 #
@@ -45,6 +50,10 @@ test-affected base="origin/main":
     #!/usr/bin/env bash
     set -euo pipefail
     args=$(cargo xtask affected --base "{{base}}")
+    if [ -z "$args" ]; then
+      echo "nothing to run here — the change is covered by another job"
+      exit 0
+    fi
     echo "cargo nextest run $args"
     if command -v cargo-nextest >/dev/null 2>&1; then
       cargo nextest run $args
