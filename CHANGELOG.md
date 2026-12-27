@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.8-pre.1 — 2026-12-27
+
+### Added
+
+- **desktop** — let the file grid use the window it is given
+- **desktop** — sign-in lands in a file, and a dashboard that is real
+- **sync** — a native websocket transport for the desktop
+- **api** — a landing endpoint that makes the first project and file
+- **auth** — serve the names behind a token's ids
+- **ids** — name a new file instead of calling it Untitled
+
+### Fixed
+
+- **desktop** — a custom scene captured the sign-in screen, not its own
+
+### Changed
+
+- **client** — one connection state machine for both shells
 ## 0.1.7-pre.1 — 2026-12-26
 
 ### Fixed
