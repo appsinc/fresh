@@ -460,3 +460,97 @@ fn me_carries_the_names_behind_the_ids() {
     assert_eq!(body["workspace"], json!(null), "{body}");
     assert_eq!(body["workspaceName"], json!(null));
 }
+
+// --- the desktop's socket, against the real Durable Object (D-086) ----------
+
+/// The whole of what the landing screen needs, end to end.
+///
+/// `POST /start` for the file, then **the desktop's own transport** — the same
+/// `sync::NativeSocket` and `client::Live` the app runs — against the deployed
+/// route, a real token and a real Durable Object. Then it opens a *second*
+/// connection and reads the document back.
+///
+/// **The reconnect is the point.** A document that holds an edit for as long
+/// as the editor stays open is not a document that was saved; the second
+/// connection is the closest a test gets to quitting the app and launching it
+/// again, which is what D-079 asks a screen to prove.
+#[test]
+fn an_edit_from_the_desktops_own_transport_survives_a_reconnect() {
+    use client::{Command, Editor, Live, Place, ROOT, tree};
+    use std::time::{Duration, Instant};
+    use sync::{LOCAL_ACTOR, NativeSocket, Status, Transport};
+
+    /// Pump the link until `done`, or give up. The editor's frame does this;
+    /// a test has no frame, so it does it by hand.
+    fn until(
+        live: &mut Live<NativeSocket>,
+        what: &str,
+        mut done: impl FnMut(&mut Live<NativeSocket>) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut now = 0.0;
+        while Instant::now() < deadline {
+            now += 0.033;
+            live.tick(now);
+            if done(live) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    fn open(url: &str, token: &str) -> Live<NativeSocket> {
+        let mut live = Live::new(
+            Editor::new(LOCAL_ACTOR),
+            NativeSocket::connect(url, Some(token)),
+            url,
+        );
+        until(&mut live, "the socket to open", |l| {
+            l.transport_mut().is_open()
+        });
+        live
+    }
+
+    let person = account("socket");
+    let started = Call::post(API, "/start").bearer(&person.token).send();
+    assert_eq!(started.status, 201, "{}", started.body);
+    let file = started.json()["file"]["id"]
+        .as_str()
+        .expect("a file id")
+        .to_owned();
+
+    // `ws://`, because the local stack is http. The desktop derives this from
+    // its API base rather than from a second variable.
+    let url = format!("ws://localhost:8788/files/{file}/document");
+
+    let mut first = open(&url, &person.token);
+    assert!(
+        first.edit(Command::Insert {
+            parent: ROOT,
+            place: Place::Last,
+            props: vec![(tree::NAME.to_string(), "Landing proof".to_string())],
+        }),
+        "the editor refused an insert into an empty document"
+    );
+    // Synced means the room has acknowledged it, not that we sent it.
+    until(&mut first, "the room to acknowledge the edit", |l| {
+        l.status() == Status::Synced
+    });
+    drop(first);
+
+    // A second connection, as a relaunched app would make.
+    let mut again = open(&url, &person.token);
+    until(&mut again, "the document to arrive", |l| {
+        tree::rows(&l.editor)
+            .iter()
+            .any(|r| r.label == "Landing proof")
+    });
+
+    assert!(
+        tree::rows(&again.editor)
+            .iter()
+            .any(|r| r.label == "Landing proof"),
+        "the Durable Object did not keep the edit"
+    );
+}

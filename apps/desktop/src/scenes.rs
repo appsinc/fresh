@@ -275,6 +275,16 @@ use crate::{Scene, show_canvas};
 /// before `$setup` rather than after, so the six splash scenes can turn it back
 /// on for themselves.
 ///
+/// **Every scene clears the sign-in gate, and the custom ones did not.** The
+/// comment below records the gallery half of this; the `$ck` half had the same
+/// bug and nobody noticed for longer, because a gallery capture is compared to
+/// an artboard and a `live-*` capture is only ever looked at. `live-dark` and
+/// `live-light` were byte-identical pictures of the **sign-in screen** from the
+/// moment D-01 became the default, and the fidelity pass went on passing
+/// because it only checks which screen a scene *selects*. Clearing `auth_auto`
+/// belongs here for the same reason it is in the sign-in scenes: a capture must
+/// not depend on what production answers while it is being taken.
+///
 /// **A gallery scene clears the sign-in gate for the same reason, and that one
 /// was broken for three commits.** `signin` became `true` by default when D-01
 /// was wired up, and `view` returns D-01 before it reaches the gallery — so
@@ -312,6 +322,8 @@ macro_rules! scenes {
                 concat!($ck, "-dark"),
                 (|s: &mut State| {
                     s.splash_on = false;
+                    s.signin = false;
+                    s.auth_auto = false;
                     $setup(s);
                     s.theme = crate::theme::Theme::Dark;
                 }) as fn(&mut State),
@@ -320,6 +332,8 @@ macro_rules! scenes {
                 concat!($ck, "-light"),
                 (|s: &mut State| {
                     s.splash_on = false;
+                    s.signin = false;
+                    s.auth_auto = false;
                     $setup(s);
                     s.theme = crate::theme::Theme::Light;
                 }) as fn(&mut State),

@@ -339,6 +339,60 @@ mod tests {
         );
     }
 
+    /// A server that answers once, with whatever it was given.
+    ///
+    /// A real socket rather than a mocked `ureq`: what is being tested is how
+    /// this code reads an answer, and a double would only prove that the
+    /// double returns what it was told to.
+    fn one_answer(status: &'static str, body: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        std::thread::spawn(move || {
+            if let Ok((mut socket, _)) = listener.accept() {
+                let mut scratch = [0u8; 1024];
+                let _ = socket.read(&mut scratch);
+                let _ = socket.write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    #[test]
+    fn a_refused_token_is_told_apart_from_a_refused_request() {
+        // The two need different words because they have different fixes:
+        // one is "sign in again", the other is "you may not".
+        let api = Api::at(one_answer("401 Unauthorized", "{}"), "stale-token");
+        assert_eq!(api.start(), Err(ApiError::Unauthorized));
+
+        let api = Api::at(one_answer("402 Payment Required", "{}"), "t");
+        assert!(matches!(api.start(), Err(ApiError::Refused(_))));
+    }
+
+    #[test]
+    fn an_answer_that_is_not_json_is_unreadable_rather_than_a_crash() {
+        let api = Api::at(one_answer("200 OK", "<html>maintenance</html>"), "t");
+        assert!(matches!(api.start(), Err(ApiError::Unreadable(_))));
+    }
+
+    #[test]
+    fn a_server_that_is_not_there_is_unreachable_and_says_so() {
+        // Local-first: this is the offline case, and the screen says it in
+        // words rather than showing an empty dashboard.
+        let api = Api::at("http://127.0.0.1:1", "t");
+        let refused = api.start();
+        assert!(
+            matches!(refused, Err(ApiError::Unreachable(_))),
+            "{refused:?}"
+        );
+    }
+
     #[test]
     fn production_is_the_default_target() {
         // The same rule sign-in follows: reaching production takes nothing,

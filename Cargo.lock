@@ -26,6 +26,7 @@ version = "0.1.7-pre.1"
 dependencies = [
  "apiauth",
  "authz",
+ "client",
  "crdt",
  "docwire",
  "futures-util",
@@ -34,6 +35,7 @@ dependencies = [
  "mcp",
  "serde_json",
  "store",
+ "sync",
  "tokio-postgres",
  "wasm-bindgen-futures",
  "worker",

@@ -236,12 +236,19 @@ fn offline_api() -> api::Api {
     api::Api::at("http://127.0.0.1:1", "a-test-token")
 }
 
+/// A shell that has a session, as it is the moment sign-in finishes.
+fn signed_in() -> State {
+    State {
+        api: Some(offline_api()),
+        ..State::default()
+    }
+}
+
 #[test]
 fn opening_a_file_leaves_the_gate_and_lands_on_the_canvas() {
     // D-086 in one assertion: what follows sign-in is a document, not a
     // dashboard and not the screen that asked you to sign in.
-    let mut s = State::default();
-    s.api = Some(offline_api());
+    let mut s = signed_in();
     assert!(s.signin, "the app opens on the gate");
 
     s.open(file("file_1", "Inventive quartz"));
@@ -260,11 +267,10 @@ fn an_opened_file_starts_empty_for_the_room_to_fill() {
     // Not seeded: what is in the file is whatever the room says is in it, and
     // opening on a local fixture would show somebody else's artwork for a
     // frame before it was replaced.
-    let mut s = State::default();
+    let mut s = signed_in();
     let seeded = s.doc.editor.document().nodes().len();
     assert!(seeded > 0, "the local document has something in it");
 
-    s.api = Some(offline_api());
     s.open(file("file_1", "Unique zenith"));
 
     assert_eq!(
@@ -282,8 +288,7 @@ fn an_opened_file_starts_empty_for_the_room_to_fill() {
 
 #[test]
 fn the_document_socket_is_the_one_the_file_names() {
-    let mut s = State::default();
-    s.api = Some(offline_api());
+    let mut s = signed_in();
     s.open(file("file_7", "Optimistic castle"));
 
     assert_eq!(
@@ -298,8 +303,7 @@ fn the_document_socket_is_the_one_the_file_names() {
 
 #[test]
 fn d_moves_between_the_editor_and_the_dashboard() {
-    let mut s = State::default();
-    s.api = Some(offline_api());
+    let mut s = signed_in();
     s.open(file("file_1", "Inventive quartz"));
 
     assert_ne!(
@@ -327,27 +331,29 @@ fn the_dashboard_is_not_reachable_before_there_is_a_workspace() {
 
 #[test]
 fn a_project_filters_the_files_it_contains() {
-    let mut s = State::default();
-    s.workspace = api::Workspace {
-        me: api::Me::default(),
-        projects: vec![
-            api::Project {
-                id: "fold_1".into(),
-                name: "Drafts".into(),
-            },
-            api::Project {
-                id: "fold_2".into(),
-                name: "Marketing".into(),
-            },
-        ],
-        files: vec![
-            file("file_1", "Inventive quartz"),
-            api::FileRow {
-                id: "file_2".into(),
-                name: "Unique zenith".into(),
-                project: Some("fold_2".into()),
-            },
-        ],
+    let mut s = State {
+        workspace: api::Workspace {
+            me: api::Me::default(),
+            projects: vec![
+                api::Project {
+                    id: "fold_1".into(),
+                    name: "Drafts".into(),
+                },
+                api::Project {
+                    id: "fold_2".into(),
+                    name: "Marketing".into(),
+                },
+            ],
+            files: vec![
+                file("file_1", "Inventive quartz"),
+                api::FileRow {
+                    id: "file_2".into(),
+                    name: "Unique zenith".into(),
+                    project: Some("fold_2".into()),
+                },
+            ],
+        },
+        ..State::default()
     };
 
     assert_eq!(

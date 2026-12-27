@@ -23,11 +23,11 @@ const fn layer_kind(kind: Kind) -> LayerKind {
     }
 }
 
-pub(super) fn left_rail(p: Palette, editor: &Editor) -> El {
+pub(super) fn left_rail(p: Palette, editor: &Editor, file: &str) -> El {
     let mut layers = col().key("layers").w_full().gap(1.0).px(space::S3);
     for (i, row) in tree::rows(editor).into_iter().enumerate() {
         layers = layers.child(layer_row(
-            Box::leak(format!("l{i}").into_boxed_str()),
+            &format!("l{i}"),
             &row.label,
             row.depth,
             layer_kind(row.kind),
@@ -45,7 +45,10 @@ pub(super) fn left_rail(p: Palette, editor: &Editor) -> El {
                 .h(32.0)
                 .center_y()
                 .px(space::S5)
-                .child(text("Checkout flow").font(ui_style()).color(c(p.text))),
+                // The file's own name, from the server. The tab above says it
+                // too, and a rail that disagreed with the tab would be the
+                // same defect this panel's doc comment below already records.
+                .child(text(file.to_owned()).font(ui_style()).color(c(p.text))),
             section_header("pages-h", "PAGES", p),
             col()
                 .key("pages")
@@ -449,7 +452,7 @@ pub(super) fn node_selected(p: Palette) -> El {
                 .key("body")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(p, &crate::document::seeded()))
+                .child(left_rail(p, &crate::document::seeded(), "Checkout flow"))
                 .child(canvas(p, true))
                 .child(live_inspector(
                     p,
@@ -474,7 +477,11 @@ pub(super) fn nothing_selected(p: Palette) -> El {
                 .key("body")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(p, &crate::document::seeded_unselected()))
+                .child(left_rail(
+                    p,
+                    &crate::document::seeded_unselected(),
+                    "Checkout flow",
+                ))
                 .child(canvas(p, false))
                 .child(right_inspector(p, None)),
         )
@@ -508,7 +515,10 @@ pub(super) fn with_panels(
         .key("body")
         .w_full()
         .grow(1.0)
-        .child(rail_override.unwrap_or_else(|| left_rail(p, &crate::document::seeded())))
+        .child(
+            rail_override
+                .unwrap_or_else(|| left_rail(p, &crate::document::seeded(), "Checkout flow")),
+        )
         .child(canvas(p, true))
         .child(inspector_override.unwrap_or_else(|| {
             live_inspector(
@@ -593,7 +603,7 @@ pub(crate) fn live(
                 .key("body")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(p, editor))
+                .child(left_rail(p, editor, file))
                 .child(live_canvas(p))
                 .child(live_inspector(p, editor, field, active)),
         )

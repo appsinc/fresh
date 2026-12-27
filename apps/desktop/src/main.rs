@@ -20,6 +20,7 @@ mod live;
 mod mcp;
 mod scenes;
 mod screens;
+mod session;
 mod signin;
 mod splash;
 mod theme;
@@ -221,117 +222,6 @@ impl State {
         }
         self.auth = signin::SignIn::Waiting;
         self.auth_rx = Some(spawn(self.waker.clone(), move || auth::sign_in(provider)));
-    }
-
-    fn sign_out(&mut self) {
-        let _ = auth::sign_out();
-        self.auth = signin::SignIn::Idle;
-        self.api = None;
-        self.file = None;
-        self.workspace = api::Workspace::default();
-        self.trouble = None;
-        self.signin = true;
-        // Back to a local document. The socket goes with the session: a room
-        // still being read by an editor nobody is signed into would be a token
-        // outliving its sign-out.
-        let (editor, seed) = document::seeded_with_ops();
-        self.agent.reset(&seed);
-        self.doc = client::Live::new(editor, NativeSocket::offline(), "offline");
-    }
-
-    /// Signed in. Ask where to land, and what the dashboard will need.
-    ///
-    /// Two requests rather than one: the landing is what the person is waiting
-    /// for and the workspace is what they will want *next*, so the file opens
-    /// without waiting on a list it does not need.
-    fn signed_in(&mut self, session: &auth::Session) {
-        let api = api::Api::new(session.access_token.clone());
-        self.trouble = None;
-        self.landing_rx = Some(spawn(self.waker.clone(), {
-            let api = api.clone();
-            move || api.start()
-        }));
-        self.workspace_rx = Some(spawn(self.waker.clone(), {
-            let api = api.clone();
-            move || api.workspace()
-        }));
-        self.api = Some(api);
-    }
-
-    /// Ask again for what the dashboard draws.
-    ///
-    /// Called after opening, because a file that was just created is not in
-    /// the list that was fetched before it existed — and a dashboard missing
-    /// the file you are looking at is the kind of wrong that costs trust in
-    /// everything else on the screen.
-    fn refresh(&mut self) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        self.workspace_rx = Some(spawn(self.waker.clone(), move || api.workspace()));
-    }
-
-    /// Make a file and open it.
-    ///
-    /// The server names it (D-086), so this sends no name — and it lands in
-    /// whichever project the dashboard is showing, because that is where the
-    /// person is looking.
-    fn new_file(&mut self) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        let project = self.project.clone();
-        self.landing_rx = Some(spawn(self.waker.clone(), move || {
-            api.create_file(project.as_deref())
-                .map(|file| api::Landing {
-                    file,
-                    created: true,
-                })
-        }));
-    }
-
-    /// Open a file: a socket to its Durable Object, and an empty document for
-    /// the room to fill.
-    ///
-    /// **Empty, not seeded.** What is in the file is whatever the room says is
-    /// in it; opening on a local fixture would show the person a document that
-    /// is about to be replaced, and for one frame they would be looking at
-    /// somebody else's artwork.
-    fn open(&mut self, file: api::FileRow) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        let url = api.document_url(&file.id);
-        let mut socket = NativeSocket::connect(&url, Some(api.token()));
-        // Without this the room's messages sit in the inbox until something
-        // else causes a frame — a document that updates only when you touch it
-        // (`handoff.md`), which reads as a broken network and is not one.
-        if let Some(waker) = self.waker.clone() {
-            socket.on_message(std::sync::Arc::new(move || waker()));
-        }
-
-        // The room assigns the actor; `LOCAL_ACTOR` is what an optimistic
-        // local edit carries until it does (D-062).
-        let mut doc = client::Live::new(client::Editor::new(sync::LOCAL_ACTOR), socket, url);
-        doc.set_name(
-            self.workspace
-                .me
-                .name
-                .clone()
-                .unwrap_or_else(|| "Editor".to_owned()),
-        );
-        doc.connect();
-
-        // The agent sees the document the designer opened, and nothing of the
-        // one they left.
-        self.agent.reset(&[]);
-        self.doc = doc;
-        self.file = Some(file);
-        self.refresh();
-        self.signin = false;
-        self.live = true;
-        self.place = Place::Editor;
-        self.edits += 1;
     }
 
     /// The editor with its local MCP transports running.
@@ -723,8 +613,8 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.agent.record(&arrived);
         s.edits += 1;
     }
-    changed |= landing(s);
-    changed |= workspace(s);
+    changed |= session::landing(s);
+    changed |= session::workspace(s);
 
     let Some(rx) = s.auth_rx.as_ref() else {
         return animating || changed;
@@ -754,65 +644,6 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             s.auth_rx = None;
             true
         }
-    }
-}
-
-/// Collect the landing, and open what it names (D-086).
-fn landing(s: &mut State) -> bool {
-    use std::sync::mpsc::TryRecvError;
-
-    let Some(rx) = s.landing_rx.as_ref() else {
-        return false;
-    };
-    match rx.try_recv() {
-        Ok(Ok(landing)) => {
-            s.landing_rx = None;
-            s.open(landing.file);
-            true
-        }
-        Ok(Err(e)) => {
-            // **Local-first: this is not a wall.** The editor stays on the
-            // local document and says what went wrong, rather than leaving
-            // somebody looking at a sign-in screen that has already succeeded.
-            s.landing_rx = None;
-            s.trouble = Some(e.to_string());
-            s.signin = false;
-            s.live = true;
-            true
-        }
-        Err(TryRecvError::Empty) => false,
-        Err(TryRecvError::Disconnected) => {
-            s.landing_rx = None;
-            s.trouble = Some("Opening your file stopped unexpectedly.".to_owned());
-            true
-        }
-    }
-}
-
-/// Collect what the dashboard draws.
-fn workspace(s: &mut State) -> bool {
-    use std::sync::mpsc::TryRecvError;
-
-    let Some(rx) = s.workspace_rx.as_ref() else {
-        return false;
-    };
-    match rx.try_recv() {
-        Ok(Ok(workspace)) => {
-            // The editor announces the person by name once there is one.
-            if let Some(name) = workspace.me.name.clone() {
-                s.doc.set_name(name);
-            }
-            s.workspace = workspace;
-            s.workspace_rx = None;
-            true
-        }
-        // A dashboard nobody has asked for yet: worth a line in the log and
-        // not worth a screen. The landing above is the one being waited on.
-        Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
-            s.workspace_rx = None;
-            false
-        }
-        Err(TryRecvError::Empty) => false,
     }
 }
 

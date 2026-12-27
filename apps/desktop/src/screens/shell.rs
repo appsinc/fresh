@@ -25,7 +25,7 @@ pub(super) fn editor_with(p: Palette, key: &'static str, overlay: Option<El>, st
                 .key("b")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(p, &crate::document::seeded()))
+                .child(left_rail(p, &crate::document::seeded(), "Checkout flow"))
                 .child(canvas(p, true))
                 .child(right_inspector(p, Some("Button · Primary"))),
         )

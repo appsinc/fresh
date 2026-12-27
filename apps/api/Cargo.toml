@@ -25,6 +25,13 @@ store.workspace = true
 wasm-bindgen-futures = "0.4"
 worker.workspace = true
 
+# The desktop's half of the document socket, exercised against this Worker's
+# real Durable Object by `tests/live.rs`. Native only and test only: the Worker
+# itself never opens a socket to anything (D-086).
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+client.workspace = true
+sync.workspace = true
+
 [lints]
 workspace = true
 
