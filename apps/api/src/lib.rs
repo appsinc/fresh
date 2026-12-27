@@ -58,9 +58,22 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
                         .map(|r| r.with_status(status));
                 }
             };
+            // The names behind those ids, from apps/auth over the binding —
+            // the rail says "Puru's workspace", and a token carries ids only
+            // (D-086).
+            let identity = auth::fetch_identity(
+                &ctx.env,
+                &authed.caller.user_id,
+                authed.caller.workspace_id.as_deref(),
+            )
+            .await;
+
             Response::from_json(&serde_json::json!({
                 "user": authed.caller.user_id,
                 "workspace": authed.caller.workspace_id,
+                "name": identity.user_name,
+                "email": identity.email,
+                "workspaceName": identity.workspace_name,
                 "role": authed.caller.role.map(|r| r.as_stored()),
                 "may": {
                     "read":   authed.caller.may(Capability::FileRead),
@@ -72,6 +85,9 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
                 },
             }))
         })
+        // Where a client goes after sign-in: the file to open, and the
+        // project and file themselves when the workspace has neither (D-086).
+        .post_async("/start", routes::start)
         // Files: the control plane. Every one behind the extractor.
         .get_async("/files", routes::list)
         .post_async("/files", routes::create)

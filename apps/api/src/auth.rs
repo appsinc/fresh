@@ -247,3 +247,62 @@ pub(crate) fn refusal(error: &AuthError) -> (u16, String) {
     };
     (status, message.to_owned())
 }
+
+/// The display names behind a token's ids, from `apps/auth` over the service
+/// binding (D-086).
+///
+/// A token carries `sub` and `org` and no names, deliberately: a name in a
+/// token goes stale the moment somebody renames a workspace. But the
+/// dashboard's rail says *Puru's workspace*, and `user` and `organization`
+/// are `apps/auth`'s tables — this Worker never reads them directly (D-027,
+/// D-028). So it asks.
+///
+/// Every failure is [`Identity::default`]: a sidebar missing a name is a
+/// smaller harm than a 500 on the endpoint a client calls to find out whether
+/// its token works at all.
+#[derive(Default)]
+pub(crate) struct Identity {
+    pub(crate) user_name: Option<String>,
+    pub(crate) email: Option<String>,
+    pub(crate) workspace_name: Option<String>,
+}
+
+pub(crate) async fn fetch_identity(
+    env: &Env,
+    user_id: &str,
+    workspace_id: Option<&str>,
+) -> Identity {
+    let Ok(auth) = env.service("FRESH_AUTH") else {
+        return Identity::default();
+    };
+    let mut url = format!("https://auth/internal/identity?user={user_id}");
+    if let Some(workspace) = workspace_id {
+        url.push_str("&workspace=");
+        url.push_str(workspace);
+    }
+    let Ok(request) = Request::new(&url, worker::Method::Get) else {
+        return Identity::default();
+    };
+    let Ok(mut response) = auth.fetch_request(request).await else {
+        return Identity::default();
+    };
+    let Ok(body) = response.text().await else {
+        return Identity::default();
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&body) else {
+        return Identity::default();
+    };
+
+    let string = |value: &serde_json::Value| value.as_str().map(std::string::ToString::to_string);
+    Identity {
+        user_name: parsed.get("user").and_then(|u| u.get("name")).and_then(string),
+        email: parsed
+            .get("user")
+            .and_then(|u| u.get("email"))
+            .and_then(string),
+        workspace_name: parsed
+            .get("workspace")
+            .and_then(|w| w.get("name"))
+            .and_then(string),
+    }
+}
