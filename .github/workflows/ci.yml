@@ -111,7 +111,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
-          cache: native
+          cache: fmt
           # `cargo fmt --check` compiles nothing, so this job must not write the
           # shared key — it finishes first and would claim it with an empty cache.
           save: "false"
@@ -134,7 +134,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
-          cache: native
+          cache: lint
           components: clippy
           reclaim: "true"
       - run: just lint
@@ -164,7 +164,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
-          cache: native
+          cache: test
           reclaim: "true"
       # `just test` prefers nextest when it is installed, and nextest runs the
       # suite across every core rather than one.
@@ -267,7 +267,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
-          cache: native
+          cache: goldens
           reclaim: "true"
 
       # A runner has no GPU, so Vulkan needs a software implementation —
@@ -319,7 +319,7 @@ jobs:
       # the only symptom is a three-minute wait and an empty log.
       - uses: ./.github/actions/setup
         with:
-          cache: native
+          cache: live
           targets: wasm32-unknown-unknown
           reclaim: "true"
       - uses: oven-sh/setup-bun@v2

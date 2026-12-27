@@ -7,9 +7,19 @@ description: >
 inputs:
   cache:
     description: >
-      The rust-cache shared key. Jobs that build the same target share one, so a
-      parallel fan-out restores one cache rather than filling the 10 GB budget
-      with near-identical copies.
+      The rust-cache shared key — **the job's own name**, not a key shared
+      across jobs.
+
+      Sharing one `native` key across five jobs looked like thrift and was the
+      opposite. Cache keys are immutable, so the *first* job to finish owns the
+      entry: `fmt` claimed it with a bare registry index, and once that was
+      fixed `live` claimed it at 5 minutes with a cache holding almost none of
+      the native tree that `lint`, `test` and `goldens` need. Every one of them
+      restored it, printed "Cache hit", and compiled from scratch anyway.
+
+      Per-job keys cost more storage — roughly 1 GB each, inside the 10 GB
+      budget, and GitHub evicts least-recently-used — and buy each job a cache
+      that actually matches the build it is about to do.
     required: true
   targets:
     description: Extra rustup targets, space separated.
@@ -97,6 +107,21 @@ runs:
     # rejects the flag outright — `rust-lld: error: unknown argument:
     # -fuse-ld=mold`. That broke `wasm` and `test-wasm` while leaving every
     # native job green, so the failure looked unrelated to the linker change.
+    # **Debug info is most of what a CI build spends.** Full `debug = 2` makes
+    # every rlib carry DWARF that nothing here reads, and then makes the linker
+    # walk it. `line-tables-only` keeps file and line in a panic backtrace —
+    # which is the only part of it a failing test actually uses — and drops the
+    # rest. Incremental state is pure cost in CI: it is never reused across
+    # runners, and it inflates what the cache has to carry.
+    - name: Build settings for CI
+      shell: bash
+      run: |
+        {
+          echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only"
+          echo "CARGO_PROFILE_TEST_DEBUG=line-tables-only"
+          echo "CARGO_INCREMENTAL=0"
+        } >> "$GITHUB_ENV"
+
     - name: Link with mold
       shell: bash
       run: |
