@@ -191,6 +191,53 @@ pub(crate) fn check_actions_on_node24(root: &Path) -> Result<(), Vec<String>> {
     }
 }
 
+/// **A suite excluded from `just test` must still be run by something.**
+///
+/// `goldens` is excluded because it needs a real GPU adapter and only its own
+/// job installs one. That exclusion is correct and is also exactly how
+/// coverage disappears: drop the job, or rename its recipe, and the tests stop
+/// running everywhere at once — with every gate still green, because nothing
+/// is left to fail.
+fn orphaned_suites(ci: &str, justfile: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    // **The same list the selector uses.** A second copy here would drift, and
+    // the drift is silent in the worst direction: the selector keeps a crate
+    // out of `just test` while this check no longer knows to look for its job.
+    for &suite in crate::affected::OWN_SUITE {
+        let recipe = format!("just {suite}");
+        if !ci.contains(&recipe) {
+            out.push(format!(
+                "`{suite}` is excluded from `just test` but no CI job runs `{recipe}`"
+            ));
+        }
+        if !justfile.contains(&format!("\n{suite}:")) {
+            out.push(format!(
+                "`{suite}` is excluded from `just test` but has no recipe"
+            ));
+        }
+        if !justfile.contains(&format!("--exclude {suite}")) {
+            out.push(format!(
+                "`{suite}` has its own job but `just test` no longer excludes it — \
+                 its tests will run twice, and fail in the job without a GPU"
+            ));
+        }
+    }
+    out
+}
+
+pub(crate) fn check_no_orphaned_suites(root: &Path) -> Result<(), Vec<String>> {
+    let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
+        .map_err(|e| vec![format!("ci.yml: {e}")])?;
+    let justfile = std::fs::read_to_string(root.join("justfile"))
+        .map_err(|e| vec![format!("justfile: {e}")])?;
+    let problems = orphaned_suites(&ci, &justfile);
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
 /// Every `.yml`/`.yaml` under a directory, recursively, in a stable order.
 fn yaml_under(dir: &Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();

@@ -23,8 +23,13 @@ lint:
     cargo clippy --workspace --all-targets -- -D warnings
 
 # Tests. Uses nextest when installed, falls back to cargo test.
+# **`goldens` is excluded, and has its own recipe.** It renders through a real
+# GPU adapter; CI has none, so `just goldens` runs in a job that installs
+# lavapipe first. Swept in here it fails with `no GPU adapter — these tests
+# need a real one`, in a job that was never set up to have one — and it ran
+# twice, since the goldens job already covers it. `just ci` runs both.
 test:
-    @if command -v cargo-nextest >/dev/null 2>&1; then cargo nextest run --workspace; else cargo test --workspace; fi
+    @if command -v cargo-nextest >/dev/null 2>&1; then cargo nextest run --workspace --exclude goldens; else cargo test --workspace --exclude goldens; fi
 
 # The suite, narrowed to what a change can have broken.
 #
@@ -45,6 +50,10 @@ test-affected base="origin/main":
     #!/usr/bin/env bash
     set -euo pipefail
     args=$(cargo xtask affected --base "{{base}}")
+    if [ -z "$args" ]; then
+      echo "nothing to run here — the change is covered by another job"
+      exit 0
+    fi
     echo "cargo nextest run $args"
     if command -v cargo-nextest >/dev/null 2>&1; then
       cargo nextest run $args
@@ -346,6 +355,50 @@ dev: dev-up
     @echo "api  http://localhost:8788"
     @echo "auth http://localhost:8787"
     @echo "logs target/api.log, target/auth.log — `just dev-stop` to stop"
+
+# **The CI gates, on the OS that runs them.** Run this before pushing.
+#
+# Every gate run on a Mac is evidence about a Mac. Four separate failures
+# reached CI because they were checked here and only break there: a keychain
+# with no Secret Service, goldens with no GPU, a `use super::*` left unused by
+# a Linux-only `cfg`, and a clippy lint. Each cost a push, a wait and a read to
+# learn one fact.
+#
+# Mirrors `.github/workflows/ci.yml`: the same toolchain, the same system
+# libraries, lavapipe for the goldens' Vulkan device, real Chrome for their
+# pixel diff, and a Postgres sidecar for `crates/store`. amd64 even on Apple
+# Silicon, because the runners are x86_64 and Chrome ships for amd64 only.
+#
+# The cargo cache lives in a volume, so the first run is slow and the rest are
+# not. `just ci-linux-rebuild` after changing the image.
+ci-linux:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    docker image inspect fresh-ci >/dev/null 2>&1 \
+      || docker build -f docker/ci-linux.Dockerfile -t fresh-ci docker/
+    docker volume create fresh-ci-target >/dev/null
+    docker volume create fresh-ci-cargo  >/dev/null
+    docker network create fresh-ci-net   >/dev/null 2>&1 || true
+    docker rm -f fresh-ci-pg >/dev/null 2>&1 || true
+    docker run -d --name fresh-ci-pg --network fresh-ci-net \
+      -e POSTGRES_USER=fresh -e POSTGRES_PASSWORD=fresh -e POSTGRES_DB=fresh \
+      --health-cmd "pg_isready -U fresh" --health-interval 2s \
+      postgres:18-alpine >/dev/null
+    for i in $(seq 1 30); do
+      [ "$(docker inspect -f '{{{{.State.Health.Status}}}}' fresh-ci-pg)" = healthy ] && break
+      sleep 1
+    done
+    docker run --rm -v "$PWD":/w -w /w --network fresh-ci-net \
+      -v fresh-ci-target:/t -v fresh-ci-cargo:/root/.cargo/registry \
+      -e CARGO_TARGET_DIR=/t \
+      -e DATABASE_URL=postgresql://fresh:fresh@fresh-ci-pg:5432/fresh \
+      fresh-ci bash docker/ci-linux.sh
+    code=$?
+    docker rm -f fresh-ci-pg >/dev/null 2>&1 || true
+    exit $code
+
+ci-linux-rebuild:
+    docker build --no-cache -f docker/ci-linux.Dockerfile -t fresh-ci docker/
 
 # Bring the stack up in the background and wait until both Workers answer.
 #

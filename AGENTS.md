@@ -282,12 +282,64 @@ are called out below.
 | `apps/auth` | Integration against real Postgres. The OAuth 2.1 flow end to end, including a real agent harness completing MCP authorization |
 | `apps/desktop`, `apps/web` | End-to-end with scripted input through Rune's headless driver, covering one important failure or recovery path, not just the happy one |
 
+### Green on your machine is not green
+
+**CI runs on Linux. Your laptop is a Mac. A gate you ran here is evidence about
+here, and nothing else.** This is not a theoretical distinction — four separate
+failures reached CI in one session because they were checked on macOS and only
+break on Linux:
+
+| what broke | why macOS said it was fine |
+|---|---|
+| the keychain round trip | macOS always has a Keychain; a runner has no Secret Service |
+| the goldens | macOS has a GPU; a runner needs lavapipe installed |
+| `use super::*` left unused by a Linux-only `cfg` | on macOS the test exists, so the import is used |
+| a clippy `single_element_loop` | never run with the right exit check — see below |
+
+Each one cost a push, a wait, and a read to learn a single fact. **Do not use
+CI as your test loop.**
+
+- **`just ci-linux` before you push**, for anything touching CI config, `cfg`
+  attributes, platform code, or a dependency. It runs the gates in a container
+  that mirrors `.github/workflows/ci.yml` — same toolchain and system
+  libraries, lavapipe for the goldens' Vulkan device, real Chrome for their
+  pixel diff, a Postgres sidecar for `crates/store`. First run is slow; the
+  cargo cache is a volume, so the rest are not.
+- **Run both.** `just ci` on the Mac and `just ci-linux` in the container. A
+  change can break either, and the two do not substitute for one another.
+- **Fix, verify, *then* open the PR.** Not push-and-see. A PR opened before the
+  gates pass makes CI the loop again, and every iteration costs a round trip
+  rather than a minute.
+
+### Check the exit code, not the output
+
+**`cmd | tail -2 && echo "clean"` reports `tail`'s exit status, which is always
+zero.** That line printed "clippy clean" through a clippy that was exiting 101,
+and the lint reached CI. A pipeline's status is its *last* stage unless you ask
+for otherwise.
+
+```sh
+cmd >/dev/null 2>&1; echo "exit=$?"        # the status, unambiguously
+set -o pipefail                            # or make the pipeline tell the truth
+```
+
+The same trap, one layer out: `2>/dev/null >&2` sends *both* streams to
+`/dev/null`, because redirections apply left to right. `just dev-up` hid its own
+log that way for three CI runs. `cargo xtask check` guards that one.
+
 ### Rules
 
 - **Do not mark a todo complete, claim a feature works, or make a completion commit** while
   a required test is missing, skipped, or failing.
-- **`just ci` must be green before you say done.** Read its output; do not infer from a
-  command exiting quietly.
+- **`just ci` must be green before you say done**, and `just ci-linux` too for
+  anything in the table above. Read the output *and* the exit code; do not infer
+  from a command exiting quietly.
+- **Skip a test only when no environment can run it.** If one job can be given
+  what it needs, give it to exactly one job and keep the test out of the others —
+  `goldens` has a GPU and runs nowhere else. A genuine skip (the Linux Secret
+  Service needs a GUI prompt to create a keyring) must be paired with a job that
+  *does* run it and an assertion that it ran, or the coverage is gone and every
+  gate stays green.
 - **A test category may be omitted only when it is technically inapplicable**, and the
   specific reason goes in the todo *before* implementation. Scope, time, and "I tested it
   by hand" are not reasons.

@@ -186,6 +186,9 @@ impl Client {
 /// instant, and a test that waits a flat 50ms is a test that is flaky on a
 /// loaded machine and slow on an idle one.
 async fn settle(clients: &mut [&mut Client]) {
+    // Same trap as `settle_presence`: an empty first poll means "not yet", not
+    // "done". Quiet has to hold for several passes in a row before it counts.
+    let mut quiet_run = 0;
     for _ in 0..200 {
         tokio::time::sleep(Duration::from_millis(5)).await;
         let mut quiet = true;
@@ -197,7 +200,8 @@ async fn settle(clients: &mut [&mut Client]) {
                 quiet = false;
             }
         }
-        if quiet {
+        quiet_run = if quiet { quiet_run + 1 } else { 0 };
+        if quiet_run >= QUIET_PASSES {
             return;
         }
     }
@@ -437,22 +441,35 @@ impl Client {
 }
 
 /// Wait until every client has drained whatever the socket delivered.
+///
+/// **"Nothing arrived" is not "everything arrived".** This polled for 5ms and
+/// treated an empty receive as settled — so on a machine slow enough that the
+/// first message had not landed yet, it returned immediately and declared
+/// success, and the assertion that followed saw an empty peer list. It failed
+/// that way inside an emulated container and would fail the same way on a
+/// loaded runner; the speed of the machine was deciding whether the test
+/// passed.
+///
+/// So quiet only counts once something has actually been delivered, and it has
+/// to stay quiet for several consecutive passes. A run where nothing ever
+/// arrives now exhausts the budget and the caller's assertion fails loudly,
+/// rather than passing on a technicality.
+const QUIET_PASSES: u32 = 3;
+
 async fn settle_presence(clients: &mut [&mut Client]) {
+    let mut delivered = false;
+    let mut quiet_run = 0;
     for _ in 0..200 {
         tokio::time::sleep(Duration::from_millis(5)).await;
         let mut quiet = true;
         for client in clients.iter_mut() {
-            if client.link.receive().is_empty() {
-                continue;
+            if !client.link.receive().is_empty() {
+                quiet = false;
+                delivered = true;
             }
-            quiet = false;
         }
-        if quiet {
-            // One more pass: a message may have landed during the sleep.
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            for client in clients.iter_mut() {
-                client.link.receive();
-            }
+        quiet_run = if quiet { quiet_run + 1 } else { 0 };
+        if delivered && quiet_run >= QUIET_PASSES {
             return;
         }
     }
