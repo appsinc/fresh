@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.7-pre.1 — 2026-12-26
+
+### Fixed
+
+- **sync** — settle on delivery, not on silence
+- **xtask** — one list of own-suite crates, and make clippy pass
+- **platform** — exclude the keychain tests at the module, not the test
+- **platform** — Linux reports a missing secret as a storage failure
+- **ci** — leave the GPU suite to the job that has a GPU
 ## 0.1.5-pre.1 — 2026-12-26
 
 ### Performance
