@@ -389,8 +389,43 @@ jobs:
   # job is a pass — the `changes` filter is what decided to skip it — but a
   # failed or cancelled one is not.
   # ---------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
+  # The host credential store, on a host that has one.
+  #
+  # `crates/platform` keeps the session token in the real keychain and its
+  # round trip refuses to mock that — a fake store answers a question nobody
+  # asked. A Linux runner cannot provide one headlessly: gnome-keyring needs a
+  # default collection, and creating one returns a D-Bus prompt that
+  # `gcr-prompter` cannot display without an X server. Rather than commit a
+  # pre-made keyring fixture for a platform v1 does not ship, this runs on the
+  # one it does (D-026). Linux coverage lands with the Linux port.
+  #
+  # Small on purpose: `platform` is a leaf crate, so this is a short job on an
+  # expensive runner rather than a long one.
+  # ---------------------------------------------------------------------------
+  platform:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: platform-macos
+          prefix-key: v1
+          cache-on-failure: true
+      - run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
+      # The Keychain test must actually run here — this is the only job that
+      # can run it at all, so a silent zero would mean no coverage anywhere.
+      - name: Keychain round trip
+        run: |
+          out=$(cargo test -p platform -- --nocapture 2>&1); echo "$out"
+          echo "$out" | grep -q 'a_secret_survives_a_round_trip_and_can_be_deleted ... ok' \
+            || { echo "::error::the keychain round trip did not run on macOS"; exit 1; }
+
   ci:
-    needs: [changes, fmt, lint, test, wasm, auth, goldens, live]
+    needs: [changes, fmt, lint, test, wasm, auth, goldens, live, platform]
     if: always()
     runs-on: ubuntu-latest
     steps:
