@@ -1,4 +1,5 @@
-//! The document, live.
+//! The document, live: one `Editor`, one connection, and the state machine
+//! between them.
 //!
 //! Holds the `Editor` — one document, with selection, history and command
 //! validation attached — and a [`sync::Link`], which owns the outbound queue
@@ -9,24 +10,13 @@
 //! the ops for the room. There is no privileged channel, which is the same rule
 //! that governs MCP (D-020).
 
-use client::{Command, Editor};
+use alloc::string::String;
+use alloc::vec::Vec;
+
 use docwire::Cursor;
-use sync::{Announcer, Link, Presence, Status, Transport};
+use sync::{Announcer, Link, Presence, Reopen, Status, Transport};
 
-#[cfg(not(target_arch = "wasm32"))]
-use sync::Loopback;
-#[cfg(target_arch = "wasm32")]
-use sync::SocketTransport;
-
-/// The transport this build uses.
-///
-/// A browser gets a real socket. A native build — which exists so the logic
-/// below is testable with `cargo test` rather than only in a browser — gets the
-/// in-process `Loopback`, which is the same `Transport` the offline suite uses.
-#[cfg(target_arch = "wasm32")]
-pub(crate) type Wire = SocketTransport;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) type Wire = Loopback;
+use crate::{Command, Editor};
 
 /// How long to wait before the first reconnection attempt, in seconds.
 const FIRST_RETRY: f64 = 0.5;
@@ -39,14 +29,16 @@ const LONGEST_RETRY: f64 = 8.0;
 
 /// A document and its connection.
 ///
-/// `Debug` by hand because the wake callback is a trait object with no
-/// `Debug`, and what a reader wants to know about it is whether it is set —
-/// a `Live` with no wake is a tab that will stop updating.
-pub struct Live {
+/// `Debug` by hand because `Editor` is large and a dump of the whole document
+/// is not what anybody reading a log wants; what they want is where the link
+/// is and how many edits have landed.
+pub struct Live<T: Transport + Reopen> {
     pub editor: Editor,
-    pub link: Link<Wire>,
+    pub link: Link<T>,
     /// Edits applied since the last redraw, so a caller knows to repaint.
     pub revision: u64,
+    /// Ops that arrived from the room and have not been handed on yet.
+    arrived: Vec<crdt::Op>,
     /// Where the room is, kept so a dropped socket can be reopened.
     url: String,
     /// What `is_open` said last tick, to catch the edge.
@@ -55,15 +47,10 @@ pub struct Live {
     retry_at: Option<f64>,
     /// Consecutive failed attempts, for the backoff.
     attempts: u32,
+    /// Why the last attempt could not be started, when there was a reason.
+    last_reopen: Option<String>,
     /// This editor's own presence, and the throttle on announcing it.
     announcer: Announcer,
-    /// Asks the host for a frame when a message lands.
-    ///
-    /// Kept here rather than only on the transport because a reconnect builds
-    /// a **new** transport, and one that cannot wake the host is a tab that
-    /// silently stops updating from the moment it reconnects.
-    #[cfg(target_arch = "wasm32")]
-    wake: Option<sync::Wake>,
     /// The document area's rect in **window points**, `[x, y, w, h]`, learned
     /// from layout. Zero-sized until it has been laid out once.
     surface: [f32; 4],
@@ -83,7 +70,7 @@ pub struct Live {
 /// being inlined at the two call sites.
 pub(crate) const DOC: [f32; 2] = [1440.0, 900.0];
 
-impl core::fmt::Debug for Live {
+impl<T: Transport + Reopen + core::fmt::Debug> core::fmt::Debug for Live<T> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let mut s = f.debug_struct("Live");
         s.field("link", &self.link)
@@ -94,43 +81,49 @@ impl core::fmt::Debug for Live {
             .field("attempts", &self.attempts)
             .field("announcer", &self.announcer)
             .field("surface", &self.surface);
-        #[cfg(target_arch = "wasm32")]
-        s.field("wake", &self.wake.is_some());
         s.finish_non_exhaustive()
     }
 }
 
-impl Live {
+impl<T: Transport + Reopen> Live<T> {
+    /// A document and the link it is edited over.
+    ///
+    /// `url` is what the status strip shows and what a log line names. The
+    /// transport knows how to dial itself again, so this is a label rather
+    /// than a mechanism — `Loopback` passes "loopback" and means it.
     #[must_use]
-    pub fn new(editor: Editor, wire: Wire) -> Self {
+    pub fn new(editor: Editor, wire: T, url: impl Into<String>) -> Self {
         let was_open = wire.is_open();
-        let url = wire_url(&wire);
+        let url = url.into();
         Self {
             editor,
             link: Link::new(wire),
             revision: 0,
+            arrived: Vec::new(),
             url,
             was_open,
             retry_at: None,
             attempts: 0,
+            last_reopen: None,
             announcer: Announcer::new("Editor"),
-            #[cfg(target_arch = "wasm32")]
-            wake: None,
             surface: [0.0; 4],
         }
     }
 
-    /// Give the host something to be woken by.
+    /// The transport, for the one thing only a shell can do: hand it
+    /// something to wake the host with.
     ///
-    /// **The editor is only live once this is set.** Messages arrive on the
-    /// browser's event loop and an idle host has no reason to run, so without
-    /// it the socket is drained only when something else causes a frame — and
-    /// the symptom is a tab that updates the instant you touch it and never
-    /// otherwise. That looks like a network fault and is not one.
-    #[cfg(target_arch = "wasm32")]
-    pub fn woken_by(&mut self, wake: sync::Wake) {
-        self.link.transport_mut().on_message(wake.clone());
-        self.wake = Some(wake);
+    /// **The editor is only live once that is set.** Messages arrive on the
+    /// host's own event loop — a browser callback, a socket thread — and an
+    /// idle UI has no reason to run, so without a wake the inbox is drained
+    /// only when something *else* causes a frame. The symptom is a document
+    /// that updates the instant you touch it and never otherwise, which reads
+    /// as a network fault and is not one.
+    ///
+    /// The wake survives a reconnect because the transport carries it, not
+    /// because a caller remembers to re-attach it (`sync::Reopen`).
+    pub const fn transport_mut(&mut self) -> &mut T {
+        self.link.transport_mut()
     }
 
     /// What this editor calls itself.
@@ -272,39 +265,21 @@ impl Live {
         self.attempts
     }
 
-    /// Replace the transport with a fresh one, keeping the queue.
+    /// Try the room again, keeping the queue.
     ///
-    /// The queue lives in `Link`, not in the transport, which is exactly why a
-    /// socket can be thrown away and replaced without losing an edit.
-    #[cfg(target_arch = "wasm32")]
+    /// The queue lives in `Link` rather than in the transport, which is exactly
+    /// why a socket can be thrown away and replaced without losing an edit. How
+    /// a particular transport dials again is its own business (`sync::Reopen`)
+    /// — that is what lets one state machine serve a browser socket, a desktop
+    /// socket and the in-process loopback the tests run on.
     fn reopen(&mut self) {
-        // Close the old one first. Dropping it leaves a half-open socket until
-        // the browser collects it, and the room goes on fanning broadcasts at a
-        // connection nobody is reading — which it reports as "sending after
-        // closing", holding an actor id for an editor that has already left.
-        self.link.transport().close();
-        match Wire::open(&self.url) {
-            Ok(mut wire) => {
-                // The new socket needs the same wake as the old one, or the
-                // tab goes quiet from here on.
-                if let Some(wake) = self.wake.clone() {
-                    wire.on_message(wake);
-                }
-                *self.link.transport_mut() = wire;
-            }
-            Err(e) => web_sys::console::warn_1(&alloc_format(&format!(
-                "fresh: cannot reopen {}: {e}",
-                self.url
-            ))),
-        }
+        self.last_reopen = self.link.transport_mut().reopen().err();
     }
 
-    /// Natively there is no socket to rebuild, so the loopback is simply opened
-    /// again. The state machine above is the same either way, which is what
-    /// makes it testable with `cargo test`.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn reopen(&mut self) {
-        self.link.transport_mut().reconnect();
+    /// Why the last reconnection attempt could not even be started.
+    #[must_use]
+    pub fn last_reopen(&self) -> Option<&str> {
+        self.last_reopen.as_deref()
     }
 
     /// Run a command locally and queue what it produced.
@@ -314,12 +289,59 @@ impl Live {
     /// document before producing ops, so a refusal means the gesture did not
     /// apply, not that something broke.
     pub fn edit(&mut self, command: Command) -> bool {
-        let Ok(applied) = self.editor.run(command) else {
-            return false;
-        };
+        self.run(command).is_ok()
+    }
+
+    /// The same, for a caller that needs what the command produced.
+    ///
+    /// A gesture that re-creates a subtree gets fresh ids back and has to move
+    /// the selection onto them, so the `Applied` cannot be swallowed. **Going
+    /// through here rather than through `editor.run` is what puts the ops on
+    /// the wire** — an edit applied to the document and not recorded is an edit
+    /// only this machine will ever see.
+    ///
+    /// # Errors
+    /// The command's own refusal, unchanged.
+    pub fn run(&mut self, command: Command) -> Result<crate::editor::Applied, crate::Refusal> {
+        let applied = self.editor.run(command)?;
         self.link.record(&applied.ops);
         self.revision += 1;
-        true
+        Ok(applied)
+    }
+
+    /// Undo, and queue the ops that undoing produced.
+    ///
+    /// Undo is not a rewind of the room's log — it is new ops that happen to
+    /// reverse old ones (D-035), so they travel like any other edit.
+    pub fn undo(&mut self) -> Option<crate::editor::Applied> {
+        let applied = self.editor.undo()?;
+        self.link.record(&applied.ops);
+        self.revision += 1;
+        Some(applied)
+    }
+
+    /// Redo, with the same reasoning as [`Live::undo`].
+    pub fn redo(&mut self) -> Option<crate::editor::Applied> {
+        let applied = self.editor.redo()?;
+        self.link.record(&applied.ops);
+        self.revision += 1;
+        Some(applied)
+    }
+
+    /// Ops made locally but not by a command: the shell's own MCP server.
+    ///
+    /// Already stamped and already in the agent's log, so they are *applied*
+    /// rather than re-run — re-running them as commands would mint a second
+    /// set with new stamps. They are recorded all the same, because an agent's
+    /// edit is an edit: D-020 says local MCP is never a privileged path around
+    /// the CRDT, and a path that skipped the queue would be exactly that.
+    pub fn incorporate(&mut self, ops: &[crdt::Op]) {
+        if ops.is_empty() {
+            return;
+        }
+        self.editor.receive(ops);
+        self.link.record(ops);
+        self.revision += 1;
     }
 
     /// Take whatever arrived and apply it to the document.
@@ -333,7 +355,19 @@ impl Live {
         }
         self.editor.receive(&ops);
         self.revision += 1;
-        ops.len()
+        let landed = ops.len();
+        self.arrived.extend(ops);
+        landed
+    }
+
+    /// Ops that arrived from the room since this was last called.
+    ///
+    /// **A shell with a local MCP mount has to see these.** An agent reads the
+    /// document from an op log of its own, and a log that never hears about a
+    /// collaborator's edit is a second, quietly stale copy of the same file
+    /// (D-020). Draining rather than peeking, because they are delivered once.
+    pub fn drain_arrived(&mut self) -> Vec<crdt::Op> {
+        core::mem::take(&mut self.arrived)
     }
 
     #[must_use]
@@ -359,8 +393,7 @@ impl Live {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl Live {
+impl Live<sync::Loopback> {
     /// Drive the loopback by hand, for the tests below.
     pub fn pump(&mut self, replies: impl IntoIterator<Item = docwire::ServerMessage>) {
         for reply in replies {
@@ -381,26 +414,9 @@ impl Live {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod fixture;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod sync_tests;
-
-/// The URL a transport is pointed at.
-///
-/// A browser socket knows its own; the loopback has none to know, and the
-/// native build never reopens by URL.
-#[cfg(target_arch = "wasm32")]
-fn wire_url(wire: &Wire) -> String {
-    wire.url()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn wire_url(_wire: &Wire) -> String {
-    String::from("loopback")
-}
-
-#[cfg(target_arch = "wasm32")]
-fn alloc_format(message: &str) -> wasm_bindgen::JsValue {
-    wasm_bindgen::JsValue::from_str(message)
-}
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod presence_tests;

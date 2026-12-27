@@ -64,7 +64,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
 /// Everyone else's pointer, placed in window points.
 ///
 /// Empty until the document area has been laid out once — see
-/// [`crate::live::Live::to_screen`]. A cursor whose peer has no pointer over
+/// [`client::Live::to_screen`]. A cursor whose peer has no pointer over
 /// the document is not drawn at all; they are still in the avatar stack and
 /// the count, because they are still here.
 fn cursors(s: &State) -> Vec<El> {

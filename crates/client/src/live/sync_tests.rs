@@ -6,8 +6,9 @@
 //! the **people**.
 
 use super::*;
-use client::tree;
+use crate::tree;
 use docwire::ServerMessage;
+use sync::Loopback;
 use sync::{Reply, Room};
 
 /// The room is [`sync::Room`] — the same contract `crates/sync`'s socket
@@ -19,7 +20,7 @@ use sync::{Reply, Room};
 /// Carry everything this client sent to the room, and everything the room
 /// answered. Direct and broadcast both reach a single client; which is
 /// which is `room.rs`'s test, where it is observable.
-fn exchange(live: &mut Live, room: &mut Room, actor: u32) {
+fn exchange(live: &mut Live<Loopback>, room: &mut Room, actor: u32) {
     for message in live.outbound() {
         for reply in room.serve(actor, message) {
             // `Others` reaches every connection except the sender, and in
@@ -33,13 +34,13 @@ fn exchange(live: &mut Live, room: &mut Room, actor: u32) {
     }
 }
 
-fn open() -> Live {
-    let mut live = Live::new(crate::document::seeded(), Loopback::open());
+fn open() -> Live<Loopback> {
+    let mut live = Live::new(super::fixture::seeded(), Loopback::open(), "loopback");
     live.connect();
     live
 }
 
-fn rename(live: &mut Live, to: &str) -> bool {
+fn rename(live: &mut Live<Loopback>, to: &str) -> bool {
     let rows = tree::rows(&live.editor);
     let Some(row) = rows.iter().find(|r| r.selected) else {
         return false;
@@ -51,7 +52,7 @@ fn rename(live: &mut Live, to: &str) -> bool {
     })
 }
 
-fn label_of(live: &Live, node: crdt::NodeId) -> Option<String> {
+fn label_of(live: &Live<Loopback>, node: crdt::NodeId) -> Option<String> {
     tree::rows(&live.editor)
         .into_iter()
         .find(|r| r.node == node)
@@ -148,7 +149,7 @@ fn two_clients_editing_the_same_property_converge() {
 #[test]
 fn edits_made_offline_queue_and_flush_on_reconnect() {
     let mut room = Room::new();
-    let mut live = Live::new(crate::document::seeded(), Loopback::default());
+    let mut live = Live::new(super::fixture::seeded(), Loopback::default(), "loopback");
     assert_eq!(live.status(), Status::Offline);
 
     assert!(rename(&mut live, "Offline edit"));
@@ -166,7 +167,7 @@ fn edits_made_offline_queue_and_flush_on_reconnect() {
 
 #[test]
 fn the_status_strip_says_what_the_connection_is_doing() {
-    let mut live = Live::new(crate::document::seeded(), Loopback::default());
+    let mut live = Live::new(super::fixture::seeded(), Loopback::default(), "loopback");
     assert_eq!(live.status_label(), "offline");
 
     live.link.transport_mut().reconnect();
@@ -190,7 +191,7 @@ fn the_status_strip_says_what_the_connection_is_doing() {
 /// missed it would sit on an empty document forever.
 #[test]
 fn the_document_is_asked_for_when_the_socket_opens_not_when_it_is_made() {
-    let mut live = Live::new(crate::document::seeded(), Loopback::default());
+    let mut live = Live::new(super::fixture::seeded(), Loopback::default(), "loopback");
     assert!(live.outbound().is_empty(), "nothing to send while closed");
 
     live.link.transport_mut().reconnect();
@@ -208,7 +209,7 @@ fn the_document_is_asked_for_when_the_socket_opens_not_when_it_is_made() {
 #[test]
 fn a_dropped_socket_is_reopened_and_the_queue_goes_out() {
     let mut room = Room::new();
-    let mut live = Live::new(crate::document::seeded(), Loopback::open());
+    let mut live = Live::new(super::fixture::seeded(), Loopback::open(), "loopback");
     live.tick(0.0);
     let actor = room.join();
     exchange(&mut live, &mut room, actor);
@@ -240,7 +241,7 @@ fn a_dropped_socket_is_reopened_and_the_queue_goes_out() {
 /// A room that is simply gone must not be retried every frame forever.
 #[test]
 fn repeated_failures_back_off_to_a_ceiling() {
-    let mut live = Live::new(crate::document::seeded(), Loopback::open());
+    let mut live = Live::new(super::fixture::seeded(), Loopback::open(), "loopback");
     live.tick(0.0);
     live.link.transport_mut().disconnect();
     live.tick(0.0);

@@ -1,0 +1,402 @@
+//! What the shell asks `apps/api` for, and what it does with the answers.
+//!
+//! Three calls, and no more than the screens in hand need (D-079): the landing
+//! (`POST /start`), who the caller is (`GET /me`), and what is in the workspace
+//! (`GET /folders`, `GET /files`). Creating, renaming, moving and deleting are
+//! backlogged with the rest of file management.
+//!
+//! **Blocking, on a worker thread**, exactly like sign-in: `ureq` on a thread
+//! the UI does not wait for, rather than an async runtime inside Rune's event
+//! loop. The results arrive through the same `spawn` + `Waker` path the auth
+//! flow already uses.
+//!
+//! Decoded by hand from `serde_json::Value` rather than with derives, because
+//! `apps/desktop` deliberately carries no `serde` derive dependency and three
+//! endpoints do not justify one.
+
+use std::time::Duration;
+
+/// The API this build talks to. Production unless told otherwise (D-080).
+const PRODUCTION: &str = "https://api.freshdesign.ai";
+
+/// How long a call may take before the screen is told it failed.
+///
+/// Short enough that a person is not left watching a spinner, long enough for
+/// a cold Worker and a Hyperdrive connection on a bad network.
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Why a call did not answer, in words a screen can show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ApiError {
+    /// The network, or the server, or this machine. Local-first: not fatal.
+    Unreachable(String),
+    /// The token is gone or no longer accepted. The person signs in again.
+    Unauthorized,
+    /// The server answered, and said no.
+    Refused(String),
+    /// The server answered with something this build cannot read.
+    Unreadable(String),
+}
+
+impl core::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Unreachable(m) => write!(f, "Could not reach Fresh: {m}"),
+            Self::Unauthorized => write!(f, "This Mac is no longer signed in."),
+            Self::Refused(m) => write!(f, "{m}"),
+            Self::Unreadable(m) => write!(f, "Fresh answered with something unexpected: {m}"),
+        }
+    }
+}
+
+/// One file, as the dashboard and the editor need it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FileRow {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    /// The project it is filed under, if any.
+    pub(crate) project: Option<String>,
+}
+
+/// A project — `folder` in the schema, and never that word on screen (D-086).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Project {
+    pub(crate) id: String,
+    pub(crate) name: String,
+}
+
+/// Where sign-in lands: the file to open, and whether it had to be made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Landing {
+    pub(crate) file: FileRow,
+    /// True when this launch created the project and the file — a new account
+    /// seeing its first canvas rather than returning to one.
+    pub(crate) created: bool,
+}
+
+/// Who the caller is, with the names behind the ids.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Me {
+    pub(crate) name: Option<String>,
+    pub(crate) workspace: Option<String>,
+}
+
+/// Everything the dashboard draws.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Workspace {
+    pub(crate) me: Me,
+    pub(crate) projects: Vec<Project>,
+    pub(crate) files: Vec<FileRow>,
+}
+
+/// A caller, holding the base URL and the access token.
+#[derive(Debug, Clone)]
+pub(crate) struct Api {
+    base: String,
+    token: String,
+}
+
+/// The API base this build talks to. Production unless told otherwise.
+///
+/// An override exists for the test harness and for `just dev-up`; reaching
+/// production takes nothing, and leaving it takes a deliberate variable
+/// (D-080).
+pub(crate) fn base_url() -> String {
+    std::env::var("FRESH_API_URL").unwrap_or_else(|_| PRODUCTION.to_owned())
+}
+
+impl Api {
+    pub(crate) fn new(token: impl Into<String>) -> Self {
+        Self::at(base_url(), token)
+    }
+
+    /// The same, against a named API.
+    ///
+    /// A real injected dependency rather than a `cfg(test)` branch: the test
+    /// harness runs against `just dev-up` (D-080) and points here, and nothing
+    /// about the production path changes to allow it.
+    pub(crate) fn at(base: impl Into<String>, token: impl Into<String>) -> Self {
+        Self {
+            base: base.into(),
+            token: token.into(),
+        }
+    }
+
+    /// `POST /start` — the file to open, created if there is none (D-086).
+    pub(crate) fn start(&self) -> Result<Landing, ApiError> {
+        let body = self.call("POST", "/start")?;
+        let file = file_row(body.get("file").ok_or_else(|| missing("file"))?)?;
+        Ok(Landing {
+            file,
+            created: body
+                .get("created")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        })
+    }
+
+    /// `POST /files` — a new file, named by the server (D-086).
+    ///
+    /// The name is deliberately not ours to choose: one vocabulary, filled in
+    /// where the row is created, so the desktop, the browser and an agent over
+    /// MCP cannot drift into three.
+    pub(crate) fn create_file(&self, project: Option<&str>) -> Result<FileRow, ApiError> {
+        let body = match project {
+            Some(id) => serde_json::json!({ "folderId": id }),
+            None => serde_json::json!({}),
+        };
+        file_row(&self.send("/files", &body)?)
+    }
+
+    /// Everything the dashboard draws, in the two calls it takes.
+    ///
+    /// Sequential rather than concurrent: this runs on a worker thread nobody
+    /// is waiting on, and two threads to save one round trip is complexity
+    /// bought with nothing.
+    pub(crate) fn workspace(&self) -> Result<Workspace, ApiError> {
+        let me = self.call("GET", "/me")?;
+        let folders = self.call("GET", "/folders")?;
+        let files = self.call("GET", "/files")?;
+
+        Ok(Workspace {
+            me: Me {
+                name: string(&me, "name"),
+                workspace: string(&me, "workspaceName"),
+            },
+            projects: folders
+                .get("folders")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|f| {
+                            Some(Project {
+                                id: string(f, "id")?,
+                                name: string(f, "name")?,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            files: files
+                .get("files")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| list.iter().filter_map(|f| file_row(f).ok()).collect())
+                .unwrap_or_default(),
+        })
+    }
+
+    /// The document socket for a file.
+    ///
+    /// `https` becomes `wss` and `http` becomes `ws`, so the local stack and
+    /// production both work without a second variable to get wrong.
+    pub(crate) fn document_url(&self, file: &str) -> String {
+        let base = self
+            .base
+            .replacen("https://", "wss://", 1)
+            .replacen("http://", "ws://", 1);
+        format!("{base}/files/{file}/document")
+    }
+
+    pub(crate) fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// A POST with a body.
+    fn send(&self, path: &str, body: &serde_json::Value) -> Result<serde_json::Value, ApiError> {
+        let url = format!("{}{path}", self.base);
+        let sent = self
+            .agent()
+            .post(&url)
+            .header("authorization", &self.bearer())
+            .send_json(body);
+        self.read(sent)
+    }
+
+    /// One call, with the bearer token on it.
+    fn call(&self, method: &str, path: &str) -> Result<serde_json::Value, ApiError> {
+        let url = format!("{}{path}", self.base);
+        let agent = self.agent();
+
+        // An empty body on a POST, because `/start` takes no arguments: what
+        // to do is entirely decided by what the caller's workspace contains.
+        let sent = if method == "POST" {
+            agent
+                .post(&url)
+                .header("authorization", &self.bearer())
+                .send_empty()
+        } else {
+            agent
+                .get(&url)
+                .header("authorization", &self.bearer())
+                .call()
+        };
+
+        self.read(sent)
+    }
+
+    fn agent(&self) -> ureq::Agent {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(TIMEOUT))
+            .build()
+            .into()
+    }
+
+    /// One answer, as JSON or as words a screen can show.
+    fn read(
+        &self,
+        sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    ) -> Result<serde_json::Value, ApiError> {
+        let mut response = match sent {
+            Ok(response) => response,
+            // ureq surfaces a 4xx or 5xx as an error unless asked not to, and
+            // the two cases need different words: a refusal is the server
+            // working, an unreachable host is not.
+            Err(ureq::Error::StatusCode(401 | 403)) => return Err(ApiError::Unauthorized),
+            Err(ureq::Error::StatusCode(code)) => {
+                return Err(ApiError::Refused(format!("Fresh refused that ({code}).")));
+            }
+            Err(e) => return Err(ApiError::Unreachable(e.to_string())),
+        };
+
+        let text = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| ApiError::Unreadable(e.to_string()))?;
+        serde_json::from_str(&text).map_err(|e| ApiError::Unreadable(e.to_string()))
+    }
+
+    fn bearer(&self) -> String {
+        format!("Bearer {}", self.token)
+    }
+}
+
+/// One file from the JSON the API returns.
+pub(crate) fn file_row(value: &serde_json::Value) -> Result<FileRow, ApiError> {
+    Ok(FileRow {
+        id: string(value, "id").ok_or_else(|| missing("id"))?,
+        name: string(value, "name").unwrap_or_else(|| "Untitled".to_owned()),
+        project: string(value, "folderId"),
+    })
+}
+
+fn string(value: &serde_json::Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .map(std::string::ToString::to_string)
+}
+
+fn missing(what: &str) -> ApiError {
+    ApiError::Unreadable(format!("no {what} in the answer"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_landing_is_read_out_of_the_answer() {
+        let body = serde_json::json!({
+            "file": { "id": "file_1", "name": "Inventive quartz", "folderId": "fold_1" },
+            "project": { "id": "fold_1", "name": "Drafts" },
+            "created": true,
+        });
+        let file = file_row(body.get("file").unwrap()).expect("a file");
+        assert_eq!(file.name, "Inventive quartz");
+        assert_eq!(file.project.as_deref(), Some("fold_1"));
+    }
+
+    #[test]
+    fn a_file_with_no_name_is_still_a_file() {
+        // The name is the server's to give (D-086), but an answer that somehow
+        // lacks one must not cost the person their document.
+        let file = file_row(&serde_json::json!({ "id": "file_2" })).expect("a file");
+        assert_eq!(file.name, "Untitled");
+        assert_eq!(file.project, None);
+    }
+
+    #[test]
+    fn an_answer_with_no_id_is_unreadable_rather_than_guessed() {
+        let refused = file_row(&serde_json::json!({ "name": "Nameless" }));
+        assert!(matches!(refused, Err(ApiError::Unreadable(_))));
+    }
+
+    #[test]
+    fn the_document_socket_follows_the_scheme_it_was_given() {
+        // One variable, not two: a local stack is http and production is
+        // https, and getting the socket scheme wrong is a silent failure to
+        // connect that reads as the document being empty.
+        let api = Api::at("https://api.freshdesign.ai", "t");
+        assert_eq!(
+            api.document_url("file_1"),
+            "wss://api.freshdesign.ai/files/file_1/document"
+        );
+
+        let local = Api::at("http://localhost:8788", "t");
+        assert_eq!(
+            local.document_url("file_1"),
+            "ws://localhost:8788/files/file_1/document"
+        );
+    }
+
+    /// A server that answers once, with whatever it was given.
+    ///
+    /// A real socket rather than a mocked `ureq`: what is being tested is how
+    /// this code reads an answer, and a double would only prove that the
+    /// double returns what it was told to.
+    fn one_answer(status: &'static str, body: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        std::thread::spawn(move || {
+            if let Ok((mut socket, _)) = listener.accept() {
+                let mut scratch = [0u8; 1024];
+                let _ = socket.read(&mut scratch);
+                let _ = socket.write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    #[test]
+    fn a_refused_token_is_told_apart_from_a_refused_request() {
+        // The two need different words because they have different fixes:
+        // one is "sign in again", the other is "you may not".
+        let api = Api::at(one_answer("401 Unauthorized", "{}"), "stale-token");
+        assert_eq!(api.start(), Err(ApiError::Unauthorized));
+
+        let api = Api::at(one_answer("402 Payment Required", "{}"), "t");
+        assert!(matches!(api.start(), Err(ApiError::Refused(_))));
+    }
+
+    #[test]
+    fn an_answer_that_is_not_json_is_unreadable_rather_than_a_crash() {
+        let api = Api::at(one_answer("200 OK", "<html>maintenance</html>"), "t");
+        assert!(matches!(api.start(), Err(ApiError::Unreadable(_))));
+    }
+
+    #[test]
+    fn a_server_that_is_not_there_is_unreachable_and_says_so() {
+        // Local-first: this is the offline case, and the screen says it in
+        // words rather than showing an empty dashboard.
+        let api = Api::at("http://127.0.0.1:1", "t");
+        let refused = api.start();
+        assert!(
+            matches!(refused, Err(ApiError::Unreachable(_))),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn production_is_the_default_target() {
+        // The same rule sign-in follows: reaching production takes nothing,
+        // leaving it takes a deliberate variable (D-080).
+        assert_eq!(PRODUCTION, "https://api.freshdesign.ai");
+    }
+}

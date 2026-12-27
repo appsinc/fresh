@@ -46,11 +46,11 @@ pub(crate) fn focus_rows(editor: &client::Editor) -> Vec<Focus> {
 /// How many rows `Tab` cycles through. Never zero: the layout fields are
 /// always there, so the modulo is always safe.
 pub(crate) fn focus_len(s: &State) -> usize {
-    focus_rows(&s.editor).len()
+    focus_rows(&s.doc.editor).len()
 }
 
 pub(crate) fn focused(s: &State) -> Option<Focus> {
-    focus_rows(&s.editor).get(s.field).cloned()
+    focus_rows(&s.doc.editor).get(s.field).cloned()
 }
 
 /// The next value in a closed set, wrapping.

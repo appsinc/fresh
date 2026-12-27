@@ -343,3 +343,214 @@ fn the_auth_worker_is_reachable_on_its_own_port_too() {
     let reply = Call::get(AUTH, "/health").send();
     assert_eq!(reply.status, 200, "{}", reply.body);
 }
+
+// --- the landing: POST /start (D-086) ---------------------------------------
+
+#[test]
+fn a_new_account_lands_in_a_file_that_was_made_for_it() {
+    // The whole of D-086 in one request: a person who has just signed up has
+    // no workspace content at all, and what they should see next is a canvas.
+    let person = account("landing");
+
+    let started = Call::post(API, "/start").bearer(&person.token).send();
+    assert_eq!(started.status, 201, "{}", started.body);
+    let body = started.json();
+
+    assert_eq!(body["created"], json!(true));
+    assert_eq!(body["project"]["name"], json!("Drafts"));
+    // The file is *in* the project, not loose beside it.
+    assert_eq!(body["file"]["folderId"], body["project"]["id"]);
+
+    let name = body["file"]["name"].as_str().expect("a name");
+    assert_ne!(
+        name, "Untitled",
+        "a file nobody can tell apart from the next"
+    );
+    assert_eq!(
+        name.split(' ').count(),
+        2,
+        "expected a two-word name, got {name}"
+    );
+
+    // And it is a real row: readable by id, through Hyperdrive, afterwards.
+    let id = body["file"]["id"].as_str().expect("an id");
+    let fetched = Call::get(API, format!("/files/{id}"))
+        .bearer(&person.token)
+        .send();
+    assert_eq!(fetched.status, 200, "{}", fetched.body);
+    assert_eq!(fetched.json()["name"], json!(name));
+}
+
+#[test]
+fn starting_a_second_time_opens_the_same_file_rather_than_making_another() {
+    // Every launch calls this. A landing that created a file each time would
+    // give somebody who opens the app twice a day two hundred files a year.
+    let person = account("landing-twice");
+
+    let first = Call::post(API, "/start").bearer(&person.token).send();
+    assert_eq!(first.status, 201, "{}", first.body);
+    let second = Call::post(API, "/start").bearer(&person.token).send();
+    assert_eq!(second.status, 200, "{}", second.body);
+
+    assert_eq!(second.json()["created"], json!(false));
+    assert_eq!(second.json()["file"]["id"], first.json()["file"]["id"]);
+
+    let listed = Call::get(API, "/files").bearer(&person.token).send();
+    assert_eq!(
+        listed.json()["files"].as_array().expect("files").len(),
+        1,
+        "the landing made a second file: {}",
+        listed.body
+    );
+}
+
+#[test]
+fn one_persons_landing_is_never_another_persons_file() {
+    let alice = account("landing-alice");
+    let bob = account("landing-bob");
+
+    let hers = Call::post(API, "/start").bearer(&alice.token).send();
+    let his = Call::post(API, "/start").bearer(&bob.token).send();
+    assert_ne!(hers.json()["file"]["id"], his.json()["file"]["id"]);
+    assert_eq!(his.json()["created"], json!(true), "{}", his.body);
+
+    // Bob's token must not reach the file the landing made for Alice.
+    let id = hers.json()["file"]["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let peek = Call::get(API, format!("/files/{id}"))
+        .bearer(&bob.token)
+        .send();
+    assert_eq!(peek.status, 404, "{}", peek.body);
+}
+
+#[test]
+fn a_file_created_without_a_name_is_given_one() {
+    // The same vocabulary the landing uses, because it is the same code path:
+    // an agent creating a file over MCP gets a name a person can find again.
+    let person = account("unnamed");
+    let created = Call::post(API, "/files")
+        .bearer(&person.token)
+        .json(&json!({}))
+        .send();
+    assert_eq!(created.status, 201, "{}", created.body);
+
+    let name = created.json()["name"].as_str().expect("a name").to_owned();
+    assert_ne!(name, "Untitled");
+    assert_eq!(name.split(' ').count(), 2, "got {name}");
+}
+
+#[test]
+fn me_carries_the_names_behind_the_ids() {
+    // The service binding again, and a second route over it: the rail cannot
+    // say "Puru's workspace" from a token, because a token carries ids only.
+    let person = account("named");
+    let body = Call::get(API, "/me").bearer(&person.token).send().json();
+
+    assert_eq!(body["name"], json!("Test Person"));
+    assert_eq!(body["email"], json!(person.email));
+
+    // **And no workspace name, correctly.** A browser token minted from a
+    // session carries no `org` claim, so this caller is acting personally —
+    // `workspace` is null and naming one would be an invention. The desktop's
+    // OAuth token does carry `org` (`grant.ts`), which is the path the
+    // dashboard rail draws a workspace name on; `apps/auth`'s identity suite
+    // covers the lookup itself against real Postgres.
+    assert_eq!(body["workspace"], json!(null), "{body}");
+    assert_eq!(body["workspaceName"], json!(null));
+}
+
+// --- the desktop's socket, against the real Durable Object (D-086) ----------
+
+/// The whole of what the landing screen needs, end to end.
+///
+/// `POST /start` for the file, then **the desktop's own transport** — the same
+/// `sync::NativeSocket` and `client::Live` the app runs — against the deployed
+/// route, a real token and a real Durable Object. Then it opens a *second*
+/// connection and reads the document back.
+///
+/// **The reconnect is the point.** A document that holds an edit for as long
+/// as the editor stays open is not a document that was saved; the second
+/// connection is the closest a test gets to quitting the app and launching it
+/// again, which is what D-079 asks a screen to prove.
+#[test]
+fn an_edit_from_the_desktops_own_transport_survives_a_reconnect() {
+    use client::{Command, Editor, Live, Place, ROOT, tree};
+    use std::time::{Duration, Instant};
+    use sync::{LOCAL_ACTOR, NativeSocket, Status, Transport};
+
+    /// Pump the link until `done`, or give up. The editor's frame does this;
+    /// a test has no frame, so it does it by hand.
+    fn until(
+        live: &mut Live<NativeSocket>,
+        what: &str,
+        mut done: impl FnMut(&mut Live<NativeSocket>) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut now = 0.0;
+        while Instant::now() < deadline {
+            now += 0.033;
+            live.tick(now);
+            if done(live) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    fn open(url: &str, token: &str) -> Live<NativeSocket> {
+        let mut live = Live::new(
+            Editor::new(LOCAL_ACTOR),
+            NativeSocket::connect(url, Some(token)),
+            url,
+        );
+        until(&mut live, "the socket to open", |l| {
+            l.transport_mut().is_open()
+        });
+        live
+    }
+
+    let person = account("socket");
+    let started = Call::post(API, "/start").bearer(&person.token).send();
+    assert_eq!(started.status, 201, "{}", started.body);
+    let file = started.json()["file"]["id"]
+        .as_str()
+        .expect("a file id")
+        .to_owned();
+
+    // `ws://`, because the local stack is http. The desktop derives this from
+    // its API base rather than from a second variable.
+    let url = format!("ws://localhost:8788/files/{file}/document");
+
+    let mut first = open(&url, &person.token);
+    assert!(
+        first.edit(Command::Insert {
+            parent: ROOT,
+            place: Place::Last,
+            props: vec![(tree::NAME.to_string(), "Landing proof".to_string())],
+        }),
+        "the editor refused an insert into an empty document"
+    );
+    // Synced means the room has acknowledged it, not that we sent it.
+    until(&mut first, "the room to acknowledge the edit", |l| {
+        l.status() == Status::Synced
+    });
+    drop(first);
+
+    // A second connection, as a relaunched app would make.
+    let mut again = open(&url, &person.token);
+    until(&mut again, "the document to arrive", |l| {
+        tree::rows(&l.editor)
+            .iter()
+            .any(|r| r.label == "Landing proof")
+    });
+
+    assert!(
+        tree::rows(&again.editor)
+            .iter()
+            .any(|r| r.label == "Landing proof"),
+        "the Durable Object did not keep the edit"
+    );
+}

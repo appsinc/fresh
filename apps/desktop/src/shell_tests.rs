@@ -214,3 +214,155 @@ fn scenes_match_screens() {
         assert_eq!(s.theme, theme::Theme::Light);
     }
 }
+
+// --- the landing (D-086) ----------------------------------------------------
+
+use super::{Place, api, home};
+
+/// A file as the API returns one.
+fn file(id: &str, name: &str) -> api::FileRow {
+    api::FileRow {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        project: Some("fold_1".to_owned()),
+    }
+}
+
+/// An API that cannot answer, so nothing here reaches a network.
+///
+/// Port 1 on loopback: a real address with nothing behind it, which is the
+/// offline case the editor is built to treat as ordinary.
+fn offline_api() -> api::Api {
+    api::Api::at("http://127.0.0.1:1", "a-test-token")
+}
+
+/// A shell that has a session, as it is the moment sign-in finishes.
+fn signed_in() -> State {
+    State {
+        api: Some(offline_api()),
+        ..State::default()
+    }
+}
+
+#[test]
+fn opening_a_file_leaves_the_gate_and_lands_on_the_canvas() {
+    // D-086 in one assertion: what follows sign-in is a document, not a
+    // dashboard and not the screen that asked you to sign in.
+    let mut s = signed_in();
+    assert!(s.signin, "the app opens on the gate");
+
+    s.open(file("file_1", "Inventive quartz"));
+
+    assert!(!s.signin, "the gate is cleared by opening a file");
+    assert!(s.live, "and the live editor is what shows");
+    assert_eq!(s.place, Place::Editor);
+    assert_eq!(
+        s.file.as_ref().map(|f| f.name.as_str()),
+        Some("Inventive quartz")
+    );
+}
+
+#[test]
+fn an_opened_file_starts_empty_for_the_room_to_fill() {
+    // Not seeded: what is in the file is whatever the room says is in it, and
+    // opening on a local fixture would show somebody else's artwork for a
+    // frame before it was replaced.
+    let mut s = signed_in();
+    let seeded = s.doc.editor.document().nodes().len();
+    assert!(seeded > 0, "the local document has something in it");
+
+    s.open(file("file_1", "Unique zenith"));
+
+    assert_eq!(
+        s.doc.editor.document().nodes().len(),
+        0,
+        "the opened document is the server's, not the one we left"
+    );
+    // And the agent sees the same thing the designer does — an MCP mount still
+    // serving the previous file would be a second, stale copy (D-020).
+    assert!(
+        s.agent.drain().is_empty(),
+        "nothing from the previous document is staged for the new one"
+    );
+}
+
+#[test]
+fn the_document_socket_is_the_one_the_file_names() {
+    let mut s = signed_in();
+    s.open(file("file_7", "Optimistic castle"));
+
+    assert_eq!(
+        s.doc.url(),
+        "ws://127.0.0.1:1/files/file_7/document",
+        "the editor must open the room for the file it says it opened"
+    );
+    // Nothing is listening there, which is the offline case and not a failure
+    // state: the editor works and the queue stands.
+    assert!(!sync::Transport::is_open(s.doc.transport_mut()));
+}
+
+#[test]
+fn d_moves_between_the_editor_and_the_dashboard() {
+    let mut s = signed_in();
+    s.open(file("file_1", "Inventive quartz"));
+
+    assert_ne!(
+        navigate(&mut s, &Key::Text("d".into())),
+        Handled::No,
+        "d is ours"
+    );
+    assert_eq!(s.place, Place::Dashboard);
+    assert_ne!(
+        navigate(&mut s, &Key::Text("D".into())),
+        Handled::No,
+        "upper case too"
+    );
+    assert_eq!(s.place, Place::Editor);
+}
+
+#[test]
+fn the_dashboard_is_not_reachable_before_there_is_a_workspace() {
+    // An empty screen pretending to be a product is worse than no screen.
+    let mut s = State::default();
+    assert_eq!(s.place, Place::Editor);
+    navigate(&mut s, &Key::Text("d".into()));
+    assert_eq!(s.place, Place::Editor, "no account, no dashboard");
+}
+
+#[test]
+fn a_project_filters_the_files_it_contains() {
+    let mut s = State {
+        workspace: api::Workspace {
+            me: api::Me::default(),
+            projects: vec![
+                api::Project {
+                    id: "fold_1".into(),
+                    name: "Drafts".into(),
+                },
+                api::Project {
+                    id: "fold_2".into(),
+                    name: "Marketing".into(),
+                },
+            ],
+            files: vec![
+                file("file_1", "Inventive quartz"),
+                api::FileRow {
+                    id: "file_2".into(),
+                    name: "Unique zenith".into(),
+                    project: Some("fold_2".into()),
+                },
+            ],
+        },
+        ..State::default()
+    };
+
+    assert_eq!(
+        home::visible(&s).len(),
+        2,
+        "all files, with no project chosen"
+    );
+    s.project = Some("fold_2".into());
+    let shown = home::visible(&s);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].name, "Unique zenith");
+}

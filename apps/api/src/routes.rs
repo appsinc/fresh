@@ -119,10 +119,16 @@ pub(crate) async fn create(mut req: Request, ctx: RouteContext<()>) -> Result<Re
     };
 
     let body: serde_json::Value = req.json().await.unwrap_or(serde_json::Value::Null);
+    // Named here rather than by the client, so the desktop, the browser,
+    // `fresh.new` and an agent creating a file over MCP draw from one
+    // vocabulary instead of three (D-086).
+    let generated = new_file_name();
     let name = body
         .get("name")
         .and_then(serde_json::Value::as_str)
-        .unwrap_or("Untitled");
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(&generated);
     let folder = body.get("folderId").and_then(serde_json::Value::as_str);
     let owner = owner_of(&authed);
 
@@ -148,6 +154,93 @@ pub(crate) async fn create(mut req: Request, ctx: RouteContext<()>) -> Result<Re
     .await
     {
         Ok(file) => Response::from_json(&file_json(&file)).map(|r| r.with_status(201)),
+        Err(e) => Ok(store_error(&e)),
+    }
+}
+
+/// `POST /start` — where a client goes after sign-in (D-086).
+///
+/// Returns the file to open. When the caller has none — a new account, which
+/// is every account at some point — it creates the project and the file
+/// first, names the file itself, and says so.
+///
+/// **One endpoint rather than a sequence the client runs.** The alternative is
+/// `GET /files` → `POST /folders` → `POST /files` in each shell, which is the
+/// same three steps written twice and a first-run flow that can half-happen if
+/// the second call fails. Here, a client asks the question it actually has.
+///
+/// **Which file.** The newest, which on first run is the one just made. A true
+/// *most recently opened* needs a column and a client that reports opening,
+/// and neither exists yet — `0013-screen-d06-landing` says so rather than
+/// letting `createdAt` quietly pass for it.
+pub(crate) async fn start(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    // Listing is the capability this needs to answer at all. Creating is a
+    // *different* capability, checked below and only on the path that creates
+    // — a viewer may land in a file, and may not conjure one.
+    let (authed, client) = match ready(&req, &ctx, Route::ListFiles).await {
+        Ok(pair) => pair,
+        Err(response) => return Ok(response),
+    };
+    let owner = owner_of(&authed);
+
+    match store::list_files(&client, &owner, None).await {
+        Ok(files) => {
+            if let Some(file) = files.into_iter().next() {
+                return Response::from_json(&serde_json::json!({
+                    "file": file_json(&file),
+                    "created": false,
+                }));
+            }
+        }
+        Err(e) => return Ok(store_error(&e)),
+    }
+
+    if let Err(denied) = authorize(&authed.caller, authed.plan, Route::CreateFile.capability()) {
+        return Ok(match denied {
+            Denied::Role => error_response(403, "your role does not allow this"),
+            Denied::Plan(plan) => {
+                error_response(402, plan.refusal().unwrap_or("this workspace is read-only"))
+            }
+        });
+    }
+
+    // A file has to be somewhere, and a person who never makes a second
+    // project never has to learn the noun (D-086). `folder` is the schema's
+    // word for it and must not reach a label.
+    let project = match store::create_folder(
+        &client,
+        &new_id(ids::Kind::Folder),
+        &owner,
+        FIRST_PROJECT,
+        None,
+    )
+    .await
+    {
+        Ok(folder) => folder,
+        Err(e) => return Ok(store_error(&e)),
+    };
+
+    // Two clients calling this at the same moment on an empty workspace would
+    // each create a project and a file. That is two files on a desk rather
+    // than a corrupt row, and the alternative — a lock or a unique index on
+    // "the first file" — would be a constraint the product does not have.
+    match store::create_file(
+        &client,
+        &new_id(ids::Kind::File),
+        &new_id(ids::Kind::Document),
+        &owner,
+        &authed.caller.user_id,
+        &new_file_name(),
+        Some(&project.id),
+    )
+    .await
+    {
+        Ok(file) => Response::from_json(&serde_json::json!({
+            "file": file_json(&file),
+            "project": { "id": project.id, "name": project.name },
+            "created": true,
+        }))
+        .map(|r| r.with_status(201)),
         Err(e) => Ok(store_error(&e)),
     }
 }
@@ -523,6 +616,16 @@ fn new_id(kind: ids::Kind) -> String {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let now = worker::Date::now().as_millis();
     ids::resource_id(kind, now, random)
+}
+
+/// What first run calls the project it has to create (D-086).
+const FIRST_PROJECT: &str = "Drafts";
+
+/// A name for a file nobody has named yet: `Inventive quartz` (D-086).
+fn new_file_name() -> String {
+    let mut random = [0u8; 16];
+    fill_random(&mut random);
+    ids::file_name(u128::from_be_bytes(random))
 }
 
 /// A share-link token: 128 bits, no prefix, no timestamp (D-058).

@@ -14,6 +14,10 @@
 //! randomness, carries no timestamp, and lives in its own column so revoking a
 //! link never touches the file's identity.
 //!
+//! A *file name* — `Inventive quartz` — is neither. It is what the product
+//! calls a document nobody has named yet (D-086), and it is here because this
+//! is the crate that owns the words people read off a screen. [`name`].
+//!
 //! The caller supplies randomness and the clock. That keeps this crate
 //! testable — the same inputs give the same id — and free of a platform.
 
@@ -22,7 +26,11 @@
 
 extern crate alloc;
 
+pub mod name;
+
 use alloc::string::String;
+
+pub use name::file_name;
 
 /// What an id refers to. The prefix is the type, visible wherever the id goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

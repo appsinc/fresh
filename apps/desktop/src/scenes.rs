@@ -38,7 +38,7 @@ pub(crate) fn scene_live(s: &mut State) {
 /// moment a component gained an axis. Naming the row is the only version that
 /// stays true.
 fn tab_to(s: &mut State, want: &Focus) -> bool {
-    let rows = focus_rows(&s.editor);
+    let rows = focus_rows(&s.doc.editor);
     let Some(at) = rows.iter().position(|f| f == want) else {
         return false;
     };
@@ -201,6 +201,59 @@ pub(crate) fn scene_splash_ready(s: &mut State) {
     s.auth = crate::signin::SignIn::Idle;
 }
 
+/// A workspace to draw the dashboard from.
+///
+/// **Not the gallery's fixture.** D-06 in the gallery is a picture of the
+/// screen; these scenes are the screen itself, drawn from the same shape
+/// `GET /files` returns — which is what makes a capture of it evidence that
+/// the live path renders rather than evidence that a constant does.
+fn workspace() -> crate::api::Workspace {
+    crate::api::Workspace {
+        me: crate::api::Me {
+            name: Some("Puru Dahal".to_owned()),
+            workspace: Some("Puru's workspace".to_owned()),
+        },
+        projects: vec![crate::api::Project {
+            id: "fold_1".to_owned(),
+            name: "Drafts".to_owned(),
+        }],
+        files: ["Inventive quartz", "Unique zenith", "Optimistic castle"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| crate::api::FileRow {
+                id: format!("file_{i}"),
+                name: (*name).to_owned(),
+                project: Some("fold_1".to_owned()),
+            })
+            .collect(),
+    }
+}
+
+/// D-06, from a workspace: the destination sign-in does *not* land on (D-086).
+pub(crate) fn scene_home(s: &mut State) {
+    s.signin = false;
+    s.workspace = workspace();
+    s.file = s.workspace.files.first().cloned();
+    s.place = crate::Place::Dashboard;
+}
+
+/// The same screen for an account whose project has nothing in it.
+pub(crate) fn scene_home_empty(s: &mut State) {
+    scene_home(s);
+    s.workspace.files.clear();
+    s.file = None;
+}
+
+/// The editor on a named file — where sign-in actually lands.
+///
+/// The name is the server's (D-086), so the tab says which document this is
+/// rather than the fixture's `Checkout flow` on every capture.
+pub(crate) fn scene_file(s: &mut State) {
+    scene_live(s);
+    s.workspace = workspace();
+    s.file = s.workspace.files.first().cloned();
+}
+
 // ---------------------------------------------------------------------------
 // The scene table.
 //
@@ -221,6 +274,16 @@ use crate::{Scene, show_canvas};
 /// instead — which at `elapsed = 0` is an empty background. It is cleared
 /// before `$setup` rather than after, so the six splash scenes can turn it back
 /// on for themselves.
+///
+/// **Every scene clears the sign-in gate, and the custom ones did not.** The
+/// comment below records the gallery half of this; the `$ck` half had the same
+/// bug and nobody noticed for longer, because a gallery capture is compared to
+/// an artboard and a `live-*` capture is only ever looked at. `live-dark` and
+/// `live-light` were byte-identical pictures of the **sign-in screen** from the
+/// moment D-01 became the default, and the fidelity pass went on passing
+/// because it only checks which screen a scene *selects*. Clearing `auth_auto`
+/// belongs here for the same reason it is in the sign-in scenes: a capture must
+/// not depend on what production answers while it is being taken.
 ///
 /// **A gallery scene clears the sign-in gate for the same reason, and that one
 /// was broken for three commits.** `signin` became `true` by default when D-01
@@ -259,6 +322,8 @@ macro_rules! scenes {
                 concat!($ck, "-dark"),
                 (|s: &mut State| {
                     s.splash_on = false;
+                    s.signin = false;
+                    s.auth_auto = false;
                     $setup(s);
                     s.theme = crate::theme::Theme::Dark;
                 }) as fn(&mut State),
@@ -267,6 +332,8 @@ macro_rules! scenes {
                 concat!($ck, "-light"),
                 (|s: &mut State| {
                     s.splash_on = false;
+                    s.signin = false;
+                    s.auth_auto = false;
                     $setup(s);
                     s.theme = crate::theme::Theme::Light;
                 }) as fn(&mut State),
@@ -368,6 +435,9 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "live-overridden" => scene_overridden,
     "live-variant" => scene_variant,
     "live-swapped" => scene_swapped,
+    "live-file" => scene_file,
+    "home" => scene_home,
+    "home-empty" => scene_home_empty,
 ];
 
 /// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
@@ -377,4 +447,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 34;
+pub(crate) const EXTRA_SCENES: usize = 40;

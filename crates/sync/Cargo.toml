@@ -17,6 +17,13 @@ docwire.workspace = true
 # The socket transport is browser-only. `serde_json` is here rather than in the
 # shared set because only this file encodes: `docwire` owns the shape and this
 # owns putting it on a wire.
+# The desktop's socket. Native only: `tungstenite` is a thread and a TCP
+# stream, and neither exists in a browser — where `socket.rs` does the same job
+# through `web_sys` instead.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+serde_json.workspace = true
+tungstenite.workspace = true
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
 serde_json.workspace = true

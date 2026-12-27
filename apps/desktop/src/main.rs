@@ -9,26 +9,44 @@
 
 #![forbid(unsafe_code)]
 
+mod api;
 mod auth;
 mod brand;
 mod canvas_host;
 mod document;
+mod home;
 mod inspector;
 mod live;
 mod mcp;
 mod scenes;
 mod screens;
+mod session;
 mod signin;
 mod splash;
 mod theme;
 
 use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, row, text};
+use sync::NativeSocket;
 use ui::c;
 use ui::control::{body_style, label_style};
 use ui::tokens::{Palette, space};
 
 /// One headless capture: a scene name and the state it puts the app in.
 type Scene = (&'static str, fn(&mut State));
+
+/// Where the person is, once they are signed in (D-086).
+///
+/// **Sign-in lands in `Editor`, not in `Dashboard`.** A design tool whose first
+/// screen is file management has asked for admin before showing anything; the
+/// dashboard is a destination, reachable from the editor, rather than the gate
+/// every launch passes through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// The canvas, on the file that was opened.
+    Editor,
+    /// D-06: the workspace, its projects and its files.
+    Dashboard,
+}
 
 /// The shell's state.
 ///
@@ -75,7 +93,29 @@ struct State {
     /// same reason: the 64 screens are `fn(Palette) -> El` static renders, and
     /// this one is a function of state that changes under the keyboard.
     live: bool,
-    editor: client::Editor,
+    /// The document, and the link it is edited over.
+    ///
+    /// **One `Live`, whether or not there is a server.** A launch with no
+    /// account holds `NativeSocket::offline` and edits locally; opening a file
+    /// replaces the transport with a socket to that document's Durable Object.
+    /// The editor above it does not know the difference, which is what
+    /// local-first means in code rather than in a sentence.
+    doc: client::Live<NativeSocket>,
+    /// Who we are talking to, once there is a token to talk with.
+    api: Option<api::Api>,
+    /// The file that is open, when one is.
+    file: Option<api::FileRow>,
+    /// What the dashboard draws. Empty until it has been fetched.
+    workspace: api::Workspace,
+    /// The project the dashboard is filtered to, if any.
+    project: Option<String>,
+    /// Which of the product's two surfaces is showing (D-086).
+    place: Place,
+    /// The landing, and the dashboard fetch, in flight.
+    landing_rx: Option<std::sync::mpsc::Receiver<Result<api::Landing, api::ApiError>>>,
+    workspace_rx: Option<std::sync::mpsc::Receiver<Result<api::Workspace, api::ApiError>>>,
+    /// What to tell the person when the API would not answer.
+    trouble: Option<String>,
     /// Show the GPU canvas instead of the gallery. Not a product mode — it is
     /// the spike surface for `0005-canvas-gpu-seam`.
     canvas: bool,
@@ -144,7 +184,17 @@ impl Default for State {
             // Seeded rather than empty: an editor opening on a blank document
             // would make the live screen prove nothing, and the seed is the
             // artboard's own layer tree.
-            editor,
+            // Offline until a file is opened: the same state as a dropped
+            // network, handled by the same queue.
+            doc: client::Live::new(editor, NativeSocket::offline(), "offline"),
+            api: None,
+            file: None,
+            workspace: api::Workspace::default(),
+            project: None,
+            place: Place::Editor,
+            landing_rx: None,
+            workspace_rx: None,
+            trouble: None,
             agent,
             field: 0,
             mode_dark: false,
@@ -172,11 +222,6 @@ impl State {
         }
         self.auth = signin::SignIn::Waiting;
         self.auth_rx = Some(spawn(self.waker.clone(), move || auth::sign_in(provider)));
-    }
-
-    fn sign_out(&mut self) {
-        let _ = auth::sign_out();
-        self.auth = signin::SignIn::Idle;
     }
 
     /// The editor with its local MCP transports running.
@@ -220,7 +265,7 @@ impl canvas_host::HasView for State {
             // document and only its edge comes from the chrome.
             let line = ui::tokens::Palette::new(dark).line_strong;
             document::scene(
-                &self.editor,
+                &self.doc.editor,
                 self.active(),
                 [
                     f32::from(line.r) / 255.0,
@@ -268,6 +313,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     if s.canvas {
         return canvas_view(&p);
+    }
+    if matches!(s.place, Place::Dashboard) {
+        return home::view(s, p);
     }
     if s.live {
         return live::live_view(s, p, dark);
@@ -424,6 +472,18 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
         return Handled::LiveOnly;
     }
 
+    // The way between the product's two surfaces (D-086). Before the live
+    // branch below, so it works from the editor as well as from the gallery —
+    // and only when signed in, because a dashboard with no workspace behind it
+    // is an empty screen pretending to be a product.
+    if s.api.is_some()
+        && let Key::Text(ch) = key
+        && ch.eq_ignore_ascii_case("d")
+    {
+        home::toggle(s);
+        return Handled::Commit;
+    }
+
     // In live mode the arrows move the *selection* rather than the screen, which
     // is what they mean in a layer panel. Everything else still passes through,
     // so the theme key and the way out are where they always were.
@@ -469,7 +529,7 @@ fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
     if agent_edited {
         // `receive`, not a command: these ops are already stamped and already
         // in the log. Re-running them as commands would mint a second set.
-        s.editor.receive(&agent_ops);
+        s.doc.incorporate(&agent_ops);
         s.edits += 1;
     }
 
@@ -542,11 +602,26 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // to say.
     let animating = splash::poll(s, now, tx);
 
+    // The document, every frame: a message that arrived on the socket thread
+    // is only in the document once this runs, and a reconnect only happens
+    // because a tick noticed the socket had gone.
+    let mut changed = s.doc.tick(now) > 0;
+    if changed {
+        // A collaborator's op is an edit to the same document an agent reads
+        // over local MCP, so the mount hears about it too (D-020).
+        let arrived = s.doc.drain_arrived();
+        s.agent.record(&arrived);
+        s.edits += 1;
+    }
+    changed |= session::landing(s);
+    changed |= session::workspace(s);
+
     let Some(rx) = s.auth_rx.as_ref() else {
-        return animating;
+        return animating || changed;
     };
     match rx.try_recv() {
         Ok(Ok(session)) => {
+            s.signed_in(&session);
             s.auth = signin::SignIn::Done(session);
             s.auth_rx = None;
             true
@@ -563,7 +638,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             s.auth_rx = None;
             true
         }
-        Err(TryRecvError::Empty) => animating,
+        Err(TryRecvError::Empty) => animating || changed,
         Err(TryRecvError::Disconnected) => {
             s.auth = signin::SignIn::Failed("Sign-in stopped unexpectedly.".to_owned());
             s.auth_rx = None;

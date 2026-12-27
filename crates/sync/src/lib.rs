@@ -13,6 +13,10 @@ extern crate alloc;
 
 pub mod client;
 pub mod link;
+/// A real transport over a native WebSocket. Native-only: a browser has no
+/// thread to put one on, and `socket` is the same job through `web_sys`.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native;
 pub mod presence;
 pub mod room;
 /// A real transport over a browser WebSocket. Browser-only: there is no
@@ -23,8 +27,10 @@ pub mod transport;
 
 pub use client::{LOCAL_ACTOR, Status, SyncClient};
 pub use link::{Link, OPTIMISTIC_ACTOR};
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::{NativeSocket, NativeWake};
 pub use presence::{Announcer, Presence, Present};
 pub use room::{Reply, Room};
 #[cfg(target_arch = "wasm32")]
 pub use socket::{SocketTransport, Wake};
-pub use transport::{Disconnected, Loopback, SendError, Transport};
+pub use transport::{Disconnected, Loopback, Reopen, SendError, Transport};

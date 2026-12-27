@@ -5,16 +5,22 @@
 //! *dropped* rather than kept, and that nothing reaches the op log.
 
 use super::*;
+use sync::Loopback;
 use sync::{Reply, Room};
 
-fn open() -> Live {
-    let mut live = Live::new(crate::document::seeded(), Loopback::open());
+fn open() -> Live<Loopback> {
+    let mut live = Live::new(super::fixture::seeded(), Loopback::open(), "loopback");
     live.connect();
     live
 }
 
 /// Carry presence both ways between two editors through one room.
-fn exchange(live: &mut Live, room: &mut Room, actor: u32, others: &mut [(&mut Live, u32)]) {
+fn exchange(
+    live: &mut Live<Loopback>,
+    room: &mut Room,
+    actor: u32,
+    others: &mut [(&mut Live<Loopback>, u32)],
+) {
     for message in live.outbound() {
         for reply in room.serve(actor, message) {
             match reply {
@@ -186,7 +192,7 @@ fn moving_the_pointer_never_queues_an_op() {
 /// An offline editor keeps working, and its cursor is simply not sent.
 #[test]
 fn an_offline_pointer_is_dropped_rather_than_queued() {
-    let mut live = Live::new(crate::document::seeded(), Loopback::default());
+    let mut live = Live::new(super::fixture::seeded(), Loopback::default(), "loopback");
     live.point(Some(Cursor::new(5, 5)));
     live.tick(0.0);
 
@@ -198,7 +204,7 @@ fn an_offline_pointer_is_dropped_rather_than_queued() {
 /// A peer nobody can see for three seconds after a reconnect looks broken.
 #[test]
 fn reconnecting_announces_without_waiting_for_a_heartbeat() {
-    let mut live = Live::new(crate::document::seeded(), Loopback::open());
+    let mut live = Live::new(super::fixture::seeded(), Loopback::open(), "loopback");
     live.tick(0.0);
     live.point(Some(Cursor::new(1, 1)));
     live.tick(0.1);
