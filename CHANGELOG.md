@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6-pre.1 — 2026-12-26
+
+### Fixed
+
+- **ci** — leave the GPU suite to the job that has a GPU
 ## 0.1.5-pre.1 — 2026-12-26
 
 ### Performance
