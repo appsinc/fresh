@@ -7,6 +7,7 @@
 //! Run with `cargo xtask <command>`.
 
 mod app;
+mod ci;
 mod dmg;
 mod migrate;
 mod release;
@@ -90,7 +91,7 @@ type Check = (&'static str, fn(&Path) -> Result<(), Vec<String>>);
 
 fn run_checks() -> ExitCode {
     let root = repo_root();
-    let checks: [Check; 10] = [
+    let checks: [Check; 13] = [
         ("renderer does not depend on rune", check_renderer_rune),
         ("portable crates stay portable", check_portable),
         ("apps/auth is the only JS package", check_single_js_package),
@@ -101,6 +102,12 @@ fn run_checks() -> ExitCode {
         ("the capability matrix does not overlap", check_matrix_split),
         ("apps/api writes no auth table", check_no_cross_writes),
         ("local MCP counts nothing", check_local_mcp_uncounted),
+        (
+            "diagnostics reach stderr",
+            ci::check_diagnostics_reach_stderr,
+        ),
+        ("CI rustflags are target-scoped", ci::check_rustflags_scoped),
+        ("cache savers actually build", ci::check_cache_savers_build),
     ];
 
     let mut failed = false;

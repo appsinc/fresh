@@ -341,13 +341,18 @@ dev-up: db-up migrate
     # recipe returns as soon as the health checks pass rather than waiting on a
     # server that is meant to keep running. `disown` was tried here and is
     # wrong: under `set -euo pipefail` it takes the recipe down with it.
-    up 8787 || (cd apps/auth && npx wrangler dev --port 8787 \
+    # **`-y`, because npx prompts.** Without a local wrangler, npx asks "Ok to
+    # proceed?" before fetching it — and this subshell has stdin on /dev/null,
+    # so the prompt reads EOF and dies without writing a line to the log. The
+    # failure presents as "the stack did not come up" with an empty log, which
+    # names nothing. apps/api has no node_modules at all, so it always fetches.
+    up 8787 || (cd apps/auth && npx -y wrangler dev --port 8787 \
       > ../../target/auth.log 2>&1 </dev/null &)
     # `vars` in wrangler.jsonc are the *deployed* identifiers, so the local
     # stack overrides them here. Without this the local API advertises
     # auth.freshdesign.ai, and a token minted on :8787 is refused for the wrong
     # audience — which reads as a broken test rather than a misrouted one.
-    up 8788 || (cd apps/api  && npx wrangler dev -c wrangler.jsonc --port 8788 \
+    up 8788 || (cd apps/api  && npx -y wrangler dev -c wrangler.jsonc --port 8788 \
       --var API_RESOURCE:http://localhost:8788,http://localhost:8788/mcp \
       --var MCP_RESOURCE:http://localhost:8788/mcp \
       --var AUTH_URL:http://localhost:8787 \
@@ -358,9 +363,15 @@ dev-up: db-up migrate
         echo "stack up on :8787 and :8788 after $((i * 2))s"; exit 0
       fi
     done
+    # **Order matters, and getting it wrong cost a day.** `2>/dev/null >&2`
+    # sends stderr to /dev/null and *then* points stdout at where stderr now
+    # goes — so both land in the bin. The recipe discarded the log and then
+    # said the log was empty, which sent three CI runs chasing the wrong fault.
     echo "the stack did not come up — see target/auth.log and target/api.log" >&2
-    tail -40 target/auth.log 2>/dev/null >&2 || true
-    tail -40 target/api.log  2>/dev/null >&2 || true
+    for log in target/auth.log target/api.log; do
+      echo "===== $log =====" >&2
+      if [ -s "$log" ]; then tail -40 "$log" >&2; else echo "(no output at all)" >&2; fi
+    done
     exit 1
 
 dev-stop:
