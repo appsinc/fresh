@@ -24,6 +24,7 @@ import { planFor } from "./billing/plan";
 import { syncSeats } from "./billing/seats-sync";
 import { countMembers, countSeats } from "./seats";
 import { pendingFor } from "./invitations";
+import { identityFor } from "./identity";
 import { liveRevocations } from "./revocations";
 import { normalizeRegistration } from "./registration";
 import { agentRoutes } from "./agent/routes";
@@ -157,6 +158,21 @@ app.post("/internal/workspace/:id/seats/sync", async (c) => {
   assertEnv(c.env);
   const result = await syncSeats(db(c.env), stripeFor(c.env), c.req.param("id"));
   return c.json(result);
+});
+
+/**
+ * The names behind a token's ids (D-086).
+ *
+ * `apps/api` reads this over the service binding to answer `/me`, because the
+ * dashboard rail says *Puru's workspace* and a token carries only the id —
+ * and because `user` and `organization` are this app's tables, which nothing
+ * else may read directly (D-027, D-028).
+ */
+app.get("/internal/identity", async (c) => {
+  assertEnv(c.env);
+  const user = c.req.query("user");
+  if (!user) return c.json({ error: "user is required" }, 400);
+  return c.json(await identityFor(db(c.env), user, c.req.query("workspace")));
 });
 
 /**
