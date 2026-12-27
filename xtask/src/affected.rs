@@ -40,6 +40,18 @@ const GLOBAL: &[&str] = &[
     "xtask/",
 ];
 
+/// Crates whose tests belong to a job of their own, and must not be run here.
+///
+/// `goldens` renders through a real GPU adapter. CI has none, so its own job
+/// installs lavapipe — a Vulkan device that runs on the CPU — before running
+/// it. Any other job that picks the crate up gets `no GPU adapter — these
+/// tests need a real one` and fails on an absence it was never set up to have.
+///
+/// Before this, `--workspace` swept `goldens` into the `test` job as well, so
+/// the suite ran twice: once in the job equipped for it, once in a job that
+/// could only fail.
+const OWN_SUITE: &[&str] = &["goldens"];
+
 /// What to run, once the changed paths have been read.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Plan {
@@ -48,6 +60,8 @@ pub(crate) enum Plan {
     /// Just these crates, which is the changed set plus everything that
     /// depends on it.
     Crates(BTreeSet<String>),
+    /// The change touched only crates that own their suites elsewhere.
+    Nothing,
 }
 
 impl Plan {
@@ -55,11 +69,19 @@ impl Plan {
     #[must_use]
     pub(crate) fn args(&self) -> Vec<String> {
         match self {
-            Self::Workspace(_) => vec!["--workspace".into()],
+            Self::Workspace(_) => {
+                let mut v = vec!["--workspace".to_owned()];
+                for skip in OWN_SUITE {
+                    v.push("--exclude".to_owned());
+                    v.push((*skip).to_owned());
+                }
+                v
+            }
             Self::Crates(set) => set
                 .iter()
                 .flat_map(|c| ["-p".to_owned(), c.clone()])
                 .collect(),
+            Self::Nothing => Vec::new(),
         }
     }
 }
@@ -111,6 +133,11 @@ pub(crate) fn plan(
         if let Some(dependents) = reverse.get(seed) {
             out.extend(dependents.iter().cloned());
         }
+    }
+    // Their own job runs these, with the hardware they need.
+    out.retain(|c| !OWN_SUITE.contains(&c.as_str()));
+    if out.is_empty() {
+        return Plan::Nothing;
     }
     Plan::Crates(out)
 }
@@ -264,6 +291,7 @@ pub(crate) fn run(args: &[String]) -> std::process::ExitCode {
             set.len(),
             set.iter().cloned().collect::<Vec<_>>().join(" ")
         ),
+        Plan::Nothing => eprintln!("affected: nothing — the change is covered by another job"),
     }
     println!("{}", plan.args().join(" "));
     std::process::ExitCode::SUCCESS

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5-pre.1 — 2026-12-26
+
+### Performance
+
+- **ci** — run the tests a change can have broken, not all of them
 ## 0.1.4-pre.1 — 2026-12-26
 
 ### Fixed
