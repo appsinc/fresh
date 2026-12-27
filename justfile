@@ -133,6 +133,37 @@ desktop:
       cargo xtask app --open
     fi
 
+# The app against the local stack, relaunched — the loop for building a screen.
+#
+# `just dev-up` first (it is a dependency, so it is already running or it is
+# started here), then the same signed bundle `just desktop` makes, with the two
+# URLs pointed at `localhost`. **D-080 keeps production the default**, which is
+# why reaching the local stack takes a recipe named for it rather than a flag
+# somebody forgets to unset.
+#
+# `open --env`, because `open` hands the bundle to launchd and launchd does not
+# inherit this shell. Running the executable inside the bundle directly would
+# inherit the environment and lose the Keychain ACL that the bundle identity
+# gives us (D-081) — a password prompt on every launch.
+#
+# Quits a running copy first, so this reads like a dev server: change code, run
+# it again, click.
+dev-desktop: dev-up
+    #!/usr/bin/env bash
+    set -euo pipefail
+    id=$(security find-identity -v -p codesigning 2>/dev/null | awk 'NR==1 && /\)/ {print $2}')
+    if [[ -n "${id:-}" ]]; then
+      app=$(cargo xtask app --sign "$id" | tail -1)
+    else
+      echo "no code-signing identity: the Keychain will prompt on every launch" >&2
+      app=$(cargo xtask app | tail -1)
+    fi
+    osascript -e 'tell application "Fresh" to quit' >/dev/null 2>&1 || true
+    open "$app" --env FRESH_AUTH_URL=http://localhost:8787 \
+                --env FRESH_API_URL=http://localhost:8788
+    echo "Fresh is running against the local stack (auth :8787, api :8788)."
+    echo "Sign in with email and password — the local auth server has no real OAuth keys."
+
 # --- shipping ------------------------------------------------------------
 #
 # The release pipeline runs itself on every push to `main` — these are for
