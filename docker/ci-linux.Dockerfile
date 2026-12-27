@@ -28,4 +28,17 @@ RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal \
 ENV PATH=/root/.cargo/bin:$PATH
 RUN cargo install cargo-nextest --locked
 
-ENV CHROME=/usr/bin/google-chrome
+# **`psql`, because `xtask migrate` shells out to it**, and a container has no
+# Docker to borrow one from the way a developer's machine does.
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends postgresql-client \
+ && rm -rf /var/lib/apt/lists/*
+
+# **Chrome refuses to start as root without `--no-sandbox`.** CI never hits
+# this because its runner is an ordinary user; here everything is root, and
+# Chrome exits 1 with nothing on stdout, which reads as "Chrome is missing"
+# rather than "Chrome declined". The wrapper keeps that container-only detail
+# out of the harness, which is right to launch a real browser plainly.
+RUN printf '#!/bin/sh\nexec /usr/bin/google-chrome --no-sandbox "$@"\n' \
+      > /usr/local/bin/chrome-ci && chmod +x /usr/local/bin/chrome-ci
+ENV CHROME=/usr/local/bin/chrome-ci
