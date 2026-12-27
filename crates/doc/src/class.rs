@@ -377,13 +377,35 @@ fn resolve(raw: &str, body: &str, variants: Vec<Variant>, theme: &Theme) -> Resu
         check_value(raw, stem.name, stem.value, value, theme)?;
     }
 
-    let order = match &found {
-        Match::Bare { name, .. } => BARE.iter().position(|(n, _)| n == name).unwrap_or(0),
-        Match::Stem { stem, .. } => STEMS
-            .iter()
-            .position(|s| core::ptr::eq(s, *stem))
-            .unwrap_or(0),
+    // **Where this sorts, in two parts.**
+    //
+    // `depth` is the cascade: a shorthand is written before the sides that
+    // override it, so the narrower utility wins — Tailwind emits `padding`
+    // before `padding-top` for the same reason. `rank` only breaks ties inside
+    // one depth, so every other family keeps the order `STEMS` lists.
+    //
+    // **The name, not the pointer.** This read `core::ptr::eq(s, *stem)`, and
+    // whether two references to a `const` array element compare equal is a
+    // codegen detail: it resolved on Linux and did not on macOS, where
+    // `unwrap_or(0)` then gave *every* stem class order `0` and canonical
+    // serialisation quietly became "whatever order it was written in". A
+    // missing stem is now a bug that shows, not a zero that hides.
+    let (depth, rank) = match &found {
+        Match::Bare { name, .. } => (
+            0,
+            BARE.iter()
+                .position(|(n, _)| n == name)
+                .expect("a matched bare utility is in BARE"),
+        ),
+        Match::Stem { stem, .. } => (
+            crate::conflict::override_depth(stem.name),
+            STEMS
+                .iter()
+                .position(|s| s.name == stem.name)
+                .expect("a matched stem is in STEMS"),
+        ),
     };
+    let order = depth * STEMS.len() + rank;
 
     Ok(Class {
         variants,
