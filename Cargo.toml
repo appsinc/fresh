@@ -106,6 +106,12 @@ getrandom = { version = "0.4", features = ["wasm_js"] }
 # Manager and Linux Secret Service for v1.1 (D-026) -- which is why it lives
 # behind `crates/platform` rather than in `apps/desktop`.
 keyring = "3"
+# The desktop's socket to a document's Durable Object (D-086). Blocking and
+# thread-per-socket, deliberately: `crates/sync` may not depend on `tokio`, and
+# a second async runtime inside Rune's event loop buys nothing for one socket.
+# Pinned to the version already in the tree through `tokio-tungstenite`, so the
+# client and the development room speak the same implementation.
+tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 futures-util = { version = "0.3", default-features = false }
 
 # The JSX front end (D-019). Chosen because it is pure Rust and already in Rune's
