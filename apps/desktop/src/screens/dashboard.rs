@@ -16,8 +16,37 @@ const FILES: &[(&str, &str)] = &[
     ("Pricing page", "Edited 22 days ago"),
 ];
 
-pub(super) fn side(p: Palette, active: &str) -> El {
+/// The rail, with the person and the workspace it is actually for.
+///
+/// The names are parameters because the live dashboard draws this with what
+/// `/me` returned and the gallery draws it with the artboard's sample. One
+/// rail, two sets of words — a second copy would be the fork that drifts the
+/// first time the design changes.
+pub(crate) fn side_for(p: Palette, active: &str, person: &str, workspace: &str) -> El {
     let item = |k: &'static str, label: &'static str| tree_row(k, label, 0, label == active, p);
+    rail_for(
+        p,
+        person,
+        workspace,
+        col()
+            .key("nav2")
+            .w_full()
+            .px(space::S3)
+            .gap(1.0)
+            .child(item("n2", "Files"))
+            .child(item("n3", "Archive"))
+            .child(item("n4", "Settings")),
+    )
+}
+
+/// The rail, with whatever belongs under the workspace's name.
+///
+/// The live dashboard puts the person's projects there and the gallery puts
+/// the artboard's sample sections. Everything above — the account chip, the
+/// nav, the rule — is the same rail in both, which is the point of it being
+/// one function.
+pub(crate) fn rail_for(p: Palette, person: &str, workspace: &str, under: El) -> El {
+    let item = |k: &'static str, label: &'static str| tree_row(k, label, 0, false, p);
     rail(
         p,
         vec![
@@ -35,9 +64,13 @@ pub(super) fn side(p: Palette, active: &str) -> El {
                         .size(24.0, 24.0)
                         .radius(12.0)
                         .fill(c(p.accent))
-                        .child(text("PD").font(label_style()).color(c(p.on_accent))),
+                        .child(
+                            text(initials(person))
+                                .font(label_style())
+                                .color(c(p.on_accent)),
+                        ),
                 )
-                .child(text("Puru Dahal").font(body_style()).color(c(p.text))),
+                .child(text(person.to_owned()).font(body_style()).color(c(p.text))),
             col()
                 .key("nav")
                 .w_full()
@@ -46,20 +79,13 @@ pub(super) fn side(p: Palette, active: &str) -> El {
                 .child(item("n0", "Recents"))
                 .child(item("n1", "Learn")),
             el().key("rule").w_full().h(1.0).fill(c(p.line)),
-            section_header("team-h", "PURU'S TEAM", p),
-            col()
-                .key("nav2")
-                .w_full()
-                .px(space::S3)
-                .gap(1.0)
-                .child(item("n2", "Files"))
-                .child(item("n3", "Archive"))
-                .child(item("n4", "Settings")),
+            section_header("team-h", workspace, p),
+            under,
         ],
     )
 }
 
-pub(super) fn header(p: Palette, title: &str) -> El {
+pub(crate) fn header(p: Palette, title: &str) -> El {
     row()
         .key("hdr")
         .w_full()
@@ -67,18 +93,27 @@ pub(super) fn header(p: Palette, title: &str) -> El {
         .center_y()
         .gap(space::S5)
         .px(space::S8)
-        .child(text(title).font(title_style()).color(c(p.text)))
+        .child(text(title.to_owned()).font(title_style()).color(c(p.text)))
         .child(row().key("sp").grow(1.0))
         .child(button("new", "New file", Emphasis::Primary, p))
 }
 
-pub(super) fn card(
-    key: &'static str,
-    name: &'static str,
-    meta: &'static str,
-    accent: bool,
-    p: Palette,
-) -> El {
+/// One or two letters for the avatar, from whatever the provider gave us.
+fn initials(person: &str) -> String {
+    let mut words = person.split_whitespace();
+    match (words.next(), words.next()) {
+        (Some(a), Some(b)) => format!(
+            "{}{}",
+            a.chars().next().unwrap_or('?'),
+            b.chars().next().unwrap_or('?')
+        )
+        .to_uppercase(),
+        (Some(a), None) => a.chars().take(2).collect::<String>().to_uppercase(),
+        _ => "?".to_owned(),
+    }
+}
+
+pub(crate) fn card(key: impl Into<String>, name: &str, meta: &str, accent: bool, p: Palette) -> El {
     // Artwork does not follow the app theme — a thumbnail is the user's design.
     let ink = |r: u8, g: u8, b: u8| rune::Color::srgba_u8(r, g, b, 255);
     let thumb = ui::chrome::artwork_plate("th", p)
@@ -105,7 +140,7 @@ pub(super) fn card(
         }));
 
     col()
-        .key(key)
+        .key(key.into())
         .w(184.0)
         .gap(space::S3)
         .padding(space::S4)
@@ -113,11 +148,26 @@ pub(super) fn card(
         .fill(c(p.panel))
         .border(1.0, c(p.line))
         .child(thumb)
-        .child(text(name).font(ui_style()).color(c(p.text)))
-        .child(text(meta).font(label_style()).color(c(p.text_faint)))
+        .child(text(name.to_owned()).font(ui_style()).color(c(p.text)))
+        .child(
+            text(meta.to_owned())
+                .font(label_style())
+                .color(c(p.text_faint)),
+        )
 }
 
-pub(super) fn frame(p: Palette, content: El, active: &str) -> El {
+pub(crate) fn frame(p: Palette, content: El, active: &str) -> El {
+    frame_for(p, content, active, "Puru Dahal", "PURU'S WORKSPACE")
+}
+
+/// The dashboard's chrome, around whatever content it was given.
+pub(crate) fn frame_for(
+    p: Palette,
+    content: El,
+    active: &str,
+    person: &str,
+    workspace: &str,
+) -> El {
     col()
         .key("dash")
         .w_full()
@@ -129,7 +179,7 @@ pub(super) fn frame(p: Palette, content: El, active: &str) -> El {
                 .key("body")
                 .w_full()
                 .grow(1.0)
-                .child(side(p, active))
+                .child(side_for(p, active, person, workspace))
                 .child(content),
         )
 }
@@ -145,13 +195,7 @@ pub(super) fn recents(p: Palette) -> El {
         .flex_wrap()
         .padding(space::S8);
     for (i, (name, meta)) in FILES.iter().enumerate() {
-        grid = grid.child(card(
-            Box::leak(format!("c{i}").into_boxed_str()),
-            name,
-            meta,
-            i % 3 == 0,
-            p,
-        ));
+        grid = grid.child(card(format!("c{i}"), name, meta, i % 3 == 0, p));
     }
     frame(
         p,

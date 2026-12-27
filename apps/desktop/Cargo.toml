@@ -15,6 +15,10 @@ crdt.workspace = true
 mcp.workspace = true
 rune.workspace = true
 platform.workspace = true
+# The document's socket to its Durable Object (D-086). The state machine over
+# it is `client::Live`, shared with `apps/web`: neither shell may fork the
+# other, and reconnection is exactly the behaviour that diverges when they do.
+sync.workspace = true
 ui.workspace = true
 
 # Sign-in (0028-auth-and-identity.md). Blocking HTTP on a worker thread, so

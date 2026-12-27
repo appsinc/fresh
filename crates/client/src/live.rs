@@ -37,6 +37,8 @@ pub struct Live<T: Transport + Reopen> {
     pub link: Link<T>,
     /// Edits applied since the last redraw, so a caller knows to repaint.
     pub revision: u64,
+    /// Ops that arrived from the room and have not been handed on yet.
+    arrived: Vec<crdt::Op>,
     /// Where the room is, kept so a dropped socket can be reopened.
     url: String,
     /// What `is_open` said last tick, to catch the edge.
@@ -97,6 +99,7 @@ impl<T: Transport + Reopen> Live<T> {
             editor,
             link: Link::new(wire),
             revision: 0,
+            arrived: Vec::new(),
             url,
             was_open,
             retry_at: None,
@@ -286,12 +289,59 @@ impl<T: Transport + Reopen> Live<T> {
     /// document before producing ops, so a refusal means the gesture did not
     /// apply, not that something broke.
     pub fn edit(&mut self, command: Command) -> bool {
-        let Ok(applied) = self.editor.run(command) else {
-            return false;
-        };
+        self.run(command).is_ok()
+    }
+
+    /// The same, for a caller that needs what the command produced.
+    ///
+    /// A gesture that re-creates a subtree gets fresh ids back and has to move
+    /// the selection onto them, so the `Applied` cannot be swallowed. **Going
+    /// through here rather than through `editor.run` is what puts the ops on
+    /// the wire** — an edit applied to the document and not recorded is an edit
+    /// only this machine will ever see.
+    ///
+    /// # Errors
+    /// The command's own refusal, unchanged.
+    pub fn run(&mut self, command: Command) -> Result<crate::editor::Applied, crate::Refusal> {
+        let applied = self.editor.run(command)?;
         self.link.record(&applied.ops);
         self.revision += 1;
-        true
+        Ok(applied)
+    }
+
+    /// Undo, and queue the ops that undoing produced.
+    ///
+    /// Undo is not a rewind of the room's log — it is new ops that happen to
+    /// reverse old ones (D-035), so they travel like any other edit.
+    pub fn undo(&mut self) -> Option<crate::editor::Applied> {
+        let applied = self.editor.undo()?;
+        self.link.record(&applied.ops);
+        self.revision += 1;
+        Some(applied)
+    }
+
+    /// Redo, with the same reasoning as [`Live::undo`].
+    pub fn redo(&mut self) -> Option<crate::editor::Applied> {
+        let applied = self.editor.redo()?;
+        self.link.record(&applied.ops);
+        self.revision += 1;
+        Some(applied)
+    }
+
+    /// Ops made locally but not by a command: the shell's own MCP server.
+    ///
+    /// Already stamped and already in the agent's log, so they are *applied*
+    /// rather than re-run — re-running them as commands would mint a second
+    /// set with new stamps. They are recorded all the same, because an agent's
+    /// edit is an edit: D-020 says local MCP is never a privileged path around
+    /// the CRDT, and a path that skipped the queue would be exactly that.
+    pub fn incorporate(&mut self, ops: &[crdt::Op]) {
+        if ops.is_empty() {
+            return;
+        }
+        self.editor.receive(ops);
+        self.link.record(ops);
+        self.revision += 1;
     }
 
     /// Take whatever arrived and apply it to the document.
@@ -305,7 +355,19 @@ impl<T: Transport + Reopen> Live<T> {
         }
         self.editor.receive(&ops);
         self.revision += 1;
-        ops.len()
+        let landed = ops.len();
+        self.arrived.extend(ops);
+        landed
+    }
+
+    /// Ops that arrived from the room since this was last called.
+    ///
+    /// **A shell with a local MCP mount has to see these.** An agent reads the
+    /// document from an op log of its own, and a log that never hears about a
+    /// collaborator's edit is a second, quietly stale copy of the same file
+    /// (D-020). Draining rather than peeking, because they are delivered once.
+    pub fn drain_arrived(&mut self) -> Vec<crdt::Op> {
+        core::mem::take(&mut self.arrived)
     }
 
     #[must_use]

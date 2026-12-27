@@ -177,6 +177,24 @@ impl NativeSocket {
         }
     }
 
+    /// A transport with no room to reach: the local-first default.
+    ///
+    /// **Not a test fixture.** A desktop editor opens before it knows which
+    /// document it is for — at launch, signed out, or with the network down —
+    /// and "no room yet" is the same state as "offline", which the queue
+    /// already handles. Dialling a port that cannot answer would do the same
+    /// job and leave a thread failing a connection nobody asked for.
+    #[must_use]
+    pub fn offline() -> Self {
+        let (outbound, _queued) = channel::<Message>();
+        Self {
+            url: String::new(),
+            bearer: None,
+            outbound,
+            shared: Arc::new(Shared::default()),
+        }
+    }
+
     /// Why the link ended, in words a person can act on.
     ///
     /// `None` while it is healthy, and also when it ended because we asked it
@@ -233,6 +251,11 @@ impl Drop for NativeSocket {
 /// the moment it reconnects. Doing it here means no shell can forget.
 impl Reopen for NativeSocket {
     fn reopen(&mut self) -> Result<(), String> {
+        // Nothing to dial. An offline transport stays offline rather than
+        // spending a thread per retry on an address that does not exist.
+        if self.url.is_empty() {
+            return Ok(());
+        }
         let wake = self.shared.wake.lock().ok().and_then(|w| w.clone());
         let mut fresh = Self::connect(&self.url, self.bearer.as_deref());
         if let Some(wake) = wake {

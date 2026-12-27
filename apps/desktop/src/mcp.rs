@@ -84,6 +84,23 @@ impl LocalDoc {
         // editor that received its own seed back would apply every op twice.
     }
 
+    /// Point the mount at a different document, keeping the mount itself.
+    ///
+    /// Opening a file from the server replaces what the editor holds, and the
+    /// agent must follow — but the transports are already serving *this*
+    /// handle on their own threads, so the handle cannot be replaced. The log
+    /// behind it can.
+    ///
+    /// The inbox is cleared with it: anything staged for a document that is no
+    /// longer open belongs to that document, and delivering it into the new
+    /// one would be an agent's edit landing in the wrong file.
+    pub(crate) fn reset(&self, ops: &[Op]) {
+        let mut shared = self.lock();
+        shared.ops.clear();
+        shared.inbox.clear();
+        shared.ops.extend_from_slice(ops);
+    }
+
     /// Ops the UI has not applied yet, taken once.
     ///
     /// Called from the UI thread, which hands them to `Editor::receive`. Taking
@@ -490,7 +507,7 @@ mod tests {
         // in isolation, and all of them would pass with the mount unmounted.
         // This one goes through the editor the shell actually renders.
         let mut state = crate::State::default();
-        let before = state.editor.document().nodes().len();
+        let before = state.doc.editor.document().nodes().len();
 
         let reply = state
             .agent
@@ -502,12 +519,12 @@ mod tests {
 
         // Not visible yet: the transports run on another thread and the editor
         // is only touched from this one.
-        assert_eq!(state.editor.document().nodes().len(), before);
+        assert_eq!(state.doc.editor.document().nodes().len(), before);
 
         let ops = state.agent.drain();
-        state.editor.receive(&ops);
+        state.doc.incorporate(&ops);
         assert!(
-            state.editor.document().nodes().len() > before,
+            state.doc.editor.document().nodes().len() > before,
             "the agent's frame must exist in the editor's document"
         );
     }

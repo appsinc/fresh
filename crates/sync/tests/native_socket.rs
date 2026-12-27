@@ -257,3 +257,18 @@ fn a_read_timeout_is_reported_as_the_loop_expects() {
         error.kind()
     );
 }
+
+#[test]
+fn a_transport_with_no_room_is_simply_offline() {
+    // What a desktop editor holds before it knows which document it is for.
+    // It must behave as an ordinary offline link — refusing sends, delivering
+    // nothing, and reopening into the same quiet state rather than dialling.
+    let mut socket = NativeSocket::offline();
+    assert!(!socket.is_open());
+    assert_eq!(socket.send(&ClientMessage::Sync), Err(SendError::Closed));
+    assert!(socket.poll().is_empty());
+    assert_eq!(socket.failure(), None, "offline is a state, not a failure");
+
+    sync::Reopen::reopen(&mut socket).expect("reopening nothing is not an error");
+    assert!(!socket.is_open());
+}

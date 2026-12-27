@@ -45,13 +45,7 @@ fn grid(p: Palette, names: &[(&'static str, &'static str)]) -> El {
         .flex_wrap()
         .padding(space::S8);
     for (i, (n, m)) in names.iter().enumerate() {
-        g = g.child(card(
-            Box::leak(format!("gc{i}").into_boxed_str()),
-            n,
-            m,
-            i % 3 == 0,
-            p,
-        ));
+        g = g.child(card(format!("gc{i}"), n, m, i % 3 == 0, p));
     }
     g
 }

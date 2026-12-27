@@ -560,7 +560,19 @@ pub(super) fn live_canvas(p: Palette) -> El {
         )
 }
 
-pub(crate) fn live(p: Palette, editor: &Editor, field: usize, active: doc::Active) -> El {
+/// The editor, on a named file.
+///
+/// `file` is the name the server gave the document (D-086) rather than a
+/// fixture's: the tab is how a person knows which of their files they are
+/// looking at, and `Checkout flow` on every one of them is the version of this
+/// screen that cannot be used.
+pub(crate) fn live(
+    p: Palette,
+    editor: &Editor,
+    field: usize,
+    active: doc::Active,
+    file: &str,
+) -> El {
     col()
         .key("live")
         .w_full()
@@ -569,8 +581,11 @@ pub(crate) fn live(p: Palette, editor: &Editor, field: usize, active: doc::Activ
         .child(tab_bar(
             p,
             vec![
-                tab("t0", "Dashboard", false, p),
-                tab("t1", "Checkout flow", true, p),
+                // The way back, and a real one: the dashboard is a destination
+                // reached from the editor, not a gate in front of it (D-086).
+                tab("t0", "Dashboard", false, p)
+                    .on_press(|st: &mut crate::State| st.place = crate::Place::Dashboard),
+                tab("t1", file, true, p),
             ],
         ))
         .child(
