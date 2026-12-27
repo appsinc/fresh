@@ -139,9 +139,13 @@ fn status(s: &State, p: Palette) -> El {
 
 /// The files, as cards that open.
 fn grid(s: &State, files: &[&api::FileRow], p: Palette) -> El {
+    // **Full width, not the gallery's 620.** That cap exists in the fixture
+    // screens so `flex_wrap` has something to wrap against inside an artboard;
+    // here the content column is the bound, and capping it would leave two
+    // thirds of a 1440-wide window empty.
     let mut grid = row()
         .key("grid")
-        .w(620.0)
+        .w_full()
         .gap(space::S6)
         .flex_wrap()
         .padding(space::S8);
