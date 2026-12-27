@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.4-pre.1 — 2026-12-26
+
+### Fixed
+
+- **app** — put the icon on Apple's grid instead of full-bleed
+- **doc** — derive canonical order from the cascade, not a pointer
+
+### Performance
+
+- **ci** — per-job cache keys, and no debug info to carry
 ## 0.1.3-pre.1 — 2026-12-26
 
 ### Fixed

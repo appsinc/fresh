@@ -8,7 +8,7 @@ members = ["apps/*", "crates/*", "xtask"]
 exclude = ["apps/auth", "docs"]
 
 [workspace.package]
-version = "0.1.3-pre.1"
+version = "0.1.4-pre.1"
 edition = "2024"
 rust-version = "1.100"
 license = "UNLICENSED"
