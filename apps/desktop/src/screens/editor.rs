@@ -588,7 +588,11 @@ pub(crate) fn live(
         .w_full()
         .h_full()
         .fill(c(p.bg))
-        .child(tab_bar(
+        // `window_tab_bar`, not `tab_bar`: this is a real window with real
+        // traffic lights at (7, 6), and drawing ours too put two sets on
+        // screen. The gallery screens above keep theirs, because an artboard
+        // depicts a whole window and has no title bar to borrow.
+        .child(ui::chrome::window_tab_bar(
             p,
             vec![
                 // The way back, and a real one: the dashboard is a destination

@@ -363,6 +363,9 @@ macro_rules! scenes {
                 (|s: &mut State| {
                     s.splash_on = false;
                     s.signin = false;
+                    // A capture must never read the keychain. See the light
+                    // arm below and `shell_tests::the_extra_scenes_select_their_mode`.
+                    s.auth_auto = false;
                     s.screen = $i;
                     s.theme = crate::theme::Theme::Dark;
                 }) as fn(&mut State),
@@ -372,6 +375,14 @@ macro_rules! scenes {
                 (|s: &mut State| {
                     s.splash_on = false;
                     s.signin = false;
+                    // **`--scene` runs the bare, unsigned `target/debug/desktop`,
+                    // and launching it called `resume`, which reads the refresh
+                    // token out of the keychain.** An unsigned binary is re-signed
+                    // ad hoc on every build, so macOS can never match a stored ACL
+                    // and "Always Allow" does not stick: taking the goldens asked
+                    // for the login password 128 times. Only the splash and
+                    // sign-in scenes ever cleared this; the other 128 did not.
+                    s.auth_auto = false;
                     s.screen = $i;
                     s.theme = crate::theme::Theme::Light;
                 }) as fn(&mut State),

@@ -35,7 +35,7 @@
 
 use rune::{El, col, row, text};
 use ui::c;
-use ui::chrome::{tab, tab_bar};
+use ui::chrome::{tab, window_tab_bar};
 use ui::control::{Emphasis, body_style, button, field, label_style, title_style, ui_style};
 use ui::tokens::{Palette, radius, space};
 
@@ -86,7 +86,7 @@ pub(crate) fn view(s: &State, p: Palette) -> El {
         .w_full()
         .h_full()
         .fill(c(p.bg))
-        .child(tab_bar(
+        .child(window_tab_bar(
             p,
             vec![
                 tab("t-home", "Dashboard", true, p),

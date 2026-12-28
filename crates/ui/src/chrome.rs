@@ -50,16 +50,38 @@ pub fn tab(key: &str, label: &str, active: bool, p: Palette) -> El {
 /// The window's top strip: traffic lights, then open documents.
 #[must_use]
 pub fn tab_bar(p: Palette, tabs: Vec<El>) -> El {
-    row()
+    bar(p, tabs, true)
+}
+
+/// The same bar for a **real window**, which already has real buttons.
+///
+/// The artboards draw traffic lights inside the tab bar because an artboard
+/// depicts a whole window — it has no title bar of its own to borrow. A live
+/// screen does: macOS draws the real three at (7, 6), and drawing ours as well
+/// put **two sets on screen**, one under the other. The gallery keeps the
+/// drawn ones so it still matches what was designed; the app does not.
+#[must_use]
+pub fn window_tab_bar(p: Palette, tabs: Vec<El>) -> El {
+    bar(p, tabs, false)
+}
+
+fn bar(p: Palette, tabs: Vec<El>, lights: bool) -> El {
+    let mut b = row()
         .key("tab-bar")
         .w_full()
         .h(container::TOPBAR * 0.75)
         .center_y()
         .gap(space::S5)
         .px(space::S5)
-        .fill(c(p.bg))
-        .child(traffic_lights())
-        .children(tabs)
+        .fill(c(p.bg));
+    if lights {
+        b = b.child(traffic_lights());
+    } else {
+        // The real buttons sit over this space, so it is reserved rather than
+        // reclaimed — without it the first tab slides under them.
+        b = b.child(el().key("tl-inset").size(60.0, 12.0));
+    }
+    b.children(tabs)
 }
 
 /// The left rail: pages, then layers. 240pt, from `container::RAIL`.

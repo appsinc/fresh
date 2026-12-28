@@ -155,6 +155,20 @@ fn the_extra_scenes_select_their_mode() {
     for (key, set) in SCENES {
         let mut s = State::default();
         set(&mut s);
+        // **No capture may read a person's keychain or reach the network.**
+        //
+        // Each `--scene` run is the bare, unsigned `target/debug/desktop`, and
+        // launching it ran `resume`, which reads the refresh token. An unsigned
+        // binary gets a new code signature on every build, so macOS cannot match
+        // a stored ACL and "Always Allow" never sticks — fourteen captures became
+        // fourteen keychain password prompts, every time the goldens were taken.
+        // The old assertion covered `splash*` and `signin*` only, which is how the
+        // `home*` scenes walked straight past it.
+        assert!(
+            !s.auth_auto,
+            "{key} must not resume: a capture that reads the keychain prompts the \
+             person running it, and one that reaches the network is not reproducible"
+        );
         match *key {
             k if k.starts_with("splash") => {
                 assert!(s.splash_on, "{key} plays the splash");
