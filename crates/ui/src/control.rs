@@ -44,6 +44,19 @@ pub fn title_style() -> TextStyle {
     TextStyle::new(size::TITLE, f32::from(weight::SEMIBOLD)).lh(leading::TITLE)
 }
 
+/// What names the page you are on.
+///
+/// **A size up from a section title, and tighter.** At 20px the heading sat
+/// in the same register as the cards under it and the screen had no entry
+/// point; the reference tools all open with a large, quiet word. Tracking
+/// comes in because large type set at default spacing reads loose.
+#[must_use]
+pub fn page_style() -> TextStyle {
+    TextStyle::new(size::DISPLAY, f32::from(weight::SEMIBOLD))
+        .lh(leading::DISPLAY)
+        .tracking(-0.02)
+}
+
 /// Bridge a token colour into Rune's.
 ///
 /// Tokens stay framework-free so `crates/canvas` could use them without

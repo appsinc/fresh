@@ -340,87 +340,30 @@ fn plan_chip(s: &State, p: Palette) -> El {
         )
 }
 
-/// `Files`, then the projects inside it, then the way to make one.
+/// `Files` — all of them.
+///
+/// **The projects are not here any more.** They live in the content as
+/// folder cards, where Paper puts them and where there is room to show how
+/// many files are in one. A rail that listed every project grew a scrollbar
+/// at about eight of them and pushed the account off the bottom.
 fn projects(s: &State, p: Palette) -> El {
-    let mut list = col().key("projects").w_full().gap(space::S1).child(
-        nav_row(
-            "all",
-            "Files",
-            &ui::icon::FOLDER,
-            s.shelf == Shelf::Files && s.project.is_none() && s.found.is_none(),
-            p,
-        )
-        .on_press(|st: &mut State| {
-            st.place = Place::Dashboard;
-            st.shelf = Shelf::Files;
-            st.project = None;
-            st.found = None;
-        }),
-    );
-
-    for project in &s.workspace.projects {
-        let id = project.id.clone();
-        let rename = project.id.clone();
-        let delete = project.id.clone();
-        let menu_id = project.id.clone();
-        let on = s.shelf == Shelf::Files && s.project.as_deref() == Some(project.id.as_str());
-        list = list.child(
-            nav_row(&project.id, &project.name, &ui::icon::FOLDER, on, p)
-                .on_press(move |st: &mut State| {
-                    st.place = Place::Dashboard;
-                    st.shelf = Shelf::Files;
-                    st.project = Some(id.clone());
-                    st.found = None;
-                })
-                .on_secondary_press(move |st: &mut State, at, _| {
-                    st.open_context(Menu::Project(menu_id.clone(), crate::menus::at(at.x, at.y)));
-                }),
-        );
-        // A project's actions appear under the project it is filtered to —
-        // the rail has no room for three buttons on every row, and the open
-        // one is the only one they could apply to.
-        if on {
-            list = list.child(
-                row()
-                    .key(format!("pa-{}", project.id))
-                    .w_full()
-                    .gap(space::S2)
-                    .px(space::S8)
-                    .child(button("pa-rename", "Rename", Emphasis::Ghost, p).on_press(
-                        move |st: &mut State| st.ask(Prompt::RenameProject(rename.clone())),
-                    ))
-                    .child(
-                        button("pa-delete", "Delete", Emphasis::Ghost, p)
-                            .on_press(move |st: &mut State| st.delete_project(delete.clone())),
-                    ),
-            );
-        }
-    }
-
-    list.child(
-        row()
-            .key("new-project")
-            .w_full()
-            .h(30.0)
-            .center_y()
-            .gap(space::S4)
-            .px(space::S4)
-            .radius(radius::CARD)
-            .child(
-                row()
-                    .key("ic")
-                    .center()
-                    .size(16.0, 16.0)
-                    .child(rune::icon(&ui::icon::ADD, 14.0).color(c(p.text_faint))),
-            )
-            .child(
-                text("New project".to_owned())
-                    .font(ui_style())
-                    .color(c(p.text_faint))
-                    .grow(1.0),
-            )
-            .on_press(|st: &mut State| st.ask(Prompt::NewProject)),
+    nav_row(
+        "all",
+        "Files",
+        &ui::icon::FOLDER,
+        s.place == Place::Dashboard
+            && s.shelf == Shelf::Files
+            && s.project.is_none()
+            && s.found.is_none(),
+        p,
     )
+    .on_press(|st: &mut State| {
+        st.place = Place::Dashboard;
+        st.shelf = Shelf::Files;
+        st.project = None;
+        st.found = None;
+        st.selection = None;
+    })
 }
 
 /// The artboard's invite card. The button opens D-14, which is where members

@@ -36,7 +36,9 @@
 use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::{tab, window_tab_bar};
-use ui::control::{Emphasis, body_style, button, field_shell, label_style, title_style, ui_style};
+use ui::control::{
+    Emphasis, body_style, button, field_shell, label_style, page_style, title_style, ui_style,
+};
 use ui::tokens::{Palette, radius, space};
 
 use crate::destinations::{invite, settings};
@@ -91,12 +93,19 @@ pub(crate) fn view(s: &State, p: Palette) -> El {
         return shell(s, &person, &workspace, content, p);
     }
 
-    if let Some(file) = selected(s) {
-        content = content.child(selection_bar(s, file, p));
-    }
     if s.shelf == Shelf::Archive {
         content = content.child(retention(p));
     }
+    // **The projects, where Paper puts them.** Only in *Files*: inside one
+    // project there is nothing to navigate to, and the trash has no projects.
+    if s.shelf == Shelf::Files
+        && s.project.is_none()
+        && s.found.is_none()
+        && !s.workspace.projects.is_empty()
+    {
+        content = content.child(folders(s, p));
+    }
+
     content = content.child(if files.is_empty() {
         empty(s, p)
     } else if s.list {
@@ -208,10 +217,10 @@ fn heading(s: &State, p: Palette) -> El {
     let mut heading = row()
         .key("hdr")
         .w_full()
-        .h(28.0)
+        .h(40.0)
         .center_y()
         .gap(space::S5)
-        .child(text(title).font(title_style()).color(c(p.text)).grow(1.0))
+        .child(text(title).font(page_style()).color(c(p.text)).grow(1.0))
         // **No status line here.** The artboard's header is title, view toggle
         // and `New file`, and `doc.status_label` is about the *document's*
         // socket — the editor's concern, not a list of files. Only trouble
@@ -222,10 +231,15 @@ fn heading(s: &State, p: Palette) -> El {
 
     // Nothing is created from inside the trash.
     if s.shelf == Shelf::Files {
-        heading = heading.child(
-            button("new", "New file", Emphasis::Primary, p)
-                .on_press(|st: &mut State| st.new_file()),
-        );
+        heading = heading
+            .child(
+                button("new-folder", "New folder", Emphasis::Secondary, p)
+                    .on_press(|st: &mut State| st.ask(Prompt::NewProject)),
+            )
+            .child(
+                button("new", "New file", Emphasis::Primary, p)
+                    .on_press(|st: &mut State| st.new_file()),
+            );
     }
     heading
 }
@@ -263,71 +277,32 @@ fn trouble(s: &State, p: Palette) -> El {
     text(label).font(label_style()).color(c(tone))
 }
 
-/// **D-06b** — what can be done to the selected file.
-fn selection_bar(s: &State, file: &api::FileRow, p: Palette) -> El {
-    let rename = file.id.clone();
-    let delete = file.id.clone();
-    let mut bar = row()
-        .key("selbar")
-        .w_full()
-        .h(40.0)
-        .center_y()
-        .gap(space::S4)
-        .px(space::S5)
-        .radius(radius::CARD)
-        .fill(c(p.well))
-        .border(1.0, c(p.line_strong))
-        .child(rune::icon(&ui::icon::FRAME, 14.0).color(c(p.text_dim)))
-        .child(text(file.name.clone()).font(ui_style()).color(c(p.text)))
-        .child(
-            text(format!("in {}", project_of(s, file)))
-                .font(label_style())
-                .color(c(p.text_faint))
-                .grow(1.0),
-        );
-
-    if s.shelf == Shelf::Archive {
-        let restore = file.id.clone();
-        return bar.child(
-            button("restore", "Restore", Emphasis::Secondary, p)
-                .on_press(move |st: &mut State| st.restore_file(restore.clone())),
-        );
-    }
-
-    bar = bar.child(
-        button("rename", "Rename", Emphasis::Secondary, p)
-            .on_press(move |st: &mut State| st.ask(Prompt::RenameFile(rename.clone()))),
-    );
-    // "Move to…" is one button per destination rather than a picker: a picker
-    // needs the popover this screen does not have, and a file lives in one of
-    // a handful of projects.
+/// The projects, as cards above the files.
+///
+/// Clicking one filters the grid to it, which is what the rail rows used to
+/// do — the navigation did not change, only where it lives.
+fn folders(s: &State, p: Palette) -> El {
+    let mut grid = row().key("folders").w_full().gap(space::S5).flex_wrap();
     for project in &s.workspace.projects {
-        if file.project.as_deref() == Some(project.id.as_str()) {
-            continue;
-        }
-        let to = project.id.clone();
-        let moved = file.id.clone();
-        bar = bar.child(
-            button(
-                &format!("mv-{}", project.id),
-                &format!("Move to {}", project.name),
-                Emphasis::Secondary,
-                p,
-            )
-            .on_press(move |st: &mut State| st.move_file(moved.clone(), Some(to.clone()))),
+        let id = project.id.clone();
+        let menu_id = project.id.clone();
+        grid = grid.child(
+            dashboard::folder_card(format!("d-{}", project.id), &project.name, p)
+                .on_press(move |st: &mut State| {
+                    st.project = Some(id.clone());
+                    st.shelf = Shelf::Files;
+                    st.found = None;
+                    st.selection = None;
+                })
+                .on_secondary_press(move |st: &mut State, at, _| {
+                    st.open_context(crate::manage::Menu::Project(
+                        menu_id.clone(),
+                        crate::menus::at(at.x, at.y),
+                    ));
+                }),
         );
     }
-    if file.project.is_some() {
-        let moved = file.id.clone();
-        bar = bar.child(
-            button("mv-none", "Move out", Emphasis::Secondary, p)
-                .on_press(move |st: &mut State| st.move_file(moved.clone(), None)),
-        );
-    }
-    bar.child(
-        button("delete", "Delete", Emphasis::Danger, p)
-            .on_press(move |st: &mut State| st.delete_file(delete.clone())),
-    )
+    grid
 }
 
 /// **D-12** — the retention banner above the trash.
@@ -723,15 +698,6 @@ fn project_of(s: &State, file: &api::FileRow) -> String {
         .as_ref()
         .and_then(|id| s.workspace.projects.iter().find(|pr| &pr.id == id))
         .map_or_else(|| "No project".to_owned(), |pr| pr.name.clone())
-}
-
-/// The selected file, if it is still in the list being shown.
-///
-/// Looked up rather than stored whole, so a rename or a move cannot leave the
-/// bar describing a file as it was two requests ago.
-fn selected(s: &State) -> Option<&api::FileRow> {
-    let id = s.selection.as_deref()?;
-    visible(s).into_iter().find(|f| f.id == id)
 }
 
 /// What the dashboard is showing: the trash, a search, or the files.
