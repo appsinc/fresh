@@ -27,6 +27,13 @@ import { pendingFor } from "./invitations";
 import { identityFor } from "./identity";
 import { liveRevocations } from "./revocations";
 import { normalizeRegistration } from "./registration";
+import { callerFor } from "./bearer";
+import { ensureFirstPartyClient } from "./firstparty";
+import {
+  activateWorkspace,
+  insertWorkspace,
+  membershipsFor,
+} from "./workspace";
 import { agentRoutes } from "./agent/routes";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -94,6 +101,15 @@ app.get("/ready", async (c) => {
  */
 app.on(["GET", "POST"], "/api/auth/*", async (c) => {
   assertEnv(c.env);
+  // The first-party desktop client, provisioned where the environment is in
+  // hand (D-089). Only on `authorize`, which is the first step of every sign-in
+  // and the one that fails with `invalid_target` when the client is not linked
+  // to the API resource — so the cost is two idempotent statements per sign-in
+  // rather than per request. See `firstparty.ts` for why this is not SQL in a
+  // migration.
+  if (new URL(c.req.url).pathname === "/api/auth/oauth2/authorize") {
+    await ensureFirstPartyClient(db(c.env), c.env);
+  }
   // A self-registering harness asks for a loopback redirect without declaring
   // itself native, and the OIDC default would make that invalid. See
   // `registration.ts` — this is the difference between a harness connecting
@@ -201,6 +217,92 @@ app.get("/internal/invitations", async (c) => {
   const email = c.req.query("email");
   if (!email) return c.json({ error: "email is required" }, 400);
   return c.json({ invitations: await pendingFor(db(c.env), email) });
+});
+
+/**
+ * The workspaces a person belongs to (D-089).
+ *
+ * Reached over public HTTPS with a bearer token, because the caller is the
+ * **desktop app** — a client, like a browser. D-031 governs service-to-service
+ * calls and says nothing about this.
+ *
+ * `apps/api` cannot answer it: `organization` and `member` are this app's
+ * tables and nothing else reads them directly (D-027, D-028).
+ */
+app.get("/workspaces", async (c) => {
+  assertEnv(c.env);
+  const pool = db(c.env);
+  const caller = await callerFor(pool, c.env, c.req.header("authorization"));
+  if (!caller) return c.json({ error: "a valid access token is required" }, 401);
+  return c.json({ workspaces: await membershipsFor(pool, caller.userId) });
+});
+
+/**
+ * Create a workspace, with the caller as its owner.
+ *
+ * Here rather than in `apps/api` for the same reason the list is: one writer
+ * per table. `insertWorkspace` carries the slug-collision retry D-075
+ * measured, which is why creating the second workspace cannot be a second
+ * implementation of creating the first.
+ */
+app.post("/workspaces", async (c) => {
+  assertEnv(c.env);
+  const pool = db(c.env);
+  const caller = await callerFor(pool, c.env, c.req.header("authorization"));
+  if (!caller) return c.json({ error: "a valid access token is required" }, 401);
+
+  const body = await c.req.json<{ name?: unknown }>().catch(() => ({}) as { name?: unknown });
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (!name) return c.json({ error: "a name is required" }, 400);
+  if (name.length > 120) return c.json({ error: "that name is too long" }, 400);
+
+  // better-auth's own limit, applied here too: the plugin enforces it for a
+  // session-driven create and this path does not go through the plugin.
+  const existing = await membershipsFor(pool, caller.userId);
+  if (existing.length >= 20) {
+    return c.json({ error: "you are in as many workspaces as an account may hold" }, 409);
+  }
+
+  return c.json({ workspace: await insertWorkspace(pool, caller.userId, name) }, 201);
+});
+
+/**
+ * Switch the workspace the caller's next token is minted for (D-089).
+ *
+ * This writes `session."activeOrganizationId"`; the client then **refreshes
+ * its token**, and the refresh grant re-runs `grant.ts` and picks the claim up.
+ * Nothing here mints a JWT: the `org` claim still comes from the one function
+ * that resolves it, and membership is re-checked there as well as here.
+ *
+ * **First party only, failing closed.** An agent's token was granted through a
+ * consent screen that named one workspace. Letting it switch would make every
+ * consent screen we have ever shown retroactively untrue — so a client that is
+ * not one we shipped is refused here even though its *user* is a member of the
+ * workspace it asked for. The marker is a `metadata` column only a migration
+ * writes (`0003_first_party_client.sql`); nothing a registration body can
+ * claim reaches it.
+ */
+app.post("/workspaces/:id/activate", async (c) => {
+  assertEnv(c.env);
+  const pool = db(c.env);
+  const caller = await callerFor(pool, c.env, c.req.header("authorization"));
+  if (!caller) return c.json({ error: "a valid access token is required" }, 401);
+  if (!caller.firstParty) {
+    return c.json(
+      {
+        error:
+          "this token was granted for one workspace and cannot be moved to another. " +
+          "Authorize again for the workspace you want.",
+      },
+      403,
+    );
+  }
+
+  const workspace = await activateWorkspace(pool, caller.userId, c.req.param("id"));
+  // Not a member: the same answer as a workspace that does not exist, because
+  // telling the caller it exists is telling them something.
+  if (!workspace) return c.json({ error: "not found" }, 404);
+  return c.json({ workspace });
 });
 
 /**

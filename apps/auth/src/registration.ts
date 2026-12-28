@@ -67,16 +67,37 @@ function nativeOnlyRedirect(uri: string): boolean {
  */
 export function inferApplicationType<T>(body: T): T {
   if (typeof body !== "object" || body === null) return body;
-  const record = body as Record<string, unknown>;
+  const record = stripFirstPartyClaim(body as Record<string, unknown>);
 
   // A client that named its type keeps it. We are filling a gap, not voting.
-  if (record.application_type !== undefined) return body;
+  if (record.application_type !== undefined) return record as T;
 
   const redirects = record.redirect_uris;
-  if (!Array.isArray(redirects) || redirects.length === 0) return body;
-  if (!redirects.every((uri) => typeof uri === "string" && nativeOnlyRedirect(uri))) return body;
+  if (!Array.isArray(redirects) || redirects.length === 0) return record as T;
+  if (!redirects.every((uri) => typeof uri === "string" && nativeOnlyRedirect(uri))) {
+    return record as T;
+  }
 
   return { ...record, application_type: "native" } as T;
+}
+
+/**
+ * Remove anything a registration might use to call itself first-party (D-089).
+ *
+ * `metadata` is not an RFC 7591 field and is where
+ * `0003_first_party_client.sql` records that a client is one we shipped — the
+ * marker the token exchange refuses to switch workspaces without. A
+ * registration body that sets it would be a harness asserting its own
+ * privilege, so the field never survives this function.
+ *
+ * Stripped rather than rejected: a client sending an unknown field has not
+ * done anything wrong, and a 400 here would be a confusing answer to a
+ * registration that is otherwise fine.
+ */
+function stripFirstPartyClaim(record: Record<string, unknown>): Record<string, unknown> {
+  if (!("metadata" in record)) return record;
+  const { metadata: _discarded, ...rest } = record;
+  return rest;
 }
 
 /**
