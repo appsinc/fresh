@@ -29,7 +29,7 @@
 
 use rune::{El, col, el, row, text};
 use ui::c;
-use ui::chrome::rail;
+use ui::chrome::rail_docked;
 use ui::control::{Emphasis, body_style, button, label_style, ui_style};
 use ui::tokens::{Palette, radius, space};
 
@@ -104,18 +104,21 @@ pub(crate) fn side(s: &State, person: &str, workspace: &str, p: Palette) -> El {
             st.load_archive();
         }),
     );
-    // Pushes everything below it to the bottom, as the artboard's spacer does.
-    sections.push(el().key("spacer").w_full().grow(1.0));
+    // **The foot is a second list, not the tail of this one.** Everything
+    // above scrolls when the window is short or the workspace is large;
+    // nothing below it ever does. See `chrome::rail_docked` — a spacer here
+    // is what pushed signing out off the bottom edge of the window.
+    let mut foot = Vec::new();
     if s.invite_card {
-        sections.push(invite_card(p));
+        foot.push(invite_card(p));
     }
     // **The person last.** Settings and signing out are the two things you do
     // least often, and macOS puts the account at the bottom of a sidebar for
     // the same reason every other tool does.
-    sections.push(account(s, person, p));
-    sections.push(footer(p));
+    foot.push(account(s, person, p));
+    foot.push(footer(p));
 
-    rail(p, sections)
+    rail_docked(p, sections, foot)
 }
 
 /// The person, at the foot of the rail. Opens [`Menu::Account`] above itself.

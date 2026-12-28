@@ -52,7 +52,10 @@ pub fn title_style() -> TextStyle {
 /// comes in because large type set at default spacing reads loose.
 #[must_use]
 pub fn page_style() -> TextStyle {
-    TextStyle::new(size::DISPLAY, f32::from(weight::SEMIBOLD))
+    // **Medium, not semibold.** At this size semibold reads as a shout; the
+    // tools we are measuring against all set their page title in a regular
+    // or medium weight and let the size do the work.
+    TextStyle::new(size::DISPLAY, f32::from(weight::MEDIUM))
         .lh(leading::DISPLAY)
         .tracking(-0.02)
 }
@@ -94,6 +97,32 @@ pub enum Emphasis {
 /// for motion and accessibility to work.
 #[must_use]
 pub fn button(key: &str, label: &str, emphasis: Emphasis, p: Palette) -> El {
+    build(key, label, None, emphasis, p)
+}
+
+/// [`button`] with an icon before its label.
+///
+/// A second function rather than an `Option<&Icon>` on [`button`]: the dozens
+/// of plain buttons in the product would all have to pass `None`, and an
+/// argument that is almost always absent is an argument nobody reads.
+#[must_use]
+pub fn button_icon(
+    key: &str,
+    label: &str,
+    icon: &'static rune::Icon,
+    emphasis: Emphasis,
+    p: Palette,
+) -> El {
+    build(key, label, Some(icon), emphasis, p)
+}
+
+fn build(
+    key: &str,
+    label: &str,
+    icon: Option<&'static rune::Icon>,
+    emphasis: Emphasis,
+    p: Palette,
+) -> El {
     let (fill, fg, border) = match emphasis {
         Emphasis::Primary => (c(p.accent), c(p.on_accent), None),
         Emphasis::Secondary => (c(p.panel), c(p.text), Some(c(p.line_strong))),
@@ -110,10 +139,16 @@ pub fn button(key: &str, label: &str, emphasis: Emphasis, p: Palette) -> El {
         .focusable(true)
         .center()
         .h(28.0)
-        .px(space::S5)
+        // A touch tighter with an icon: the glyph's own sidebearing reads as
+        // padding, so the same number looks wider on an icon button.
+        .px(if icon.is_some() { space::S4 } else { space::S5 })
+        .gap(space::S3)
         .radius(radius::CONTROL)
-        .fill(fill)
-        .child(text(label).font(body_style()).color(fg));
+        .fill(fill);
+    if let Some(glyph) = icon {
+        b = b.child(rune::icon(glyph, 13.0).color(fg));
+    }
+    b = b.child(text(label).font(body_style()).color(fg));
 
     if let Some(stroke) = border {
         b = b.border(1.0, stroke);

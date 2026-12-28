@@ -397,6 +397,20 @@ impl canvas_host::HasView for State {
     }
 }
 
+/// The smallest window we let a person make.
+///
+/// **Derived, not chosen.** The height is the tab bar plus the rail's docked
+/// foot (`container::RAIL_DOCK` — the invite card, the account row and the
+/// footer link) plus room for the search field and a nav row or two above it.
+/// Below this the account block — the only way to reach Settings or sign out
+/// — would have to be clipped, and `chrome::rail_docked` exists precisely so
+/// that cannot happen quietly. The width is the rail plus enough content
+/// column to show a file row with its date.
+const FLOOR: (f32, f32) = (
+    ui::tokens::container::RAIL + 360.0,
+    36.0 + ui::tokens::container::RAIL_DOCK + 140.0,
+);
+
 /// The size every screen was drawn at, from `docs/specs/0013-design-conventions.md`.
 ///
 /// A capture at any other size cannot be compared to its artboard: the rail and
@@ -687,6 +701,7 @@ fn main() {
     // how our own GPU draw gets into Rune's pass, and `rune::run` has no seam for
     // one. Everything else about the spec is unchanged.
     App::new(AppSpec::<State> {
+        min_size: Some(FLOOR),
         scenes: scenes::SCENES,
         on_key: Some(on_key),
         setup: Some(setup),

@@ -37,7 +37,8 @@ use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::{tab, window_tab_bar};
 use ui::control::{
-    Emphasis, body_style, button, field_shell, label_style, page_style, title_style, ui_style,
+    Emphasis, body_style, button, button_icon, field_shell, label_style, page_style, title_style,
+    ui_style,
 };
 use ui::tokens::{Palette, radius, space};
 
@@ -63,12 +64,16 @@ pub(crate) fn view(s: &State, p: Palette) -> El {
         .unwrap_or_else(|| "Your workspace".to_owned());
 
     let files = visible(s);
-    let mut content = col()
-        .key("content")
-        .grow(1.0)
-        .padding(space::S8)
-        .gap(space::S5)
-        .child(heading(s, p));
+    // **The heading stays, the list moves.** A scroll viewport around the
+    // whole column would take the title and the `New file` button with it,
+    // and a file browser whose actions scroll away is a file browser you
+    // have to scroll back up to use.
+    // **The viewport and its content are two elements.** Every scroll view in
+    // Rune's own suite is a sized box around exactly one child, and ours was
+    // the box itself with four children hung off it: the gesture arrived, the
+    // frame advanced, and nothing moved. Here `content` is the stack that
+    // grows and `scroller` below is the window onto it.
+    let mut content = col().key("stack").w_full().gap(space::S5);
 
     // **Right-click on the space the files sit on.** On the column rather
     // than on a backdrop element: a row's own handler runs first and stops
@@ -86,11 +91,23 @@ pub(crate) fn view(s: &State, p: Palette) -> El {
     // Settings and the invite sheet replace the list, keeping the rail.
     if s.place == Place::Settings {
         content = content.child(settings(s, p));
-        return shell(s, &person, &workspace, content, p);
+        return shell(
+            s,
+            &person,
+            &workspace,
+            destination(s, scroller(content), p),
+            p,
+        );
     }
     if s.place == Place::Invite {
         content = content.child(invite(s, p));
-        return shell(s, &person, &workspace, content, p);
+        return shell(
+            s,
+            &person,
+            &workspace,
+            destination(s, scroller(content), p),
+            p,
+        );
     }
 
     if s.shelf == Shelf::Archive {
@@ -114,7 +131,22 @@ pub(crate) fn view(s: &State, p: Palette) -> El {
         grid(s, &files, p)
     });
 
-    shell(s, &person, &workspace, content, p)
+    let page = col()
+        .key("content")
+        .grow(1.0)
+        .min_w(0.0)
+        // **Without this the list does not scroll, it overflows.** A flex
+        // child is sized to its content unless it is told it may be smaller,
+        // so a long file list made this column taller than the window — and
+        // the rail beside it, being `h_full` of that column, took its own
+        // foot off the bottom of the screen with it.
+        .min_h(0.0)
+        .padding(space::S8)
+        .gap(space::S5)
+        .child(heading(s, p))
+        .child(scroller(content));
+
+    shell(s, &person, &workspace, page, p)
 }
 
 /// The window around whatever the content column is showing.
@@ -167,6 +199,7 @@ fn shell(s: &State, person: &str, workspace: &str, content: El, p: Palette) -> E
                 .key("body")
                 .w_full()
                 .grow(1.0)
+                .min_h(0.0)
                 .child(side(s, person, workspace, p))
                 // The artboard gives the rail a 1px right border; Rune has no
                 // per-side border, so the edge is drawn here.
@@ -198,34 +231,19 @@ fn shell(s: &State, person: &str, workspace: &str, content: El, p: Palette) -> E
 
 // --- the content column -------------------------------------------------
 
-/// The title row, the view toggle, and the one thing that makes something.
+/// The breadcrumb, the view toggle, and the two things that make something.
 fn heading(s: &State, p: Palette) -> El {
-    let title = match (s.place, s.shelf, s.found.as_ref()) {
-        // A destination names itself. The heading saying `Recents` over the
-        // members list was the screen contradicting its own content.
-        (Place::Settings, _, _) => "Account".to_owned(),
-        (Place::Invite, _, _) => "Members".to_owned(),
-        (_, Shelf::Archive, _) => "Archive".to_owned(),
-        (_, _, Some((term, _))) => format!("Results for “{term}”"),
-        _ => s
-            .project
-            .as_ref()
-            .and_then(|id| s.workspace.projects.iter().find(|pr| &pr.id == id))
-            .map_or_else(|| "Recents".to_owned(), |pr| pr.name.clone()),
-    };
-
     let mut heading = row()
         .key("hdr")
         .w_full()
         .h(40.0)
         .center_y()
         .gap(space::S5)
-        .child(text(title).font(page_style()).color(c(p.text)).grow(1.0))
-        // **No status line here.** The artboard's header is title, view toggle
-        // and `New file`, and `doc.status_label` is about the *document's*
-        // socket — the editor's concern, not a list of files. Only trouble
-        // appears, because an error the person cannot see is an error they
-        // cannot act on.
+        .child(crumbs(s, p))
+        // **No status line here.** `doc.status_label` is about the
+        // *document's* socket — the editor's concern, not a list of files.
+        // Only trouble appears, because an error the person cannot see is an
+        // error they cannot act on.
         .child(trouble(s, p))
         .child(view_toggle(s, p));
 
@@ -233,11 +251,17 @@ fn heading(s: &State, p: Palette) -> El {
     if s.shelf == Shelf::Files {
         heading = heading
             .child(
-                button("new-folder", "New folder", Emphasis::Secondary, p)
-                    .on_press(|st: &mut State| st.ask(Prompt::NewProject)),
+                button_icon(
+                    "new-folder",
+                    "New folder",
+                    &ui::icon::ADD,
+                    Emphasis::Secondary,
+                    p,
+                )
+                .on_press(|st: &mut State| st.ask(Prompt::NewProject)),
             )
             .child(
-                button("new", "New file", Emphasis::Primary, p)
+                button_icon("new", "New file", &ui::icon::ADD, Emphasis::Primary, p)
                     .on_press(|st: &mut State| st.new_file()),
             );
     }
@@ -275,6 +299,78 @@ fn trouble(s: &State, p: Palette) -> El {
         (None, false) => (String::new(), p.text_faint),
     };
     text(label).font(label_style()).color(c(tone))
+}
+
+/// Where you are, as a path you can click your way back along.
+///
+/// **One crumb most of the time.** Only a project has a parent worth naming,
+/// and a breadcrumb that is always `Files / …` on a screen with no hierarchy
+/// is furniture. The trail appears when there is a trail.
+fn crumbs(s: &State, p: Palette) -> El {
+    let here = match (s.place, s.shelf, s.found.as_ref()) {
+        (Place::Settings, _, _) => "Account".to_owned(),
+        (Place::Invite, _, _) => "Members".to_owned(),
+        (_, Shelf::Archive, _) => "Archive".to_owned(),
+        (_, _, Some((term, _))) => format!("Results for “{term}”"),
+        _ => s
+            .project
+            .as_ref()
+            .and_then(|id| s.workspace.projects.iter().find(|pr| &pr.id == id))
+            .map_or_else(|| "Recents".to_owned(), |pr| pr.name.clone()),
+    };
+
+    let mut trail = row().key("crumbs").center_y().gap(space::S4).grow(1.0);
+
+    // A project sits inside *Files*, and that is the only parent we have.
+    if s.place == Place::Dashboard && s.shelf == Shelf::Files && s.project.is_some() {
+        trail = trail
+            .child(
+                text("Files".to_owned())
+                    .font(page_style())
+                    .color(c(p.text_faint))
+                    .on_press(|st: &mut State| {
+                        st.project = None;
+                        st.found = None;
+                        st.selection = None;
+                    }),
+            )
+            .child(
+                text("/".to_owned())
+                    .font(page_style())
+                    .color(c(p.line_strong)),
+            );
+    }
+
+    trail.child(text(here).font(page_style()).color(c(p.text)))
+}
+
+/// The window onto the content stack.
+///
+/// Separate from the stack it holds because a Rune scroll viewport is a box
+/// around one child — see the note where the stack is built.
+fn scroller(stack: El) -> El {
+    col()
+        .key("list")
+        .w_full()
+        .grow(1.0)
+        // Both are needed: `grow` gives the viewport the leftover height,
+        // `min_h` lets it be shorter than what it contains. Without the
+        // second it is sized to its content and there is nothing to scroll.
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec::default())
+        .child(stack)
+}
+
+/// A destination — settings, the members sheet — inside the page's padding.
+fn destination(s: &State, body: El, p: Palette) -> El {
+    col()
+        .key("content")
+        .grow(1.0)
+        .min_w(0.0)
+        .padding(space::S8)
+        .gap(space::S5)
+        .child(heading(s, p))
+        .child(body)
 }
 
 /// The projects, as cards above the files.
@@ -345,7 +441,11 @@ fn grid(s: &State, files: &[&api::FileRow], p: Palette) -> El {
         grid = grid.child(
             cell.on_press(move |st: &mut State| st.choose(&id))
                 .on_secondary_press(move |st: &mut State, at, _| {
-                    st.open_context(crate::menus::row_menu(st, &menu_id, at.x, at.y));
+                    st.open_context(crate::menus::row_menu(
+                        st,
+                        &menu_id,
+                        crate::menus::at(at.x, at.y),
+                    ));
                 }),
         );
     }
@@ -420,17 +520,33 @@ fn table(s: &State, files: &[&api::FileRow], p: Palette) -> El {
                             .w(EDITED_LANE),
                     )
                     .child(shared_with(s, p))
+                    // **The same menu the right-click opens.** It used to
+                    // select the row and nothing else, which is a control
+                    // shaped like a menu that is not one — the dead control
+                    // D-088 forbids, wearing the most suggestive glyph we
+                    // have.
                     .child(
                         row()
-                            .key("more")
+                            .key(format!("more-{}", file.id))
+                            .role("button")
+                            .label("Actions")
+                            .focusable(true)
                             .center()
-                            .size(14.0, 14.0)
+                            .size(22.0, 22.0)
+                            .radius(radius::CONTROL)
                             .child(rune::icon(&ui::icon::MORE, 14.0).color(c(p.text_faint)))
-                            .on_press(move |st: &mut State| st.choose(&id)),
+                            .on_press(move |st: &mut State| {
+                                let where_ = crate::manage::At::Beside(format!("more-{id}"));
+                                st.open_context(crate::menus::row_menu(st, &id, where_));
+                            }),
                     )
                     .on_press(move |st: &mut State| st.activate(&open))
                     .on_secondary_press(move |st: &mut State, at, _| {
-                        st.open_context(crate::menus::row_menu(st, &menu_id, at.x, at.y));
+                        st.open_context(crate::menus::row_menu(
+                            st,
+                            &menu_id,
+                            crate::menus::at(at.x, at.y),
+                        ));
                     }),
             )
             .child(el().key(format!("rule{i}")).w_full().h(1.0).fill(c(p.line)));

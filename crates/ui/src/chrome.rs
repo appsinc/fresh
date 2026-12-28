@@ -105,6 +105,64 @@ pub fn rail(p: Palette, sections: Vec<El>) -> El {
         .children(sections)
 }
 
+/// The rail, with a foot that is pinned rather than laid out after the rest.
+///
+/// # Why this is not [`rail`] with a spacer in it
+///
+/// It was, and the foot fell off the bottom of the window. A spacer only
+/// pushes the account block down while the column fits; the moment anything
+/// makes the body taller than the viewport — a long file list beside it, a
+/// short window, twenty projects — the column grows past the window edge and
+/// takes signing out with it, silently, because an overflowing flex column
+/// draws exactly as if nothing were wrong.
+///
+/// So the two regions are separated structurally. `body` is the only thing
+/// that may shrink (`min_h(0.0)`) and the only thing that scrolls; `foot` is
+/// laid out after it at its natural height and therefore always on screen.
+/// `container::RAIL_DOCK` is what the foot needs, and the window's minimum
+/// height is built from it so the body can never be squeezed to nothing.
+#[must_use]
+pub fn rail_docked(p: Palette, sections: Vec<El>, foot: Vec<El>) -> El {
+    col()
+        .key("rail")
+        .w(container::RAIL)
+        .h_full()
+        .min_h(0.0)
+        .fill(c(p.panel))
+        .pt(space::S4)
+        .pb(10.0)
+        .px(space::S4)
+        .child(
+            col()
+                .key("rail-body")
+                .w_full()
+                .grow(1.0)
+                // Both are required. Without `min_h` the column is sized to
+                // its content and `scroll` has nothing to clip against, which
+                // is the bug this function exists to make unrepresentable.
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                // One child, not `children(sections)`: a Rune scroll
+                // viewport is a box around a single content element, and a
+                // viewport with four siblings in it took the gesture and
+                // moved nothing.
+                .child(
+                    col()
+                        .key("rail-stack")
+                        .w_full()
+                        .gap(space::S1)
+                        .children(sections),
+                ),
+        )
+        .child(
+            col()
+                .key("rail-foot")
+                .w_full()
+                .gap(space::S1)
+                .children(foot),
+        )
+}
+
 /// The right inspector. 264pt, from `container::INSPECTOR`.
 #[must_use]
 pub fn inspector(p: Palette, sections: Vec<El>) -> El {

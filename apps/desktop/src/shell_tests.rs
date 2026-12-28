@@ -7,6 +7,37 @@ use super::{
     CAPTION_H, Handled, STAGE_H, STAGE_W, State, navigate, scenes::SCENES, screens::SCREENS, theme,
 };
 use rune::Key;
+use ui::tokens::container;
+
+/// **The window may never be made shorter than the rail's foot needs.**
+///
+/// The account row is how a person reaches Settings and signs out, and it is
+/// the last thing in the rail — so it is the first thing to leave the screen
+/// when the window shrinks. It did: a long file list made the content column
+/// taller than the window, the rail stretched with it, and the foot was drawn
+/// below the bottom edge where nothing shows it is missing.
+///
+/// `chrome::rail_docked` makes the foot unscrollable; this keeps the window
+/// from shrinking under it. Both are needed — the first stops a long list
+/// from pushing it off, the second stops a drag of the window corner.
+#[test]
+fn the_window_floor_leaves_room_for_the_rails_foot() {
+    let (w, h) = super::FLOOR;
+    assert!(
+        h >= TAB_BAR_H + container::RAIL_DOCK,
+        "a {h}pt window cannot show a {}pt rail foot under a {TAB_BAR_H}pt tab bar",
+        container::RAIL_DOCK,
+    );
+    assert!(
+        w > container::RAIL,
+        "a {w}pt window is all rail and no content",
+    );
+}
+
+/// The tab bar sits above the body, so its height is part of what the floor
+/// has to account for. Named here rather than inlined so the assertion above
+/// reads as the arithmetic it is.
+const TAB_BAR_H: f32 = 36.0;
 
 /// Both ends wrap. Without this the gallery dead-ends on D-01 and F-5,
 /// which are exactly the two screens worth flipping between.
