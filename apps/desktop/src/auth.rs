@@ -227,10 +227,16 @@ fn percent_decode(s: &str) -> String {
 
 /// What the browser shows once the code is back, so the tab is not left blank.
 fn closing_page() -> String {
+    // The app raises itself the moment this is served (see `raise`), so the
+    // copy says what happened rather than giving the person an instruction.
+    // `window.close()` is attempted and expected to fail — a browser only
+    // honours it for a tab a script opened — which is why the sentence does
+    // not promise it.
     let body = "<!doctype html><meta charset=utf-8><title>Fresh</title>\
 <style>body{font:15px -apple-system,system-ui,sans-serif;background:#0D0D0E;color:#ECEDEE;\
 display:grid;place-items:center;height:100vh;margin:0}p{color:#A1A1AA;font-size:13px}</style>\
-<div><h2>You're signed in.</h2><p>You can close this tab and go back to Fresh.</p></div>";
+<div><h2>You're signed in.</h2><p>Fresh is open again. You can close this tab.</p></div>\
+<script>setTimeout(function(){try{window.close()}catch(e){}},400)</script>";
     format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\n\
 content-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -273,46 +279,166 @@ fn wait_for_code(listener: &TcpListener, expected_state: &str) -> Result<String,
         }
         let result = parse_callback(&line, expected_state);
         respond(stream, &closing_page());
+        // The browser is in front and the app is behind it. The page says to
+        // go back to Fresh, which is a sentence asking the person to do what
+        // the computer can do for them — so the app raises itself instead.
+        raise();
         return result;
     }
     Err(AuthError::Abandoned)
 }
 
-/// The client this installation registered, registering it on first use.
+/// The client id this app is built with (D-089).
 ///
-/// Registered **once** and kept, not per launch: the server accepts any
-/// loopback port (measured), so there is nothing about a new port that needs a
-/// new client, and re-registering would leave one dead `oauthClient` row per
-/// run. The id is not a secret — a public client has none — but the keychain
-/// is already the right place for per-install state.
-fn registered_client(base: &str) -> Result<String, AuthError> {
-    if let Some(id) = platform::secret::load(ACCOUNT_CLIENT).map_err(local)? {
-        return Ok(id);
+/// **It used to register itself**, once per install, keeping the id in the
+/// keychain. That worked for signing in and made switching workspaces
+/// impossible: an access token may only be re-minted for another workspace by a
+/// **first-party** client, because an agent's consent screen named one
+/// workspace and letting its token move would make that screen a lie. A
+/// dynamically registered client cannot prove it is first-party — a harness can
+/// send the same `client_name`, the same redirects, the same everything.
+///
+/// So the id is a constant, and `apps/auth` marks that one row with a `metadata`
+/// flag no registration body can set (`firstparty.ts`, and `registration.ts`
+/// strips the field). The server provisions the row on `authorize`, so this
+/// needs no registration call at all.
+///
+/// **Public on purpose.** This is a public client: no secret,
+/// `token_endpoint_auth_method: none`, and PKCE is what makes the flow safe
+/// (RFC 8252 §8.5). Shipping the id in the binary is the documented shape for a
+/// native app. Being first-party buys nothing except switching workspace —
+/// every route is still authorized by the person's own role.
+///
+/// Asserted as a literal on both sides. Changing it orphans every installed
+/// copy of the app, so it must not be a value either side can quietly edit.
+pub(crate) const CLIENT_ID: &str = "FreshDesktopFirstPartyClient0001";
+
+/// The client id to authorize with, clearing the per-install one if it is left.
+///
+/// The old keychain entry is deleted rather than ignored: it names an
+/// `oauthClient` row that will never be used again, and leaving a stale
+/// credential-shaped value in the keychain is how a future reader concludes
+/// there are two client identities.
+fn registered_client(_base: &str) -> Result<String, AuthError> {
+    if platform::secret::load(ACCOUNT_CLIENT)
+        .map_err(local)?
+        .is_some()
+    {
+        let _ = platform::secret::delete(ACCOUNT_CLIENT);
     }
+    Ok(CLIENT_ID.to_owned())
+}
 
-    // A concrete loopback port, which is the shape proven to authorize from
-    // any other port. `application_type` is inferred server-side from the
-    // loopback redirect, so it is deliberately not sent.
-    let body = serde_json::json!({
-        "client_name": "Fresh for macOS",
-        "redirect_uris": ["http://127.0.0.1:51734/callback"],
-        "grant_types": ["authorization_code", "refresh_token"],
-        "response_types": ["code"],
-        "token_endpoint_auth_method": "none",
-    });
+/// A workspace this person belongs to, and their role in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Membership {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) role: String,
+}
 
-    let mut reply = ureq::post(format!("{base}/api/auth/oauth2/register"))
-        .send_json(&body)
+/// `GET /workspaces` — every workspace the token's owner belongs to.
+///
+/// `apps/auth` answers this and `apps/api` cannot: `organization` and `member`
+/// are that app's tables and nothing else reads them directly (D-027, D-028).
+pub(crate) fn workspaces(token: &str) -> Result<Vec<Membership>, AuthError> {
+    let json = get(&format!("{}/workspaces", base_url()), token)?;
+    Ok(json
+        .get("workspaces")
+        .and_then(serde_json::Value::as_array)
+        .map(|list| list.iter().filter_map(membership).collect())
+        .unwrap_or_default())
+}
+
+/// `POST /workspaces` — create one, with this person as its owner.
+pub(crate) fn create_workspace(token: &str, name: &str) -> Result<Membership, AuthError> {
+    let mut reply = ureq::post(format!("{}/workspaces", base_url()))
+        .header("authorization", &format!("Bearer {token}"))
+        .send_json(serde_json::json!({ "name": name }))
         .map_err(server)?;
     let json: serde_json::Value = reply.body_mut().read_json().map_err(server)?;
-    let id = json
-        .get("client_id")
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| AuthError::Server("registration returned no client_id".to_owned()))?
-        .to_owned();
+    json.get("workspace")
+        .and_then(membership)
+        .ok_or_else(|| AuthError::Server("creating a workspace returned no workspace".to_owned()))
+}
 
-    platform::secret::store(ACCOUNT_CLIENT, &id).map_err(local)?;
-    Ok(id)
+/// Switch workspace, and come back with a token for it (D-089).
+///
+/// Two steps, and the second is the one that matters. `activate` writes the
+/// session's active workspace; the **refresh** is what re-mints the access
+/// token, because `grant.ts` resolves the `org` claim on the refresh grant
+/// exactly as it does on the first one. Nothing here signs a token: there is
+/// one function in the system that decides which workspace a token names, and
+/// this is not it.
+pub(crate) fn switch_workspace(token: &str, workspace: &str) -> Result<Session, AuthError> {
+    let base = base_url();
+    ureq::post(format!("{base}/workspaces/{workspace}/activate"))
+        .header("authorization", &format!("Bearer {token}"))
+        .send_empty()
+        .map_err(server)?;
+
+    // The refresh token in the keychain, not the access token above: the
+    // access token is what proves who is asking, and the refresh token is what
+    // buys the new one.
+    let stored = platform::secret::load(ACCOUNT_REFRESH)
+        .map_err(local)?
+        .ok_or_else(|| AuthError::Local("this Mac is not signed in".to_owned()))?;
+    let session = refresh(&base, CLIENT_ID, &stored)?;
+    if let Some(rotated) = session.refresh_token.as_deref().filter(|r| *r != stored) {
+        platform::secret::store(ACCOUNT_REFRESH, rotated).map_err(local)?;
+    }
+    Ok(session)
+}
+
+fn membership(value: &serde_json::Value) -> Option<Membership> {
+    let field = |key: &str| {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    Some(Membership {
+        id: field("id")?,
+        name: field("name")?,
+        role: field("role").unwrap_or_else(|| "member".to_owned()),
+    })
+}
+
+/// One authenticated GET against `apps/auth`.
+fn get(url: &str, token: &str) -> Result<serde_json::Value, AuthError> {
+    let mut reply = ureq::get(url)
+        .header("authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(server)?;
+    reply.body_mut().read_json().map_err(server)
+}
+
+/// The bundle identifier `cargo xtask app` writes into `Info.plist`.
+///
+/// Duplicated here rather than shared with `xtask`: `apps/desktop` does not
+/// depend on the build tool, and a dependency in that direction to carry one
+/// string would be the wrong shape. `raises_the_app_it_is_built_as` asserts
+/// they agree.
+pub(crate) const BUNDLE_ID: &str = "ai.freshdesign.fresh";
+
+/// Bring the app to the front, now that the browser has handed the code back.
+///
+/// **`open -b`, not a window call.** Rune's `focus_window` lives on a `Window`,
+/// and this runs on the listener thread with no handle to one — the same seam
+/// that keeps the compositor unreachable from a handler (D-005's note in
+/// `main.rs`). `open` asks launchd to activate the already-running bundle,
+/// which is what the Dock does, and it needs nothing from the browser.
+///
+/// Best effort on purpose: failing to raise a window must never fail a
+/// sign-in that otherwise worked. Unsigned builds run from
+/// `target/debug/desktop` with no bundle at all, and that is fine too.
+fn raise() {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open")
+        .args(["-b", BUNDLE_ID])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 fn local(e: impl std::fmt::Display) -> AuthError {
