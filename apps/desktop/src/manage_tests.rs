@@ -1,0 +1,288 @@
+//! What the dashboard's controls have to keep being true (D-088).
+//!
+//! These are the state transitions behind the screen, not the drawing: whether
+//! a selection toggles, whether `Escape` leaves a search filtering nothing,
+//! whether a rename opens on the current name. The drawing is checked by the
+//! headless captures and by looking at it.
+//!
+//! Nothing here reaches the network. Every method under test either changes
+//! local state or *would* spawn a request, and with `api` unset the spawn is a
+//! no-op by design — which is also the signed-out behaviour.
+
+use super::api::{FileRow, Me, Project, Workspace};
+use super::manage::{Prompt, Shelf};
+use super::{Key, State, home, navigate};
+
+fn file(id: &str, name: &str, project: Option<&str>) -> FileRow {
+    FileRow {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        project: project.map(str::to_owned),
+    }
+}
+
+/// A signed-out shell with a workspace already drawn into it.
+///
+/// `api` stays `None`, so the request-spawning half of each method does
+/// nothing and the local half is what is being measured.
+fn shell() -> State {
+    let workspace = Workspace {
+        me: Me {
+            name: Some("Puru Dahal".to_owned()),
+            workspace: Some("Puru's workspace".to_owned()),
+        },
+        projects: vec![
+            Project {
+                id: "p1".to_owned(),
+                name: "Drafts".to_owned(),
+            },
+            Project {
+                id: "p2".to_owned(),
+                name: "Product".to_owned(),
+            },
+        ],
+        files: vec![
+            file("f1", "Inventive quartz", Some("p1")),
+            file("f2", "Unique zenith", Some("p2")),
+            file("f3", "Loose page", None),
+        ],
+    };
+    State {
+        workspace,
+        ..State::default()
+    }
+}
+
+// --- what is on screen ---------------------------------------------------
+
+#[test]
+fn a_project_filters_the_list_and_all_files_restores_it() {
+    let mut s = shell();
+    assert_eq!(home::visible(&s).len(), 3);
+
+    s.project = Some("p1".to_owned());
+    let shown = home::visible(&s);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].name, "Inventive quartz");
+
+    s.project = None;
+    assert_eq!(home::visible(&s).len(), 3);
+}
+
+/// The trash is a different set, not a filter of the same one — so a project
+/// filter left over from before must not narrow it.
+#[test]
+fn the_archive_shows_the_trash_and_ignores_the_project_filter() {
+    let mut s = shell();
+    s.project = Some("p1".to_owned());
+    s.archive = vec![file("f9", "Old pricing page", Some("p2"))];
+    s.shelf = Shelf::Archive;
+
+    let shown = home::visible(&s);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].name, "Old pricing page");
+}
+
+/// Searching and finding nothing is a different state from not searching,
+/// and the empty screen says so.
+#[test]
+fn a_search_that_found_nothing_is_not_the_same_as_no_search() {
+    let mut s = shell();
+    assert_eq!(home::visible(&s).len(), 3);
+
+    s.found = Some(("zzz".to_owned(), Vec::new()));
+    assert!(home::visible(&s).is_empty(), "the search result stands");
+
+    s.found = None;
+    assert_eq!(home::visible(&s).len(), 3, "clearing it restores the list");
+}
+
+// --- selection -------------------------------------------------------------
+
+#[test]
+fn choosing_the_same_file_twice_clears_the_selection() {
+    let mut s = shell();
+    s.choose("f1");
+    assert_eq!(s.selection.as_deref(), Some("f1"));
+    s.choose("f1");
+    assert_eq!(s.selection, None, "a second press is a deselect");
+    s.choose("f2");
+    s.choose("f1");
+    assert_eq!(s.selection.as_deref(), Some("f1"), "another file replaces");
+}
+
+// --- the prompt ------------------------------------------------------------
+
+/// A rename opens on the current name, because the common rename is an edit
+/// of it rather than a replacement.
+#[test]
+fn renaming_starts_from_what_it_is_called_now() {
+    let mut s = shell();
+    s.ask(Prompt::RenameFile("f2".to_owned()));
+    assert_eq!(s.typed, "Unique zenith");
+
+    s.ask(Prompt::RenameProject("p2".to_owned()));
+    assert_eq!(s.typed, "Product");
+
+    s.ask(Prompt::NewProject);
+    assert_eq!(s.typed, "", "naming something new starts empty");
+}
+
+/// With a prompt open, every other shortcut is wrong: `d` is a letter, not
+/// the dashboard key. This is the test for the mode, not for the letter.
+#[test]
+fn typing_into_a_prompt_beats_every_shortcut() {
+    let mut s = shell();
+    let before = s.place;
+    s.ask(Prompt::NewProject);
+
+    for ch in ["d", "t", "e", "m"] {
+        navigate(&mut s, &Key::Text(ch.into()));
+    }
+    assert_eq!(s.typed, "dtem");
+    assert_eq!(s.place, before, "`d` did not toggle the dashboard");
+    assert!(!s.canvas, "`c` would not have reached the canvas either");
+}
+
+#[test]
+fn backspace_removes_one_character_and_escape_abandons_it() {
+    let mut s = shell();
+    s.ask(Prompt::NewProject);
+    for ch in ["A", "b"] {
+        navigate(&mut s, &Key::Text(ch.into()));
+    }
+    navigate(&mut s, &Key::Backspace);
+    assert_eq!(s.typed, "A");
+
+    navigate(&mut s, &Key::Escape);
+    assert!(s.prompt.is_none(), "escape closes the prompt");
+    assert_eq!(s.typed, "", "and leaves nothing behind");
+}
+
+/// An accented name must lose one *character*, not one byte.
+#[test]
+fn backspace_is_character_wise() {
+    let mut s = shell();
+    s.ask(Prompt::NewProject);
+    s.typed("é");
+    s.typed("a");
+    s.backspace();
+    s.backspace();
+    assert_eq!(s.typed, "", "two presses clear two characters");
+}
+
+/// Committing nothing is a dismissal, not a rename to the empty string —
+/// which the server would refuse, and the person should not have to find out
+/// from an error.
+#[test]
+fn an_empty_name_is_abandoned_rather_than_sent() {
+    let mut s = shell();
+    s.ask(Prompt::RenameFile("f1".to_owned()));
+    s.typed.clear();
+    s.commit();
+    assert!(s.prompt.is_none());
+    assert!(s.task_rx.is_none(), "nothing was sent");
+}
+
+/// A dismissed search has to clear its results too, or the grid stays
+/// filtered by a term with nothing on screen saying so.
+#[test]
+fn dismissing_a_search_unfilters_the_list() {
+    let mut s = shell();
+    s.found = Some((
+        "quartz".to_owned(),
+        vec![file("f1", "Inventive quartz", None)],
+    ));
+    s.ask(Prompt::Search);
+    s.dismiss();
+
+    assert!(s.found.is_none());
+    assert_eq!(home::visible(&s).len(), 3);
+}
+
+/// Search acts on every keystroke; a rename must not, or it would write
+/// `D`, `De`, `Des` to the server and keep whichever arrived last.
+#[test]
+fn only_search_acts_as_you_type() {
+    assert!(Prompt::Search.live());
+    for prompt in [
+        Prompt::NewProject,
+        Prompt::NewWorkspace,
+        Prompt::RenameFile("f1".to_owned()),
+        Prompt::RenameProject("p1".to_owned()),
+    ] {
+        assert!(!prompt.live(), "{:?} must wait for Return", prompt);
+    }
+}
+
+/// Every prompt names itself, its field and its button. A missing word here
+/// is a modal that says "Rename" over a field that creates something.
+#[test]
+fn every_prompt_has_its_own_words() {
+    let prompts = [
+        Prompt::Search,
+        Prompt::NewProject,
+        Prompt::NewWorkspace,
+        Prompt::RenameFile("f1".to_owned()),
+        Prompt::RenameProject("p1".to_owned()),
+    ];
+    for prompt in &prompts {
+        assert!(!prompt.label().is_empty());
+        assert!(!prompt.placeholder().is_empty());
+        assert!(!prompt.verb().is_empty());
+    }
+    assert_eq!(Prompt::NewWorkspace.verb(), "Create");
+    assert_eq!(Prompt::RenameFile("f1".to_owned()).verb(), "Rename");
+}
+
+// --- the workspace a token names ------------------------------------------
+
+/// Switching workspace must not leave the editor on a file the new token
+/// cannot open — its Durable Object belongs to the workspace being left.
+#[test]
+fn switching_workspace_closes_the_open_file() {
+    let mut s = shell();
+    s.file = Some(file("f1", "Inventive quartz", Some("p1")));
+    s.project = Some("p1".to_owned());
+    s.archive = vec![file("f9", "Old", None)];
+    s.found = Some(("q".to_owned(), Vec::new()));
+
+    s.switched(&crate::auth::Session {
+        access_token: "new-token".to_owned(),
+        refresh_token: None,
+        expires_at: 0,
+    });
+
+    assert!(s.file.is_none(), "the file does not survive the switch");
+    assert!(s.project.is_none(), "nor does a filter naming its project");
+    assert!(s.archive.is_empty(), "nor the other workspace's trash");
+    assert!(s.found.is_none(), "nor a search over it");
+}
+
+// --- coming back from the browser -----------------------------------------
+
+/// **`open -b` with the wrong identifier does nothing, quietly.**
+///
+/// The app raises itself after sign-in by asking launchd to activate its own
+/// bundle. If this string ever stops matching what `cargo xtask app` writes
+/// into `Info.plist`, the raise becomes a no-op and the only symptom is a
+/// person left looking at a browser tab — no error, no log, nothing to search
+/// for. So the two copies are compared here rather than trusted.
+#[test]
+fn the_app_raises_the_bundle_it_is_built_as() {
+    let plist = include_str!("../../../xtask/src/app.rs");
+    let declared = plist
+        .lines()
+        .find_map(|line| {
+            let rest = line.strip_prefix("pub(crate) const BUNDLE_ID: &str = \"")?;
+            rest.split('"').next()
+        })
+        .expect("xtask must declare a bundle identifier");
+
+    assert_eq!(
+        declared,
+        crate::auth::BUNDLE_ID,
+        "apps/desktop raises `{}` but the bundle is built as `{declared}`",
+        crate::auth::BUNDLE_ID,
+    );
+}

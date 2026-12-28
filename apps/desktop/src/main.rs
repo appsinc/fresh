@@ -17,7 +17,9 @@ mod document;
 mod home;
 mod inspector;
 mod live;
+mod manage;
 mod mcp;
+mod rail;
 mod scenes;
 mod screens;
 mod session;
@@ -116,6 +118,35 @@ struct State {
     workspace_rx: Option<std::sync::mpsc::Receiver<Result<api::Workspace, api::ApiError>>>,
     /// What to tell the person when the API would not answer.
     trouble: Option<String>,
+    /// The dashboard's own work, in flight (D-088). One channel rather than
+    /// one per action — see `manage.rs`.
+    task_rx: Option<std::sync::mpsc::Receiver<Result<manage::Task, api::ApiError>>>,
+    /// Whether a dashboard action is waiting on the server.
+    busy: bool,
+    /// Files in the trash, once Archive has been opened.
+    archive: Vec<api::FileRow>,
+    /// The search term and what it matched. `None` means not searching, which
+    /// is a different state from searching and finding nothing.
+    found: Option<(String, Vec<api::FileRow>)>,
+    /// Every workspace this person belongs to (D-089).
+    memberships: Vec<auth::Membership>,
+    /// Whether the workspace switcher is open.
+    switcher: bool,
+    /// Which list the dashboard is showing.
+    shelf: manage::Shelf,
+    /// Which list shape the dashboard is drawn in — D-07's toggle.
+    list: bool,
+    /// The file the selection bar is describing, if any.
+    ///
+    /// An id rather than the row, so a rename or a move cannot leave the bar
+    /// describing a file as it was two requests ago.
+    selection: Option<String>,
+    /// What is being typed, and what will happen when it is.
+    prompt: Option<manage::Prompt>,
+    /// The characters typed so far. Not in `Prompt` because the prompt is
+    /// matched on in several places and cloning a growing buffer with it
+    /// would be a cost paid per keystroke.
+    typed: String,
     /// Show the GPU canvas instead of the gallery. Not a product mode — it is
     /// the spike surface for `0005-canvas-gpu-seam`.
     canvas: bool,
@@ -195,6 +226,17 @@ impl Default for State {
             landing_rx: None,
             workspace_rx: None,
             trouble: None,
+            task_rx: None,
+            busy: false,
+            archive: Vec::new(),
+            found: None,
+            memberships: Vec::new(),
+            switcher: false,
+            shelf: manage::Shelf::Files,
+            list: false,
+            selection: None,
+            prompt: None,
+            typed: String::new(),
             agent,
             field: 0,
             mode_dark: false,
@@ -448,6 +490,23 @@ pub(crate) enum Handled {
 pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
     let last = screens::SCREENS.len() - 1;
 
+    // **Typing comes first, and has to.** With a prompt open every other
+    // branch below is wrong: `d` would toggle the dashboard rather than write
+    // a `d`, `t` would flip the theme, and naming a project `td` would be
+    // impossible. A text field is a mode, and this is where the mode is.
+    if s.prompt.is_some() {
+        match key {
+            Key::Escape => s.dismiss(),
+            Key::Enter => s.commit(),
+            Key::Backspace => s.backspace(),
+            // Only what a key actually produced. A named key's `to_text` is
+            // how a tab or a return would otherwise arrive as a character.
+            Key::Text(ch) if !ch.chars().any(char::is_control) => s.typed(ch),
+            _ => return Handled::No,
+        }
+        return Handled::Commit;
+    }
+
     // On the canvas, the arrows pan instead of changing screen. A pan is a
     // viewport change, so it never commits.
     if s.canvas {
@@ -615,6 +674,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= session::landing(s);
     changed |= session::workspace(s);
+    changed |= manage::poll(s);
 
     let Some(rx) = s.auth_rx.as_ref() else {
         return animating || changed;
@@ -671,3 +731,7 @@ fn main() {
 #[cfg(test)]
 #[path = "shell_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "manage_tests.rs"]
+mod manage_tests;
