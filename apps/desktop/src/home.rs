@@ -36,7 +36,7 @@
 use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::{tab, window_tab_bar};
-use ui::control::{Emphasis, body_style, button, field, label_style, title_style, ui_style};
+use ui::control::{Emphasis, body_style, button, field_shell, label_style, title_style, ui_style};
 use ui::tokens::{Palette, radius, space};
 
 use crate::destinations::{invite, settings};
@@ -174,9 +174,15 @@ fn shell(s: &State, person: &str, workspace: &str, content: El, p: Palette) -> E
         None => screen,
     };
 
-    // The naming modal, over everything, in D-14's shape.
+    // **The naming modal goes over the screen, not instead of it.** It used
+    // to replace it, which an opaque scrim hid; the moment the scrim became
+    // translucent it was obvious, because there was nothing behind it to see.
+    // Pinned to all four edges so it covers the window wherever it sits in
+    // the tree.
     match s.prompt.as_ref() {
-        Some(prompt) if !prompt.live() => modal(s, prompt, p),
+        Some(prompt) if !prompt.live() => {
+            screen.child(modal(s, prompt, p).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        }
         _ => screen,
     }
 }
@@ -624,56 +630,88 @@ fn empty(s: &State, p: Palette) -> El {
 fn modal(s: &State, prompt: &Prompt, p: Palette) -> El {
     let panel = col()
         .key("modal")
-        .w(420.0)
-        .gap(space::S5)
+        .w(440.0)
+        .gap(space::S6)
         .padding(space::S7)
         .radius(radius::MODAL)
         .fill(c(p.raised))
         .border(1.0, c(p.line_strong))
-        .child(
-            text(prompt.label().to_owned())
-                .font(title_style())
-                .color(c(p.text)),
-        )
+        .shadow(24.0, 64.0, c(p.shadow))
+        // The panel swallows the press so clicking inside it does not reach
+        // the scrim's dismiss below.
+        .on_press(|_st: &mut State| {})
+        // **A title row, not a title.** A dialog needs a way out that does
+        // not depend on knowing a shortcut, and the close is where every
+        // other dialog on the platform puts it.
         .child(
             row()
-                .key("entry")
+                .key("head")
                 .w_full()
-                .gap(space::S3)
                 .center_y()
+                .gap(space::S4)
                 .child(
-                    field("name", &s.typed, prompt.placeholder(), true, p)
-                        .w(260.0)
+                    text(prompt.label().to_owned())
+                        .font(title_style())
+                        .color(c(p.text))
                         .grow(1.0),
                 )
                 .child(
-                    button("ok", prompt.verb(), Emphasis::Primary, p)
-                        .on_press(|st: &mut State| st.commit()),
+                    row()
+                        .key("x")
+                        .role("button")
+                        .label("Close")
+                        .focusable(true)
+                        .center()
+                        .size(26.0, 26.0)
+                        .radius(radius::CONTROL)
+                        .fill(c(p.well))
+                        .child(rune::icon(&ui::icon::CLOSE, 14.0).color(c(p.text_dim)))
+                        .on_press(|st: &mut State| st.dismiss()),
                 ),
         )
+        // Full width. It was sharing the row with the primary button, which
+        // left the thing you are actually doing the smaller half of it.
+        .child(field_shell(
+            "name",
+            p,
+            ui::control::input(&s.prompt_field, prompt.placeholder(), p)
+                .on_edit(|st: &mut State| &mut st.prompt_field)
+                .on_submit(|st: &mut State, _| st.commit()),
+        ))
+        // The hint, then the two buttons, in the order every dialog puts
+        // them: the one that changes nothing first.
         .child(
             row()
                 .key("ft")
                 .w_full()
                 .center_y()
+                .gap(space::S4)
                 .child(
-                    text("Return to confirm · Esc to cancel".to_owned())
+                    text("Return to confirm".to_owned())
                         .font(label_style())
                         .color(c(p.text_faint))
                         .grow(1.0),
                 )
                 .child(
-                    button("cancel", "Cancel", Emphasis::Ghost, p)
+                    button("cancel", "Cancel", Emphasis::Secondary, p)
                         .on_press(|st: &mut State| st.dismiss()),
+                )
+                .child(
+                    button("ok", prompt.verb(), Emphasis::Primary, p)
+                        .on_press(|st: &mut State| st.commit()),
                 ),
         );
 
     col()
         .key("modal-scrim")
-        .w_full()
-        .h_full()
-        .fill(c(p.canvas))
+        // **Translucent.** An opaque scrim hides what the dialog is about —
+        // you cannot see the project you are renaming, which is the one piece
+        // of context the dialog does not repeat.
+        .fill(c(p.shadow))
         .center()
+        // Clicking outside closes it: the third way out after the key and the
+        // buttons, and the one people try first.
+        .on_press(|st: &mut State| st.dismiss())
         .child(panel)
 }
 

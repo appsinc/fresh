@@ -168,10 +168,29 @@ struct State {
     selection: Option<String>,
     /// What is being typed, and what will happen when it is.
     prompt: Option<manage::Prompt>,
-    /// The characters typed so far. Not in `Prompt` because the prompt is
-    /// matched on in several places and cloning a growing buffer with it
-    /// would be a cost paid per keystroke.
-    typed: String,
+    /// What the prompt's field holds.
+    ///
+    /// **Rune's, not ours.** It used to be a `String` this shell appended to
+    /// from the key handler, which meant no caret, no selection, no paste and
+    /// — because nothing on screen was focusable — no space either: the space
+    /// bar went to whatever Rune had focused and pressed it. A `TextEdit` is
+    /// the model Rune's own input edits, so all of that is the framework's
+    /// problem again.
+    prompt_field: rune::TextEdit,
+    /// A field to put the keyboard in on the next frame, by element key.
+    ///
+    /// **Focus is a `Tx` request, not a flag.** Setting `TextEdit::focused`
+    /// looked like it should do it and quietly did nothing — the dialog
+    /// opened with no caret and swallowed every keystroke. `Tx::focus` is the
+    /// documented way, and the only hook with a `Tx` in reach of every caller
+    /// of `ask` is the frame poll, so the request is parked here and spent
+    /// there.
+    focus_field: Option<&'static str>,
+    /// What the workspace switcher's own filter holds.
+    workspace_filter: rune::TextEdit,
+    /// The term the live search last ran for, so [`poll`] can notice the field
+    /// changed. Rune edits `field` directly and has no change hook.
+    searched: String,
     /// Show the GPU canvas instead of the gallery. Not a product mode — it is
     /// the spike surface for `0005-canvas-gpu-seam`.
     canvas: bool,
@@ -266,7 +285,10 @@ impl Default for State {
             list: false,
             selection: None,
             prompt: None,
-            typed: String::new(),
+            prompt_field: rune::TextEdit::default(),
+            focus_field: None,
+            workspace_filter: rune::TextEdit::default(),
+            searched: String::new(),
             agent,
             field: 0,
             mode_dark: false,
@@ -574,10 +596,20 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // to say.
     let animating = splash::poll(s, now, tx);
 
+    // A field asked for the keyboard; this is the first frame with a `Tx` to
+    // ask through.
+    if let Some(key) = s.focus_field.take() {
+        tx.focus(key, false);
+    }
+
+    // The search box, every frame. Rune owns the field now and gives no
+    // change hook, so this is where a new term is noticed (`manage::keys`).
+    let searched = s.live_search();
+
     // The document, every frame: a message that arrived on the socket thread
     // is only in the document once this runs, and a reconnect only happens
     // because a tick noticed the socket had gone.
-    let mut changed = s.doc.tick(now) > 0;
+    let mut changed = searched || s.doc.tick(now) > 0;
     if changed {
         // A collaborator's op is an edit to the same document an agent reads
         // over local MCP, so the mount hears about it too (D-020).

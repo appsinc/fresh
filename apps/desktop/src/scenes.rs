@@ -383,7 +383,7 @@ pub(crate) fn scene_menu_archived(s: &mut State) {
 pub(crate) fn scene_naming(s: &mut State) {
     scene_home(s);
     s.ask(crate::manage::Prompt::NewProject);
-    s.typed = "Marketing".to_owned();
+    s.prompt_field.text = "Marketing".to_owned();
 }
 
 /// The editor on a named file — where sign-in actually lands.

@@ -25,7 +25,7 @@ impl State {
         self.selection = None;
         self.menu = None;
         self.prompt = None;
-        self.typed.clear();
+        self.prompt_field.text.clear();
         self.trouble = None;
         self.signin = true;
         // Back to a local document. The socket goes with the session: a room

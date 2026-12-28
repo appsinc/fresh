@@ -163,13 +163,12 @@ fn account(s: &State, person: &str, p: Palette) -> El {
 }
 
 /// Search, as the artboard draws it: a well with the shortcut on the right.
+///
+/// **It is the same field the dialogs use, once it is live.** A second input
+/// model for the one box people type in most is the thing that would drift.
 fn search_row(s: &State, p: Palette) -> El {
     let searching = s.prompt.as_ref().is_some_and(Prompt::live);
-    let term = s.found.as_ref().map(|(t, _)| t.clone()).unwrap_or_default();
-    let shown = if searching { s.typed.clone() } else { term };
-    let empty_term = shown.is_empty();
-
-    row()
+    let shell = row()
         .key("search")
         .w_full()
         .h(28.0)
@@ -181,19 +180,36 @@ fn search_row(s: &State, p: Palette) -> El {
         .radius(radius::CARD)
         .fill(c(p.well))
         .border(1.0, c(if searching { p.accent } else { p.line_strong }))
-        .child(rune::icon(&ui::icon::SEARCH, 13.0).color(c(p.text_faint)))
+        .child(rune::icon(&ui::icon::SEARCH, 13.0).color(c(p.text_faint)));
+
+    if searching {
+        return shell
+            .child(
+                ui::control::input(&s.prompt_field, "Part of a name", p)
+                    .key("search-input")
+                    .on_edit(|st: &mut State| &mut st.prompt_field)
+                    .on_submit(|st: &mut State, _| st.commit()),
+            )
+            .child(
+                text("esc".to_owned())
+                    .font(label_style())
+                    .color(c(p.text_faint)),
+            );
+    }
+
+    // Not searching: the term that produced the list on screen, so the box
+    // still says what the content below it is filtered by.
+    let term = s.found.as_ref().map(|(t, _)| t.clone()).unwrap_or_default();
+    let empty = term.is_empty();
+    shell
         .child(
-            text(if empty_term {
-                "Search".to_owned()
-            } else {
-                shown
-            })
-            .font(body_style())
-            .color(c(if empty_term { p.text_faint } else { p.text }))
-            .grow(1.0),
+            text(if empty { "Search".to_owned() } else { term })
+                .font(body_style())
+                .color(c(if empty { p.text_faint } else { p.text }))
+                .grow(1.0),
         )
         .child(
-            text(if searching { "esc" } else { "⌘F" }.to_owned())
+            text("\u{2318}F".to_owned())
                 .font(label_style())
                 .color(c(p.text_faint)),
         )

@@ -108,21 +108,64 @@ pub fn button(key: &str, label: &str, emphasis: Emphasis, p: Palette) -> El {
     b
 }
 
-/// A text field. `value` empty means the placeholder shows — the caller decides
-/// which, because only the caller knows whether the field is really empty.
+/// The bare text input, styled. **The caller binds it** with `.on_edit(..)`
+/// and `.on_submit(..)`, then wraps it in [`field_shell`].
+///
+/// # Two functions, because one of them was a silent bug
+///
+/// The first version returned the bordered well with the input *inside* it, so
+/// the caller's `.on_edit(..)` landed on the wrapper — a plain row with no
+/// input spec, where that builder does nothing at all. No error, no warning:
+/// the dialog drew a field, focused it, and dropped every keystroke. Handing
+/// the input back directly makes the binding land on the only element that
+/// can hold it.
 #[must_use]
-pub fn field(key: &str, value: &str, placeholder: &str, focused: bool, p: Palette) -> El {
-    let showing_placeholder = value.is_empty();
-    let shown = if showing_placeholder {
-        placeholder
-    } else {
-        value
-    };
-    let fg = if showing_placeholder {
-        p.text_faint
-    } else {
-        p.text
-    };
+pub fn input(edit: &rune::TextEdit, placeholder: &str, p: Palette) -> El {
+    rune::text_input(edit, body_style())
+        .key("input")
+        .focusable(true)
+        .single_line()
+        .grow(1.0)
+        .color(c(p.text))
+        .caret_color(c(p.accent))
+        .placeholder(placeholder.to_owned(), c(p.text_faint))
+}
+
+/// The well an [`input`] sits in: fill, hairline, and the ring that says where
+/// typing goes.
+///
+/// Focus used to be a one-pixel colour change on the border, which on a dark
+/// panel is almost invisible. A focused field now carries a ring *outside* its
+/// border, the way every platform draws one.
+#[must_use]
+pub fn field_shell(key: &str, p: Palette, input: El) -> El {
+    row()
+        .key(key)
+        .center_y()
+        .h(32.0)
+        .px(space::S4)
+        .grow(1.0)
+        .radius(radius::CONTROL)
+        .fill(c(p.well))
+        .border(1.0, c(p.line_strong))
+        .focus_ring_for("input", 2.0, 1.0, c(p.accent))
+        .focus_ring_radius(radius::CONTROL + 1.0)
+        .child(input)
+}
+
+/// A field as a **picture** of one, for the gallery screens that document the
+/// design system.
+///
+/// Those screens are renders of what a control looks like in each state, not
+/// working controls — F-2 shows an empty field beside a focused one, and
+/// neither is attached to anything. Keeping them separate is what lets
+/// [`field`] be a real input without the gallery needing ten `TextEdit`s it
+/// would never read.
+#[must_use]
+pub fn field_static(key: &str, value: &str, placeholder: &str, focused: bool, p: Palette) -> El {
+    let empty = value.is_empty();
+    let shown = if empty { placeholder } else { value };
+    let fg = if empty { p.text_faint } else { p.text };
     let stroke = if focused { p.accent } else { p.line_strong };
 
     row()

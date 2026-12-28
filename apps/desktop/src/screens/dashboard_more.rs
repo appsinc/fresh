@@ -3,7 +3,9 @@
 use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::section_header;
-use ui::control::{Emphasis, body_style, button, chip, field, label_style, title_style, ui_style};
+use ui::control::{
+    Emphasis, body_style, button, chip, field_static, label_style, title_style, ui_style,
+};
 use ui::tokens::{Palette, radius, space};
 
 use super::dashboard::{card, frame, header};
@@ -137,7 +139,7 @@ pub(super) fn search_results(p: Palette) -> El {
                 .key("sw")
                 .w(260.0)
                 .padding(space::S6)
-                .child(field("sq", "checkout", "Search", true, p)),
+                .child(field_static("sq", "checkout", "Search", true, p)),
         )
         .child(section_header("g1", "FILES · 3", p))
         .child(hit("r1", "Checkout flow", "Product"))
@@ -291,7 +293,7 @@ pub(super) fn invite(p: Palette) -> El {
                 .w_full()
                 .gap(space::S3)
                 .center_y()
-                .child(field("em", "", "Email address", false, p))
+                .child(field_static("em", "", "Email address", false, p))
                 .child(button("sendinv", "Invite", Emphasis::Primary, p)),
         )
         .child(section_header("mh", "MEMBERS", p))

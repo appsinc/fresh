@@ -4,7 +4,7 @@
 use rune::{El, col, el, row, text};
 use ui::chrome::{field_row, inspector, rail, section_header};
 use ui::control::{
-    Emphasis, body_style, button, chip, field, label_style, toggle, tree_row, ui_style,
+    Emphasis, body_style, button, chip, field_static, label_style, toggle, tree_row, ui_style,
 };
 use ui::tokens::{Palette, radius, space};
 use ui::{c, clear};
@@ -380,13 +380,11 @@ pub(super) fn search_in_file(p: Palette) -> El {
     let r = rail(
         p,
         vec![
-            col().key("sf").w_full().padding(space::S4).child(field(
-                "sf",
-                "pay",
-                "Search in file",
-                true,
-                p,
-            )),
+            col()
+                .key("sf")
+                .w_full()
+                .padding(space::S4)
+                .child(field_static("sf", "pay", "Search in file", true, p)),
             section_header("h", "11 RESULTS", p),
             col()
                 .key("hits")

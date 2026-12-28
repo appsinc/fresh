@@ -18,14 +18,14 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
     // branch below is wrong: `d` would toggle the dashboard rather than write
     // a `d`, `t` would flip the theme, and naming a project `td` would be
     // impossible. A text field is a mode, and this is where the mode is.
+    // **Typing comes first, and has to** — but only for the two keys the field
+    // does not own. Rune's input handles the characters, the caret, the
+    // selection and the clipboard now; this shell handling them is what made
+    // the space bar press a button instead of typing a space.
     if s.prompt.is_some() {
         match key {
             Key::Escape => s.dismiss(),
             Key::Enter => s.commit(),
-            Key::Backspace => s.backspace(),
-            // Only what a key actually produced. A named key's `to_text` is
-            // how a tab or a return would otherwise arrive as a character.
-            Key::Text(ch) if !ch.chars().any(char::is_control) => s.typed(ch),
             _ => return Handled::No,
         }
         return Handled::Commit;

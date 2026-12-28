@@ -234,7 +234,13 @@ pub(super) fn create_account(p: Palette) -> El {
                 .font(body_style())
                 .color(c(p.text_faint)),
         )
-        .child(ui::control::field("em", "", "Email address", false, p))
+        .child(ui::control::field_static(
+            "em",
+            "",
+            "Email address",
+            false,
+            p,
+        ))
         .child(button("cont", "Continue", Emphasis::Primary, p))
         .child(oauth("gh", "Continue with GitHub"))
         .child(oauth("go", "Continue with Google"))

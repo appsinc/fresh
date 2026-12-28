@@ -279,6 +279,9 @@ impl State {
     /// The toggle is here rather than in each caller so "clicking the open
     /// trigger closes it" cannot be forgotten by one of them.
     pub(crate) fn toggle_menu(&mut self, menu: Menu) {
+        // A filter left over from last time would make the switcher open
+        // showing a subset of the workspaces with no visible reason why.
+        self.workspace_filter.text.clear();
         self.menu = if self.menu.as_ref() == Some(&menu) {
             None
         } else {
@@ -352,7 +355,7 @@ impl State {
 
     /// Start typing, with whatever the thing is currently called.
     pub(crate) fn ask(&mut self, prompt: Prompt) {
-        self.typed = match &prompt {
+        let opening = match &prompt {
             // Rename opens on the current name, because the common rename is
             // an edit of it rather than a replacement.
             Prompt::RenameFile(id) => self
@@ -371,6 +374,23 @@ impl State {
                 .unwrap_or_default(),
             _ => String::new(),
         };
+        // **Selected, not just filled.** Rename opens on the current name
+        // because the common rename is an edit of it — but a caret parked at
+        // the end turns "type the new name" into `Old nameNew name`, which is
+        // exactly what happened the first time anyone drove it. Selecting it
+        // keeps both: type to replace, click or arrow to edit.
+        let end = opening.len();
+        self.prompt_field.text = opening;
+        self.prompt_field.set_selection(0, end);
+        self.prompt_field.focused = true;
+        // The search box and the dialog are two different elements; whichever
+        // this prompt draws is the one that gets the keyboard.
+        self.focus_field = Some(if matches!(prompt, Prompt::Search) {
+            "search-input"
+        } else {
+            "name"
+        });
+        self.searched = String::new();
         self.prompt = Some(prompt);
         self.menu = None;
     }
@@ -383,7 +403,9 @@ impl State {
             self.found = None;
         }
         self.prompt = None;
-        self.typed.clear();
+        self.prompt_field.text.clear();
+        self.prompt_field.focused = false;
+        self.searched = String::new();
     }
 
     /// Commit what was typed.
@@ -391,7 +413,7 @@ impl State {
         let Some(prompt) = self.prompt.clone() else {
             return;
         };
-        let typed = self.typed.trim().to_owned();
+        let typed = self.prompt_field.text.trim().to_owned();
         // An empty name is a dismissal, not a rename to nothing. The server
         // refuses it too — this is so the person does not have to find out
         // from an error.
@@ -413,28 +435,28 @@ impl State {
             Prompt::NewWorkspace => self.create_workspace(typed),
         }
         self.prompt = None;
-        self.typed.clear();
+        self.prompt_field.text.clear();
+        self.prompt_field.focused = false;
+        self.searched = String::new();
     }
 
-    /// One character of typing.
-    pub(crate) fn typed(&mut self, ch: &str) {
-        self.typed.push_str(ch);
-        self.live_search();
-    }
-
-    /// Rub one out. Characters, not bytes — a `pop` on a `String` is already
-    /// char-wise, which is the one thing that makes this safe for a name with
-    /// an accent in it.
-    pub(crate) fn backspace(&mut self) {
-        self.typed.pop();
-        self.live_search();
-    }
-
-    fn live_search(&mut self) {
-        if self.prompt.as_ref().is_some_and(Prompt::live) {
-            let term = self.typed.clone();
-            self.search(term);
+    /// Run the live search when the field has changed since it last ran.
+    ///
+    /// **Polled rather than pushed.** Rune edits [`State::prompt_field`] in place and
+    /// offers no change hook, so the alternative is the view noticing — and a
+    /// view that spawns a request is a view with a side effect. The frame hook
+    /// is where this belongs.
+    pub(crate) fn live_search(&mut self) -> bool {
+        if !self.prompt.as_ref().is_some_and(Prompt::live) {
+            return false;
         }
+        let term = self.prompt_field.text.trim().to_owned();
+        if term == self.searched {
+            return false;
+        }
+        self.searched = term.clone();
+        self.search(term);
+        true
     }
 }
 

@@ -124,56 +124,73 @@ fn choosing_the_same_file_twice_clears_the_selection() {
 fn renaming_starts_from_what_it_is_called_now() {
     let mut s = shell();
     s.ask(Prompt::RenameFile("f2".to_owned()));
-    assert_eq!(s.typed, "Unique zenith");
+    assert_eq!(s.prompt_field.text, "Unique zenith");
 
     s.ask(Prompt::RenameProject("p2".to_owned()));
-    assert_eq!(s.typed, "Product");
+    assert_eq!(s.prompt_field.text, "Product");
 
     s.ask(Prompt::NewProject);
-    assert_eq!(s.typed, "", "naming something new starts empty");
+    assert_eq!(s.prompt_field.text, "", "naming something new starts empty");
 }
 
-/// With a prompt open, every other shortcut is wrong: `d` is a letter, not
-/// the dashboard key. This is the test for the mode, not for the letter.
+/// A rename opens with the old name **selected**, so the first keystroke
+/// replaces it.
+///
+/// The caret used to sit at the end, which turned "type the new name" into
+/// `Old nameNew name` — exactly what happened the first time anybody drove
+/// the rename from outside.
 #[test]
-fn typing_into_a_prompt_beats_every_shortcut() {
+fn renaming_selects_the_old_name_so_typing_replaces_it() {
+    let mut s = shell();
+    s.ask(Prompt::RenameFile("f2".to_owned()));
+    assert_eq!(s.prompt_field.text, "Unique zenith");
+    assert_eq!(
+        (s.prompt_field.anchor, s.prompt_field.focus),
+        (0, "Unique zenith".len()),
+        "the whole name is selected"
+    );
+    assert!(s.prompt_field.focused, "and the field has the keyboard");
+}
+
+/// With a prompt open, the shell's own letters stop being shortcuts: `d` is a
+/// character the field should get, not the dashboard key.
+///
+/// **This is the test for the mode.** Rune's input owns the characters now,
+/// so what is asserted is that `navigate` declines them rather than that it
+/// appends them — if it claimed them the field would never see them, which is
+/// the bug this replaced.
+#[test]
+fn a_prompt_takes_the_keyboard_away_from_the_shortcuts() {
     let mut s = shell();
     let before = s.place;
     s.ask(Prompt::NewProject);
 
-    for ch in ["d", "t", "e", "m"] {
-        navigate(&mut s, &Key::Text(ch.into()));
+    for ch in ["d", "t", "e", "c"] {
+        assert_eq!(
+            navigate(&mut s, &Key::Text(ch.into())),
+            super::Handled::No,
+            "`{ch}` is the field's, so the shell passes"
+        );
     }
-    assert_eq!(s.typed, "dtem");
     assert_eq!(s.place, before, "`d` did not toggle the dashboard");
-    assert!(!s.canvas, "`c` would not have reached the canvas either");
+    assert!(!s.canvas, "`c` did not reach the canvas");
+    assert!(
+        s.theme == State::default().theme,
+        "`t` did not flip the theme"
+    );
 }
 
+/// Escape still belongs to the shell, and leaves nothing behind.
 #[test]
-fn backspace_removes_one_character_and_escape_abandons_it() {
+fn escape_abandons_the_prompt_and_clears_the_field() {
     let mut s = shell();
     s.ask(Prompt::NewProject);
-    for ch in ["A", "b"] {
-        navigate(&mut s, &Key::Text(ch.into()));
-    }
-    navigate(&mut s, &Key::Backspace);
-    assert_eq!(s.typed, "A");
+    s.prompt_field.text = "Marketing".to_owned();
 
     navigate(&mut s, &Key::Escape);
     assert!(s.prompt.is_none(), "escape closes the prompt");
-    assert_eq!(s.typed, "", "and leaves nothing behind");
-}
-
-/// An accented name must lose one *character*, not one byte.
-#[test]
-fn backspace_is_character_wise() {
-    let mut s = shell();
-    s.ask(Prompt::NewProject);
-    s.typed("é");
-    s.typed("a");
-    s.backspace();
-    s.backspace();
-    assert_eq!(s.typed, "", "two presses clear two characters");
+    assert_eq!(s.prompt_field.text, "", "and leaves nothing behind");
+    assert!(!s.prompt_field.focused, "and gives the keyboard back");
 }
 
 /// Committing nothing is a dismissal, not a rename to the empty string —
@@ -183,7 +200,7 @@ fn backspace_is_character_wise() {
 fn an_empty_name_is_abandoned_rather_than_sent() {
     let mut s = shell();
     s.ask(Prompt::RenameFile("f1".to_owned()));
-    s.typed.clear();
+    s.prompt_field.text.clear();
     s.commit();
     assert!(s.prompt.is_none());
     assert!(s.task_rx.is_none(), "nothing was sent");
@@ -411,7 +428,7 @@ fn every_scene_renders_something_different() {
             s.list,
             s.menu,
             s.prompt,
-            s.typed,
+            s.prompt_field.text,
             s.selection,
             s.found.as_ref().map(|(t, f)| (t.clone(), f.len())),
             s.archive.len(),
@@ -699,4 +716,67 @@ fn running_an_action_closes_the_menu() {
     super::manage::run(&mut s, Action::Rename);
     assert_eq!(s.menu, None);
     assert_eq!(s.prompt, Some(Prompt::RenameFile("f1".to_owned())));
+}
+
+// --- the dialogs and their inputs -----------------------------------------
+
+/// **The shell must not claim the characters.** It used to append them to a
+/// string of its own, which meant the field was a drawing: no caret, no
+/// selection, no paste — and no space, because with nothing focusable on
+/// screen the space bar went to whatever Rune had focused and pressed it.
+///
+/// Asserting the *absence* of handling is the point. The moment `navigate`
+/// claims a printable key again, the field stops receiving it.
+#[test]
+fn the_shell_leaves_printable_keys_to_the_field() {
+    let mut s = shell();
+    s.ask(Prompt::NewProject);
+    for ch in ["a", " ", "Z", "é", "1"] {
+        assert_eq!(
+            navigate(&mut s, &Key::Text(ch.into())),
+            super::Handled::No,
+            "{ch:?} belongs to the field, not the shell"
+        );
+    }
+    assert!(
+        s.prompt_field.text.is_empty(),
+        "and the shell wrote none of them itself"
+    );
+}
+
+/// Opening a prompt asks for the keyboard. Without this the dialog draws a
+/// field nobody is typing into, which is how it shipped.
+#[test]
+fn a_prompt_asks_for_the_keyboard() {
+    let mut s = shell();
+    s.ask(Prompt::NewProject);
+    assert_eq!(s.focus_field, Some("name"), "the dialog's field");
+
+    s.ask(Prompt::Search);
+    assert_eq!(s.focus_field, Some("search-input"), "the rail's field");
+}
+
+/// The live search runs when the field changes and not on every frame — it
+/// is polled, so an unguarded version would spawn a request per frame.
+#[test]
+fn the_live_search_runs_once_per_change() {
+    let mut s = shell();
+    s.ask(Prompt::Search);
+    s.prompt_field.text = "quartz".to_owned();
+
+    assert!(s.live_search(), "the first look notices the new term");
+    assert!(!s.live_search(), "the second finds nothing changed");
+
+    s.prompt_field.text = "zenith".to_owned();
+    assert!(s.live_search(), "and a new term runs again");
+}
+
+/// The switcher's filter narrows the list, and is empty every time it opens
+/// — a leftover filter would hide workspaces for no visible reason.
+#[test]
+fn the_workspace_filter_clears_when_the_switcher_opens() {
+    let mut s = shell();
+    s.workspace_filter.text = "pay".to_owned();
+    s.toggle_menu(Menu::Workspace);
+    assert_eq!(s.workspace_filter.text, "", "opens unfiltered");
 }

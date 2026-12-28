@@ -3,7 +3,7 @@
 
 use rune::{El, col, el, row, text};
 use ui::chrome::section_header;
-use ui::control::{Emphasis, body_style, button, field, label_style, ui_style};
+use ui::control::{Emphasis, body_style, button, field_static, label_style, ui_style};
 use ui::tokens::{Color, Palette, radius, space};
 use ui::{c, clear};
 
@@ -109,8 +109,8 @@ pub(super) fn export_dialog(p: Palette) -> El {
                 .key("r1")
                 .w_full()
                 .gap(space::S3)
-                .child(field("sc", "2x", "", false, p))
-                .child(field("fm", "PNG", "", false, p)),
+                .child(field_static("sc", "2x", "", false, p))
+                .child(field_static("fm", "PNG", "", false, p)),
             section_header("wh", "INCLUDES", p),
             text("3 frames · Desktop, Mobile, Receipt")
                 .font(body_style())

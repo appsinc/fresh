@@ -87,9 +87,14 @@ pub(crate) fn open(s: &State, p: Palette) -> Option<El> {
 /// **D-06a** — every workspace this person belongs to, and a new one.
 fn workspace(s: &State, p: Palette) -> El {
     let current = s.workspace.me.workspace.clone().unwrap_or_default();
-    let mut items = vec![find_field(p), menu::rule("r0", p)];
+    let needle = s.workspace_filter.text.trim().to_lowercase();
+    let mut items = vec![find_field(s, p), menu::rule("r0", p)];
 
-    for membership in &s.memberships {
+    let matching = s
+        .memberships
+        .iter()
+        .filter(|m| needle.is_empty() || m.name.to_lowercase().contains(&needle));
+    for membership in matching {
         let id = membership.id.clone();
         let on = membership.name == current;
         items.push(
@@ -110,6 +115,14 @@ fn workspace(s: &State, p: Palette) -> El {
         );
     }
 
+    if !needle.is_empty()
+        && !s
+            .memberships
+            .iter()
+            .any(|m| m.name.to_lowercase().contains(&needle))
+    {
+        items.push(menu::item("ws-none", "No workspace matches", p));
+    }
     items.push(menu::rule("r1", p));
     items.push(
         menu::item_icon("ws-new", "New workspace", &ui::icon::ADD, p)
@@ -119,9 +132,13 @@ fn workspace(s: &State, p: Palette) -> El {
     menu::surface("switcher", p, items)
 }
 
-/// The popover's own search line. Flush to the edge with a rule under it, so
-/// it reads as a header rather than as the first item.
-fn find_field(p: Palette) -> El {
+/// The popover's own filter. Flush to the edge with a rule under it, so it
+/// reads as a header rather than as the first item.
+///
+/// **It filters.** It shipped for an afternoon as a label that said
+/// `Find workspace…` and did nothing, which is precisely the dead control
+/// D-088 forbids — worse than a missing feature, because it advertises one.
+fn find_field(s: &State, p: Palette) -> El {
     row()
         .key("find")
         .w_full()
@@ -137,10 +154,9 @@ fn find_field(p: Palette) -> El {
                 .child(rune::icon(&ui::icon::SEARCH, 13.0).color(c(p.text_faint))),
         )
         .child(
-            text("Find workspace…".to_owned())
-                .font(ui_style())
-                .color(c(p.text_faint))
-                .grow(1.0),
+            ui::control::input(&s.workspace_filter, "Find workspace…", p)
+                .key("ws-find")
+                .on_edit(|st: &mut State| &mut st.workspace_filter),
         )
 }
 
