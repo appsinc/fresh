@@ -87,11 +87,21 @@ fn bar(p: Palette, tabs: Vec<El>, lights: bool) -> El {
 /// The left rail: pages, then layers. 240pt, from `container::RAIL`.
 #[must_use]
 pub fn rail(p: Palette, sections: Vec<El>) -> El {
+    // Ported from the artboard, which gives the rail a right edge, its own
+    // padding and a 2px rhythm between rows. Without them every row sat flush
+    // against the window edge and the panel had no boundary at all.
     col()
         .key("rail")
         .w(container::RAIL)
         .h_full()
         .fill(c(p.panel))
+        // The artboard's right edge is drawn by the caller as a 1px divider:
+        // Rune has a uniform `border` and no per-side one, and a box border
+        // would draw three edges nobody asked for.
+        .pt(space::S4)
+        .pb(10.0)
+        .px(space::S4)
+        .gap(space::S1)
         .children(sections)
 }
 

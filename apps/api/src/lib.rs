@@ -76,6 +76,8 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
                 "email": identity.email,
                 "workspaceName": identity.workspace_name,
                 "role": authed.caller.role.map(|r| r.as_stored()),
+                // What the rail's chip says. See `auth::Authenticated`.
+                "plan": authed.plan_label,
                 "may": {
                     "read":   authed.caller.may(Capability::FileRead),
                     "write":  authorize(&authed.caller, authed.plan, Capability::FileUpdate).is_ok(),

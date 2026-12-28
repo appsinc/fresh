@@ -48,6 +48,10 @@ pub(crate) enum Place {
     Editor,
     /// D-06: the workspace, its projects and its files.
     Dashboard,
+    /// D-61: the account, reached from the rail.
+    Settings,
+    /// D-14: members and seats, reached from the rail's invite card.
+    Invite,
 }
 
 /// The shell's state.
@@ -132,6 +136,16 @@ struct State {
     memberships: Vec<auth::Membership>,
     /// Whether the workspace switcher is open.
     switcher: bool,
+    /// Whether the account chevron's menu is open.
+    account_menu: bool,
+    /// Who else is in the workspace, for the invite sheet.
+    members: Vec<auth::Member>,
+    /// Now, in Unix seconds, for the `Edited` column.
+    ///
+    /// **Stamped when the workspace arrives, not read per frame.** A capture
+    /// whose text changes with the clock is a capture that can never be
+    /// diffed, and a scene sets this to a fixed value for the same reason.
+    now: u64,
     /// Which list the dashboard is showing.
     shelf: manage::Shelf,
     /// Which list shape the dashboard is drawn in — D-07's toggle.
@@ -232,6 +246,9 @@ impl Default for State {
             found: None,
             memberships: Vec::new(),
             switcher: false,
+            account_menu: false,
+            members: Vec::new(),
+            now: 0,
             shelf: manage::Shelf::Files,
             list: false,
             selection: None,
@@ -356,7 +373,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.canvas {
         return canvas_view(&p);
     }
-    if matches!(s.place, Place::Dashboard) {
+    // Settings and the invite sheet are destinations *inside* the dashboard,
+    // reached from its rail and keeping its chrome, so the dashboard draws
+    // them. Leaving this as `Dashboard` alone sent both scenes to the gallery,
+    // which rendered D-01 and produced two byte-identical captures of a screen
+    // nobody had asked for.
+    if matches!(s.place, Place::Dashboard | Place::Settings | Place::Invite) {
         return home::view(s, p);
     }
     if s.live {
@@ -531,6 +553,14 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
         return Handled::LiveOnly;
     }
 
+    // The dashboard's own keys, before the gallery's. See `manage::keys`.
+    if s.place == Place::Dashboard
+        && s.api.is_some()
+        && let Some(handled) = manage::keys(s, key)
+    {
+        return handled;
+    }
+
     // The way between the product's two surfaces (D-086). Before the live
     // branch below, so it works from the editor as well as from the gallery —
     // and only when signed in, because a dashboard with no workspace behind it
@@ -590,6 +620,23 @@ fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
         // in the log. Re-running them as commands would mint a second set.
         s.doc.incorporate(&agent_ops);
         s.edits += 1;
+    }
+
+    // **Chords, before anything that only sees a `Key`.** `navigate` takes a
+    // key and not a `KeyEvent` on purpose — `Tx` needs a live runtime, so the
+    // tested seam is the key alone — which means a modifier combination has to
+    // be read here. The rail advertises `⌘F`; this is what makes that true
+    // rather than a label.
+    if s.api.is_some() && !s.signin {
+        if k.is_command('f') {
+            s.place = Place::Dashboard;
+            s.ask(manage::Prompt::Search);
+            return true;
+        }
+        if k.is_command('o') && k.mods.shift {
+            home::toggle(s);
+            return true;
+        }
     }
 
     match navigate(s, &k.key) {

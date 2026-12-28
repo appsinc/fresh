@@ -45,6 +45,9 @@ pub struct File {
     /// The Durable Object holding the live CRDT.
     pub document_id: String,
     pub created_by: String,
+    /// When the row last changed, in Unix seconds. `0` when the column is
+    /// null, which no live row is.
+    pub updated_at: u64,
     pub deleted: bool,
 }
 
@@ -67,11 +70,20 @@ fn map(row: &Row) -> File {
         deleted: row
             .get::<_, Option<std::time::SystemTime>>("deletedAt")
             .is_some(),
+        // Unix seconds. The dashboard's `Edited` column needs a time, and a
+        // `SystemTime` cannot cross into JSON or into `apps/desktop` without
+        // one of them growing a date library.
+        updated_at: row
+            .get::<_, Option<std::time::SystemTime>>("updatedAt")
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs()),
     }
 }
 
-const COLUMNS: &str =
-    r#"id, "workspaceId", "ownerId", "folderId", name, "documentId", "createdBy", "deletedAt""#;
+// One line on purpose: `\` is not an escape inside a raw string, so a line
+// continuation here puts a literal backslash into the SQL and every query
+// using it fails with a syntax error.
+const COLUMNS: &str = r#"id, "workspaceId", "ownerId", "folderId", name, "documentId", "createdBy", "deletedAt", "updatedAt""#;
 
 /// Create a file and the document id its Durable Object will be named by.
 ///

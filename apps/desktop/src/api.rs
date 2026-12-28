@@ -56,6 +56,10 @@ pub(crate) struct FileRow {
     pub(crate) name: String,
     /// The project it is filed under, if any.
     pub(crate) project: Option<String>,
+    /// When it last changed, in Unix seconds, for the `Edited` column. `0`
+    /// from a server too old to send one, which reads as `—` rather than as
+    /// an invented time.
+    pub(crate) updated_at: u64,
 }
 
 /// A project — `folder` in the schema, and never that word on screen (D-086).
@@ -79,6 +83,13 @@ pub(crate) struct Landing {
 pub(crate) struct Me {
     pub(crate) name: Option<String>,
     pub(crate) workspace: Option<String>,
+    /// What the rail's plan chip says — `Free`, `Pro`, `Past due`. The server
+    /// decides, so a free workspace cannot be shown wearing `PRO`.
+    pub(crate) plan: Option<String>,
+    /// The address, for the settings screen.
+    pub(crate) email: Option<String>,
+    /// The workspace id, needed to ask `apps/auth` who else is in it.
+    pub(crate) workspace_id: Option<String>,
 }
 
 /// Everything the dashboard draws.
@@ -162,6 +173,9 @@ impl Api {
             me: Me {
                 name: string(&me, "name"),
                 workspace: string(&me, "workspaceName"),
+                plan: string(&me, "plan"),
+                email: string(&me, "email"),
+                workspace_id: string(&me, "workspace"),
             },
             projects: folders
                 .get("folders")
@@ -415,6 +429,10 @@ pub(crate) fn file_row(value: &serde_json::Value) -> Result<FileRow, ApiError> {
         id: string(value, "id").ok_or_else(|| missing("id"))?,
         name: string(value, "name").unwrap_or_else(|| "Untitled".to_owned()),
         project: string(value, "folderId"),
+        updated_at: value
+            .get("updatedAt")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0),
     })
 }
 

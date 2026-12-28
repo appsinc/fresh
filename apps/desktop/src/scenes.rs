@@ -212,6 +212,9 @@ fn workspace() -> crate::api::Workspace {
         me: crate::api::Me {
             name: Some("Puru Dahal".to_owned()),
             workspace: Some("Puru's workspace".to_owned()),
+            plan: Some("Free".to_owned()),
+            email: Some("puru@dahal.me".to_owned()),
+            workspace_id: Some("org_1".to_owned()),
         },
         projects: vec![crate::api::Project {
             id: "fold_1".to_owned(),
@@ -224,6 +227,9 @@ fn workspace() -> crate::api::Workspace {
                 id: format!("file_{i}"),
                 name: (*name).to_owned(),
                 project: Some("fold_1".to_owned()),
+                // Fixed, never `now()`: a capture whose text changes with the
+                // clock is a capture that can never be diffed.
+                updated_at: 1_798_000_000 - (i as u64 * 7_200),
             })
             .collect(),
     }
@@ -235,6 +241,8 @@ pub(crate) fn scene_home(s: &mut State) {
     s.workspace = workspace();
     s.file = s.workspace.files.first().cloned();
     s.place = crate::Place::Dashboard;
+    // Fixed, so `Edited` reads the same in every capture forever.
+    s.now = 1_798_010_000;
 }
 
 /// The same screen for an account whose project has nothing in it.
@@ -286,6 +294,7 @@ pub(crate) fn scene_archive(s: &mut State) {
         id: "file_9".to_owned(),
         name: "Old pricing page".to_owned(),
         project: None,
+        updated_at: 1_797_000_000,
     }];
 }
 
@@ -294,6 +303,34 @@ pub(crate) fn scene_search(s: &mut State) {
     scene_home(s);
     let found = s.workspace.files.first().cloned().into_iter().collect();
     s.found = Some(("quartz".to_owned(), found));
+}
+
+/// **D-61** — the account, reached from the rail.
+pub(crate) fn scene_settings(s: &mut State) {
+    scene_home(s);
+    s.place = crate::Place::Settings;
+}
+
+/// **D-14** — members and seats, reached from the rail's invite card.
+pub(crate) fn scene_invite(s: &mut State) {
+    scene_home(s);
+    s.place = crate::Place::Invite;
+    s.members = vec![
+        crate::auth::Member {
+            name: "Puru Dahal".to_owned(),
+            role: "owner".to_owned(),
+        },
+        crate::auth::Member {
+            name: "Maya Krishnan".to_owned(),
+            role: "admin".to_owned(),
+        },
+    ];
+}
+
+/// The rail's account menu, open.
+pub(crate) fn scene_account(s: &mut State) {
+    scene_home(s);
+    s.account_menu = true;
 }
 
 /// Naming a project, in the modal every name is typed into.
@@ -514,6 +551,9 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "home-archive" => scene_archive,
     "home-search" => scene_search,
     "home-naming" => scene_naming,
+    "home-settings" => scene_settings,
+    "home-invite" => scene_invite,
+    "home-account" => scene_account,
 ];
 
 /// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
@@ -523,4 +563,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 52;
+pub(crate) const EXTRA_SCENES: usize = 58;

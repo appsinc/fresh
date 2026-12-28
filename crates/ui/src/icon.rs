@@ -367,6 +367,18 @@ pub static LIST: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="2.75" cy="3.75" r="0.66" fill="currentColor" stroke="none"/>    <circle cx="2.75" cy="8" r="0.66" fill="currentColor" stroke="none"/>    <circle cx="2.75" cy="12.25" r="0.66" fill="currentColor" stroke="none"/>    <line x1="6" y1="3.75" x2="13.25" y2="3.75"/>    <line x1="6" y1="8" x2="13.25" y2="8"/>    <line x1="6" y1="12.25" x2="13.25" y2="12.25"/>  </g></svg>"##,
 );
 
+/// `generic/chevron-down`
+pub static CHEVRON: Icon = Icon::svg(
+    "chevron-down",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g transform="rotate(90 8 8)">    <path d="M5.875 3.75 L10.125 8 L5.875 12.25"/>  </g></svg>"##,
+);
+
+/// `files/book-open`
+pub static LEARN: Icon = Icon::svg(
+    "book-open",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M8 4 C6.5 3 4.5 2.75 2 2.75 V12.25 C4.5 12.25 6.5 12.5 8 13.5 C9.5 12.5 11.5 12.25 14 12.25 V2.75 C11.5 2.75 9.5 3 8 4 Z"/>    <line x1="8" y1="4" x2="8" y2="13.5"/>  </g></svg>"##,
+);
+
 /// Every icon in the registry, for the gallery and the coverage tests.
 pub static ALL: &[&Icon] = &[
     &SELECT,
@@ -428,6 +440,8 @@ pub static ALL: &[&Icon] = &[
     &FOLDER,
     &GRID,
     &LIST,
+    &CHEVRON,
+    &LEARN,
 ];
 
 #[cfg(test)]

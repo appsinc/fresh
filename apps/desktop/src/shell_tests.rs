@@ -239,6 +239,7 @@ fn file(id: &str, name: &str) -> api::FileRow {
         id: id.to_owned(),
         name: name.to_owned(),
         project: Some("fold_1".to_owned()),
+        updated_at: 1_798_000_000,
     }
 }
 
@@ -364,6 +365,7 @@ fn a_project_filters_the_files_it_contains() {
                     id: "file_2".into(),
                     name: "Unique zenith".into(),
                     project: Some("fold_2".into()),
+                    updated_at: 1_798_000_000,
                 },
             ],
         },

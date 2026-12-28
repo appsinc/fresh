@@ -229,6 +229,11 @@ pub(crate) fn workspace(s: &mut State) -> bool {
     };
     match rx.try_recv() {
         Ok(Ok(workspace)) => {
+            // One clock reading per fetch, so every row in a redraw measures
+            // against the same instant.
+            s.now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
             // The editor announces the person by name once there is one.
             if let Some(name) = workspace.me.name.clone() {
                 s.doc.set_name(name);

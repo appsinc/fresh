@@ -32,6 +32,8 @@ import { ensureFirstPartyClient } from "./firstparty";
 import {
   activateWorkspace,
   insertWorkspace,
+  membersOf,
+  membershipOf,
   membershipsFor,
 } from "./workspace";
 import { agentRoutes } from "./agent/routes";
@@ -264,6 +266,26 @@ app.post("/workspaces", async (c) => {
   }
 
   return c.json({ workspace: await insertWorkspace(pool, caller.userId, name) }, 201);
+});
+
+/**
+ * Everyone in a workspace, for the dashboard's invite sheet.
+ *
+ * Membership is checked first: naming a workspace id is not the same as being
+ * in it, and the answer carries colleagues' addresses.
+ */
+app.get("/workspaces/:id/members", async (c) => {
+  assertEnv(c.env);
+  const pool = db(c.env);
+  const caller = await callerFor(pool, c.env, c.req.header("authorization"));
+  if (!caller) return c.json({ error: "a valid access token is required" }, 401);
+
+  const id = c.req.param("id");
+  if (!(await membershipOf(pool, caller.userId, id))) {
+    // The same answer as a workspace that does not exist.
+    return c.json({ error: "not found" }, 404);
+  }
+  return c.json({ members: await membersOf(pool, id) });
 });
 
 /**

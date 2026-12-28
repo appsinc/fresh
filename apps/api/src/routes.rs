@@ -121,6 +121,9 @@ pub(crate) fn file_json(file: &store::File) -> serde_json::Value {
         "folderId": file.folder_id,
         "workspace": file.owner.workspace_id(),
         "owner": file.owner.owner_id(),
+        // Unix seconds, so the dashboard's `Edited` column has a time to
+        // render and neither side needs a date library to agree on a format.
+        "updatedAt": file.updated_at,
     })
 }
 

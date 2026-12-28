@@ -74,6 +74,8 @@ ARCHIVE:archive:files
 FOLDER:folder:generic
 GRID:grid:generic
 LIST:list:generic
+CHEVRON:chevron-down:generic
+LEARN:book-open:files
 '
 
 tmp=$(mktemp); failed=$(mktemp)

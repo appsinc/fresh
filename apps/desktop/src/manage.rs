@@ -39,6 +39,8 @@ pub(crate) enum Task {
     Found(String, Vec<api::FileRow>),
     /// The workspaces this person belongs to.
     Memberships(Vec<auth::Membership>),
+    /// Who else is in the current workspace.
+    Members(Vec<auth::Member>),
     /// A new token, for a workspace that is now the active one.
     Switched(Box<auth::Session>),
 }
@@ -211,6 +213,14 @@ impl State {
 
     // --- workspaces ----------------------------------------------------
 
+    /// Who else is in this workspace, for the invite sheet.
+    pub(crate) fn load_members(&mut self) {
+        let Some(id) = self.workspace.me.workspace_id.clone() else {
+            return;
+        };
+        self.auth_task(move |token| auth::members(&token, &id).map(Task::Members));
+    }
+
     pub(crate) fn load_memberships(&mut self) {
         self.auth_task(move |token| auth::workspaces(&token).map(Task::Memberships));
     }
@@ -229,6 +239,19 @@ impl State {
         self.auth_task(move |token| {
             auth::switch_workspace(&token, &id).map(|s| Task::Switched(Box::new(s)))
         });
+    }
+
+    /// What pressing a row or a card does: open it, or bring it back.
+    ///
+    /// In the trash a file is not a document to open — the only thing to do
+    /// with it is restore it, and a click that opened a deleted file would be
+    /// a click into a document that is not there.
+    pub(crate) fn activate(&mut self, file: &api::FileRow) {
+        if self.shelf == Shelf::Archive {
+            self.restore_file(file.id.clone());
+        } else {
+            self.open(file.clone());
+        }
     }
 
     /// Select a file, or clear the selection by choosing it again.
@@ -355,6 +378,7 @@ pub(crate) fn poll(s: &mut State) -> bool {
                 Task::Archive(files) => s.archive = files,
                 Task::Found(term, files) => s.found = Some((term, files)),
                 Task::Memberships(list) => s.memberships = list,
+                Task::Members(list) => s.members = list,
                 Task::Switched(session) => s.switched(&session),
             }
             true
@@ -375,4 +399,71 @@ pub(crate) fn poll(s: &mut State) -> bool {
             true
         }
     }
+}
+
+/// The dashboard's keyboard: move, open, back out.
+///
+/// Split from `main` at the 800-line cap. `None` means "not a dashboard key"
+/// and lets the gallery handle it, so `t` still flips the theme.
+///
+/// Arrows move the **selection** rather than the screen, which is what they
+/// mean in a list; `Enter` opens what is selected; `Escape` backs out of
+/// whatever is open. Those three are what any list is expected to answer, and
+/// their absence made this screen feel like a picture you could click rather
+/// than a list you could use.
+pub(crate) fn keys(s: &mut State, key: &rune::Key) -> Option<crate::Handled> {
+    use crate::Handled;
+    use rune::Key;
+
+    let shown: Vec<String> = crate::home::visible(s)
+        .iter()
+        .map(|f| f.id.clone())
+        .collect();
+    match key {
+        Key::Escape => {
+            if s.switcher || s.account_menu {
+                s.switcher = false;
+                s.account_menu = false;
+            } else if s.found.is_some() {
+                s.found = None;
+            } else {
+                s.selection = None;
+            }
+            return Some(Handled::Commit);
+        }
+        Key::Down | Key::Up if !shown.is_empty() => {
+            let delta: i32 = if matches!(key, Key::Down) { 1 } else { -1 };
+            let at = s
+                .selection
+                .as_deref()
+                .and_then(|id| shown.iter().position(|f| f == id));
+            let next = match at {
+                // No selection yet: down takes the first, up the last.
+                None if delta > 0 => 0,
+                None => shown.len() - 1,
+                Some(i) => {
+                    let len = i32::try_from(shown.len()).unwrap_or(i32::MAX);
+                    let moved = (i32::try_from(i).unwrap_or(0) + delta).rem_euclid(len);
+                    usize::try_from(moved).unwrap_or(0)
+                }
+            };
+            s.selection = Some(shown[next].clone());
+            return Some(Handled::Commit);
+        }
+        Key::Enter => {
+            if let Some(id) = s.selection.clone()
+                && let Some(file) = crate::home::visible(s)
+                    .into_iter()
+                    .find(|f| f.id == id)
+                    .cloned()
+            {
+                s.activate(&file);
+                return Some(Handled::Commit);
+            }
+            return Some(Handled::No);
+        }
+        _ => {}
+    }
+
+    None
 }

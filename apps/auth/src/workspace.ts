@@ -215,3 +215,31 @@ export async function activateWorkspace(
   ]);
   return membership;
 }
+
+/** Somebody in a workspace, as the invite sheet draws them. */
+export interface Member {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+}
+
+/**
+ * Everyone in a workspace, oldest membership first.
+ *
+ * `apps/api` cannot answer this: `member` and `user` are this app's tables and
+ * nothing else reads them directly (D-027, D-028). The caller's membership is
+ * checked before any of it is returned — being able to name a workspace id is
+ * not the same as being in it.
+ */
+export async function membersOf(pool: Pool, workspaceId: string): Promise<Member[]> {
+  const { rows } = await pool.query<Member>(
+    `SELECT u.id, u.name, u.email, m.role
+       FROM member m
+       JOIN "user" u ON u.id = m."userId"
+      WHERE m."organizationId" = $1
+      ORDER BY m."createdAt" ASC, u.id ASC`,
+    [workspaceId],
+  );
+  return rows;
+}

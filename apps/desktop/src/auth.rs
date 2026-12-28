@@ -390,6 +390,46 @@ pub(crate) fn switch_workspace(token: &str, workspace: &str) -> Result<Session, 
     Ok(session)
 }
 
+/// Somebody in the workspace, for the invite sheet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Member {
+    pub(crate) name: String,
+    pub(crate) role: String,
+}
+
+/// `GET /workspaces/:id/members` — who else is here.
+///
+/// `apps/auth` answers because `member` and `user` are its tables (D-027).
+pub(crate) fn members(token: &str, workspace: &str) -> Result<Vec<Member>, AuthError> {
+    let json = get(
+        &format!("{}/workspaces/{workspace}/members", base_url()),
+        token,
+    )?;
+    Ok(json
+        .get("members")
+        .and_then(serde_json::Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|m| {
+                    let field = |k: &str| {
+                        m.get(k)
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned)
+                    };
+                    Some(Member {
+                        // A person with no display name is shown by address,
+                        // which is what they signed up with.
+                        name: field("name")
+                            .filter(|n| !n.trim().is_empty())
+                            .or_else(|| field("email"))?,
+                        role: field("role").unwrap_or_else(|| "member".to_owned()),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
 fn membership(value: &serde_json::Value) -> Option<Membership> {
     let field = |key: &str| {
         value
