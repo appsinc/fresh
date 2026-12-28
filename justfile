@@ -84,7 +84,12 @@ goldens:
 # four manual steps is a suite nobody runs — which is exactly why this app had
 # no tests for four rounds.
 test-live: dev-up
-    cargo test -p api --test live --test transports
+    # **Every integration suite is named here.** `--test` is a allow-list, so
+    # a new file in `apps/api/tests/` runs nowhere until it is added — and the
+    # run still reports `ok`, just with fewer tests. Splitting `live.rs` once
+    # silently dropped eight. `cargo xtask check` now fails when a suite in
+    # that directory is missing from this line.
+    cargo test -p api --test live --test manage --test transports
 
 fmt-check:
     cargo fmt --all -- --check

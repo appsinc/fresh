@@ -225,12 +225,43 @@ fn orphaned_suites(ci: &str, justfile: &str) -> Vec<String> {
     out
 }
 
+/// Integration suites `just test-live` does not name.
+///
+/// `cargo test --test <name>` is an allow-list. A new file in
+/// `apps/api/tests/` therefore runs **nowhere**, and the run still prints `ok`
+/// — just with fewer tests in it. Splitting `live.rs` dropped eight tests that
+/// way, and the only tell was the count, which nothing was checking.
+fn unnamed_integration_suites(root: &Path, justfile: &str) -> Vec<String> {
+    let dir = root.join("apps/api/tests");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return vec![format!("{} is unreadable", dir.display())];
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let Some(name) = path.file_stem().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !justfile.contains(&format!("--test {name}")) {
+            out.push(format!(
+                "apps/api/tests/{name}.rs is never run — `just test-live` names its \
+                 suites with `--test`, so add `--test {name}` or the file is dead"
+            ));
+        }
+    }
+    out
+}
+
 pub(crate) fn check_no_orphaned_suites(root: &Path) -> Result<(), Vec<String>> {
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
         .map_err(|e| vec![format!("ci.yml: {e}")])?;
     let justfile = std::fs::read_to_string(root.join("justfile"))
         .map_err(|e| vec![format!("justfile: {e}")])?;
-    let problems = orphaned_suites(&ci, &justfile);
+    let mut problems = orphaned_suites(&ci, &justfile);
+    problems.extend(unnamed_integration_suites(root, &justfile));
     if problems.is_empty() {
         Ok(())
     } else {
