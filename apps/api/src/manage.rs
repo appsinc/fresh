@@ -24,24 +24,27 @@ use worker::{Request, Response, Result, RouteContext};
 /// can decline politely rather than store.
 const NAME_LIMIT: usize = 120;
 
-/// A name from a request body, or why it is not one.
+/// A name from a request body, or the words to refuse it with.
+///
+/// **Returns a message, not a `Response`.** Building a `worker::Response` calls
+/// into web-sys, which panics on a non-wasm target — so a version of this that
+/// returned one could not be unit-tested at all, and the two tests that cover
+/// the refusals would fail on the test runner rather than on a bug. The caller
+/// turns the message into a 400.
 ///
 /// Trimmed, because trailing whitespace in a filename is invisible and makes
 /// two files look identical in a list.
-fn clean_name(body: &serde_json::Value) -> std::result::Result<String, Response> {
+fn clean_name(body: &serde_json::Value) -> std::result::Result<String, &'static str> {
     let name = body
         .get("name")
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
         .unwrap_or_default();
     if name.is_empty() {
-        return Err(error_response(400, "a name is required"));
+        return Err("a name is required");
     }
     if name.chars().count() > NAME_LIMIT {
-        return Err(error_response(
-            400,
-            "that name is too long to show anywhere it would need to fit",
-        ));
+        return Err("that name is too long to show anywhere it would need to fit");
     }
     Ok(name.to_owned())
 }
@@ -71,7 +74,7 @@ pub(crate) async fn rename_file(mut req: Request, ctx: RouteContext<()>) -> Resu
     let body: serde_json::Value = req.json().await.unwrap_or(serde_json::Value::Null);
     let name = match clean_name(&body) {
         Ok(name) => name,
-        Err(response) => return Ok(response),
+        Err(message) => return Ok(error_response(400, message)),
     };
 
     match store::get_file(&client, id).await {
@@ -152,7 +155,7 @@ pub(crate) async fn rename_folder(mut req: Request, ctx: RouteContext<()>) -> Re
     let body: serde_json::Value = req.json().await.unwrap_or(serde_json::Value::Null);
     let name = match clean_name(&body) {
         Ok(name) => name,
-        Err(response) => return Ok(response),
+        Err(message) => return Ok(error_response(400, message)),
     };
 
     // `folder_belongs_to` is the same check `POST /files` makes before filing
