@@ -419,6 +419,13 @@ fn get(url: &str, token: &str) -> Result<serde_json::Value, AuthError> {
 /// depend on the build tool, and a dependency in that direction to carry one
 /// string would be the wrong shape. `raises_the_app_it_is_built_as` asserts
 /// they agree.
+///
+/// **`allow(dead_code)` off macOS and it is not decoration.** `raise` below is
+/// the only non-test reader, and its body is `cfg(target_os = "macos")` — so on
+/// Linux this const has no user, `-D warnings` turns that into an error, and CI
+/// fails on a platform nobody ran. That exact shape has reached CI before
+/// (`AGENTS.md`, *Green on your machine is not green*).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) const BUNDLE_ID: &str = "ai.freshdesign.fresh";
 
 /// Bring the app to the front, now that the browser has handed the code back.
@@ -432,13 +439,18 @@ pub(crate) const BUNDLE_ID: &str = "ai.freshdesign.fresh";
 /// Best effort on purpose: failing to raise a window must never fail a
 /// sign-in that otherwise worked. Unsigned builds run from
 /// `target/debug/desktop` with no bundle at all, and that is fine too.
+/// **Nothing happens off macOS**, deliberately: `open -b` is a macOS command,
+/// and v1 ships macOS (D-026). Windows and Linux get their own way of doing
+/// this when they get their own bundles.
 fn raise() {
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open")
-        .args(["-b", BUNDLE_ID])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    {
+        let _ = std::process::Command::new("open")
+            .args(["-b", BUNDLE_ID])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
 }
 
 fn local(e: impl std::fmt::Display) -> AuthError {

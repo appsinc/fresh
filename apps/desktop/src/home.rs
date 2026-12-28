@@ -287,10 +287,16 @@ fn grid(s: &State, files: &[&api::FileRow], p: Palette) -> El {
     for (i, file) in files.iter().enumerate() {
         let id = file.id.clone();
         let chosen = s.selection.as_deref() == Some(file.id.as_str());
-        grid = grid.child(
-            dashboard::card(format!("f{i}"), &file.name, &project_of(s, file), chosen, p)
-                .on_press(move |st: &mut State| st.choose(&id)),
-        );
+        // **Selection is chrome, and goes on the card — never in the thumbnail.**
+        // `card`'s fourth argument tints a block *inside* the artwork plate; it
+        // is there to vary the fixtures, and using it for selection drew the
+        // app's state into the user's drawing, which is the one place it must
+        // never appear (`0013-design-conventions.md`).
+        let mut cell = dashboard::card(format!("f{i}"), &file.name, &project_of(s, file), false, p);
+        if chosen {
+            cell = cell.border(1.0, c(p.accent));
+        }
+        grid = grid.child(cell.on_press(move |st: &mut State| st.choose(&id)));
     }
     grid
 }

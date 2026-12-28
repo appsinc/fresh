@@ -229,7 +229,7 @@ fn workspace() -> crate::api::Workspace {
     }
 }
 
-/// D-06, from a workspace: the destination sign-in does *not* land on (D-086).
+/// D-06, from a workspace. **Where sign-in lands** (D-087).
 pub(crate) fn scene_home(s: &mut State) {
     s.signin = false;
     s.workspace = workspace();
@@ -242,6 +242,65 @@ pub(crate) fn scene_home_empty(s: &mut State) {
     scene_home(s);
     s.workspace.files.clear();
     s.file = None;
+}
+
+/// **D-06a** — the workspace switcher, open, with somewhere else to go.
+pub(crate) fn scene_switcher(s: &mut State) {
+    scene_home(s);
+    s.memberships = vec![
+        crate::auth::Membership {
+            id: "org_1".to_owned(),
+            name: "Puru's workspace".to_owned(),
+            role: "owner".to_owned(),
+        },
+        crate::auth::Membership {
+            id: "org_2".to_owned(),
+            name: "Payments team".to_owned(),
+            role: "member".to_owned(),
+        },
+    ];
+    s.switcher = true;
+}
+
+/// **D-06b** — one file chosen, with what can be done to it.
+pub(crate) fn scene_selection(s: &mut State) {
+    scene_home(s);
+    s.workspace.projects.push(crate::api::Project {
+        id: "fold_2".to_owned(),
+        name: "Product".to_owned(),
+    });
+    s.selection = s.workspace.files.first().map(|f| f.id.clone());
+}
+
+/// **D-07** — the same files as a table.
+pub(crate) fn scene_list(s: &mut State) {
+    scene_home(s);
+    s.list = true;
+}
+
+/// **D-12** — the trash, with the retention banner and a way back.
+pub(crate) fn scene_archive(s: &mut State) {
+    scene_home(s);
+    s.shelf = crate::manage::Shelf::Archive;
+    s.archive = vec![crate::api::FileRow {
+        id: "file_9".to_owned(),
+        name: "Old pricing page".to_owned(),
+        project: None,
+    }];
+}
+
+/// **D-10** — a search, and what it matched.
+pub(crate) fn scene_search(s: &mut State) {
+    scene_home(s);
+    let found = s.workspace.files.first().cloned().into_iter().collect();
+    s.found = Some(("quartz".to_owned(), found));
+}
+
+/// Naming a project, in the modal every name is typed into.
+pub(crate) fn scene_naming(s: &mut State) {
+    scene_home(s);
+    s.ask(crate::manage::Prompt::NewProject);
+    s.typed = "Marketing".to_owned();
 }
 
 /// The editor on a named file — where sign-in actually lands.
@@ -438,6 +497,12 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "live-file" => scene_file,
     "home" => scene_home,
     "home-empty" => scene_home_empty,
+    "home-switcher" => scene_switcher,
+    "home-selection" => scene_selection,
+    "home-list" => scene_list,
+    "home-archive" => scene_archive,
+    "home-search" => scene_search,
+    "home-naming" => scene_naming,
 ];
 
 /// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
@@ -447,4 +512,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 40;
+pub(crate) const EXTRA_SCENES: usize = 52;
