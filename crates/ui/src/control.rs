@@ -12,20 +12,19 @@ use rune::{El, TextStyle, col, el, row, text};
 
 use crate::tokens::{Color, Palette, fixed, leading, radius, space, text as size, weight};
 
-/// Our type scale, not Rune's. The token work exists so that every glyph on
-/// screen traces back to the Paper export — using `rune::tok::type_` here would
-/// quietly reintroduce a second scale.
-#[must_use]
-/// The smallest type in the ramp, for initials inside a 22px avatar and for
-/// a keyboard hint beside a field.
+/// The smallest type in the ramp, for initials inside a 22px avatar.
 ///
-/// Without it those two used `label_style`, and `PD` overflowed its circle —
-/// two overlapped avatars read as one smear of letters.
+/// Without it they used `label_style` at 11px, and `PD` overflowed its 22px
+/// circle — two avatars side by side read as one smear of letters.
 #[must_use]
 pub fn micro_style() -> TextStyle {
     TextStyle::new(size::MICRO, f32::from(weight::SEMIBOLD)).lh(leading::MICRO)
 }
 
+/// Our type scale, not Rune's. The token work exists so that every glyph on
+/// screen traces back to the Paper export — using `rune::tok::type_` here would
+/// quietly reintroduce a second scale.
+#[must_use]
 pub fn label_style() -> TextStyle {
     TextStyle::new(size::LABEL, f32::from(weight::MEDIUM)).lh(leading::LABEL)
 }

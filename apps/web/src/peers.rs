@@ -17,7 +17,9 @@ use rune::{El, col, icon, row, text};
 use sync::Present;
 use ui::c;
 use ui::control::{label_style, ui_style};
-use ui::presence::{INK, PALETTE};
+use ui::presence::INK;
+#[cfg(test)]
+use ui::presence::PALETTE;
 use ui::tokens::{Color, Palette, space};
 
 /// A peer's colour.
