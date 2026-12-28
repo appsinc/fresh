@@ -13,7 +13,6 @@ mod api;
 mod auth;
 mod brand;
 mod canvas_host;
-mod destinations;
 mod document;
 mod home;
 mod input;
@@ -30,8 +29,10 @@ mod rail;
 mod scenes;
 mod screens;
 mod session;
+mod settings;
 mod signin;
 mod splash;
+mod team;
 mod theme;
 
 pub(crate) use input::{navigate, on_key};
@@ -167,7 +168,28 @@ struct State {
     /// account.
     invite_card: bool,
     /// Who else is in the workspace, for the invite sheet.
-    members: Vec<auth::Member>,
+    members: Vec<team::Member>,
+    /// Which section of Settings is showing.
+    settings_tab: settings::Tab,
+    /// The keyboard reference, which floats over whatever is behind it.
+    shortcuts_open: bool,
+    /// The address being typed into the invite field.
+    invite_draft: rune::TextEdit,
+    /// The role the next invitation carries.
+    invite_role: String,
+    /// Invitations sent and not yet accepted.
+    invitations: Vec<team::Invitation>,
+    /// Whether this caller may change the team, from the server.
+    team_permission: team::TeamPermission,
+    /// The plan, once Plan & billing has been opened.
+    billing: Option<team::Billing>,
+    /// Whether local MCP's HTTP transport actually bound its port.
+    ///
+    /// **Observed, not assumed.** The port can be taken by something else, in
+    /// which case stdio still works and HTTP does not — and the Agent page
+    /// has to say which, or it sends somebody debugging their harness
+    /// instead of their port.
+    mcp_http: bool,
     /// Now, in Unix seconds, for the `Edited` column.
     ///
     /// **Stamped when the workspace arrives, not read per frame.** A capture
@@ -303,6 +325,14 @@ impl Default for State {
             menu: None,
             invite_card: true,
             members: Vec::new(),
+            settings_tab: settings::Tab::default(),
+            shortcuts_open: false,
+            invite_draft: rune::TextEdit::default(),
+            invite_role: "member".to_owned(),
+            invitations: Vec::new(),
+            team_permission: team::TeamPermission::default(),
+            billing: None,
+            mcp_http: false,
             now: 0,
             shelf: manage::Shelf::Files,
             sort: manage::Sort::Edited,
@@ -351,7 +381,7 @@ impl State {
     /// without a `cfg!(test)` anywhere near the production path.
     fn serving() -> Self {
         let mut state = Self::default();
-        mcp::serve(&state.agent);
+        state.mcp_http = mcp::serve(&state.agent);
         // The one process that is a person launching the app is the one process
         // that plays the launch animation.
         state.splash_on = true;

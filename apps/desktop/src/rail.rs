@@ -399,9 +399,11 @@ fn invite_card(p: Palette) -> El {
             button("invite-btn", "Invite members", Emphasis::Secondary, p)
                 .w_full()
                 .on_press(|st: &mut State| {
-                    st.place = Place::Invite;
+                    // Settings → Team is where a workspace is managed now,
+                    // so the card opens that rather than a sheet of its own.
+                    st.place = Place::Settings;
+                    crate::settings::open(st, crate::settings::Tab::Team);
                     // Read on arrival, so the sheet never shows a stale list.
-                    st.load_members();
                 }),
         )
 }

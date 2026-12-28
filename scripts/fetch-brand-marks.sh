@@ -21,16 +21,27 @@ DASH="https://raw.githubusercontent.com/homarr-labs/dashboard-icons/main/svg"
 SIMPLE="https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons"
 OUT="crates/ui/src/brand_marks.rs"
 
-# const:source:slug — `d` for dashboard-icons, `s` for simple-icons.
+# const:source:slug:tone — `d` dashboard-icons, `s` simple-icons;
+# `brand` keeps its own colours, `mono` takes the palette's text colour.
+#
+# **Monochrome marks are recoloured, and that is not a violation of D-095.**
+# A logo with brand colours loses its identity when you tint it. A logo drawn
+# in one flat black has no colour to lose — its identity is the shape, and
+# every icon set ships exactly these as `currentColor` for that reason. The
+# alternative is a black mark that vanishes on the dark theme, which we have
+# already shipped once as a bug (`AGENTS.md`, the Paper traps).
+#
+# `codex` is deliberately absent: its mark is a pale gradient built for dark
+# backgrounds and it disappears on light. Codex is OpenAI's, so the Codex row
+# wears the OpenAI mark, which is a clean monochrome glyph at any size.
 REGISTRY='
-CLAUDE:d:claude-ai
-CODEX:d:codex
-OPENAI:d:openai
-CURSOR:s:cursor
-OPENCODE:d:opencode
-GROK:d:grok
-VSCODE:d:vscode
-GITHUB:d:github
+CLAUDE:d:claude-ai:brand
+OPENAI:d:openai:mono
+CURSOR:s:cursor:mono
+OPENCODE:d:opencode:mono
+GROK:d:grok:mono
+VSCODE:d:vscode:brand
+GITHUB:d:github:mono
 '
 
 {
@@ -51,9 +62,21 @@ GITHUB:d:github
 //! Used for identification only. Every mark is the property of its owner.
 HEADER
   echo
-  echo "use rune::Icon;"
+  cat <<'TYPE'
 
-  echo "$REGISTRY" | while IFS=: read -r name source slug; do
+use rune::Icon;
+
+/// A brand mark, and whether it may be recoloured.
+#[derive(Debug)]
+pub struct Mark {
+    pub icon: &'static Icon,
+    /// True when the mark is a single flat colour, so the palette may set it.
+    /// False when the mark carries brand colours that must survive untouched.
+    pub mono: bool,
+}
+TYPE
+
+  echo "$REGISTRY" | while IFS=: read -r name source slug tone; do
     [ -z "$name" ] && continue
     case "$source" in
       d) url="$DASH/$slug.svg"; origin="dashboard-icons" ;;
@@ -68,12 +91,23 @@ HEADER
     body=$(printf '%s' "$body" \
       | tr '\n' ' ' \
       | sed -e 's/<?xml[^?]*?>//g' -e 's/<!--[^>]*-->//g' -e 's/  */ /g' -e 's/^ //' -e 's/ $//')
+    mono=false
+    if [ "$tone" = "mono" ]; then
+      mono=true
+      # A flat mark is restated as `currentColor` so the palette reaches it.
+      # Shapes are untouched; only the paint changes.
+      body=$(printf '%s' "$body" | sed -E \
+        -e 's/fill="#[0-9a-fA-F]{3,8}"/fill="currentColor"/g' \
+        -e 's/fill:[[:space:]]*#[0-9a-fA-F]{3,8}/fill:currentColor/g')
+    fi
     echo
     echo "/// \`$origin/$slug\`"
-    echo "pub static $name: Icon = Icon::svg("
+    echo "static ${name}_SVG: Icon = Icon::svg("
     echo "    \"$slug\","
     echo "    r##\"$body\"##,"
     echo ");"
+    echo
+    echo "pub static $name: Mark = Mark { icon: &${name}_SVG, mono: $mono };"
   done
 } > "$OUT"
 

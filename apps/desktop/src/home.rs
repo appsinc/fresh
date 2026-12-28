@@ -41,7 +41,6 @@ use ui::control::{
 };
 use ui::tokens::{Palette, radius, space};
 
-use crate::destinations::{invite, settings};
 use crate::listing;
 use crate::manage::{Prompt, Shelf, Sort};
 use crate::rail::side;
@@ -88,26 +87,24 @@ pub(crate) fn view(s: &State, p: Palette) -> El {
         });
     }
 
-    // Settings and the invite sheet replace the list, keeping the rail.
-    if s.place == Place::Settings {
-        content = content.child(settings(s, p));
-        return shell(
-            s,
-            &person,
-            &workspace,
-            destination(s, scroller(content), p),
-            p,
-        );
-    }
-    if s.place == Place::Invite {
-        content = content.child(invite(s, p));
-        return shell(
-            s,
-            &person,
-            &workspace,
-            destination(s, scroller(content), p),
-            p,
-        );
+    // **Settings replaces the list and keeps the rail**, and it is reached
+    // from two places that used to be different screens: the account menu,
+    // and the rail's invite card — which now opens the Team section rather
+    // than a sheet of its own. One place to manage a workspace beats two
+    // that drift.
+    //
+    // Not inside the content stack: Settings is two columns with its own
+    // scrolling, and putting it in the list's viewport would scroll the
+    // section nav away with the section.
+    if matches!(s.place, Place::Settings | Place::Invite) {
+        let page = col()
+            .key("content")
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .padding(space::S8)
+            .child(crate::settings::view(s, p));
+        return shell(s, &person, &workspace, page, p);
     }
 
     if s.shelf == Shelf::Archive {
@@ -221,6 +218,14 @@ fn shell(s: &State, person: &str, workspace: &str, content: El, p: Palette) -> E
     // translucent it was obvious, because there was nothing behind it to see.
     // Pinned to all four edges so it covers the window wherever it sits in
     // the tree.
+    // **Over everything, including the naming modal.** `⌘/` is meant to
+    // answer "what was that key" at any moment, and a reference that the
+    // dialog in front of it can hide is a reference you cannot consult.
+    let screen = match crate::settings::shortcuts::view(s, p) {
+        Some(overlay) => screen.child(overlay.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))),
+        None => screen,
+    };
+
     match s.prompt.as_ref() {
         Some(prompt) if !prompt.live() => {
             screen.child(modal(s, prompt, p).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
@@ -359,18 +364,6 @@ fn scroller(stack: El) -> El {
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
         .child(stack)
-}
-
-/// A destination — settings, the members sheet — inside the page's padding.
-fn destination(s: &State, body: El, p: Palette) -> El {
-    col()
-        .key("content")
-        .grow(1.0)
-        .min_w(0.0)
-        .padding(space::S8)
-        .gap(space::S5)
-        .child(heading(s, p))
-        .child(body)
 }
 
 /// The projects, as cards above the files.

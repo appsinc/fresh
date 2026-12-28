@@ -417,19 +417,32 @@ fn serve_connection(mut stream: TcpStream, doc: &LocalDoc) -> std::io::Result<()
 /// HTTP failing to bind is **not** fatal — a second editor already holds the
 /// port, and the right outcome is one working editor without MCP rather than no
 /// editor at all.
-pub(crate) fn serve(doc: &LocalDoc) {
-    match bind(PORT) {
+pub(crate) fn serve(doc: &LocalDoc) -> bool {
+    let http = match bind(PORT) {
         Ok(listener) => {
             let doc = doc.clone();
             std::thread::spawn(move || serve_http(&listener, &doc));
+            true
         }
-        Err(e) => eprintln!("local MCP: port {PORT} is unavailable ({e}); HTTP transport is off"),
-    }
+        Err(e) => {
+            eprintln!("local MCP: port {PORT} is unavailable ({e}); HTTP transport is off");
+            false
+        }
+    };
 
     if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         let doc = doc.clone();
         std::thread::spawn(move || serve_stdio(&doc));
     }
+    // **Returned rather than logged only.** The Agent page says whether an
+    // agent on this Mac can reach us, and a page that read the intent rather
+    // than the outcome would claim a connection that does not exist.
+    http
+}
+
+/// Where a harness on this Mac points, when the HTTP transport is up.
+pub(crate) fn local_url() -> String {
+    format!("http://127.0.0.1:{PORT}")
 }
 
 #[cfg(test)]

@@ -39,12 +39,14 @@ pub(crate) enum Action {
     ListView,
     Settings,
     Refresh,
+    /// The keyboard reference itself.
+    Shortcuts,
 }
 
 impl Action {
     /// Every action, for the tests that keep this table honest.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::NewFile,
         Self::NewProject,
         Self::Open,
@@ -55,6 +57,7 @@ impl Action {
         Self::ListView,
         Self::Settings,
         Self::Refresh,
+        Self::Shortcuts,
     ];
 
     /// What a menu calls it.
@@ -70,6 +73,7 @@ impl Action {
             Self::ListView => "List view",
             Self::Settings => "Settings",
             Self::Refresh => "Refresh",
+            Self::Shortcuts => "Keyboard shortcuts",
         }
     }
 
@@ -89,6 +93,7 @@ impl Action {
             Self::ListView => "⌘2",
             Self::Settings => "⌘,",
             Self::Refresh => "⌘R",
+            Self::Shortcuts => "⌘/",
         }
     }
 
@@ -130,6 +135,12 @@ pub(crate) fn binding(k: &KeyEvent) -> Option<Action> {
     }
     if k.is_command('r') {
         return Some(Action::Refresh);
+    }
+    // `⌘/` is the shortcut reference, the one key a person presses *because*
+    // they do not know the keys. Deliberately outside `Action`: it does not
+    // belong in a menu, and the dialog lists it under "Everywhere" instead.
+    if k.is_command('/') {
+        return Some(Action::Shortcuts);
     }
     // `⌘⌫` is the Figma and Finder delete. Plain `⌫` is not bound: the
     // dashboard has no text field focused when a file is selected, but a
@@ -206,6 +217,7 @@ mod tests {
             chord('2', false),
             chord(',', false),
             chord('r', false),
+            chord('/', false),
         ];
         let mut found: Vec<Action> = events.iter().filter_map(binding).collect();
         found.sort_unstable_by_key(|a| format!("{a:?}"));

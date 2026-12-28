@@ -257,12 +257,16 @@ pub(crate) fn scene_home(s: &mut State) {
     s.now = 1_798_010_000;
     // `Shared with` draws the workspace's members on every row.
     s.members = vec![
-        crate::auth::Member {
+        crate::team::Member {
+            id: "usr_fixture_1".to_owned(),
             name: "Puru Dahal".to_owned(),
+            email: "puru@dahal.me".to_owned(),
             role: "owner".to_owned(),
         },
-        crate::auth::Member {
+        crate::team::Member {
+            id: "usr_fixture_2".to_owned(),
             name: "Maya Krishnan".to_owned(),
+            email: "maya@dahal.me".to_owned(),
             role: "admin".to_owned(),
         },
     ];

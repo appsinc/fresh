@@ -24,7 +24,7 @@
 //! says what it is doing and then says what happened.
 
 use crate::optimistic::Change;
-use crate::{State, api, auth, spawn};
+use crate::{State, api, auth, spawn, team};
 
 /// What a dashboard action came back with.
 ///
@@ -39,9 +39,19 @@ pub(crate) enum Task {
     /// The workspaces this person belongs to.
     Memberships(Vec<auth::Membership>),
     /// Who else is in the current workspace.
-    Members(Vec<auth::Member>),
+    Members(Vec<team::Member>),
     /// A new token, for a workspace that is now the active one.
     Switched(Box<auth::Session>),
+    /// Invitations waiting to be accepted, and what this caller may do.
+    Invitations(Vec<team::Invitation>, team::TeamPermission),
+    /// The plan, the seats and the price.
+    Billing(Box<team::Billing>),
+    /// A Stripe-hosted page to open in the browser.
+    ///
+    /// Carried back rather than opened on the worker thread so that opening
+    /// a browser is something the UI thread does, once, with the rest of the
+    /// state settled — and so a failed call opens nothing at all.
+    BillingLink(String),
 }
 
 /// Where a menu opens.
@@ -188,7 +198,7 @@ impl State {
     /// A separate seam because the token is the only thing the two share: one
     /// owns identity and the other owns documents, and a helper that blurred
     /// them would be the first step towards either reading the other's tables.
-    fn auth_task(
+    pub(crate) fn auth_task(
         &mut self,
         job: impl FnOnce(String) -> Result<Task, auth::AuthError> + Send + 'static,
     ) {
@@ -311,7 +321,7 @@ impl State {
         let Some(id) = self.workspace.me.workspace_id.clone() else {
             return;
         };
-        self.auth_task(move |token| auth::members(&token, &id).map(Task::Members));
+        self.auth_task(move |token| team::members(&token, &id).map(Task::Members));
     }
 
     pub(crate) fn load_memberships(&mut self) {
@@ -582,6 +592,17 @@ fn collect_task(s: &mut State) -> bool {
                 Task::Archive(files) => s.archive = files,
                 Task::Found(term, files) => s.found = Some((term, files)),
                 Task::Memberships(list) => s.memberships = list,
+                Task::Invitations(list, can) => {
+                    s.invitations = list;
+                    s.team_permission = can;
+                }
+                Task::Billing(state) => s.billing = Some(*state),
+                // **Opened here, on the UI thread, after the call returned.**
+                // A browser raised from a worker thread would open even when
+                // the call that was meant to produce the link had failed.
+                Task::BillingLink(url) => {
+                    let _ = std::process::Command::new("open").arg(&url).status();
+                }
                 Task::Members(list) => s.members = list,
                 Task::Switched(session) => s.switched(&session),
             }
@@ -627,8 +648,12 @@ pub(crate) fn keys(s: &mut State, key: &rune::Key) -> Option<crate::Handled> {
         // **The ladder, one rung per press.** A menu, then a search, then the
         // selection: each is something the person can see, and collapsing two
         // of them into one Escape makes the key feel like it skipped a step.
+        // The shortcuts dialog is the first rung, because it is the thing in
+        // front of everything else.
         Key::Escape => {
-            if s.menu.is_some() {
+            if s.shortcuts_open {
+                s.shortcuts_open = false;
+            } else if s.menu.is_some() {
                 s.menu = None;
             } else if s.found.is_some() {
                 s.found = None;
@@ -739,8 +764,14 @@ pub(crate) fn run(s: &mut State, action: crate::keys::Action) -> crate::Handled 
         }
         Action::GridView => s.list = false,
         Action::ListView => s.list = true,
-        Action::Settings => s.place = crate::Place::Settings,
+        Action::Settings => {
+            s.place = crate::Place::Settings;
+            // Through `open`, so arriving by the shortcut loads what
+            // arriving by the nav loads — one path, one set of fetches.
+            crate::settings::open(s, s.settings_tab);
+        }
         Action::Refresh => s.refresh(),
+        Action::Shortcuts => s.shortcuts_open = true,
     }
     Handled::Commit
 }
