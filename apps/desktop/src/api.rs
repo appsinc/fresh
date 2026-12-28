@@ -151,11 +151,16 @@ impl Api {
     /// The name is deliberately not ours to choose: one vocabulary, filled in
     /// where the row is created, so the desktop, the browser and an agent over
     /// MCP cannot drift into three.
-    pub(crate) fn create_file(&self, project: Option<&str>) -> Result<FileRow, ApiError> {
-        let body = match project {
-            Some(id) => serde_json::json!({ "folderId": id }),
-            None => serde_json::json!({}),
-        };
+    /// `POST /files`, with the id this client minted (D-093).
+    ///
+    /// Sending our own id is what lets the row be on screen before this call
+    /// is made, and what makes the call safe to repeat: the server stores the
+    /// id as given and a second create with it returns the same row.
+    pub(crate) fn create_file(&self, id: &str, project: Option<&str>) -> Result<FileRow, ApiError> {
+        let mut body = serde_json::json!({ "id": id });
+        if let Some(folder) = project {
+            body["folderId"] = serde_json::Value::String(folder.to_owned());
+        }
         file_row(&self.send("/files", &body)?)
     }
 
@@ -165,9 +170,30 @@ impl Api {
     /// is waiting on, and two threads to save one round trip is complexity
     /// bought with nothing.
     pub(crate) fn workspace(&self) -> Result<Workspace, ApiError> {
-        let me = self.call("GET", "/me")?;
-        let folders = self.call("GET", "/folders")?;
-        let files = self.call("GET", "/files")?;
+        // **Three at once, not three in a row.** Measured against production
+        // they are about 500, 500 and 750ms, and in sequence that was most of
+        // what a refresh cost (D-093). Nothing here depends on anything else
+        // here, so the only reason they were serial was that it was easier to
+        // write.
+        let (me, folders, files) = std::thread::scope(|scope| {
+            let me = scope.spawn(|| self.call("GET", "/me"));
+            let folders = scope.spawn(|| self.call("GET", "/folders"));
+            let files = self.call("GET", "/files");
+            (
+                me.join().unwrap_or_else(|_| {
+                    Err(ApiError::Unreachable(
+                        "that request stopped unexpectedly".to_owned(),
+                    ))
+                }),
+                folders.join().unwrap_or_else(|_| {
+                    Err(ApiError::Unreachable(
+                        "that request stopped unexpectedly".to_owned(),
+                    ))
+                }),
+                files,
+            )
+        });
+        let (me, folders, files) = (me?, folders?, files?);
 
         Ok(Workspace {
             me: Me {
@@ -297,8 +323,9 @@ impl Api {
     }
 
     /// `POST /folders` — a new project.
-    pub(crate) fn create_folder(&self, name: &str) -> Result<Project, ApiError> {
-        let body = serde_json::json!({ "name": name });
+    /// `POST /folders`, with our id, for the reason `create_file` sends one.
+    pub(crate) fn create_folder(&self, id: &str, name: &str) -> Result<Project, ApiError> {
+        let body = serde_json::json!({ "id": id, "name": name });
         project(&self.request("POST", "/folders", Some(&body))?)
     }
 

@@ -15,7 +15,7 @@
 mod support;
 
 use serde_json::json;
-use support::{API, Call, account};
+use support::{API, Call, account, fresh_id};
 
 #[test]
 fn a_file_can_be_renamed_and_keeps_its_document() {
@@ -258,4 +258,99 @@ fn none_of_it_reaches_somebody_else_s_workspace() {
         .bearer(&alice.token)
         .send();
     assert_eq!(still.json()["name"], json!("Hers alone"));
+}
+
+/// **A create with the client's own id is idempotent** (D-093).
+///
+/// The desktop mints the id so a new file is on screen before the request is
+/// sent. That only works if sending it twice — a retry, a flaky network, a
+/// queue drained after a reconnect — gives back the same row rather than a
+/// second file with the same name.
+#[test]
+fn creating_with_the_same_id_twice_makes_one_file() {
+    let person = account("idempotent-file");
+    let id = &fresh_id("file");
+    let id = id.as_str();
+
+    let first = Call::post(API, "/files")
+        .bearer(&person.token)
+        .json(&json!({ "id": id, "name": "Only once" }))
+        .send();
+    assert_eq!(first.status, 201);
+    assert_eq!(
+        first.json()["id"].as_str(),
+        Some(id),
+        "our id, not a new one"
+    );
+    let document = first.json()["documentId"].clone();
+
+    let again = Call::post(API, "/files")
+        .bearer(&person.token)
+        .json(&json!({ "id": id, "name": "Only once" }))
+        .send();
+    assert_eq!(again.json()["id"].as_str(), Some(id));
+    assert_eq!(
+        again.json()["documentId"],
+        document,
+        "the same row, so the document it opens is the same one"
+    );
+
+    let listed = Call::get(API, "/files").bearer(&person.token).send();
+    let body = listed.json();
+    let mine = body["files"]
+        .as_array()
+        .expect("files")
+        .iter()
+        .filter(|f| f["id"].as_str() == Some(id))
+        .count();
+    assert_eq!(mine, 1, "one row, not two");
+}
+
+/// The same for a project.
+#[test]
+fn creating_a_project_with_the_same_id_twice_makes_one_project() {
+    let person = account("idempotent-folder");
+    let id = &fresh_id("fold");
+    let id = id.as_str();
+
+    for _ in 0..2 {
+        let made = Call::post(API, "/folders")
+            .bearer(&person.token)
+            .json(&json!({ "id": id, "name": "Only once" }))
+            .send();
+        assert_eq!(made.json()["id"].as_str(), Some(id));
+    }
+
+    let listed = Call::get(API, "/folders").bearer(&person.token).send();
+    let body = listed.json();
+    let mine = body["folders"]
+        .as_array()
+        .expect("folders")
+        .iter()
+        .filter(|f| f["id"].as_str() == Some(id))
+        .count();
+    assert_eq!(mine, 1, "one row, not two");
+}
+
+/// **Somebody else's id is not yours to take.** A client that minted an id
+/// which happens to exist in another workspace must not be handed that row —
+/// it is the same 404 every other cross-workspace read gives.
+#[test]
+fn a_clients_id_cannot_reach_another_workspace_s_row() {
+    let owner = account("id-owner");
+    let stranger = account("id-stranger");
+    let id = &fresh_id("file");
+    let id = id.as_str();
+
+    let made = Call::post(API, "/files")
+        .bearer(&owner.token)
+        .json(&json!({ "id": id, "name": "Mine" }))
+        .send();
+    assert_eq!(made.status, 201);
+
+    let stolen = Call::post(API, "/files")
+        .bearer(&stranger.token)
+        .json(&json!({ "id": id, "name": "Not yours" }))
+        .send();
+    assert_eq!(stolen.status, 404, "not the owner's row, and not a new one");
 }

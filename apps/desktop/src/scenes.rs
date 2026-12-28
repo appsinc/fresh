@@ -247,7 +247,10 @@ fn workspace() -> crate::api::Workspace {
 /// D-06, from a workspace. **Where sign-in lands** (D-087).
 pub(crate) fn scene_home(s: &mut State) {
     s.signin = false;
-    s.workspace = workspace();
+    // Through `snapshot`, not straight at `workspace`: that field is derived
+    // from the fold now (D-093), and anything that refolds would wipe a scene
+    // that had written it directly.
+    s.snapshot(workspace());
     s.file = s.workspace.files.first().cloned();
     s.place = crate::Place::Dashboard;
     // Fixed, so `Edited` reads the same in every capture forever.
@@ -392,7 +395,10 @@ pub(crate) fn scene_naming(s: &mut State) {
 /// rather than the fixture's `Checkout flow` on every capture.
 pub(crate) fn scene_file(s: &mut State) {
     scene_live(s);
-    s.workspace = workspace();
+    // Through `snapshot`, not straight at `workspace`: that field is derived
+    // from the fold now (D-093), and anything that refolds would wipe a scene
+    // that had written it directly.
+    s.snapshot(workspace());
     s.file = s.workspace.files.first().cloned();
 }
 

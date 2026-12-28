@@ -109,15 +109,35 @@ pub async fn create_file(
                            WHERE id = $4 AND "deletedAt" IS NULL
                              AND ($2::text IS NULL OR "workspaceId" = $2)
                              AND ($3::text IS NULL OR "ownerId" = $3))
+               ON CONFLICT (id) DO NOTHING
                    RETURNING {COLUMNS}"#
             ),
             &[text(&id), text(&owner.workspace_id()), text(&owner.owner_id()), text(&folder_id), text(&name), text(&document_id), text(&created_by)],
         )
-        .await?
-        // No row means the folder is not this owner's — the same answer as a
-        // folder that does not exist, because telling them it does is telling
-        // them something.
-        .ok_or(StoreError::NotFound)?;
+        .await?;
+
+    // **Idempotent, because the id is the client's** (D-093). The desktop
+    // mints it so the row can be on screen before the request is sent, which
+    // means the request can be retried — and a retry that made a second file
+    // would be worse than the latency it is there to hide. The same id twice
+    // gives back the same row.
+    //
+    // `ON CONFLICT DO NOTHING` returns nothing on a conflict, which is
+    // indistinguishable here from the folder check failing, so the row is read
+    // back to tell those two apart. Only on the conflict path: the common case
+    // is still one statement.
+    let row = match row {
+        Some(row) => row,
+        None => {
+            let existing = get_file(client, id).await?;
+            // Somebody else's id is not yours to collide with. Owner mismatch
+            // is the same 404 every other read gives, for the same reason.
+            if existing.owner != *owner {
+                return Err(StoreError::NotFound);
+            }
+            return Ok(existing);
+        }
+    };
     Ok(map(&row))
 }
 

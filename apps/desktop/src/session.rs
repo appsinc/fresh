@@ -114,9 +114,20 @@ impl State {
         let Some(api) = self.api.clone() else {
             return;
         };
+        // **The card is on screen before this function returns** (D-093).
+        // The id is ours, so the row it draws and the row the server stores
+        // are the same row — no temporary id, nothing to remap.
+        let id = self.fresh_id(ids::Kind::File);
         let project = self.project.clone();
+        self.optimistic_create_file(id.clone(), project.clone());
+
+        // The editor still waits for the answer, and that is deliberate: the
+        // document lives in a Durable Object the socket reaches through
+        // `GET /files/:id`, so connecting before the row exists would be
+        // guessing at a room nobody has made. The *list* is instant; opening
+        // costs the one round trip it genuinely needs.
         self.landing_rx = Some(spawn(self.waker.clone(), move || {
-            api.create_file(project.as_deref())
+            api.create_file(&id, project.as_deref())
                 .map(|file| api::Landing {
                     file,
                     created: true,
@@ -188,6 +199,10 @@ pub(crate) fn landing(s: &mut State) -> bool {
             // that; what makes the reversal cheap is that the editor is still
             // *there*, one click away in the tab bar, rather than a navigation
             // away. Opening it here is what buys that.
+            // The row the fold drew is now the server's, so the optimistic
+            // entry for it goes: the snapshot that follows carries the real
+            // name and timestamp.
+            s.settled_create(&landing.file.id);
             s.open(landing.file);
             s.place = Place::Dashboard;
             true
@@ -205,6 +220,9 @@ pub(crate) fn landing(s: &mut State) -> bool {
             // showing me a document I have never seen", when the truth is one
             // request failed. The dashboard can say so and still be useful.
             s.landing_rx = None;
+            // The optimistic card has to go with it, or a file that was never
+            // made sits in the list until the next refresh.
+            s.failed_create();
             s.trouble = Some(e.to_string());
             s.signin = false;
             s.live = true;
@@ -238,7 +256,7 @@ pub(crate) fn workspace(s: &mut State) -> bool {
             if let Some(name) = workspace.me.name.clone() {
                 s.doc.set_name(name);
             }
-            s.workspace = workspace;
+            s.snapshot(workspace);
             s.workspace_rx = None;
             // **After the workspace, never before it.** `load_members` needs
             // the workspace id, and at sign-in time there is not one yet — so

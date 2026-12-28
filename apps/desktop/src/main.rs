@@ -23,6 +23,7 @@ mod live;
 mod manage;
 mod mcp;
 mod menus;
+mod optimistic;
 mod rail;
 mod scenes;
 mod screens;
@@ -118,7 +119,22 @@ struct State {
     /// The file that is open, when one is.
     file: Option<api::FileRow>,
     /// What the dashboard draws. Empty until it has been fetched.
+    /// **What is drawn**: the snapshot with our unconfirmed changes laid over
+    /// it. Derived — assign `server` or `pending` and call `refold`, never
+    /// this (D-093).
     workspace: api::Workspace,
+    /// The last thing the API said.
+    server: api::Workspace,
+    /// What we have done since, oldest first.
+    pending: Vec<optimistic::Pending>,
+    /// Names the request that will settle the next change.
+    seq: u64,
+    /// Requests in flight, each carrying the change it will settle.
+    ///
+    /// A list, not the single slot the old `task_rx` was: an optimistic UI
+    /// invites a burst — rename, move, delete, one after another — and a
+    /// single slot would drop every answer but the last.
+    flights: Vec<Flight>,
     /// The project the dashboard is filtered to, if any.
     project: Option<String>,
     /// Which of the product's two surfaces is showing (D-086).
@@ -265,6 +281,10 @@ impl Default for State {
             api: None,
             file: None,
             workspace: api::Workspace::default(),
+            server: api::Workspace::default(),
+            pending: Vec::new(),
+            seq: 0,
+            flights: Vec::new(),
             project: None,
             place: Place::Editor,
             landing_rx: None,
@@ -543,6 +563,13 @@ pub(crate) enum Handled {
     LiveOnly,
 }
 
+/// A request in flight, and the optimistic change waiting on it.
+pub(crate) struct Flight {
+    pub(crate) seq: u64,
+    pub(crate) change: optimistic::Change,
+    pub(crate) rx: std::sync::mpsc::Receiver<Result<(), api::ApiError>>,
+}
+
 /// Run `job` off the UI thread and wake the shell when it answers.
 fn spawn<T: Send + 'static>(
     waker: Option<rune::Waker>,
@@ -680,3 +707,7 @@ mod tests;
 #[cfg(test)]
 #[path = "manage_tests.rs"]
 mod manage_tests;
+
+#[cfg(test)]
+#[path = "optimistic_tests.rs"]
+mod optimistic_tests;

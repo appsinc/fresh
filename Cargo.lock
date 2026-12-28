@@ -536,6 +536,7 @@ dependencies = [
  "crdt",
  "doc",
  "getrandom 0.4.4",
+ "ids",
  "mcp",
  "platform",
  "rune",

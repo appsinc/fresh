@@ -191,7 +191,18 @@ pub(crate) async fn create(mut req: Request, ctx: RouteContext<()>) -> Result<Re
     // The folder's ownership is checked **inside** the insert (D-091): a
     // folder from somebody else's workspace would be a cross-workspace write
     // that every role check above here has already passed.
-    let id = new_id(ids::Kind::File);
+    //
+    // **The client may bring its own id** (D-093). The desktop mints one so a
+    // new file is on screen before this request is sent; sending it back means
+    // the row it drew and the row we store are the same row, and that a retry
+    // cannot make a second one. Anything that is not one of our file ids is
+    // ignored rather than refused — an id is a detail of the caller's
+    // optimism, not something to fail a create over.
+    let id = body
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| ids::Kind::of(id) == Some(ids::Kind::File))
+        .map_or_else(|| new_id(ids::Kind::File), str::to_owned);
     let document_id = new_id(ids::Kind::Document);
     let name = name.to_owned();
     let created_by = authed.caller.user_id.clone();
@@ -614,7 +625,13 @@ pub(crate) async fn create_folder(mut req: Request, ctx: RouteContext<()>) -> Re
         .map(str::to_owned);
     let owner = owner_of(&authed);
     let name = name.to_owned();
-    let id = new_id(ids::Kind::Folder);
+    // The client's id when it brought one, for the reason `POST /files` takes
+    // one (D-093).
+    let id = body
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| ids::Kind::of(id) == Some(ids::Kind::Folder))
+        .map_or_else(|| new_id(ids::Kind::Folder), str::to_owned);
 
     // A parent from another workspace would put this folder somewhere the
     // caller cannot see, which every role check above here already passed.

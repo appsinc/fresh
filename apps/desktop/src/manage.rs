@@ -23,6 +23,7 @@
 //! These calls are a round trip to a Worker next to its database; the screen
 //! says what it is doing and then says what happened.
 
+use crate::optimistic::Change;
 use crate::{State, api, auth, spawn};
 
 /// What a dashboard action came back with.
@@ -31,8 +32,6 @@ use crate::{State, api, auth, spawn};
 /// the server is the list, and re-reading it is cheaper to be right about than
 /// patching a local copy.
 pub(crate) enum Task {
-    /// Something changed; re-read the workspace.
-    Done,
     /// The trash.
     Archive(Vec<api::FileRow>),
     /// Files matching the search, and the term they matched.
@@ -192,7 +191,10 @@ impl State {
     // --- files ---------------------------------------------------------
 
     pub(crate) fn rename_file(&mut self, id: String, name: String) {
-        self.task(move |api| api.rename_file(&id, &name).map(|_| Task::Done));
+        let (target, new) = (id.clone(), name.clone());
+        self.optimistic(Change::RenameFile { id, name }, move |api| {
+            api.rename_file(&target, &new).map(|_| ())
+        });
     }
 
     /// Delete a file. **To the trash**, which is why there is no confirmation:
@@ -204,16 +206,35 @@ impl State {
         if self.file.as_ref().is_some_and(|f| f.id == id) {
             self.file = None;
         }
-        self.task(move |api| api.delete_file(&id).map(|_| Task::Done));
+        let target = id.clone();
+        self.optimistic(Change::DeleteFile { id }, move |api| {
+            api.delete_file(&target).map(|_| ())
+        });
     }
 
     pub(crate) fn restore_file(&mut self, id: String) {
-        self.task(move |api| api.restore_file(&id).map(|_| Task::Done));
+        // The row comes out of the archive we are already showing, so the
+        // file is back in the list before the request is sent.
+        let Some(row) = self.archive.iter().find(|f| f.id == id).cloned() else {
+            return;
+        };
+        self.archive.retain(|f| f.id != id);
+        let target = id.clone();
+        self.optimistic(
+            Change::RestoreFile {
+                id,
+                row: Box::new(row),
+            },
+            move |api| api.restore_file(&target).map(|_| ()),
+        );
     }
 
     /// Move a file into a project, or out of all of them.
     pub(crate) fn move_file(&mut self, id: String, project: Option<String>) {
-        self.task(move |api| api.move_file(&id, project.as_deref()).map(|_| Task::Done));
+        let (target, to) = (id.clone(), project.clone());
+        self.optimistic(Change::MoveFile { id, project }, move |api| {
+            api.move_file(&target, to.as_deref()).map(|_| ())
+        });
     }
 
     pub(crate) fn load_archive(&mut self) {
@@ -234,11 +255,20 @@ impl State {
     // --- projects ------------------------------------------------------
 
     pub(crate) fn create_project(&mut self, name: String) {
-        self.task(move |api| api.create_folder(&name).map(|_| Task::Done));
+        // Ours, so the project is in the rail now and the server stores the
+        // same id (D-093).
+        let id = self.fresh_id(ids::Kind::Folder);
+        let (mine, label) = (id.clone(), name.clone());
+        self.optimistic(Change::CreateProject { id, name }, move |api| {
+            api.create_folder(&mine, &label).map(|_| ())
+        });
     }
 
     pub(crate) fn rename_project(&mut self, id: String, name: String) {
-        self.task(move |api| api.rename_folder(&id, &name).map(|_| Task::Done));
+        let (target, new) = (id.clone(), name.clone());
+        self.optimistic(Change::RenameProject { id, name }, move |api| {
+            api.rename_folder(&target, &new).map(|_| ())
+        });
     }
 
     /// Delete a project. The files in it survive, unfiled.
@@ -248,7 +278,10 @@ impl State {
         if self.project.as_deref() == Some(id.as_str()) {
             self.project = None;
         }
-        self.task(move |api| api.delete_folder(&id).map(|_| Task::Done));
+        let target = id.clone();
+        self.optimistic(Change::DeleteProject { id }, move |api| {
+            api.delete_folder(&target).map(|_| ())
+        });
     }
 
     // --- workspaces ----------------------------------------------------
@@ -460,10 +493,62 @@ impl State {
     }
 }
 
-/// Collect a finished dashboard action.
+/// Collect everything that has come back.
 ///
 /// Called every frame from `main`'s `poll`, like the landing beside it.
 pub(crate) fn poll(s: &mut State) -> bool {
+    let settled = settle_flights(s);
+    collect_task(s) || settled
+}
+
+/// Drain the optimistic requests that have answered (D-093).
+///
+/// **All of them, every frame.** A burst — rename, move, delete — is the
+/// normal shape of an optimistic UI, and a single slot would lose every
+/// answer but the last, leaving changes on screen that nothing will ever
+/// confirm or take back.
+fn settle_flights(s: &mut State) -> bool {
+    use std::sync::mpsc::TryRecvError;
+
+    let mut done: Vec<(u64, Result<(), String>)> = Vec::new();
+    s.flights.retain(|flight| match flight.rx.try_recv() {
+        Ok(Ok(())) => {
+            done.push((flight.seq, Ok(())));
+            false
+        }
+        Ok(Err(e)) => {
+            done.push((flight.seq, Err(format!("{} {e}", flight.change.refusal()))));
+            false
+        }
+        Err(TryRecvError::Empty) => true,
+        Err(TryRecvError::Disconnected) => {
+            done.push((
+                flight.seq,
+                Err(format!(
+                    "{} It stopped unexpectedly.",
+                    flight.change.refusal()
+                )),
+            ));
+            false
+        }
+    });
+    if done.is_empty() {
+        return false;
+    }
+    for (seq, outcome) in done {
+        s.settle(seq, outcome);
+    }
+    // **Once, after the last one lands.** The snapshot is no longer on the
+    // critical path — the screen is already right — so it is read when the
+    // burst is over rather than after each change in it.
+    if s.flights.is_empty() {
+        s.refresh();
+    }
+    true
+}
+
+/// Collect a finished dashboard read.
+fn collect_task(s: &mut State) -> bool {
     use std::sync::mpsc::TryRecvError;
 
     let Some(rx) = s.task_rx.as_ref() else {
@@ -474,10 +559,6 @@ pub(crate) fn poll(s: &mut State) -> bool {
             s.task_rx = None;
             s.busy = false;
             match task {
-                // The server is the list. Re-reading it is cheaper to be
-                // right about than patching a local copy, and it is the only
-                // way a delete that unfiled six files shows all seven changes.
-                Task::Done => s.refresh(),
                 Task::Archive(files) => s.archive = files,
                 Task::Found(term, files) => s.found = Some((term, files)),
                 Task::Memberships(list) => s.memberships = list,

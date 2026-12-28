@@ -48,6 +48,7 @@ pub async fn create_folder(
                            WHERE id = $4 AND "deletedAt" IS NULL
                              AND ($2::text IS NULL OR "workspaceId" = $2)
                              AND ($3::text IS NULL OR "ownerId" = $3))
+               ON CONFLICT (id) DO NOTHING
                    RETURNING {COLUMNS}"#
             ),
             &[
@@ -58,8 +59,21 @@ pub async fn create_folder(
                 text(&name),
             ],
         )
-        .await?
-        .ok_or(StoreError::NotFound)?;
+        .await?;
+
+    // Idempotent for the reason `create_file` is (D-093): the id is the
+    // client's, so the request can be retried, and a retry that made a second
+    // project would be worse than the latency it hides.
+    let row = match row {
+        Some(row) => row,
+        None => {
+            let existing = get_folder(client, id).await?;
+            if existing.owner != *owner {
+                return Err(StoreError::NotFound);
+            }
+            return Ok(existing);
+        }
+    };
     Ok(map(&row))
 }
 

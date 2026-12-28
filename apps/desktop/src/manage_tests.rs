@@ -23,11 +23,15 @@ fn file(id: &str, name: &str, project: Option<&str>) -> FileRow {
     }
 }
 
-/// A signed-out shell with a workspace already drawn into it.
+/// A shell with a workspace already drawn into it, and a client pointed at an
+/// address nothing answers on.
 ///
-/// `api` stays `None`, so the request-spawning half of each method does
-/// nothing and the local half is what is being measured.
-fn shell() -> State {
+/// **A client, not `None`.** The optimistic half of a mutation only runs when
+/// there is somewhere to send to (D-093), so a shell with no client would
+/// measure the wrong thing — and an address nothing answers on is exactly the
+/// case the overlay exists for: the change lands on screen, the request goes
+/// nowhere, and nothing here waits for it.
+pub(crate) fn shell() -> State {
     let workspace = Workspace {
         me: Me {
             name: Some("Puru Dahal".to_owned()),
@@ -52,10 +56,12 @@ fn shell() -> State {
             file("f3", "Loose page", None),
         ],
     };
-    State {
-        workspace,
+    let mut s = State {
+        api: Some(super::api::Api::at("http://127.0.0.1:9", "test-token")),
         ..State::default()
-    }
+    };
+    s.snapshot(workspace);
+    s
 }
 
 // --- what is on screen ---------------------------------------------------
@@ -533,14 +539,17 @@ fn names(s: &State) -> Vec<String> {
 #[test]
 fn members_are_only_asked_for_once_there_is_a_workspace_to_ask_about() {
     let mut s = shell();
-    s.workspace.me.workspace_id = None;
+    // On `server`, then refolded: `workspace` is derived now (D-093), so
+    // writing it directly would be undone by the next fold.
+    s.server.me.workspace_id = None;
+    s.refold();
     s.load_members();
     assert!(s.task_rx.is_none(), "nothing to ask about yet");
 
-    s.workspace.me.workspace_id = Some("org_1".to_owned());
-    // Still nothing without an API client, which is the signed-out case — the
-    // point is that the id is the gate, and it is checked first.
-    assert!(s.api.is_none());
+    s.server.me.workspace_id = Some("org_1".to_owned());
+    s.refold();
+    s.load_members();
+    assert!(s.task_rx.is_some(), "and now there is something to ask");
 }
 
 // --- the menus (D-088: every item runs) ----------------------------------
