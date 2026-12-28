@@ -79,7 +79,6 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
     let panel = col()
         .key("shortcuts")
         .w(520.0)
-        .max_h(640.0)
         .radius(radius::MODAL)
         .fill(c(p.raised))
         .border(1.0, c(p.line_strong))
@@ -103,11 +102,15 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
         )
         .child(el().key("sc-rule").w_full().h(1.0).fill(c(p.line)))
         .child(
+            // **Capped, not grown.** `grow(1.0)` inside a panel that sizes
+            // to its content resolves to nothing — the dialog came up as a
+            // title bar with one word under it. A maximum height lets the
+            // panel be as tall as the list until the list is too long, and
+            // only then does it scroll.
             col()
                 .key("sc-scroll")
                 .w_full()
-                .grow(1.0)
-                .min_h(0.0)
+                .max_h(660.0)
                 .px(space::S7)
                 .py(space::S6)
                 .scroll(rune::ScrollSpec::default())
