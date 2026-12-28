@@ -29,7 +29,7 @@ function recorder(): { send: Sender; sent: Email[] } {
   const sent: Email[] = [];
   const send: Sender = async (email: Email): Promise<SendResult> => {
     sent.push(email);
-    return { ok: true };
+    return { ok: true, id: `test-${sent.length}` };
   };
   return { send, sent };
 }
@@ -67,13 +67,25 @@ describe("permission", () => {
   /** **Owners and admins manage; nobody else does, and nobody grants owner.** */
   it("never lets anybody hand out ownership", () => {
     for (const role of ["owner", "admin", "member", "viewer", null]) {
-      expect(permissionFor(role).grantable).not.toContain("owner");
+      expect(permissionFor(role).grantable.map((r) => r.id)).not.toContain("owner");
     }
     expect(permissionFor("owner").manage).toBe(true);
     expect(permissionFor("admin").manage).toBe(true);
     expect(permissionFor("member").manage).toBe(false);
     expect(permissionFor("viewer").manage).toBe(false);
     expect(permissionFor(null).manage).toBe(false);
+  });
+
+  /// **The words travel with the ids.** The desktop offered "Can edit" for
+  /// `member` while this app calls that "Can comment", so picking it granted
+  /// a role other than the one on screen. The client no longer maps roles at
+  /// all; this is where the mapping lives.
+  it("sends the product's word for every role it offers", () => {
+    expect(permissionFor("owner").grantable).toEqual([
+      { id: "admin", label: "Can edit" },
+      { id: "member", label: "Can comment" },
+      { id: "viewer", label: "Can view" },
+    ]);
   });
 });
 
@@ -95,6 +107,17 @@ describe("invite", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.to).toBe("new@example.test");
     expect(sent[0]!.html).toContain(`https://app.test/invite/${pending[0]!.id}`);
+  });
+
+  /** An `@` is not an address. `puru+test@dahal` has one and bounces. */
+  it("needs a domain with a dot in it", async () => {
+    const { userId, orgId } = await seedWorkspace(db.pool);
+    const { send, sent } = recorder();
+    for (const bad of ["nope", "a@b", "a@b.", "two words@example.test", "@example.test"]) {
+      const outcome = await invite(db.pool, send, "https://app.test", args(orgId, userId, { email: bad }));
+      expect(outcome, bad).toMatchObject({ ok: false, status: 400 });
+    }
+    expect(sent).toHaveLength(0);
   });
 
   it("lower-cases the address, so one person cannot be invited twice", async () => {

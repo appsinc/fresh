@@ -132,6 +132,13 @@ pub(crate) fn view(s: &State, p: Palette) -> El {
                         .key("set-col")
                         .w_full()
                         .max_w(680.0)
+                        .gap(space::S5)
+                        // **Errors appear here or nowhere.** The dashboard
+                        // shows `trouble` in its heading; Settings replaced
+                        // that heading, so a refused invitation failed in
+                        // silence — the button did nothing and the reason
+                        // was on a screen nobody was looking at.
+                        .child(trouble(s, p))
                         .child(section(s, p)),
                 ),
         )
@@ -199,6 +206,29 @@ fn section(s: &State, p: Palette) -> El {
 }
 
 // ---- the furniture every section is built from -----------------------------
+
+/// What went wrong, when something has. Nothing otherwise.
+fn trouble(s: &State, p: Palette) -> El {
+    let Some(message) = s.trouble.as_ref() else {
+        return rune::el().key("set-ok");
+    };
+    row()
+        .key("set-trouble")
+        .w_full()
+        .center_y()
+        .gap(space::S4)
+        .padding(space::S5)
+        .radius(radius::CARD)
+        .border(1.0, c(p.reject))
+        .child(rune::icon(&ui::icon::WARNING, 14.0).color(c(p.reject)))
+        .child(
+            text(message.clone())
+                .font(label_style())
+                .color(c(p.text))
+                .wrap()
+                .grow(1.0),
+        )
+}
 
 /// A section's heading.
 pub(crate) fn heading(key: &str, title: &str, p: Palette) -> El {

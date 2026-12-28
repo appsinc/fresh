@@ -54,6 +54,7 @@ export function slugFor(name: string): string {
 // is a second copy that drifts.
 
 import type { Pool } from "pg";
+import { roleLabel } from "./seats";
 
 /** A workspace the caller belongs to, and what they are in it. */
 export interface Membership {
@@ -216,12 +217,15 @@ export async function activateWorkspace(
   return membership;
 }
 
-/** Somebody in a workspace, as the invite sheet draws them. */
+/** Somebody in a workspace, as the Team section draws them. */
 export interface Member {
   id: string;
   name: string;
   email: string;
+  /** The stored role: `owner`, `admin`, `member`, `viewer`. */
   role: string;
+  /** The product's word for it (D-048) — never mapped by a client. */
+  roleLabel: string;
 }
 
 /**
@@ -233,7 +237,7 @@ export interface Member {
  * not the same as being in it.
  */
 export async function membersOf(pool: Pool, workspaceId: string): Promise<Member[]> {
-  const { rows } = await pool.query<Member>(
+  const { rows } = await pool.query<Omit<Member, "roleLabel">>(
     `SELECT u.id, u.name, u.email, m.role
        FROM member m
        JOIN "user" u ON u.id = m."userId"
@@ -241,5 +245,8 @@ export async function membersOf(pool: Pool, workspaceId: string): Promise<Member
       ORDER BY m."createdAt" ASC, u.id ASC`,
     [workspaceId],
   );
-  return rows;
+  // **The word travels with the role.** A client that mapped `member` to
+  // words of its own got it wrong, and the person granted a role other than
+  // the one they read (D-048).
+  return rows.map((r) => ({ ...r, roleLabel: roleLabel(r.role) }));
 }

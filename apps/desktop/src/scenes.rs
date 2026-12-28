@@ -262,12 +262,14 @@ pub(crate) fn scene_home(s: &mut State) {
             name: "Puru Dahal".to_owned(),
             email: "puru@dahal.me".to_owned(),
             role: "owner".to_owned(),
+            role_label: "Owner".to_owned(),
         },
         crate::team::Member {
             id: "usr_fixture_2".to_owned(),
             name: "Maya Krishnan".to_owned(),
             email: "maya@dahal.me".to_owned(),
             role: "admin".to_owned(),
+            role_label: "Can edit".to_owned(),
         },
     ];
 }

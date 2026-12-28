@@ -50,8 +50,16 @@ export type Invitation = {
 /** What a caller may do with the team, given their role in it. */
 export type TeamPermission = {
   manage: boolean;
-  /** Roles this caller may hand out. Never `owner`. */
-  grantable: Role[];
+  /**
+   * Roles this caller may hand out, **with the words for them**. Never
+   * `owner`.
+   *
+   * The label travels with the id because the client must not own a second
+   * copy of the mapping. It did, briefly, and disagreed: the app offered
+   * "Can edit" for `member`, which this app calls "Can comment", so picking
+   * it granted a role other than the one the person read (D-048).
+   */
+  grantable: { id: Role; label: string }[];
 };
 
 /**
@@ -63,7 +71,8 @@ export type TeamPermission = {
  */
 export function permissionFor(role: string | null): TeamPermission {
   const manage = role === "owner" || role === "admin";
-  return { manage, grantable: manage ? ["admin", "member", "viewer"] : [] };
+  const grantable: Role[] = manage ? ["admin", "member", "viewer"] : [];
+  return { manage, grantable: grantable.map((id) => ({ id, label: roleLabel(id) })) };
 }
 
 /** Pending invitations, newest first. */
@@ -128,14 +137,18 @@ export async function invite(
   },
 ): Promise<InviteOutcome> {
   const email = args.email.trim().toLowerCase();
-  if (!email || !email.includes("@") || email.length > 320) {
+  // **More than an `@`.** `puru+test@dahal` has one and is not deliverable;
+  // it reached production because the first version of this check was
+  // `includes("@")`. A local part, a domain with a dot in it, and no spaces
+  // — short of sending the mail, that is as far as validation honestly goes.
+  if (!/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email) || email.length > 320) {
     return { ok: false, status: 400, error: "that does not look like an email address" };
   }
   const permission = permissionFor(args.callerRole);
   if (!permission.manage) {
     return { ok: false, status: 403, error: "only an owner or an admin can invite people" };
   }
-  if (!permission.grantable.includes(args.role as Role)) {
+  if (!permission.grantable.some((r) => r.id === args.role)) {
     return { ok: false, status: 400, error: `\`${args.role}\` is not a role you can grant` };
   }
 
@@ -234,7 +247,7 @@ export async function setMemberRole(
   if (!permission.manage) {
     return { ok: false, status: 403, error: "only an owner or an admin can change roles" };
   }
-  if (!permission.grantable.includes(args.role as Role)) {
+  if (!permission.grantable.some((r) => r.id === args.role)) {
     return { ok: false, status: 400, error: `\`${args.role}\` is not a role you can grant` };
   }
   // **Keyed by the user, not the member row.** That is the id the client

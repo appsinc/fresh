@@ -94,7 +94,7 @@ type Check = (&'static str, fn(&Path) -> Result<(), Vec<String>>);
 
 fn run_checks() -> ExitCode {
     let root = repo_root();
-    let checks: [Check; 18] = [
+    let checks: [Check; 19] = [
         ("renderer does not depend on rune", check_renderer_rune),
         ("portable crates stay portable", check_portable),
         ("apps/auth is the only JS package", check_single_js_package),
@@ -112,6 +112,7 @@ fn run_checks() -> ExitCode {
             "the store names no prepared statement",
             pooling::check_unnamed_statements,
         ),
+        ("every text input is bound", pooling::check_inputs_are_bound),
         ("local MCP counts nothing", check_local_mcp_uncounted),
         (
             "diagnostics reach stderr",
@@ -397,7 +398,7 @@ fn deps_of(root: &Path, krate: &str) -> Result<BTreeSet<String>, String> {
         .collect())
 }
 
-fn rs_files(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn rs_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     walk(dir, &mut |p| {
         if p.extension().is_some_and(|e| e == "rs") {

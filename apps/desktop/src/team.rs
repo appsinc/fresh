@@ -32,7 +32,20 @@ pub(crate) struct Invitation {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct TeamPermission {
     pub(crate) manage: bool,
-    pub(crate) grantable: Vec<String>,
+    /// The roles this caller may grant, **with the product's word for each**.
+    ///
+    /// The label comes with the id because the client must not own a second
+    /// copy of the mapping. It did, and disagreed: the app offered "Can edit"
+    /// for `member`, which the server calls "Can comment", so picking it
+    /// granted a role other than the one on screen (D-048).
+    pub(crate) grantable: Vec<Role>,
+}
+
+/// A role id and the word for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Role {
+    pub(crate) id: String,
+    pub(crate) label: String,
 }
 
 /// `GET /workspaces/:id/invitations`.
@@ -61,7 +74,12 @@ pub(crate) fn invitations(
                 .and_then(serde_json::Value::as_array)
                 .map(|r| {
                     r.iter()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .filter_map(|v| {
+                            Some(Role {
+                                id: v.get("id")?.as_str()?.to_owned(),
+                                label: v.get("label")?.as_str()?.to_owned(),
+                            })
+                        })
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -237,6 +255,8 @@ fn delete(url: &str, token: &str) -> Result<(), AuthError> {
 /// Somebody in the workspace, for the Team section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Member {
+    /// The product's word for `role`, from the server.
+    pub(crate) role_label: String,
     /// The user id — what every operation on this person is keyed by, so the
     /// client never has to hold a second identifier for the same human.
     pub(crate) id: String,
@@ -273,6 +293,7 @@ pub(crate) fn members(token: &str, workspace: &str) -> Result<Vec<Member>, AuthE
                             .or_else(|| field("email"))?,
                         email: field("email").unwrap_or_default(),
                         role: field("role").unwrap_or_else(|| "member".to_owned()),
+                        role_label: field("roleLabel").unwrap_or_else(|| "Can comment".to_owned()),
                     })
                 })
                 .collect()

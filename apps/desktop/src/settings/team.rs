@@ -26,16 +26,6 @@ use crate::screens::dashboard;
 use crate::settings::{group, heading, note, rule};
 use crate::{State, team};
 
-/// The roles a person can be given, in the order the menu offers them.
-///
-/// `owner` is absent: transferring a workspace is a deliberate act with its
-/// own confirmation, not an entry in a dropdown next to "Can view".
-const ROLES: [(&str, &str); 3] = [
-    ("admin", "Can manage"),
-    ("member", "Can edit"),
-    ("viewer", "Can view"),
-];
-
 pub(crate) fn view(s: &State, p: Palette) -> El {
     let manage = s.team_permission.manage;
     let mut page = col()
@@ -77,11 +67,6 @@ pub(crate) fn view(s: &State, p: Palette) -> El {
 
 /// The address field and the role it will carry.
 fn invite_row(s: &State, p: Palette) -> El {
-    let grantable: Vec<&(&str, &str)> = ROLES
-        .iter()
-        .filter(|(id, _)| s.team_permission.grantable.iter().any(|g| g == id))
-        .collect();
-
     let mut roles = row()
         .key("tm-roles")
         .center_y()
@@ -89,25 +74,25 @@ fn invite_row(s: &State, p: Palette) -> El {
         .padding(space::S1)
         .radius(radius::CONTROL)
         .fill(c(p.well));
-    for (id, label) in grantable {
-        let on = s.invite_role == *id;
-        let chosen = (*id).to_owned();
+    for role in &s.team_permission.grantable {
+        let on = s.invite_role == role.id;
+        let chosen = role.id.clone();
         roles = roles.child(
             row()
-                .key(*id)
+                .key(&role.id)
                 .role("button")
-                .label(*label)
+                .label(&role.label)
                 .focusable(true)
                 .center()
                 .h(26.0)
                 .px(space::S4)
                 .radius(3.0)
                 .fill(if on { c(p.raised) } else { ui::clear() })
-                .child(
-                    text((*label).to_owned())
-                        .font(label_style())
-                        .color(c(if on { p.text } else { p.text_faint })),
-                )
+                .child(text(role.label.clone()).font(label_style()).color(c(if on {
+                    p.text
+                } else {
+                    p.text_faint
+                })))
                 .on_press(move |st: &mut State| st.invite_role = chosen.clone()),
         );
     }
@@ -123,15 +108,31 @@ fn invite_row(s: &State, p: Palette) -> El {
                 .center_y()
                 .gap(space::S4)
                 .child(
+                    // **Clicking the well focuses the field.** The input is
+                    // inset inside it, so a click near the edge lands on the
+                    // shell — and a text box that looks focusable and
+                    // swallows the keystroke is the exact failure the naming
+                    // dialog already shipped once (`State::focus_field`).
                     field_shell(
                         "tm-field",
                         p,
                         input(&s.invite_draft, "Email address", p)
+                            // **Without this the field swallows every
+                            // keystroke.** `on_edit` is what tells Rune where
+                            // the text goes; a `text_input` with no sink
+                            // draws a caret, accepts focus and discards what
+                            // you type — the exact silent failure the naming
+                            // dialog shipped once already.
+                            .on_edit(|st: &mut State| &mut st.invite_draft)
                             // Enter sends it, because a person typing an
                             // address does not reach for the mouse next.
                             .on_submit(|st: &mut State, _| send(st)),
                     )
-                    .grow(1.0),
+                    .grow(1.0)
+                    // Focused by the **shell's** key, not the input's: that is
+                    // what `Tx::focus` resolves against, and it is what the
+                    // naming dialog passes.
+                    .on_press(|st: &mut State| st.focus_field = Some("tm-field")),
                 )
                 .child(roles)
                 .child(
@@ -165,13 +166,13 @@ fn members(s: &State, manage: bool, p: Palette) -> Vec<El> {
                 &format!("tm-m-{}", m.id),
                 &m.name,
                 &m.email,
-                role_label(&m.role),
+                &m.role_label,
                 p,
                 // **No controls on the owner and none on yourself.** The
                 // server refuses both, and a button that is refused is worse
                 // than one that is absent (D-088).
                 if manage && m.role != "owner" && !you {
-                    Some(member_actions(m, p))
+                    Some(member_actions(s, m, p))
                 } else {
                     None
                 },
@@ -180,16 +181,16 @@ fn members(s: &State, manage: bool, p: Palette) -> Vec<El> {
         .collect()
 }
 
-fn member_actions(m: &team::Member, p: Palette) -> El {
+fn member_actions(s: &State, m: &team::Member, p: Palette) -> El {
     let mut strip = row().key("act").center_y().gap(space::S2);
-    for (id, label) in ROLES {
-        if m.role == id {
+    for role in &s.team_permission.grantable {
+        if m.role == role.id {
             continue;
         }
-        let (user, role) = (m.id.clone(), id.to_owned());
+        let (user, to) = (m.id.clone(), role.id.clone());
         strip = strip.child(
-            button(id, label, Emphasis::Ghost, p)
-                .on_press(move |st: &mut State| st.set_member_role(user.clone(), role.clone())),
+            button(&role.id, &role.label, Emphasis::Ghost, p)
+                .on_press(move |st: &mut State| st.set_member_role(user.clone(), to.clone())),
         );
     }
     let user = m.id.clone();
@@ -261,36 +262,27 @@ fn person(key: &str, name: &str, detail: &str, role: &str, p: Palette, actions: 
     line
 }
 
-/// The server's word for a role, in the product's vocabulary.
-fn role_label(role: &str) -> &'static str {
-    match role {
-        "owner" => "Owner",
-        "admin" => "Can manage",
-        "viewer" => "Can view",
-        _ => "Can edit",
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{ROLES, role_label};
-
-    /// **Ownership is never in the dropdown.** Promoting somebody to owner is
-    /// a transfer; the server refuses it through this surface, and offering
-    /// it here would be a control that cannot work.
+    /// **This module maps no roles, and that is the test.**
+    ///
+    /// It used to, and disagreed with the server: the dropdown offered "Can
+    /// edit" for `member`, which `apps/auth/src/seats.ts` calls "Can
+    /// comment", so picking it granted a different role from the one on
+    /// screen. Both the id and the word now arrive together from the one
+    /// place that decides them, and this fails if a table creeps back.
     #[test]
-    fn owner_is_not_a_role_you_can_pick() {
-        assert!(!ROLES.iter().any(|(id, _)| *id == "owner"));
-    }
-
-    /// Every role the server can send back renders as words a person reads,
-    /// never as the database's spelling.
-    #[test]
-    fn every_stored_role_has_a_label() {
+    fn no_role_vocabulary_lives_here() {
+        // Looks for the *shape* of a mapping — a stored role matched to
+        // something — rather than for the words, which this test would
+        // otherwise find in itself.
+        let source = include_str!("team.rs");
         for stored in ["owner", "admin", "member", "viewer"] {
-            let label = role_label(stored);
-            assert!(!label.is_empty());
-            assert_ne!(label, stored, "`{stored}` reached the screen untranslated");
+            let arm = format!("\"{stored}\" =>");
+            assert!(
+                !source.contains(&arm),
+                "`{arm}` maps a role here as well as in the server — one will be wrong",
+            );
         }
     }
 }

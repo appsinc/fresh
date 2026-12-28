@@ -172,3 +172,55 @@ fn is_store_call(line: &str) -> bool {
                 .is_some_and(|name| rest[name.len()..].starts_with('('))
     })
 }
+
+/// **Every text input has somewhere for the text to go.**
+///
+/// `ui::control::input` builds a `rune::text_input`. Without `.on_edit(..)`
+/// bound to it, Rune has no sink for the keystrokes: the field draws, takes
+/// focus, shows a caret, and silently discards everything typed into it.
+/// Nothing errors and nothing warns.
+///
+/// This has now shipped twice. The first time the handler was attached to the
+/// wrapper row instead of the input, which compiles and does nothing; the
+/// second time the invite field had no handler at all and the `c` in a typed
+/// address reached a global shortcut instead. Both were found by a person
+/// trying to type, which is the worst way to find them.
+///
+/// So: a call to `input(` must have `.on_edit(` within the same expression.
+/// Crude, and it catches the only shape this bug has ever taken.
+pub(crate) fn check_inputs_are_bound(root: &Path) -> Result<(), Vec<String>> {
+    let mut problems = Vec::new();
+    for path in crate::rs_files(&root.join("apps/desktop/src")) {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        for (number, line) in lines.iter().enumerate() {
+            // The definition itself, and the gallery's static mock, are not
+            // calls to it.
+            if !line.contains("input(")
+                || line.contains("fn input")
+                || line.contains("field_static")
+            {
+                continue;
+            }
+            // The builder chain runs until the call is closed; ten lines is
+            // past the longest one in the app and short enough that an
+            // unrelated `on_edit` further down cannot satisfy it.
+            let window = lines[number..lines.len().min(number + 10)].join("\n");
+            if !window.contains(".on_edit(") {
+                problems.push(format!(
+                    "{}:{} builds a text input with no `.on_edit(..)` — it will draw a \
+                     caret and discard every keystroke",
+                    path.display(),
+                    number + 1,
+                ));
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
