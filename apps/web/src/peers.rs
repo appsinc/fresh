@@ -34,8 +34,8 @@ const INK: Color = Color::rgba(0x1A, 0x12, 0x08, 255);
 /// |---|---|---|
 /// | `#FF8A3D` Mira | 24° | caution 37° — **documented and shipped**; caution is status chrome and never appears on canvas |
 /// | `#9BE15D` lime | 92° | pin 42°, 50° clear |
-/// | `#00C2D1` Theo | 184° | accent 212°, 28° clear |
-/// | `#7C8CFF` periwinkle | 233° | accent 212°, 21° apart but 27 points lighter |
+/// | `#00C2D1` Theo | 184° | select 205°, 21° clear |
+/// | `#7C8CFF` periwinkle | 233° | select 205°, 28° clear |
 /// | `#E862C8` magenta | 314° | reject 339°, 25° apart and 24 points lighter |
 ///
 /// **Five, not six.** A sixth was tried and dropped: every remaining hue sat
@@ -245,7 +245,13 @@ mod tests {
         // surface with a cursor, which is why the shipped Mira orange is
         // allowed to sit 13 degrees from it.
         let reserved = [
-            ("accent", Color::rgba(0, 111, 238, 255)),
+            // `select`, not `accent`. This entry held `#006FEE` — the accent as
+            // it was two changes ago — and went stale twice without failing:
+            // once when D-084 moved the accent to emerald, again when D-090
+            // made it ink. A neutral has no hue for this test to measure, so
+            // the right reserved blue is the one that is actually on the canvas
+            // beside a cursor: the selection ring.
+            ("select", Color::rgba(13, 153, 255, 255)),
             ("agent", Color::rgba(168, 85, 247, 255)),
             ("accept", Color::rgba(23, 201, 100, 255)),
             ("reject", Color::rgba(194, 14, 77, 255)),

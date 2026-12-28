@@ -193,8 +193,9 @@ pub enum LayerKind {
     #[default]
     Frame,
     Text,
-    /// An instance of a component. Drawn in the accent colour, which is how
-    /// D-16's artboard tells an instance from a frame at a glance.
+    /// An instance of a component. Drawn in the accent colour and its own
+    /// diamond glyph, which is how D-16's artboard tells an instance from a
+    /// frame at a glance.
     Instance,
 }
 
@@ -218,10 +219,15 @@ pub fn layer_row(
     selected: bool,
     p: Palette,
 ) -> El {
-    // An instance keeps the accent colour whether or not it is selected. The
-    // artboard draws `Button · Primary` blue on the selected fill, and losing
-    // that on selection would mean the one row you are looking at is the one
-    // row that stops telling you what it is.
+    // An instance keeps the accent colour whether or not it is selected, so the
+    // one row you are looking at is not the one row that stops telling you what
+    // it is.
+    //
+    // **Since D-090 the accent is ink, so this is no longer a hue difference.**
+    // An instance now reads as full-strength text where a frame is `text_dim`,
+    // and the `INSTANCE` diamond carries the rest. That is weaker than a colour
+    // and it is deliberate: the alternative was a second reserved hue, and the
+    // one we had — purple — belongs to the agent and nothing else (D-021).
     let fg = match (kind, selected) {
         (LayerKind::Instance, _) => p.accent,
         (_, true) => p.text,
