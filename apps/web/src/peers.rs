@@ -247,7 +247,7 @@ mod tests {
         let reserved = [
             // `select`, not `accent`. This entry held `#006FEE` — the accent as
             // it was two changes ago — and went stale twice without failing:
-            // once when D-084 moved the accent to emerald, again when D-090
+            // once when D-084 moved the accent to emerald, again when D-091
             // made it ink. A neutral has no hue for this test to measure, so
             // the right reserved blue is the one that is actually on the canvas
             // beside a cursor: the selection ring.

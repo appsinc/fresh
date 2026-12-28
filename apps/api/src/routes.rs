@@ -52,7 +52,7 @@ pub(crate) async fn ready(
     }
 }
 
-/// A connection for **one** query (D-090).
+/// A connection for **one** query (D-091).
 ///
 /// Measured against production on 2026-12-27 with a probe that ran four
 /// trivial `SELECT $1::int` statements on one connection:
@@ -150,7 +150,7 @@ pub(crate) async fn list(req: Request, ctx: RouteContext<()>) -> Result<Response
         .filter(|q| !q.is_empty());
 
     // one-connection-ok: these are two arms of one match — exactly one of them
-    // runs, so this is a single query however it is read (D-090).
+    // runs, so this is a single query however it is read (D-091).
     let found = match &query {
         Some(q) => store::search_files(&client, &owner_of(&authed), q).await,
         None => store::list_files(&client, &owner_of(&authed), folder.as_deref()).await,
@@ -191,7 +191,7 @@ pub(crate) async fn create(mut req: Request, ctx: RouteContext<()>) -> Result<Re
         if let Err(e) = store::folder_belongs_to(&client, folder_id, &owner).await {
             return Ok(store_error(&e));
         }
-        // The check used this connection up (D-090).
+        // The check used this connection up (D-091).
         client = match conn(&ctx).await {
             Ok(c) => c,
             Err(response) => return Ok(response),
@@ -267,7 +267,7 @@ pub(crate) async fn start(req: Request, ctx: RouteContext<()>) -> Result<Respons
     // word for it and must not reach a label.
     //
     // **One statement for both rows**, and on a second connection: the listing
-    // above used the first one (D-090). A folder created without its file
+    // above used the first one (D-091). A folder created without its file
     // would make the next `POST /start` find no files and create a *second*
     // `Drafts`, so the two inserts commit together or not at all.
     let client = match conn(&ctx).await {
@@ -376,7 +376,7 @@ pub(crate) async fn share(req: Request, ctx: RouteContext<()>) -> Result<Respons
     }
 
     let token = new_share_token();
-    // The ownership read above used this route's connection (D-090).
+    // The ownership read above used this route's connection (D-091).
     let client = match conn(&ctx).await {
         Ok(c) => c,
         Err(response) => return Ok(response),
@@ -438,7 +438,7 @@ pub(crate) async fn view(_req: Request, ctx: RouteContext<()>) -> Result<Respons
             .map(|r| r.with_status(401));
     }
 
-    // Resolving the link used this route's connection (D-090).
+    // Resolving the link used this route's connection (D-091).
     let client = match conn(&ctx).await {
         Ok(c) => c,
         Err(response) => return Ok(response),
@@ -628,7 +628,7 @@ pub(crate) async fn create_folder(mut req: Request, ctx: RouteContext<()>) -> Re
         if let Err(e) = store::folder_belongs_to(&client, parent_id, &owner).await {
             return Ok(store_error(&e));
         }
-        // The parent check used that connection up (D-090).
+        // The parent check used that connection up (D-091).
         client = match conn(&ctx).await {
             Ok(c) => c,
             Err(response) => return Ok(response),
@@ -674,7 +674,7 @@ pub(crate) async fn move_file(mut req: Request, ctx: RouteContext<()>) -> Result
     // ...and the destination must be somewhere they may put it. Without this,
     // a legitimate caller could file somebody else's work into their own tree.
     let destination = owner_of(&authed);
-    // Each of these gets its own connection (D-090): the ownership read
+    // Each of these gets its own connection (D-091): the ownership read
     // above used the route's, the folder check uses the next, and the move
     // the one after. A connection here serves exactly one statement.
     if let Some(folder_id) = folder {

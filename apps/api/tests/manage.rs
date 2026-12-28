@@ -6,7 +6,7 @@
 //!
 //! Every one of these routes returned 500 in production while the suite was
 //! green, because a Hyperdrive connection serves exactly one query and each of
-//! them read a row before writing it (D-090). **These tests cannot reproduce
+//! them read a row before writing it (D-091). **These tests cannot reproduce
 //! that** — the local stack has no Hyperdrive, which is precisely why those
 //! routes shipped broken behind a green suite, so `cargo xtask check` guards
 //! it instead. What they cover is the half a guard cannot: that each route

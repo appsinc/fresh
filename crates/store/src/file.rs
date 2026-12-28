@@ -330,7 +330,7 @@ fn escape_like(term: &str) -> String {
     out
 }
 
-/// First run: the project and the file, in **one statement** (D-086, D-090).
+/// First run: the project and the file, in **one statement** (D-086, D-091).
 ///
 /// Two inserts that must both happen. They cannot be two statements here — a
 /// Hyperdrive connection serves one query — and they should not be even if

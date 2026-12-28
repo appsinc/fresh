@@ -93,7 +93,7 @@ pub(super) fn component_instance(p: Palette) -> El {
                 // purple glyph is readable as "something else is editing this".
                 // A component instance is not that, and `editor.rs` — the live
                 // version of this same row — has always drawn it in `accent`.
-                // The two disagreed for as long as both existed; D-090 made it
+                // The two disagreed for as long as both existed; D-091 made it
                 // visible by leaving the purple as the only hue on the screen.
                 .child(rune::icon(&ui::icon::INSTANCE, 14.0).color(c(p.accent)))
                 .child(text("Button · Primary").font(ui_style()).color(c(p.text))),

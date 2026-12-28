@@ -151,7 +151,7 @@ pub async fn rename_folder(client: &Client, id: &str, name: &str) -> Result<Fold
 /// folder goes to the trash and its files land in *All files* with no project
 /// — recoverable by dragging them back, with nothing to recover.
 ///
-/// **One statement, not a transaction** (D-090). A Hyperdrive connection here
+/// **One statement, not a transaction** (D-091). A Hyperdrive connection here
 /// serves exactly one query, so the three writes cannot be three statements:
 /// the second would find the connection gone and leave a folder in the trash
 /// still holding its files. Data-modifying CTEs run against one snapshot and

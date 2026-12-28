@@ -103,7 +103,7 @@ fn is_store_call(line: &str) -> bool {
     })
 }
 
-/// **A Hyperdrive connection serves exactly one query** (D-090).
+/// **A Hyperdrive connection serves exactly one query** (D-091).
 ///
 /// Measured against production on 2026-12-27: four `SELECT $1::int` statements
 /// on one connection gave `q1: ok`, `q2: ERR connection closed`, while two
@@ -182,7 +182,7 @@ fn check_one_query_per_connection(root: &Path) -> Result<(), Vec<String>> {
                 if since_connection > 1 {
                     problems.push(format!(
                         "{}:{} `{function}` calls store:: twice on one connection — \
-                         take another with `conn(&ctx)`, or make it one statement (D-090)",
+                         take another with `conn(&ctx)`, or make it one statement (D-091)",
                         path.display(),
                         number + 1,
                     ));

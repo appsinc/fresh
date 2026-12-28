@@ -79,7 +79,7 @@ pub(crate) async fn rename_file(mut req: Request, ctx: RouteContext<()>) -> Resu
 
     match store::get_file(&client, id).await {
         Ok(file) if file.owner == owner_of(&authed) => {
-            // A second query needs a second connection (D-090).
+            // A second query needs a second connection (D-091).
             let client = match conn(&ctx).await {
                 Ok(c) => c,
                 Err(response) => return Ok(response),
@@ -198,7 +198,7 @@ pub(crate) async fn delete_folder(req: Request, ctx: RouteContext<()>) -> Result
     };
 
     // No ownership query before this one: the check lives inside the statement
-    // (D-090), which is both the only way to stay on one connection and the
+    // (D-091), which is both the only way to stay on one connection and the
     // only way the check and the write cannot be separated.
     match store::delete_folder(&client, id, &owner_of(&authed)).await {
         Ok(()) => Response::from_json(&serde_json::json!({
