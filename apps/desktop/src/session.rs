@@ -193,13 +193,22 @@ pub(crate) fn landing(s: &mut State) -> bool {
             true
         }
         Ok(Err(e)) => {
-            // **Local-first: this is not a wall.** The editor stays on the
-            // local document and says what went wrong, rather than leaving
-            // somebody looking at a sign-in screen that has already succeeded.
+            // **Local-first: this is not a wall.** The gate clears and the
+            // trouble is shown, rather than leaving somebody looking at a
+            // sign-in screen that has already succeeded.
+            //
+            // **And it lands on the dashboard, not the editor** (D-087). The
+            // first version left `place` wherever it was — `Editor` by default
+            // — so a failed `/start` dropped the person into a canvas holding
+            // a *local seeded fixture* called `Untitled`, with somebody else's
+            // checkout page in it. That reads as "the app is broken and also
+            // showing me a document I have never seen", when the truth is one
+            // request failed. The dashboard can say so and still be useful.
             s.landing_rx = None;
             s.trouble = Some(e.to_string());
             s.signin = false;
             s.live = true;
+            s.place = Place::Dashboard;
             true
         }
         Err(TryRecvError::Empty) => false,

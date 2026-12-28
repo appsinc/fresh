@@ -340,3 +340,27 @@ fn the_resource_indicator_is_the_api_with_mcp_on_it() {
         assert_eq!(crate::auth::resource(), "https://api.freshdesign.ai/mcp");
     }
 }
+
+/// A failed landing must still land **on the dashboard** (D-087).
+///
+/// It used to leave `place` alone, which defaults to `Editor` — so a failed
+/// `/start` dropped the person into a canvas holding a local seeded fixture
+/// called `Untitled`, containing a checkout page they had never made.
+#[test]
+fn a_failed_landing_lands_on_the_dashboard_not_a_stranger_s_document() {
+    let mut s = shell();
+    s.place = crate::Place::Editor;
+    s.landing_rx = Some(crate::spawn(None, || {
+        Err(crate::api::ApiError::Refused(
+            "Fresh refused that (500).".to_owned(),
+        ))
+    }));
+    // Drain the worker thread's answer.
+    while !crate::session::landing(&mut s) {
+        std::thread::yield_now();
+    }
+
+    assert_eq!(s.place, crate::Place::Dashboard, "not the editor");
+    assert!(s.trouble.is_some(), "and it says what went wrong");
+    assert!(!s.signin, "the gate still clears — sign-in did succeed");
+}
