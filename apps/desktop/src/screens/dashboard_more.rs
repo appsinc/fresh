@@ -143,7 +143,7 @@ pub(super) fn search_results(p: Palette) -> El {
         )
         .child(section_header("g1", "FILES · 3", p))
         .child(hit("r1", "Checkout flow", "Product"))
-        .child(hit("r2", "Checkout — mobile", "Product"))
+        .child(hit("r2", "Checkout mobile", "Product"))
         .child(section_header("g2", "FRAMES · 11", p))
         .child(grid(
             p,

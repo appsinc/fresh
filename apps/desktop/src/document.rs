@@ -326,7 +326,14 @@ pub(crate) fn layout_fields(
     ]
 }
 
-/// The other inspector rows — the ones that are genuinely properties.
+/// What an inspector row shows when the node does not set that property.
+///
+/// A word rather than a dash: the product writes no em-dashes anywhere a
+/// person reads (`AGENTS.md`), and "not set" is what the blank actually
+/// means, which a glyph leaves the reader to infer.
+pub(crate) const EMPTY: &str = "Not set";
+
+/// The other inspector rows: the ones that are genuinely properties.
 #[must_use]
 pub(crate) fn inspector_fields(
     editor: &Editor,
@@ -343,7 +350,7 @@ pub(crate) fn inspector_fields(
             let value = editor
                 .document()
                 .get(node, key)
-                .unwrap_or("\u{2014}")
+                .unwrap_or(EMPTY)
                 .to_string();
             (*key, *label, value)
         })
@@ -617,7 +624,7 @@ mod tests {
         let fields = inspector_fields(&editor, node);
         assert_eq!(fields.len(), 4);
         assert!(
-            fields.iter().all(|(_, _, value)| value != "—"),
+            fields.iter().all(|(_, _, value)| value != EMPTY),
             "every field the artboard shows must have a value: {fields:?}"
         );
     }
@@ -628,7 +635,7 @@ mod tests {
         let rows = tree::rows(&editor);
         let plain = rows.iter().find(|r| r.label == "Nav").expect("Nav");
         let fields = inspector_fields(&editor, plain.node);
-        assert!(fields.iter().all(|(_, _, value)| value == "—"));
+        assert!(fields.iter().all(|(_, _, value)| value == EMPTY));
     }
     #[test]
     fn the_seed_carries_its_own_theme_and_the_tree_does_not_show_it() {

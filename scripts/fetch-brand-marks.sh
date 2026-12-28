@@ -9,8 +9,10 @@
 # match a hover state (D-095).
 #
 # Sources, in the order we try them:
-#   homarr-labs/dashboard-icons  — the set the user named, MIT, broad coverage
-#   simple-icons                 — CC0 collection, for what the first lacks
+#   thesvg.org                   the set with the best coverage of agent tools
+#   homarr-labs/dashboard-icons  broad, MIT
+#   lobehub/icons-static-svg     what dashboard-icons links out to for some
+#   simple-icons                 CC0 collection, for what the others lack
 #
 # Trademark: all marks are the property of their owners and are used here for
 # identification only — to label "connect Claude Code" with Claude's mark — which
@@ -19,6 +21,8 @@ set -euo pipefail
 
 DASH="https://raw.githubusercontent.com/homarr-labs/dashboard-icons/main/svg"
 SIMPLE="https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons"
+THESVG="https://thesvg.org/icons"
+LOBE="https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@latest/icons"
 OUT="crates/ui/src/brand_marks.rs"
 
 # const:source:slug:tone — `d` dashboard-icons, `s` simple-icons;
@@ -31,15 +35,15 @@ OUT="crates/ui/src/brand_marks.rs"
 # alternative is a black mark that vanishes on the dark theme, which we have
 # already shipped once as a bug (`AGENTS.md`, the Paper traps).
 #
-# `codex` is deliberately absent: its mark is a pale gradient built for dark
-# backgrounds and it disappears on light. Codex is OpenAI's, so the Codex row
-# wears the OpenAI mark, which is a clean monochrome glyph at any size.
+# dashboard-icons' own `codex` is a pale gradient built for dark backgrounds
+# and disappears on light; theSVG ships a flat one, which recolours cleanly.
 REGISTRY='
 CLAUDE:d:claude-ai:brand
-OPENAI:d:openai:mono
+CODEX:t:codex/default:mono
 CURSOR:s:cursor:mono
-OPENCODE:d:opencode:mono
-GROK:d:grok:mono
+OPENCODE:t:opencode/default:mono
+GROK:l:grokbot:mono
+PI:t:pi/default:mono
 VSCODE:d:vscode:brand
 GITHUB:d:github:mono
 '
@@ -81,6 +85,8 @@ TYPE
     case "$source" in
       d) url="$DASH/$slug.svg"; origin="dashboard-icons" ;;
       s) url="$SIMPLE/$slug.svg"; origin="simple-icons" ;;
+      t) url="$THESVG/$slug.svg"; origin="thesvg.org" ;;
+      l) url="$LOBE/$slug.svg"; origin="lobehub" ;;
       *) echo "unknown source $source for $name" >&2; exit 1 ;;
     esac
     body=$(curl -fsS "$url") || { echo "could not fetch $url" >&2; exit 1; }
@@ -103,7 +109,7 @@ TYPE
     echo
     echo "/// \`$origin/$slug\`"
     echo "static ${name}_SVG: Icon = Icon::svg("
-    echo "    \"$slug\","
+    echo "    \"$(printf '%s' "$slug" | tr '/' '-')\","
     echo "    r##\"$body\"##,"
     echo ");"
     echo

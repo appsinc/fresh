@@ -166,6 +166,44 @@ fn build(
     b
 }
 
+/// How long a copy confirmation stays up.
+///
+/// Long enough to read without looking for it, short enough that the button
+/// is back to saying what it does before you want it again. A confirmation
+/// that lingers becomes a label.
+pub const COPIED_FOR: f64 = 1.8;
+
+/// The button on anything copyable, in one of its two states.
+///
+/// **It changes rather than announcing.** A toast in the corner makes you
+/// look away from the thing you just clicked to find out whether the click
+/// worked; the answer belongs on the control. The check is `accept` because
+/// that is the palette's word for "this went well", and it comes from the
+/// icon registry like every other glyph (`AGENTS.md`).
+#[must_use]
+pub fn copy_button(key: &str, copied: bool, p: Palette) -> El {
+    let (label, tone) = if copied {
+        ("Copied", p.accept)
+    } else {
+        ("Copy", p.text_dim)
+    };
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .center()
+        .h(28.0)
+        .gap(space::S3)
+        .px(space::S4)
+        .radius(radius::CONTROL)
+        .fill(clear());
+    if copied {
+        b = b.child(rune::icon(&crate::icon::CONFIRM, 14.0).color(c(tone)));
+    }
+    b.child(text(label.to_owned()).font(body_style()).color(c(tone)))
+}
+
 /// The bare text input, styled. **The caller binds it** with `.on_edit(..)`
 /// and `.on_submit(..)`, then wraps it in [`field_shell`].
 ///

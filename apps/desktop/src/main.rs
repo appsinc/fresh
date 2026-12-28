@@ -183,6 +183,18 @@ struct State {
     team_permission: team::TeamPermission,
     /// The plan, once Plan & billing has been opened.
     billing: Option<team::Billing>,
+    /// The frame clock, in seconds since the app started.
+    ///
+    /// Parked here by `poll` because a handler has no other way to know what
+    /// time it is, and a confirmation that fades needs to know when it
+    /// started. Distinct from `now`, which is Unix seconds for the `Edited`
+    /// column and far too coarse to animate against.
+    clock: f64,
+    /// Which copy button was last pressed, and when — see `ui::COPIED_FOR`.
+    copied: Option<(String, f64)>,
+    /// Whether the Agent page is describing a remote agent rather than one
+    /// on this Mac. The two need different addresses and different words.
+    agent_remote: bool,
     /// Whether local MCP's HTTP transport actually bound its port.
     ///
     /// **Observed, not assumed.** The port can be taken by something else, in
@@ -332,6 +344,9 @@ impl Default for State {
             invitations: Vec::new(),
             team_permission: team::TeamPermission::default(),
             billing: None,
+            clock: 0.0,
+            copied: None,
+            agent_remote: false,
             mcp_http: false,
             now: 0,
             shelf: manage::Shelf::Files,
@@ -667,10 +682,25 @@ fn setup(s: &mut State, waker: rune::Waker) {
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     use std::sync::mpsc::TryRecvError;
 
+    s.clock = now;
+    // A confirmation that never expires is a label.
+    //
+    // **The app has to stay awake for the whole window, not just the frame
+    // that clears it.** Rune stops polling an idle app, so returning `true`
+    // only on expiry means the expiry is never reached: the button said
+    // "Copied" until something unrelated caused a redraw.
+    let confirming = s.copied.is_some();
+    if s.copied
+        .as_ref()
+        .is_some_and(|(_, at)| now - at > ui::control::COPIED_FOR)
+    {
+        s.copied = None;
+    }
+
     // The splash first, because it is the only thing on screen while it runs
     // and it has to keep drawing whether or not the auth thread has anything
     // to say.
-    let animating = splash::poll(s, now, tx);
+    let animating = splash::poll(s, now, tx) || confirming;
 
     // A field asked for the keyboard; this is the first frame with a `Tx` to
     // ask through.

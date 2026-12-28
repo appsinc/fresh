@@ -281,7 +281,7 @@ mod tests {
             let arm = format!("\"{stored}\" =>");
             assert!(
                 !source.contains(&arm),
-                "`{arm}` maps a role here as well as in the server — one will be wrong",
+                "`{arm}` maps a role here as well as in the server; one will be wrong",
             );
         }
     }

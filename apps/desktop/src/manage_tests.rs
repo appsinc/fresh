@@ -390,7 +390,7 @@ fn a_failed_landing_lands_on_the_dashboard_not_a_stranger_s_document() {
 
     assert_eq!(s.place, crate::Place::Dashboard, "not the editor");
     assert!(s.trouble.is_some(), "and it says what went wrong");
-    assert!(!s.signin, "the gate still clears — sign-in did succeed");
+    assert!(!s.signin, "the gate still clears; sign-in did succeed");
 }
 
 // --- the scene table ------------------------------------------------------
@@ -460,7 +460,7 @@ fn every_scene_renders_something_different() {
         if let Some(other) = seen.insert(signature.clone(), key) {
             panic!(
                 "scenes `{other}` and `{key}` set identical state, so they capture the \
-                 same frame. One of them is not rendering what its name claims — check \
+                 same frame. One of them is not rendering what its name claims. Check \
                  that `view` handles the `Place` it sets."
             );
         }

@@ -224,3 +224,43 @@ pub(crate) fn check_inputs_are_bound(root: &Path) -> Result<(), Vec<String>> {
         Err(problems)
     }
 }
+
+/// **No em-dash reaches a person** (D-097).
+///
+/// Checked on string literals rather than on comments: what a reader sees is
+/// the product's voice, and the dash is a tell. Comments are ours and are not
+/// shipped, so the rule is written down for them and enforced here.
+///
+/// Deliberately crude — any `—` inside a pair of quotes on a line. A false
+/// positive is a sentence to rewrite, which is the outcome either way.
+pub(crate) fn check_no_em_dash(root: &Path) -> Result<(), Vec<String>> {
+    let mut problems = Vec::new();
+    for dir in ["apps/desktop/src", "crates/ui/src", "crates/client/src"] {
+        for path in crate::rs_files(&root.join(dir)) {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for (number, line) in text.lines().enumerate() {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("//") || !line.contains('—') {
+                    continue;
+                }
+                // Inside quotes, or inside a continued string literal — both
+                // of which end up in front of somebody.
+                if line.contains('"') || trimmed.starts_with(|c: char| c.is_alphanumeric()) {
+                    problems.push(format!(
+                        "{}:{} has an em-dash in text a person reads — use a colon, a \
+                         semicolon or a full stop",
+                        path.display(),
+                        number + 1,
+                    ));
+                }
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}

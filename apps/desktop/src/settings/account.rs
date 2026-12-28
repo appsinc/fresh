@@ -30,8 +30,8 @@ use crate::settings::{field, group, heading, note, rule};
 
 pub(crate) fn view(s: &State, p: Palette) -> El {
     let me = &s.workspace.me;
-    let name = me.name.clone().unwrap_or_else(|| "—".to_owned());
-    let email = me.email.clone().unwrap_or_else(|| "—".to_owned());
+    let name = me.name.clone().unwrap_or_else(|| "Not set".to_owned());
+    let email = me.email.clone().unwrap_or_else(|| "Not set".to_owned());
 
     col()
         .key("account")

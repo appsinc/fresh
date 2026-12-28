@@ -56,7 +56,7 @@ pub(crate) fn view(s: &State, p: Palette) -> El {
                 note(
                     "pl-seats-note",
                     "A seat is a person who can edit. Viewers are free. Adding somebody \
-                     changes the bill at your next invoice, prorated — there is no \
+                     changes the bill at your next invoice, prorated. There is no \
                      number to buy in advance.",
                     p,
                 ),

@@ -331,7 +331,7 @@ pub(super) fn public_link(p: Palette) -> El {
                                 .color(c(p.text_faint)),
                         )
                         .child(
-                            text("Checkout flow — Northbound")
+                            text("Checkout flow, Northbound")
                                 .font(body_style())
                                 .color(c(p.text)),
                         ),

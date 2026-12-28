@@ -152,7 +152,7 @@ fn a_confirmed_rename_never_shows_the_old_name_again() {
     s.settle(seq, Ok(()));
     assert_eq!(
         s.workspace.files[0].name, "Candid-1",
-        "still ours — this is the frame that used to flicker"
+        "still ours; this is the frame that used to flicker"
     );
     assert_eq!(s.trouble, None);
 
@@ -188,7 +188,7 @@ fn a_created_card_never_disappears_before_the_snapshot_has_it() {
     assert_eq!(s.workspace.files.len(), 4, "the card is still there");
     assert_eq!(
         s.workspace.files[0].name, "Candid valley",
-        "and the name never changed — the client chose it and the server kept it"
+        "and the name never changed; the client chose it and the server kept it"
     );
 
     // A snapshot that does not have it yet must not take it away.

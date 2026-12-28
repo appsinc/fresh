@@ -83,7 +83,7 @@ impl SignIn {
             Self::Idle => "Sign in",
             Self::Waiting => "Signing in…",
             Self::Done(_) => "Signed in",
-            Self::Failed(_) => "Sign in — failed",
+            Self::Failed(_) => "Sign in failed",
         }
     }
 }

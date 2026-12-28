@@ -375,7 +375,7 @@ mod tests {
         let after = compositor.stats().expect("the renderer exists");
         assert_eq!(
             after.uploads, 1,
-            "a pan must not touch the instance buffer — it stayed at one upload"
+            "a pan must not touch the instance buffer; it stayed at one upload"
         );
         assert_eq!(
             after.view_writes, 2,

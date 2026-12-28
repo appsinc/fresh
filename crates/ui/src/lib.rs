@@ -136,12 +136,12 @@ mod tests {
             let as_text = contrast(p.accent, p.bg);
             assert!(
                 as_text >= 4.5,
-                "{name}: the accent is a label on the page ground — {as_text:.2}:1"
+                "{name}: the accent is a label on the page ground, {as_text:.2}:1"
             );
             let on_fill = contrast(p.on_accent, p.accent);
             assert!(
                 on_fill >= 4.5,
-                "{name}: on_accent is text sitting on the accent fill — {on_fill:.2}:1"
+                "{name}: on_accent is text sitting on the accent fill, {on_fill:.2}:1"
             );
         }
     }

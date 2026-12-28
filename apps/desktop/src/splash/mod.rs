@@ -128,7 +128,7 @@ const _: () = {
     );
     assert!(
         FLOOR < beat::FULL,
-        "while the commentary after it — marks, wordmark, status — may be cut into"
+        "while the commentary after it (marks, wordmark, status) may be cut into"
     );
 };
 
