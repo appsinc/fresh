@@ -318,20 +318,6 @@ fn escape_like(term: &str) -> String {
     out
 }
 
-#[cfg(test)]
-mod like_tests {
-    use super::escape_like;
-
-    /// The wildcards, and the escape itself — a name is a name.
-    #[test]
-    fn wildcards_in_a_name_are_not_wildcards() {
-        assert_eq!(escape_like("100%"), r"100\%");
-        assert_eq!(escape_like("a_b"), r"a\_b");
-        assert_eq!(escape_like(r"back\slash"), r"back\\slash");
-        assert_eq!(escape_like("Inventive quartz"), "Inventive quartz");
-    }
-}
-
 /// First run: the project and the file, in **one statement** (D-086, D-090).
 ///
 /// Two inserts that must both happen. They cannot be two statements here — a
@@ -379,4 +365,18 @@ pub async fn start_workspace(
         )
         .await?;
     Ok(map(&row))
+}
+
+#[cfg(test)]
+mod like_tests {
+    use super::escape_like;
+
+    /// The wildcards, and the escape itself — a name is a name.
+    #[test]
+    fn wildcards_in_a_name_are_not_wildcards() {
+        assert_eq!(escape_like("100%"), r"100\%");
+        assert_eq!(escape_like("a_b"), r"a\_b");
+        assert_eq!(escape_like(r"back\slash"), r"back\\slash");
+        assert_eq!(escape_like("Inventive quartz"), "Inventive quartz");
+    }
 }
