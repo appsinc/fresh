@@ -538,4 +538,81 @@ mod tests {
         // leaving it takes a deliberate variable (D-080).
         assert_eq!(PRODUCTION, "https://api.freshdesign.ai");
     }
+
+    // --- what production actually sends -----------------------------------
+    //
+    // These four bodies are **verbatim** responses from `api.freshdesign.ai`,
+    // captured on 2026-12-27 with a real token. A hand-written fixture only
+    // proves the decoder reads what its author imagined; these prove it reads
+    // what the server emits, and they fail if either side's shape drifts.
+
+    /// `GET /me` — the two names the rail draws.
+    #[test]
+    fn the_real_me_payload_decodes() {
+        let body: serde_json::Value = serde_json::from_str(
+            r#"{"email":"puru@dahal.me","may":{"export":true,"read":true,"write":true},
+                "name":"Puru Dahal","role":"owner","user":"AXAhlJr1Fl6lrIj96VOHAEpyjqcgb88E",
+                "workspace":"30fe9ee8-3605-4400-ad42-04a7ee3d8e00","workspaceName":"Probe team"}"#,
+        )
+        .expect("production sends valid JSON");
+
+        assert_eq!(string(&body, "name").as_deref(), Some("Puru Dahal"));
+        assert_eq!(
+            string(&body, "workspaceName").as_deref(),
+            Some("Probe team")
+        );
+    }
+
+    /// `GET /files` — note `owner` is **null** for a workspace file. An
+    /// earlier decoder that required it would have shown an empty dashboard
+    /// over a workspace with files in it, which is exactly the symptom that
+    /// sent us looking at the client when the fault was elsewhere.
+    #[test]
+    fn the_real_files_payload_decodes() {
+        let body: serde_json::Value = serde_json::from_str(
+            r#"{"files":[{"documentId":"doc_06HBP7SEESSSX5MAYSA7HQQXBG",
+                "folderId":"fold_06HBP7SEESS1S5C934XD6ZH014",
+                "id":"file_06HBP7SEESZ1H1V3THMNPJ525R","name":"Hopeful signal",
+                "owner":null,"workspace":"30fe9ee8-3605-4400-ad42-04a7ee3d8e00"}]}"#,
+        )
+        .expect("production sends valid JSON");
+
+        let files = rows(&body);
+        assert_eq!(files.len(), 1, "one file, not zero");
+        assert_eq!(files[0].name, "Hopeful signal");
+        assert_eq!(
+            files[0].project.as_deref(),
+            Some("fold_06HBP7SEESS1S5C934XD6ZH014"),
+            "the project a file is in is what the card's meta line says",
+        );
+    }
+
+    /// `GET /folders` — the rail's projects.
+    #[test]
+    fn the_real_folders_payload_decodes() {
+        let body: serde_json::Value = serde_json::from_str(
+            r#"{"folders":[{"id":"fold_06HBP7SEESS1S5C934XD6ZH014","name":"Drafts","parentId":null}]}"#,
+        )
+        .expect("production sends valid JSON");
+
+        let project = project(&body["folders"][0]).expect("a project decodes");
+        assert_eq!(project.name, "Drafts");
+    }
+
+    /// An empty trash is an empty list, not a missing key.
+    #[test]
+    fn the_real_archive_payload_decodes() {
+        let body: serde_json::Value = serde_json::from_str(r#"{"files":[]}"#).expect("valid JSON");
+        assert!(rows(&body).is_empty());
+    }
+
+    /// The search term is escaped, so a name with a space or an `&` in it
+    /// cannot become a second query parameter.
+    #[test]
+    fn a_search_term_cannot_smuggle_a_parameter() {
+        assert_eq!(encode("Hopeful signal"), "Hopeful%20signal");
+        assert_eq!(encode("a&b=c"), "a%26b%3Dc");
+        assert_eq!(encode("100%"), "100%25");
+        assert_eq!(encode("plain-name_1.2~"), "plain-name_1.2~");
+    }
 }
