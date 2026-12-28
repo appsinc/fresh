@@ -21,6 +21,7 @@
 
 pub mod chrome;
 pub mod control;
+pub mod brand_marks;
 pub mod icon;
 pub mod menu;
 pub mod presence;

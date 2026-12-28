@@ -34,6 +34,16 @@ pub fn body_style() -> TextStyle {
     TextStyle::new(size::BODY, f32::from(weight::REGULAR)).lh(leading::UI)
 }
 
+/// For a thing the person is meant to copy verbatim: a URL, a command, a
+/// token. Monospace because a proportional font makes `l` and `1` the same
+/// shape, and somebody is going to read this one character at a time.
+#[must_use]
+pub fn mono_style() -> TextStyle {
+    TextStyle::new(size::LABEL, f32::from(weight::REGULAR))
+        .lh(leading::UI)
+        .mono()
+}
+
 #[must_use]
 pub fn ui_style() -> TextStyle {
     TextStyle::new(size::UI, f32::from(weight::MEDIUM)).lh(leading::UI)

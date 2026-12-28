@@ -15,7 +15,7 @@
  * first time nobody is watching.
  */
 
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { assertEnv, MissingEnvError, type Env } from "./env";
 import { createAuth, stripeFor } from "./auth";
@@ -37,6 +37,17 @@ import {
   membershipsFor,
 } from "./workspace";
 import { agentRoutes } from "./agent/routes";
+import {
+  cancelInvitation,
+  invite,
+  isRole,
+  listInvitations,
+  permissionFor,
+  removeMember,
+  setMemberRole,
+} from "./team";
+import { billingState, checkoutUrl, portalUrl } from "./billing/checkout";
+import { resendSender } from "./email/send";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -343,3 +354,159 @@ app.onError((err, c) => {
 });
 
 export default app;
+
+// ---- the team, for a caller holding an access token (D-096) ----------------
+//
+// `team.ts` says why these are not better-auth's own organization routes:
+// those resolve a session cookie and the desktop has an OAuth JWT. Every one
+// of these resolves the caller the same way `/workspaces` already does, and
+// checks membership before it answers — naming a workspace id is not the
+// same as being in it.
+
+/** The caller, their membership, and the pool — or the response that refuses. */
+async function inWorkspace(c: Context<{ Bindings: Env }>) {
+  assertEnv(c.env);
+  const pool = db(c.env);
+  const caller = await callerFor(pool, c.env, c.req.header("authorization"));
+  if (!caller) {
+    return { refused: c.json({ error: "a valid access token is required" }, 401) } as const;
+  }
+  // A generic `Context` types every parameter as possibly absent; these
+  // routes all declare `:id`, so an absent one is a routing bug and the same
+  // 404 is the honest answer either way.
+  const id = c.req.param("id");
+  const membership = id ? await membershipOf(pool, caller.userId, id) : null;
+  if (!id || !membership) {
+    // The same answer as a workspace that does not exist.
+    return { refused: c.json({ error: "not found" }, 404) } as const;
+  }
+  return { pool, caller, membership, workspaceId: id } as const;
+}
+
+app.get("/workspaces/:id/invitations", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+  return c.json({
+    invitations: await listInvitations(ctx.pool, ctx.workspaceId),
+    permission: permissionFor(ctx.membership.role),
+  });
+});
+
+app.post("/workspaces/:id/invitations", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+
+  const body = await c.req
+    .json<{ email?: unknown; role?: unknown }>()
+    .catch(() => ({}) as { email?: unknown; role?: unknown });
+  const email = typeof body.email === "string" ? body.email : "";
+  const role = isRole(body.role) ? body.role : "member";
+
+  const me = await identityFor(ctx.pool, ctx.caller.userId, ctx.workspaceId);
+  const sender = resendSender(c.env.RESEND_API_KEY, c.env.EMAIL_FROM, c.env.EMAIL_REPLY_TO);
+  const outcome = await invite(ctx.pool, sender, c.env.APP_URL, {
+    organizationId: ctx.workspaceId,
+    workspaceName: ctx.membership.name,
+    inviterId: ctx.caller.userId,
+    inviterName: me.user?.name || me.user?.email || "A teammate",
+    callerRole: ctx.membership.role,
+    email,
+    role,
+    // The plugin's own expiry, so an invitation from here and one from the
+    // web live exactly as long as each other.
+    expiresInSeconds: 60 * 60 * 24 * 7,
+  });
+  return outcome.ok
+    ? c.json({ invitation: outcome.invitation }, 201)
+    : c.json({ error: outcome.error }, outcome.status);
+});
+
+app.delete("/workspaces/:id/invitations/:invitationId", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+  if (!permissionFor(ctx.membership.role).manage) {
+    return c.json({ error: "only an owner or an admin can withdraw an invitation" }, 403);
+  }
+  const removed = await cancelInvitation(ctx.pool, ctx.workspaceId, c.req.param("invitationId") ?? "");
+  return removed ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);
+});
+
+app.patch("/workspaces/:id/members/:userId", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+  const body = await c.req.json<{ role?: unknown }>().catch(() => ({}) as { role?: unknown });
+  if (!isRole(body.role)) return c.json({ error: "a role is required" }, 400);
+
+  const outcome = await setMemberRole(ctx.pool, {
+    organizationId: ctx.workspaceId,
+    userId: c.req.param("userId") ?? "",
+    role: body.role,
+    callerRole: ctx.membership.role,
+  });
+  return outcome.ok ? c.json({ ok: true }) : c.json({ error: outcome.error }, outcome.status);
+});
+
+app.delete("/workspaces/:id/members/:userId", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+
+  const outcome = await removeMember(ctx.pool, {
+    organizationId: ctx.workspaceId,
+    userId: c.req.param("userId") ?? "",
+    callerRole: ctx.membership.role,
+    callerUserId: ctx.caller.userId,
+  });
+  if (!outcome.ok) return c.json({ error: outcome.error }, outcome.status);
+
+  // A seat freed is a seat Stripe should stop charging for, now rather than
+  // at the next webhook (D-049).
+  await syncSeats(ctx.pool, stripeFor(c.env), ctx.workspaceId).catch((error: unknown) => {
+    console.error(`seat sync after removal failed: ${String(error)}`);
+  });
+  return c.json({ ok: true });
+});
+
+// ---- paying ----------------------------------------------------------------
+
+app.get("/workspaces/:id/billing", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+  return c.json(
+    await billingState(ctx.pool, stripeFor(c.env), {
+      organizationId: ctx.workspaceId,
+      callerRole: ctx.membership.role,
+      priceId: c.env.STRIPE_SEAT_PRICE_ID,
+    }),
+  );
+});
+
+/**
+ * Start paying. Returns a Stripe-hosted URL for the app to open in a browser.
+ *
+ * The card never reaches us and never reaches the app — see `checkout.ts`.
+ */
+app.post("/workspaces/:id/billing/checkout", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+  const me = await identityFor(ctx.pool, ctx.caller.userId, ctx.workspaceId);
+  const link = await checkoutUrl(ctx.pool, stripeFor(c.env), {
+    organizationId: ctx.workspaceId,
+    workspaceName: ctx.membership.name,
+    callerRole: ctx.membership.role,
+    callerEmail: me.user?.email ?? "",
+    priceId: c.env.STRIPE_SEAT_PRICE_ID,
+    appUrl: c.env.APP_URL,
+  });
+  return link.ok ? c.json({ url: link.url }) : c.json({ error: link.error }, link.status);
+});
+
+app.post("/workspaces/:id/billing/portal", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+  const link = await portalUrl(ctx.pool, stripeFor(c.env), {
+    organizationId: ctx.workspaceId,
+    callerRole: ctx.membership.role,
+    appUrl: c.env.APP_URL,
+  });
+  return link.ok ? c.json({ url: link.url }) : c.json({ error: link.error }, link.status);
+});
