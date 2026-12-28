@@ -1,5 +1,6 @@
 //! Folders. A tree by parent pointer, owned the same way files are.
 
+use crate::sql::text;
 use crate::{Result, StoreError, file::Owner};
 use tokio_postgres::{Client, Row};
 
@@ -38,20 +39,27 @@ pub async fn create_folder(
     parent_id: Option<&str>,
 ) -> Result<Folder> {
     let row = client
-        .query_one(
+        .query_typed_opt(
             &format!(
                 r#"INSERT INTO folder (id, "workspaceId", "ownerId", "parentId", name)
-                   VALUES ($1, $2, $3, $4, $5) RETURNING {COLUMNS}"#
+                   SELECT $1, $2, $3, $4, $5
+                    WHERE $4::text IS NULL OR EXISTS (
+                          SELECT 1 FROM folder
+                           WHERE id = $4 AND "deletedAt" IS NULL
+                             AND ($2::text IS NULL OR "workspaceId" = $2)
+                             AND ($3::text IS NULL OR "ownerId" = $3))
+                   RETURNING {COLUMNS}"#
             ),
             &[
-                &id,
-                &owner.workspace_id(),
-                &owner.owner_id(),
-                &parent_id,
-                &name,
+                text(&id),
+                text(&owner.workspace_id()),
+                text(&owner.owner_id()),
+                text(&parent_id),
+                text(&name),
             ],
         )
-        .await?;
+        .await?
+        .ok_or(StoreError::NotFound)?;
     Ok(map(&row))
 }
 
@@ -65,7 +73,7 @@ pub async fn list_folders(
     parent_id: Option<&str>,
 ) -> Result<Vec<Folder>> {
     let rows = client
-        .query(
+        .query_typed(
             &format!(
                 r#"SELECT {COLUMNS} FROM folder
                     WHERE "deletedAt" IS NULL
@@ -74,7 +82,11 @@ pub async fn list_folders(
                       AND "parentId" IS NOT DISTINCT FROM $3
                     ORDER BY name ASC"#
             ),
-            &[&owner.workspace_id(), &owner.owner_id(), &parent_id],
+            &[
+                text(&owner.workspace_id()),
+                text(&owner.owner_id()),
+                text(&parent_id),
+            ],
         )
         .await?;
     Ok(rows.iter().map(map).collect())
@@ -89,9 +101,9 @@ pub async fn list_folders(
 /// [`StoreError::NotFound`] when the folder does not exist at all.
 pub async fn folder_belongs_to(client: &Client, folder_id: &str, owner: &Owner) -> Result<()> {
     let row = client
-        .query_opt(
+        .query_typed_opt(
             r#"SELECT "workspaceId", "ownerId" FROM folder WHERE id = $1 AND "deletedAt" IS NULL"#,
-            &[&folder_id],
+            &[text(&folder_id)],
         )
         .await?
         .ok_or(StoreError::NotFound)?;
@@ -115,9 +127,9 @@ pub async fn folder_belongs_to(client: &Client, folder_id: &str, owner: &Owner) 
 /// [`StoreError::NotFound`] when absent or deleted.
 pub async fn get_folder(client: &Client, id: &str) -> Result<Folder> {
     let row = client
-        .query_opt(
+        .query_typed_opt(
             &format!(r#"SELECT {COLUMNS} FROM folder WHERE id = $1 AND "deletedAt" IS NULL"#),
-            &[&id],
+            &[text(&id)],
         )
         .await?
         .ok_or(StoreError::NotFound)?;
@@ -128,15 +140,22 @@ pub async fn get_folder(client: &Client, id: &str) -> Result<Folder> {
 ///
 /// # Errors
 /// [`StoreError::NotFound`].
-pub async fn rename_folder(client: &Client, id: &str, name: &str) -> Result<Folder> {
+pub async fn rename_folder(client: &Client, id: &str, owner: &Owner, name: &str) -> Result<Folder> {
     let row = client
-        .query_opt(
+        .query_typed_opt(
             &format!(
-                r#"UPDATE folder SET name = $2, "updatedAt" = now()
+                r#"UPDATE folder SET name = $4, "updatedAt" = now()
                     WHERE id = $1 AND "deletedAt" IS NULL
+                      AND ($2::text IS NULL OR "workspaceId" = $2)
+                      AND ($3::text IS NULL OR "ownerId" = $3)
                 RETURNING {COLUMNS}"#
             ),
-            &[&id, &name],
+            &[
+                text(&id),
+                text(&owner.workspace_id()),
+                text(&owner.owner_id()),
+                text(&name),
+            ],
         )
         .await?
         .ok_or(StoreError::NotFound)?;
@@ -167,7 +186,7 @@ pub async fn rename_folder(client: &Client, id: &str, name: &str) -> Result<Fold
 /// belongs to somebody else — the three are deliberately one answer.
 pub async fn delete_folder(client: &Client, id: &str, owner: &Owner) -> Result<()> {
     let rows = client
-        .query(
+        .query_typed(
             r#"WITH target AS (
                    SELECT id FROM folder
                     WHERE id = $1 AND "deletedAt" IS NULL
@@ -189,7 +208,11 @@ pub async fn delete_folder(client: &Client, id: &str, owner: &Owner) -> Result<(
                UPDATE folder SET "deletedAt" = now()
                 WHERE id IN (SELECT id FROM target)
                RETURNING id"#,
-            &[&id, &owner.workspace_id(), &owner.owner_id()],
+            &[
+                text(&id),
+                text(&owner.workspace_id()),
+                text(&owner.owner_id()),
+            ],
         )
         .await?;
     if rows.is_empty() {

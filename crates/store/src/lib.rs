@@ -16,6 +16,7 @@ mod comment;
 mod file;
 mod folder;
 mod share;
+mod sql;
 
 pub use comment::{Comment, create_comment, list_comments, resolve_comment};
 pub use file::{
@@ -27,7 +28,9 @@ pub use folder::{
     Folder, create_folder, delete_folder, folder_belongs_to, get_folder, list_folders,
     rename_folder,
 };
-pub use share::{ShareLink, create_share_link, resolve_share_link, revoke_share_link};
+pub use share::{
+    ShareLink, create_share_link, resolve_share_link, resolve_share_target, revoke_share_link,
+};
 
 /// Anything that can go wrong talking to the database, plus the two product
 /// outcomes that are not errors in Postgres's eyes but are in ours.

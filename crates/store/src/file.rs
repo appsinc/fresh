@@ -4,6 +4,7 @@
 //! is stable for the file's life — renaming or moving a file never strands the
 //! CRDT behind it.
 
+use crate::sql::text;
 use crate::{Result, StoreError};
 use tokio_postgres::{Client, Row};
 
@@ -99,23 +100,24 @@ pub async fn create_file(
     folder_id: Option<&str>,
 ) -> Result<File> {
     let row = client
-        .query_one(
+        .query_typed_opt(
             &format!(
                 r#"INSERT INTO file (id, "workspaceId", "ownerId", "folderId", name, "documentId", "createdBy")
-                   VALUES ($1, $2, $3, $4, $5, $6, $7)
+                   SELECT $1, $2, $3, $4, $5, $6, $7
+                    WHERE $4::text IS NULL OR EXISTS (
+                          SELECT 1 FROM folder
+                           WHERE id = $4 AND "deletedAt" IS NULL
+                             AND ($2::text IS NULL OR "workspaceId" = $2)
+                             AND ($3::text IS NULL OR "ownerId" = $3))
                    RETURNING {COLUMNS}"#
             ),
-            &[
-                &id,
-                &owner.workspace_id(),
-                &owner.owner_id(),
-                &folder_id,
-                &name,
-                &document_id,
-                &created_by,
-            ],
+            &[text(&id), text(&owner.workspace_id()), text(&owner.owner_id()), text(&folder_id), text(&name), text(&document_id), text(&created_by)],
         )
-        .await?;
+        .await?
+        // No row means the folder is not this owner's — the same answer as a
+        // folder that does not exist, because telling them it does is telling
+        // them something.
+        .ok_or(StoreError::NotFound)?;
     Ok(map(&row))
 }
 
@@ -125,9 +127,9 @@ pub async fn create_file(
 /// [`StoreError::NotFound`] when absent or deleted.
 pub async fn get_file(client: &Client, id: &str) -> Result<File> {
     let row = client
-        .query_opt(
+        .query_typed_opt(
             &format!(r#"SELECT {COLUMNS} FROM file WHERE id = $1 AND "deletedAt" IS NULL"#),
-            &[&id],
+            &[text(&id)],
         )
         .await?
         .ok_or(StoreError::NotFound)?;
@@ -146,7 +148,7 @@ pub async fn list_files(
     // Two shapes of owner means two predicates, written once rather than at
     // every call site.
     let rows = client
-        .query(
+        .query_typed(
             &format!(
                 r#"SELECT {COLUMNS} FROM file
                     WHERE "deletedAt" IS NULL
@@ -155,7 +157,11 @@ pub async fn list_files(
                       AND ($3::text IS NULL OR "folderId" = $3)
                     ORDER BY "createdAt" DESC"#
             ),
-            &[&owner.workspace_id(), &owner.owner_id(), &folder_id],
+            &[
+                text(&owner.workspace_id()),
+                text(&owner.owner_id()),
+                text(&folder_id),
+            ],
         )
         .await?;
     Ok(rows.iter().map(map).collect())
@@ -165,15 +171,22 @@ pub async fn list_files(
 ///
 /// # Errors
 /// [`StoreError::NotFound`].
-pub async fn rename_file(client: &Client, id: &str, name: &str) -> Result<File> {
+pub async fn rename_file(client: &Client, id: &str, owner: &Owner, name: &str) -> Result<File> {
     let row = client
-        .query_opt(
+        .query_typed_opt(
             &format!(
-                r#"UPDATE file SET name = $2, "updatedAt" = now()
+                r#"UPDATE file SET name = $4, "updatedAt" = now()
                     WHERE id = $1 AND "deletedAt" IS NULL
+                      AND ($2::text IS NULL OR "workspaceId" = $2)
+                      AND ($3::text IS NULL OR "ownerId" = $3)
                 RETURNING {COLUMNS}"#
             ),
-            &[&id, &name],
+            &[
+                text(&id),
+                text(&owner.workspace_id()),
+                text(&owner.owner_id()),
+                text(&name),
+            ],
         )
         .await?
         .ok_or(StoreError::NotFound)?;
@@ -184,25 +197,50 @@ pub async fn rename_file(client: &Client, id: &str, name: &str) -> Result<File> 
 ///
 /// Changing owner is a column write and nothing else — which is the whole
 /// point of D-046, and the reason the first invitation is an insert rather
-/// than a migration.
+/// than a migration. `from` is who must own it already and `to` is where it
+/// lands; the API passes the same owner for both, and the personal-workspace
+/// conversion is the one caller that does not.
+///
+/// Both checks are predicates rather than a `SELECT` first (D-091): one
+/// statement, one connection, and no gap between checking and writing.
 ///
 /// # Errors
 /// [`StoreError::NotFound`].
 pub async fn move_file(
     client: &Client,
     id: &str,
-    owner: &Owner,
+    from: &Owner,
+    to: &Owner,
     folder_id: Option<&str>,
 ) -> Result<File> {
     let row = client
-        .query_opt(
+        .query_typed_opt(
             &format!(
                 r#"UPDATE file
-                      SET "workspaceId" = $2, "ownerId" = $3, "folderId" = $4, "updatedAt" = now()
+                      SET "workspaceId" = $4, "ownerId" = $5, "folderId" = $6, "updatedAt" = now()
                     WHERE id = $1 AND "deletedAt" IS NULL
+                      -- Who it belongs to *now*. The caller has to own it
+                      -- before they may move it anywhere.
+                      AND ($2::text IS NULL OR "workspaceId" = $2)
+                      AND ($3::text IS NULL OR "ownerId" = $3)
+                      -- And the destination folder has to be somewhere the
+                      -- new owner may put it. Without this a legitimate
+                      -- caller could file work into somebody else's tree.
+                      AND ($6::text IS NULL OR EXISTS (
+                            SELECT 1 FROM folder
+                             WHERE id = $6 AND "deletedAt" IS NULL
+                               AND ($4::text IS NULL OR "workspaceId" = $4)
+                               AND ($5::text IS NULL OR "ownerId" = $5)))
                 RETURNING {COLUMNS}"#
             ),
-            &[&id, &owner.workspace_id(), &owner.owner_id(), &folder_id],
+            &[
+                text(&id),
+                text(&from.workspace_id()),
+                text(&from.owner_id()),
+                text(&to.workspace_id()),
+                text(&to.owner_id()),
+                text(&folder_id),
+            ],
         )
         .await?
         .ok_or(StoreError::NotFound)?;
@@ -216,11 +254,18 @@ pub async fn move_file(
 ///
 /// # Errors
 /// [`StoreError::NotFound`].
-pub async fn delete_file(client: &Client, id: &str) -> Result<()> {
+pub async fn delete_file(client: &Client, id: &str, owner: &Owner) -> Result<()> {
     let affected = client
-        .execute(
-            r#"UPDATE file SET "deletedAt" = now() WHERE id = $1 AND "deletedAt" IS NULL"#,
-            &[&id],
+        .execute_typed(
+            r#"UPDATE file SET "deletedAt" = now()
+                WHERE id = $1 AND "deletedAt" IS NULL
+                  AND ($2::text IS NULL OR "workspaceId" = $2)
+                  AND ($3::text IS NULL OR "ownerId" = $3)"#,
+            &[
+                text(&id),
+                text(&owner.workspace_id()),
+                text(&owner.owner_id()),
+            ],
         )
         .await?;
     if affected == 0 {
@@ -233,15 +278,21 @@ pub async fn delete_file(client: &Client, id: &str) -> Result<()> {
 ///
 /// # Errors
 /// [`StoreError::NotFound`].
-pub async fn restore_file(client: &Client, id: &str) -> Result<File> {
+pub async fn restore_file(client: &Client, id: &str, owner: &Owner) -> Result<File> {
     let row = client
-        .query_opt(
+        .query_typed_opt(
             &format!(
                 r#"UPDATE file SET "deletedAt" = NULL, "updatedAt" = now()
                     WHERE id = $1 AND "deletedAt" IS NOT NULL
+                      AND ($2::text IS NULL OR "workspaceId" = $2)
+                      AND ($3::text IS NULL OR "ownerId" = $3)
                 RETURNING {COLUMNS}"#
             ),
-            &[&id],
+            &[
+                text(&id),
+                text(&owner.workspace_id()),
+                text(&owner.owner_id()),
+            ],
         )
         .await?
         .ok_or(StoreError::NotFound)?;
@@ -261,7 +312,7 @@ pub async fn restore_file(client: &Client, id: &str) -> Result<File> {
 pub async fn search_files(client: &Client, owner: &Owner, query: &str) -> Result<Vec<File>> {
     let pattern = format!("%{}%", escape_like(query));
     let rows = client
-        .query(
+        .query_typed(
             &format!(
                 r#"SELECT {COLUMNS} FROM file
                     WHERE "deletedAt" IS NULL
@@ -270,7 +321,11 @@ pub async fn search_files(client: &Client, owner: &Owner, query: &str) -> Result
                       AND name ILIKE $3 ESCAPE '\'
                     ORDER BY "createdAt" DESC"#
             ),
-            &[&owner.workspace_id(), &owner.owner_id(), &pattern],
+            &[
+                text(&owner.workspace_id()),
+                text(&owner.owner_id()),
+                text(&pattern),
+            ],
         )
         .await?;
     Ok(rows.iter().map(map).collect())
@@ -282,7 +337,7 @@ pub async fn search_files(client: &Client, owner: &Owner, query: &str) -> Result
 /// [`StoreError::Database`].
 pub async fn list_deleted_files(client: &Client, owner: &Owner) -> Result<Vec<File>> {
     let rows = client
-        .query(
+        .query_typed(
             &format!(
                 r#"SELECT {COLUMNS} FROM file
                     WHERE "deletedAt" IS NOT NULL
@@ -290,7 +345,7 @@ pub async fn list_deleted_files(client: &Client, owner: &Owner) -> Result<Vec<Fi
                       AND ($2::text IS NULL OR "ownerId" = $2)
                     ORDER BY "deletedAt" DESC"#
             ),
-            &[&owner.workspace_id(), &owner.owner_id()],
+            &[text(&owner.workspace_id()), text(&owner.owner_id())],
         )
         .await?;
     Ok(rows.iter().map(map).collect())
@@ -306,9 +361,9 @@ pub async fn list_deleted_files(client: &Client, owner: &Owner) -> Result<Vec<Fi
 /// [`StoreError::NotFound`].
 pub async fn get_file_including_deleted(client: &Client, id: &str) -> Result<File> {
     let row = client
-        .query_opt(
+        .query_typed_opt(
             &format!(r#"SELECT {COLUMNS} FROM file WHERE id = $1"#),
-            &[&id],
+            &[text(&id)],
         )
         .await?
         .ok_or(StoreError::NotFound)?;
@@ -330,16 +385,18 @@ fn escape_like(term: &str) -> String {
     out
 }
 
-/// First run: the project and the file, in **one statement** (D-086, D-091).
+/// The landing, in **one statement**: the file to open, created if there is
+/// none (D-086, D-091).
 ///
-/// Two inserts that must both happen. They cannot be two statements here — a
-/// Hyperdrive connection serves one query — and they should not be even if
-/// they could: a folder that exists with no file in it means the next
-/// `POST /start` finds no files and creates a *second* `Drafts`. A
-/// data-modifying CTE commits both or neither.
+/// Returns the file and whether this call made it.
 ///
-/// # Errors
-/// [`StoreError::Database`].
+/// **Why one statement and not three.** A Hyperdrive connection serves one
+/// query, and a second connection left abandoned goes back to the pool
+/// mid-conversation — the next request to borrow it dies on `unexpected
+/// message from server`, measured at nine failures in twenty. So list, create
+/// folder and create file are a single data-modifying CTE, which also makes
+/// first run atomic: a folder created without its file would make the next
+/// `POST /start` find no files and create a *second* `Drafts`.
 #[allow(clippy::too_many_arguments)]
 pub async fn start_workspace(
     client: &Client,
@@ -350,33 +407,46 @@ pub async fn start_workspace(
     owner: &Owner,
     created_by: &str,
     file_name: &str,
-) -> Result<File> {
+) -> Result<(File, bool)> {
     let row = client
-        .query_one(
+        .query_typed_one(
             &format!(
-                r#"WITH new_folder AS (
+                r#"WITH existing AS (
+                       SELECT {COLUMNS} FROM file
+                        WHERE "deletedAt" IS NULL
+                          AND ($2::text IS NULL OR "workspaceId" = $2)
+                          AND ($3::text IS NULL OR "ownerId" = $3)
+                        ORDER BY "createdAt" DESC
+                        LIMIT 1
+                   ), new_folder AS (
                        INSERT INTO folder (id, "workspaceId", "ownerId", "parentId", name)
-                       VALUES ($1, $2, $3, NULL, $4)
+                       SELECT $1, $2, $3, NULL, $4
+                        WHERE NOT EXISTS (SELECT 1 FROM existing)
                        RETURNING id
+                   ), new_file AS (
+                       INSERT INTO file (id, "workspaceId", "ownerId", "folderId",
+                                         name, "documentId", "createdBy")
+                       SELECT $5, $2, $3, nf.id, $6, $7, $8 FROM new_folder nf
+                       RETURNING {COLUMNS}
                    )
-                   INSERT INTO file (id, "workspaceId", "ownerId", "folderId",
-                                     name, "documentId", "createdBy")
-                   SELECT $5, $2, $3, new_folder.id, $6, $7, $8 FROM new_folder
-                   RETURNING {COLUMNS}"#
+                   SELECT {COLUMNS}, FALSE AS created FROM existing
+                   UNION ALL
+                   SELECT {COLUMNS}, TRUE AS created FROM new_file"#
             ),
             &[
-                &folder_id,
-                &owner.workspace_id(),
-                &owner.owner_id(),
-                &folder_name,
-                &file_id,
-                &file_name,
-                &document_id,
-                &created_by,
+                text(&folder_id),
+                text(&owner.workspace_id()),
+                text(&owner.owner_id()),
+                text(&folder_name),
+                text(&file_id),
+                text(&file_name),
+                text(&document_id),
+                text(&created_by),
             ],
         )
         .await?;
-    Ok(map(&row))
+    let created: bool = row.get("created");
+    Ok((map(&row), created))
 }
 
 #[cfg(test)]

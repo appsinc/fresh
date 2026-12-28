@@ -3,6 +3,7 @@
 //! The token in the URL is not the row id. Revoking a link and issuing a new
 //! one must not reuse an identifier somebody still has in a chat message.
 
+use crate::sql::text;
 use crate::{Result, StoreError};
 use tokio_postgres::{Client, Row};
 
@@ -41,18 +42,65 @@ pub async fn create_share_link(
     file_id: &str,
     token: &str,
     created_by: &str,
-    password_hash: Option<&str>,
+    owner: &crate::Owner,
 ) -> Result<ShareLink> {
     let row = client
-        .query_one(
+        .query_typed_opt(
             &format!(
-                r#"INSERT INTO share_link (id, "fileId", token, "createdBy", "passwordHash")
-                   VALUES ($1, $2, $3, $4, $5) RETURNING {COLUMNS}"#
+                r#"INSERT INTO share_link (id, "fileId", token, "createdBy")
+                   SELECT $1, $2, $3, $4
+                    WHERE EXISTS (
+                          SELECT 1 FROM file
+                           WHERE id = $2 AND "deletedAt" IS NULL
+                             AND ($5::text IS NULL OR "workspaceId" = $5)
+                             AND ($6::text IS NULL OR "ownerId" = $6))
+                   RETURNING {COLUMNS}"#
             ),
-            &[&id, &file_id, &token, &created_by, &password_hash],
+            &[
+                text(&id),
+                text(&file_id),
+                text(&token),
+                text(&created_by),
+                text(&owner.workspace_id()),
+                text(&owner.owner_id()),
+            ],
         )
-        .await?;
+        .await?
+        // Not this caller's file, or not a file at all — one answer.
+        .ok_or(StoreError::NotFound)?;
     Ok(map(&row))
+}
+
+/// A link and the file it points at, in one query.
+///
+/// The public read path: no session, no bearer token, the token in the URL is
+/// the whole credential (D-058). One statement rather than resolve-then-read,
+/// because a second query needs a second connection and an abandoned one
+/// poisons Hyperdrive's pool for whoever borrows it next (D-091).
+///
+/// # Errors
+/// [`StoreError::NotFound`] when the token is unknown or its file is in the
+/// trash. A revoked link still resolves, so the caller can say so.
+pub async fn resolve_share_target(
+    client: &Client,
+    token: &str,
+) -> Result<(ShareLink, String, String)> {
+    let row = client
+        .query_typed_opt(
+            r#"SELECT s.id, s."fileId", s.token,
+                      (s."passwordHash" IS NOT NULL) AS "hasPassword",
+                      s."allowCopy", s."showComments", s."revokedAt",
+                      f.name AS "fileName", f."documentId" AS "fileDocument"
+                 FROM share_link s
+                 JOIN file f ON f.id = s."fileId" AND f."deletedAt" IS NULL
+                WHERE s.token = $1"#,
+            &[text(&token)],
+        )
+        .await?
+        .ok_or(StoreError::NotFound)?;
+    let name: String = row.get("fileName");
+    let document: String = row.get("fileDocument");
+    Ok((map(&row), name, document))
 }
 
 /// Resolve a public token to its link.
@@ -66,14 +114,14 @@ pub async fn create_share_link(
 /// [`StoreError::NotFound`].
 pub async fn resolve_share_link(client: &Client, token: &str) -> Result<ShareLink> {
     let row = client
-        .query_opt(
+        .query_typed_opt(
             &format!(
                 r#"SELECT {COLUMNS} FROM share_link
                     WHERE token = $1
                       AND "revokedAt" IS NULL
                       AND ("expiresAt" IS NULL OR "expiresAt" > now())"#
             ),
-            &[&token],
+            &[text(&token)],
         )
         .await?
         .ok_or(StoreError::NotFound)?;
@@ -84,9 +132,9 @@ pub async fn resolve_share_link(client: &Client, token: &str) -> Result<ShareLin
 /// [`StoreError::NotFound`].
 pub async fn revoke_share_link(client: &Client, id: &str) -> Result<()> {
     let affected = client
-        .execute(
+        .execute_typed(
             r#"UPDATE share_link SET "revokedAt" = now() WHERE id = $1 AND "revokedAt" IS NULL"#,
-            &[&id],
+            &[text(&id)],
         )
         .await?;
     if affected == 0 {

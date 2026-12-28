@@ -3,6 +3,7 @@
 //! A reply is a comment with a parent, not a separate table: threading is a
 //! pointer, and a schema that makes replies special makes every query special.
 
+use crate::sql::{flag, text};
 use crate::{Result, StoreError};
 use tokio_postgres::{Client, Row};
 
@@ -51,12 +52,12 @@ pub async fn create_comment(
     via_agent: bool,
 ) -> Result<Comment> {
     let row = client
-        .query_one(
+        .query_typed_one(
             &format!(
                 r#"INSERT INTO comment (id, "fileId", "authorId", body, "nodeId", "parentId", "viaAgent")
                    VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING {COLUMNS}"#
             ),
-            &[&id, &file_id, &author_id, &body, &node_id, &parent_id, &via_agent],
+            &[text(&id), text(&file_id), text(&author_id), text(&body), text(&node_id), text(&parent_id), flag(&via_agent)],
         )
         .await?;
     Ok(map(&row))
@@ -68,13 +69,13 @@ pub async fn create_comment(
 /// [`StoreError::Database`].
 pub async fn list_comments(client: &Client, file_id: &str) -> Result<Vec<Comment>> {
     let rows = client
-        .query(
+        .query_typed(
             &format!(
                 r#"SELECT {COLUMNS} FROM comment
                     WHERE "fileId" = $1 AND "deletedAt" IS NULL
                     ORDER BY "createdAt" ASC"#
             ),
-            &[&file_id],
+            &[text(&file_id)],
         )
         .await?;
     Ok(rows.iter().map(map).collect())
@@ -84,13 +85,13 @@ pub async fn list_comments(client: &Client, file_id: &str) -> Result<Vec<Comment
 /// [`StoreError::NotFound`].
 pub async fn resolve_comment(client: &Client, id: &str, by: &str) -> Result<Comment> {
     let row = client
-        .query_opt(
+        .query_typed_opt(
             &format!(
                 r#"UPDATE comment SET "resolvedAt" = now(), "resolvedBy" = $2, "updatedAt" = now()
                     WHERE id = $1 AND "deletedAt" IS NULL
                 RETURNING {COLUMNS}"#
             ),
-            &[&id, &by],
+            &[text(&id), text(&by)],
         )
         .await?
         .ok_or(StoreError::NotFound)?;
