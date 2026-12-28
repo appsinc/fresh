@@ -327,9 +327,16 @@ describe("resolving an access token to its caller", () => {
     const { access_token } = await connect("tampered@example.test", FIRST_PARTY);
 
     const [header, payload, signature] = access_token.split(".");
-    // Flip one character of the signature. Everything else is byte-identical,
-    // which is the point: only the signature says this token is ours.
-    const flipped = `${signature!.slice(0, -1)}${signature!.at(-1) === "A" ? "B" : "A"}`;
+    // Flip a character in the **middle**. The last base64url character of a
+    // 64-byte Ed25519 signature carries only two significant bits — the rest
+    // is padding that `jose` ignores — so changing it can leave the signature
+    // byte-identical and the token still valid. This test did exactly that
+    // and passed by luck until it did not.
+    const at = Math.floor(signature!.length / 2);
+    const flipped =
+      signature!.slice(0, at) +
+      (signature![at] === "A" ? "B" : "A") +
+      signature!.slice(at + 1);
     expect(await callerFor(db.pool, env, `Bearer ${header}.${payload}.${flipped}`)).toBeNull();
   });
 

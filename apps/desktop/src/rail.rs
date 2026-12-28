@@ -30,7 +30,7 @@
 use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::rail;
-use ui::control::{Emphasis, body_style, button, label_style, title_style, ui_style};
+use ui::control::{Emphasis, body_style, button, label_style, ui_style};
 use ui::tokens::{Palette, radius, space};
 
 use crate::manage::{Prompt, Shelf};
@@ -584,10 +584,4 @@ pub(crate) fn role_word(role: &str) -> String {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
         None => String::new(),
     }
-}
-
-/// The heading style, re-exported so `home` draws the same title the artboard
-/// does without importing the whole control module twice.
-pub(crate) fn heading_style() -> rune::TextStyle {
-    title_style()
 }
