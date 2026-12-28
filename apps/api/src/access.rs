@@ -17,11 +17,18 @@ pub(crate) enum Route {
     ListFiles,
     CreateFile,
     GetFile,
+    RenameFile,
     DeleteFile,
+    /// Bringing one back out of the trash.
+    RestoreFile,
+    /// What is in the trash — a read, and never a write (D-088's Archive).
+    ListArchive,
     MoveFile,
     ShareFile,
     ListFolders,
     CreateFolder,
+    RenameFolder,
+    DeleteFolder,
     /// Opening the document socket to read along.
     OpenDocumentRead,
     /// Opening it to edit.
@@ -38,6 +45,16 @@ impl Route {
         match self {
             Self::ListFiles | Self::GetFile | Self::OpenDocumentRead => Capability::FileRead,
             Self::CreateFile | Self::CreateFolder => Capability::FileCreate,
+            // Renaming a file or a project is an edit to it. Restoring is too
+            // — it changes what the workspace contains, and a role that may
+            // not edit may not undo somebody else's delete either.
+            Self::RenameFile | Self::RenameFolder | Self::RestoreFile => Capability::FileUpdate,
+            // Deleting a project is `FileDelete` and not `FileUpdate`, even
+            // though the files in it survive: the person clicking it is asking
+            // to remove something, and the capability should read the way the
+            // click does.
+            Self::DeleteFolder => Capability::FileDelete,
+            Self::ListArchive => Capability::FileRead,
             // Moving, sharing and editing are all changes to the file. Sharing
             // especially: publishing somebody else's work would otherwise be
             // an escalation a commenter could reach.
@@ -94,6 +111,7 @@ mod tests {
                 Route::ListFiles
                     | Route::GetFile
                     | Route::ListFolders
+                    | Route::ListArchive
                     | Route::OpenDocumentRead
                     | Route::McpRead
             );

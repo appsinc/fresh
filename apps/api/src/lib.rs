@@ -20,6 +20,7 @@ mod access;
 mod auth;
 mod db;
 mod limit;
+mod manage;
 mod routes;
 
 mod doc_room;
@@ -99,8 +100,16 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .get_async("/view/:token", routes::view)
         .get_async("/files/:id/move", routes::move_file)
         .post_async("/files/:id/move", routes::move_file)
+        .patch_async("/files/:id", manage::rename_file)
+        .post_async("/files/:id/restore", manage::restore_file)
+        // The trash. Its own path, because `/files/:id` would have swallowed
+        // `/files/deleted` and a flag cannot switch a list between two
+        // disjoint sets without becoming a second endpoint (D-088, D-08).
+        .get_async("/archive", manage::archive)
         .get_async("/folders", routes::list_folders)
         .post_async("/folders", routes::create_folder)
+        .patch_async("/folders/:id", manage::rename_folder)
+        .delete_async("/folders/:id", manage::delete_folder)
         // One Durable Object per document (0007-cloudflare.md), addressed by
         // the file row's documentId rather than by anything in the URL. The
         // route authorizes before the stub is reached: a DO that authorized

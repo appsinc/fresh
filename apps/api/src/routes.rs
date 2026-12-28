@@ -18,7 +18,7 @@ use worker::{Method, Request, RequestInit, Response, Result, RouteContext};
 ///
 /// Returns the error response rather than an error type so each route is a
 /// single `?`-free match, which is what keeps them readable.
-async fn ready(
+pub(crate) async fn ready(
     req: &Request,
     ctx: &RouteContext<()>,
     route: Route,
@@ -52,14 +52,14 @@ async fn ready(
     }
 }
 
-fn error_response(status: u16, message: &str) -> Response {
+pub(crate) fn error_response(status: u16, message: &str) -> Response {
     Response::from_json(&serde_json::json!({ "error": message }))
         .map(|r| r.with_status(status))
         .unwrap_or_else(|_| Response::error("internal error", 500).unwrap())
 }
 
 /// Where the caller is acting: their workspace, or their personal space.
-fn owner_of(authed: &Authenticated) -> Owner {
+pub(crate) fn owner_of(authed: &Authenticated) -> Owner {
     match &authed.caller.workspace_id {
         Some(id) => Owner::Workspace(id.clone()),
         None => Owner::Personal(authed.caller.user_id.clone()),
@@ -70,7 +70,7 @@ fn owner_of(authed: &Authenticated) -> Owner {
 ///
 /// Telling an unauthorized caller that a file *exists* is the one bit of
 /// information they should not get — it turns an id guess into a confirmation.
-fn store_error(err: &StoreError) -> Response {
+pub(crate) fn store_error(err: &StoreError) -> Response {
     match err {
         StoreError::NotFound | StoreError::Forbidden => error_response(404, "not found"),
         StoreError::Database(e) => {
@@ -80,7 +80,7 @@ fn store_error(err: &StoreError) -> Response {
     }
 }
 
-fn file_json(file: &store::File) -> serde_json::Value {
+pub(crate) fn file_json(file: &store::File) -> serde_json::Value {
     serde_json::json!({
         "id": file.id,
         "name": file.name,
@@ -98,12 +98,26 @@ pub(crate) async fn list(req: Request, ctx: RouteContext<()>) -> Result<Response
         Err(response) => return Ok(response),
     };
 
-    let folder = req
-        .url()?
-        .query_pairs()
-        .find(|(k, _)| k == "folder")
-        .map(|(_, v)| v.into_owned());
-    match store::list_files(&client, &owner_of(&authed), folder.as_deref()).await {
+    let url = req.url()?;
+    let param = |key: &str| {
+        url.query_pairs()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.into_owned())
+    };
+    let folder = param("folder");
+    // `?q=` searches the whole workspace rather than the folder filter, which
+    // is what a person expects of a search box in a sidebar: they are looking
+    // for the file they cannot find, and it is by definition not where they
+    // are looking (D-088, D-10).
+    let query = param("q")
+        .map(|q| q.trim().to_owned())
+        .filter(|q| !q.is_empty());
+
+    let found = match &query {
+        Some(q) => store::search_files(&client, &owner_of(&authed), q).await,
+        None => store::list_files(&client, &owner_of(&authed), folder.as_deref()).await,
+    };
+    match found {
         Ok(files) => Response::from_json(&serde_json::json!({
             "files": files.iter().map(file_json).collect::<Vec<_>>(),
         })),
