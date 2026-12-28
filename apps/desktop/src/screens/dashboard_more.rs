@@ -153,8 +153,13 @@ pub(super) fn search_results(p: Palette) -> El {
                 .key("cc")
                 .px(space::S8)
                 .gap(space::S3)
-                .child(chip("k1", "CheckoutSummary", p.agent, p))
-                .child(chip("k2", "CheckoutField", p.agent, p)),
+                // **`accent`, not `agent`.** These name components, and D-021
+                // reserves purple for agent activity alone so that purple on a
+                // screen always means *something else is editing this*. A search
+                // hit is the user's own doing. Same defect as the INSTANCE row in
+                // `editor_depth.rs`, found the same way.
+                .child(chip("k1", "CheckoutSummary", p.accent, p))
+                .child(chip("k2", "CheckoutField", p.accent, p)),
         );
     frame(
         p,

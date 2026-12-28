@@ -88,7 +88,14 @@ pub(super) fn component_instance(p: Palette) -> El {
                 .center_y()
                 .gap(space::S3)
                 .px(space::S5)
-                .child(rune::icon(&ui::icon::INSTANCE, 14.0).color(c(p.agent)))
+                // **`accent`, not `agent`.** D-021 reserves agent purple for
+                // agent activity and nothing else, which is the whole reason a
+                // purple glyph is readable as "something else is editing this".
+                // A component instance is not that, and `editor.rs` — the live
+                // version of this same row — has always drawn it in `accent`.
+                // The two disagreed for as long as both existed; D-090 made it
+                // visible by leaving the purple as the only hue on the screen.
+                .child(rune::icon(&ui::icon::INSTANCE, 14.0).color(c(p.accent)))
                 .child(text("Button · Primary").font(ui_style()).color(c(p.text))),
             section_header("o", "OVERRIDES", p),
             col()
