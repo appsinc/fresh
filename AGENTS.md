@@ -56,7 +56,7 @@ That gap is what **D-079** exists to close, and it decides what you work on — 
 | work on the canvas renderer | `docs/specs/0005-canvas-renderer.md`, `docs/specs/0003-architecture.md` |
 | rely on anything about Rune | `docs/specs/0006-rune.md` — and re-verify first, see **Re-verify Rune** |
 | work on sync, the CRDT, or versioning | `docs/specs/0008-collaboration.md` |
-| add or change an MCP tool | `docs/specs/0009-mcp-surface.md`, `docs/braindump/0012-mcp-design-lessons.md` |
+| add or change an MCP tool | `docs/specs/0009-mcp-surface.md`, `docs/braindump/0012-mcp-design-lessons.md`, and **A screen is not done until MCP can do it too** below |
 | touch the backend | `docs/specs/0007-cloudflare.md`, `docs/specs/0014-system-design.md` |
 | touch auth, teams, or tokens | `docs/specs/0014-system-design.md` (**The auth ↔ api contract**) |
 | design, build or review a screen | `docs/specs/0013-design-conventions.md`, `docs/specs/0013-v1-screens.md`, `docs/specs/0013-figma-parity.md` |
@@ -110,6 +110,51 @@ which is a better specification than our guess about what the backend will want.
 canvas is still not Rune elements (D-005), and **Testing** below still applies — a screen that
 works with no tests is not shipped either. D-079 changes what you pick up, not what counts as
 finished.
+
+## A screen is not done until MCP can do it too
+
+**Anything a person can do by hand in the client, an agent must be able to do over MCP.**
+Not an approximation of it, and not eventually — in the same todo, against the same screen,
+before that screen is called finished. We are an MCP-first design tool (D-020): a capability
+that exists only behind a mouse is a capability we have not actually shipped, because the
+other half of our audience is an agent in Claude Code or Cursor that never sees the button.
+
+This is the parity rule D-020 already implies, stated where it bites. D-020 makes Local and
+Remote MCP one surface; this makes the *client* and that surface one product. The test is
+mechanical: take the screen's inventory of actions — create, rename, move, delete, open,
+share, switch — and name the tool for each. A gap is a task in the todo, not a footnote.
+
+Two exclusions, and they are narrow. Something a person does *to look at things* — scroll,
+resize a pane, collapse a rail — has no agent equivalent and needs no tool; an agent reads
+state, it does not have a viewport. And anything v1 explicitly does not have (D-024) stays
+absent on both sides rather than appearing on one.
+
+### The tool surface is a token budget
+
+**Every tool result is paid for out of the agent's context.** A design tool is the worst
+case for this: a document is a deep tree, and the naive shape — one tool that returns
+everything about everything — can spend more of an agent's window on one call than the
+agent had planned for the whole task. Paper is the cautionary example our own users cite.
+
+So the surface is designed against a budget, and **fewer tokens is a feature of equal
+standing with correctness**:
+
+- **Return what was asked for, at the depth asked for.** A default depth, an explicit
+  `depth`, and a cap that is *documented* rather than silent. `find_nodes` capping at 200
+  without saying so is in the Paper traps table below for exactly this reason: a truncated
+  result that looks complete is worse than an error.
+- **Identifiers over payloads.** Return ids and let the agent fetch the one subtree it
+  needs. A list of 400 nodes with full styles is a list the agent cannot use.
+- **One call should answer one question.** A tool that returns a document *and* its history
+  *and* its members forces every caller to pay for the two thirds they did not want.
+- **Write tools acknowledge, they do not re-render.** After a mutation, say what changed —
+  id, version — not the whole tree back again.
+- **Say what was omitted.** `total` beside `count`, a cursor, a note that depth was
+  truncated. An agent can ask for more; it cannot know to ask when the result looks whole.
+
+Quality is not what is traded away for this. A terse result that makes the agent issue four
+more calls has saved nothing. The target is the smallest response that lets a competent
+agent take the next step without guessing.
 
 ## Docs and product workflow
 
@@ -554,6 +599,9 @@ Figma replacement. (`docs/specs/0001-product.md`, D-004)
 
 ## What NOT to do
 
+- Do not say a screen is done while something it lets a person do has no MCP tool.
+- Do not return a whole tree where an id would do — a tool result is spent from the
+  agent's context, not ours.
 - Do not say a feature is done while a test is missing, skipped or failing.
 - Do not add a test-only branch to production code to make a test pass.
 - Do not mock Postgres or a Durable Object — `docker/compose.yml` and `wrangler` run the
