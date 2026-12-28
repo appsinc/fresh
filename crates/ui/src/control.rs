@@ -59,6 +59,13 @@ pub enum Emphasis {
     Secondary,
     /// Present but quiet — toolbar and menu actions.
     Ghost,
+    /// Destructive. The one action a person should not take by accident.
+    ///
+    /// Filled rather than outlined, because the thing that makes a delete
+    /// safe is being unmistakable at a glance — and `reject` against
+    /// `on_accent` is the only pair in the palette that cannot be read as
+    /// ordinary furniture.
+    Danger,
 }
 
 /// A button. `key` is required because Rune needs stable identity across frames
@@ -69,6 +76,9 @@ pub fn button(key: &str, label: &str, emphasis: Emphasis, p: Palette) -> El {
         Emphasis::Primary => (c(p.accent), c(p.on_accent), None),
         Emphasis::Secondary => (c(p.panel), c(p.text), Some(c(p.line_strong))),
         Emphasis::Ghost => (clear(), c(p.text_dim), None),
+        // White rather than `on_accent`: `on_accent` is the dark green the
+        // accent is read against, and it disappears on crimson.
+        Emphasis::Danger => (c(p.reject), rune::Color::srgba_u8(255, 255, 255, 255), None),
     };
 
     let mut b = row()
