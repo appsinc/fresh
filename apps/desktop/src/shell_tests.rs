@@ -4,9 +4,9 @@
 //! same reason `scenes.rs` exists. Nothing here changed in the move.
 
 use super::{
-    CAPTION_H, Handled, Key, STAGE_H, STAGE_W, State, navigate, scenes::SCENES, screens::SCREENS,
-    theme,
+    CAPTION_H, Handled, STAGE_H, STAGE_W, State, navigate, scenes::SCENES, screens::SCREENS, theme,
 };
+use rune::Key;
 
 /// Both ends wrap. Without this the gallery dead-ends on D-01 and F-5,
 /// which are exactly the two screens worth flipping between.

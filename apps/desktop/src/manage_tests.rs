@@ -11,7 +11,8 @@
 
 use super::api::{FileRow, Me, Project, Workspace};
 use super::manage::{Prompt, Shelf, Sort};
-use super::{Key, State, home, navigate};
+use super::{State, home, navigate};
+use rune::Key;
 
 fn file(id: &str, name: &str, project: Option<&str>) -> FileRow {
     FileRow {
@@ -394,7 +395,7 @@ fn every_scene_renders_something_different() {
 
         let signature = format!(
             "signin={} auth={:?} canvas={} live={} place={:?} screen={} dark={:?} shelf={:?} \
-             list={} switcher={} account={} prompt={:?} typed={} selection={:?} \
+             list={} menu={:?} prompt={:?} typed={} selection={:?} \
              found={:?} archive={} members={} file={:?} splash={}/{:?} mode={} \
              projects={} files={} edits={} field={} selected={:?} sort={:?}/{}",
             s.signin,
@@ -408,8 +409,7 @@ fn every_scene_renders_something_different() {
             s.theme,
             s.shelf,
             s.list,
-            s.switcher,
-            s.account_menu,
+            s.menu,
             s.prompt,
             s.typed,
             s.selection,
@@ -524,4 +524,179 @@ fn members_are_only_asked_for_once_there_is_a_workspace_to_ask_about() {
     // Still nothing without an API client, which is the signed-out case — the
     // point is that the id is the gate, and it is checked first.
     assert!(s.api.is_none());
+}
+
+// --- the menus (D-088: every item runs) ----------------------------------
+
+use super::keys::Action;
+use super::manage::Menu;
+use super::menus::{self, Item};
+
+/// The labels a plan draws, rules dropped, so a test reads like the menu.
+fn labels(s: &State, menu: &Menu) -> Vec<String> {
+    menus::plan(s, menu)
+        .iter()
+        .filter_map(Item::label)
+        .collect()
+}
+
+const SOMEWHERE: [f32; 4] = [10.0, 10.0, 0.0, 0.0];
+
+/// **The rule that keeps a menu honest.** *Move to* offers the projects the
+/// file is not in, and never the one it is — an item that moved a file where
+/// it already is would do nothing, which is the dead control D-088 forbids.
+#[test]
+fn a_files_menu_omits_the_project_it_is_already_in() {
+    let s = shell();
+    let menu = Menu::File("f1".to_owned(), SOMEWHERE);
+    let shown = labels(&s, &menu);
+
+    assert!(
+        shown.contains(&"Move to Product".to_owned()),
+        "the other project is offered: {shown:?}"
+    );
+    assert!(
+        !shown.contains(&"Move to Drafts".to_owned()),
+        "its own project is not: {shown:?}"
+    );
+    assert!(
+        shown.contains(&"Move out of project".to_owned()),
+        "a filed file can leave its project: {shown:?}"
+    );
+}
+
+/// A file in no project has nowhere to move *out* of.
+#[test]
+fn an_unfiled_file_is_not_offered_a_way_out() {
+    let s = shell();
+    let shown = labels(&s, &Menu::File("f3".to_owned(), SOMEWHERE));
+    assert!(shown.contains(&"Move to Drafts".to_owned()));
+    assert!(shown.contains(&"Move to Product".to_owned()));
+    assert!(
+        !shown.contains(&"Move out of project".to_owned()),
+        "{shown:?}"
+    );
+}
+
+/// The trash can do one thing, so its menu says one thing. An item promising
+/// a delete-forever the product does not have would be worse than no menu.
+#[test]
+fn the_archive_menu_offers_only_restore() {
+    let s = shell();
+    let shown = labels(&s, &Menu::Archived("f1".to_owned(), SOMEWHERE));
+    assert_eq!(shown, vec!["Restore".to_owned()]);
+}
+
+/// The background offers the *other* view, never the one already on screen.
+#[test]
+fn the_background_menu_offers_the_view_you_are_not_in() {
+    let mut s = shell();
+    assert!(labels(&s, &Menu::Background(SOMEWHERE)).contains(&"List view".to_owned()));
+    s.list = true;
+    assert!(labels(&s, &Menu::Background(SOMEWHERE)).contains(&"Grid view".to_owned()));
+    assert!(!labels(&s, &Menu::Background(SOMEWHERE)).contains(&"List view".to_owned()));
+}
+
+/// A project the workspace no longer has keeps the one item that does not
+/// act on a missing row. Reachable mid-refresh, and after a delete in
+/// another window.
+#[test]
+fn a_project_that_is_gone_offers_nothing_that_would_fail() {
+    let s = shell();
+    let shown = labels(&s, &Menu::Project("ghost".to_owned(), SOMEWHERE));
+    assert_eq!(shown, vec!["New file here".to_owned()]);
+
+    let real = labels(&s, &Menu::Project("p1".to_owned(), SOMEWHERE));
+    assert!(real.contains(&"Rename".to_owned()));
+    assert!(real.contains(&"Delete project".to_owned()));
+}
+
+/// Every action a menu prints is one the keyboard can run, so the keycap
+/// beside it is a promise the table keeps.
+#[test]
+fn every_menu_action_is_a_real_binding() {
+    let s = shell();
+    let menus = [
+        Menu::File("f1".to_owned(), SOMEWHERE),
+        Menu::Background(SOMEWHERE),
+        Menu::Project("p1".to_owned(), SOMEWHERE),
+        Menu::Archived("f1".to_owned(), SOMEWHERE),
+    ];
+    for menu in &menus {
+        for item in menus::plan(&s, menu) {
+            if let Item::Run(action) = item {
+                assert!(
+                    Action::ALL.contains(&action),
+                    "{action:?} is printed but not in the table"
+                );
+            }
+        }
+    }
+}
+
+/// **Right-click selects what it is about.** Otherwise the menu describes one
+/// file while the selection bar below describes another, and the next action
+/// is wrong half the time.
+#[test]
+fn opening_a_files_menu_selects_that_file() {
+    let mut s = shell();
+    s.selection = Some("f2".to_owned());
+    s.open_context(Menu::File("f1".to_owned(), SOMEWHERE));
+    assert_eq!(s.selection.as_deref(), Some("f1"));
+
+    // And the background's menu is about no file, so it clears it.
+    s.open_context(Menu::Background(SOMEWHERE));
+    assert_eq!(s.selection, None);
+}
+
+/// Escape walks the ladder one rung per press: the menu, then the search,
+/// then the selection. Collapsing two would make the key feel like it skipped
+/// something the person could see.
+#[test]
+fn escape_closes_one_thing_at_a_time() {
+    let mut s = shell();
+    s.found = Some(("quartz".to_owned(), vec![]));
+    s.selection = Some("f1".to_owned());
+    s.menu = Some(Menu::Background(SOMEWHERE));
+
+    // `manage::keys` directly, not `navigate`: the fixture has no API client
+    // on purpose, and `navigate` routes the dashboard's keys only when there
+    // is one. The ladder is what is under test, not the routing to it.
+    super::manage::keys(&mut s, &Key::Escape);
+    assert_eq!(s.menu, None, "the menu goes first");
+    assert!(s.found.is_some(), "and nothing else with it");
+
+    super::manage::keys(&mut s, &Key::Escape);
+    assert_eq!(s.found, None, "then the search");
+    assert_eq!(s.selection.as_deref(), Some("f1"));
+
+    super::manage::keys(&mut s, &Key::Escape);
+    assert_eq!(s.selection, None, "then the selection");
+}
+
+/// Two menus open at once is a state the type cannot hold, and opening one
+/// while another is up replaces it rather than stacking.
+#[test]
+fn only_one_menu_is_ever_open() {
+    let mut s = shell();
+    s.toggle_menu(Menu::Workspace);
+    assert_eq!(s.menu, Some(Menu::Workspace));
+
+    s.toggle_menu(Menu::Account);
+    assert_eq!(s.menu, Some(Menu::Account), "the new one replaces it");
+
+    s.toggle_menu(Menu::Account);
+    assert_eq!(s.menu, None, "and the trigger closes its own menu");
+}
+
+/// Running anything closes the menu that ran it. A rename prompt opening
+/// under an still-open menu is the sort of thing nobody reports.
+#[test]
+fn running_an_action_closes_the_menu() {
+    let mut s = shell();
+    s.selection = Some("f1".to_owned());
+    s.menu = Some(Menu::File("f1".to_owned(), SOMEWHERE));
+    super::manage::run(&mut s, Action::Rename);
+    assert_eq!(s.menu, None);
+    assert_eq!(s.prompt, Some(Prompt::RenameFile("f1".to_owned())));
 }

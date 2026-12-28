@@ -76,6 +76,8 @@ GRID:grid:generic
 LIST:list:generic
 CHEVRON:chevron-down:generic
 CHEVRON_UP:chevron-up:arrows
+SWITCH:chevrons-up-down:arrows
+LOGOUT:log-out:generic
 LEARN:book-open:files
 '
 

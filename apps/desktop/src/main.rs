@@ -16,10 +16,13 @@ mod canvas_host;
 mod destinations;
 mod document;
 mod home;
+mod input;
 mod inspector;
+mod keys;
 mod live;
 mod manage;
 mod mcp;
+mod menus;
 mod rail;
 mod scenes;
 mod screens;
@@ -28,7 +31,9 @@ mod signin;
 mod splash;
 mod theme;
 
-use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, row, text};
+pub(crate) use input::{navigate, on_key};
+
+use rune::{App, AppSpec, Cx, El, Tx, col, row, text};
 use sync::NativeSocket;
 use ui::c;
 use ui::control::{body_style, label_style};
@@ -135,10 +140,8 @@ struct State {
     found: Option<(String, Vec<api::FileRow>)>,
     /// Every workspace this person belongs to (D-089).
     memberships: Vec<auth::Membership>,
-    /// Whether the workspace switcher is open.
-    switcher: bool,
-    /// Whether the account chevron's menu is open.
-    account_menu: bool,
+    /// The one overlay that is open, if any.
+    menu: Option<manage::Menu>,
     /// Whether the rail still shows the invite card. The artboard gives it a
     /// dismiss, and a card that cannot be put away nags for the life of the
     /// account.
@@ -253,8 +256,7 @@ impl Default for State {
             archive: Vec::new(),
             found: None,
             memberships: Vec::new(),
-            switcher: false,
-            account_menu: false,
+            menu: None,
             invite_card: true,
             members: Vec::new(),
             now: 0,
@@ -517,153 +519,6 @@ pub(crate) enum Handled {
     /// rebuild** — the whole of `0005-canvas-renderer.md`'s "a pan must reach
     /// stage five and nothing else".
     LiveOnly,
-}
-
-/// Returns what the key did, which is what consumes it.
-pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
-    let last = screens::SCREENS.len() - 1;
-
-    // **Typing comes first, and has to.** With a prompt open every other
-    // branch below is wrong: `d` would toggle the dashboard rather than write
-    // a `d`, `t` would flip the theme, and naming a project `td` would be
-    // impossible. A text field is a mode, and this is where the mode is.
-    if s.prompt.is_some() {
-        match key {
-            Key::Escape => s.dismiss(),
-            Key::Enter => s.commit(),
-            Key::Backspace => s.backspace(),
-            // Only what a key actually produced. A named key's `to_text` is
-            // how a tab or a return would otherwise arrive as a character.
-            Key::Text(ch) if !ch.chars().any(char::is_control) => s.typed(ch),
-            _ => return Handled::No,
-        }
-        return Handled::Commit;
-    }
-
-    // On the canvas, the arrows pan instead of changing screen. A pan is a
-    // viewport change, so it never commits.
-    if s.canvas {
-        let step = 64.0;
-        match key {
-            Key::Right => s.view.pan[0] += step,
-            Key::Left => s.view.pan[0] -= step,
-            Key::Down => s.view.pan[1] += step,
-            Key::Up => s.view.pan[1] -= step,
-            Key::Text(c) if c == "+" || c == "=" => s.view.zoom *= 1.25,
-            Key::Text(c) if c == "-" => s.view.zoom /= 1.25,
-            Key::Text(c) if c.eq_ignore_ascii_case("t") => {
-                s.theme = s.theme.next();
-                return Handled::Commit;
-            }
-            Key::Text(c) if c.eq_ignore_ascii_case("c") => {
-                s.canvas = false;
-                return Handled::Commit;
-            }
-            _ => return Handled::No,
-        }
-        return Handled::LiveOnly;
-    }
-
-    // The dashboard's own keys, before the gallery's. See `manage::keys`.
-    if s.place == Place::Dashboard
-        && s.api.is_some()
-        && let Some(handled) = manage::keys(s, key)
-    {
-        return handled;
-    }
-
-    // The way between the product's two surfaces (D-086). Before the live
-    // branch below, so it works from the editor as well as from the gallery —
-    // and only when signed in, because a dashboard with no workspace behind it
-    // is an empty screen pretending to be a product.
-    if s.api.is_some()
-        && let Key::Text(ch) = key
-        && ch.eq_ignore_ascii_case("d")
-    {
-        home::toggle(s);
-        return Handled::Commit;
-    }
-
-    // In live mode the arrows move the *selection* rather than the screen, which
-    // is what they mean in a layer panel. Everything else still passes through,
-    // so the theme key and the way out are where they always were.
-    if s.live
-        && let Some(handled) = live::live_key(s, key)
-    {
-        return handled;
-    }
-
-    match key {
-        // Wrapping at both ends matters more than it sounds: F-5 is the last
-        // screen and D-01 the first, and they are the two you most want to
-        // flip between when checking a token against its use.
-        Key::Right | Key::Down => s.screen = if s.screen == last { 0 } else { s.screen + 1 },
-        Key::Left | Key::Up => s.screen = if s.screen == 0 { last } else { s.screen - 1 },
-        Key::Home => s.screen = 0,
-        Key::End => s.screen = last,
-        Key::Text(c) if c.eq_ignore_ascii_case("t") => s.theme = s.theme.next(),
-        // The canvas is not one of the 64 designed screens, so an arrow walk
-        // never reaches it and a window opens on the default state. `--scene`
-        // does reach it, now that the `tooling` feature is on, but only for a
-        // capture — this key is how you look at it by hand.
-        Key::Text(c) if c.eq_ignore_ascii_case("c") => s.canvas = !s.canvas,
-        // The live screen is not one of the 64 either: it is D-16 driven by a
-        // document rather than by fixtures, and it changes under the keyboard.
-        Key::Text(c) if c.eq_ignore_ascii_case("e") => s.live = !s.live,
-        _ => return Handled::No,
-    }
-    Handled::Commit
-}
-
-/// Nothing in the gallery takes focus, so every key arrives here.
-fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
-    // Whatever an agent did since the last key, applied before this one is.
-    //
-    // On the key rather than on a timer because this shell has no frame hook to
-    // hang it on, and a keystroke is the moment the document is about to be read
-    // anyway. The cost is that an agent's edit lands on the next interaction
-    // rather than instantly — honest for a shell whose redraw is key-driven,
-    // and the thing to revisit when live rendering arrives.
-    let agent_ops = s.agent.drain();
-    let agent_edited = !agent_ops.is_empty();
-    if agent_edited {
-        // `receive`, not a command: these ops are already stamped and already
-        // in the log. Re-running them as commands would mint a second set.
-        s.doc.incorporate(&agent_ops);
-        s.edits += 1;
-    }
-
-    // **Chords, before anything that only sees a `Key`.** `navigate` takes a
-    // key and not a `KeyEvent` on purpose — `Tx` needs a live runtime, so the
-    // tested seam is the key alone — which means a modifier combination has to
-    // be read here. The rail advertises `⌘F`; this is what makes that true
-    // rather than a label.
-    if s.api.is_some() && !s.signin {
-        if k.is_command('f') {
-            s.place = Place::Dashboard;
-            s.ask(manage::Prompt::Search);
-            return true;
-        }
-        if k.is_command('o') && k.mods.shift {
-            home::toggle(s);
-            return true;
-        }
-    }
-
-    match navigate(s, &k.key) {
-        Handled::No => agent_edited,
-        Handled::Commit => true,
-        Handled::LiveOnly if !agent_edited => {
-            // The canvas is not built from Rune elements (D-005), so a viewport
-            // change moves nothing the *view* reads. Committing would rebuild
-            // and relayout the whole shell to draw an identical tree.
-            tx.live_only();
-            true
-        }
-        // An agent's edit *does* move what the view reads, so a pan that
-        // arrives in the same breath has to commit rather than stay live-only.
-        Handled::LiveOnly => true,
-    }
 }
 
 /// Run `job` off the UI thread and wake the shell when it answers.

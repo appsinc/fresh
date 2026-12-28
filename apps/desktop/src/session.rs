@@ -23,7 +23,7 @@ impl State {
         self.archive.clear();
         self.found = None;
         self.selection = None;
-        self.switcher = false;
+        self.menu = None;
         self.prompt = None;
         self.typed.clear();
         self.trouble = None;
@@ -75,7 +75,7 @@ impl State {
         self.found = None;
         self.archive.clear();
         self.selection = None;
-        self.switcher = false;
+        self.menu = None;
         self.shelf = crate::manage::Shelf::Files;
         self.trouble = None;
 

@@ -33,7 +33,7 @@ use ui::chrome::rail;
 use ui::control::{Emphasis, body_style, button, label_style, ui_style};
 use ui::tokens::{Palette, radius, space};
 
-use crate::manage::{Prompt, Shelf};
+use crate::manage::{Menu, Prompt, Shelf};
 use crate::screens::dashboard;
 use crate::{Place, State};
 
@@ -42,10 +42,13 @@ const LEARN_URL: &str = "https://freshdesign.ai";
 
 /// The rail: the person, search, where you are, and the workspace.
 pub(crate) fn side(s: &State, person: &str, workspace: &str, p: Palette) -> El {
-    let mut sections = vec![account(s, person, p), search_row(s, p)];
-    if s.account_menu {
-        sections.push(account_menu(p));
-    }
+    let mut sections = vec![
+        // **The workspace first.** It is the thing every other row is scoped
+        // to, and a rail that named the person first put the one global fact
+        // above the one that changes what the list below it contains.
+        switcher_trigger(s, workspace, p),
+        search_row(s, p),
+    ];
 
     sections.push(
         col()
@@ -82,10 +85,6 @@ pub(crate) fn side(s: &State, person: &str, workspace: &str, p: Palette) -> El {
             .mx(space::S2)
             .fill(c(p.line)),
     );
-    sections.push(team_header(s, workspace, p));
-    if s.switcher {
-        sections.push(switcher(s, p));
-    }
     sections.push(projects(s, p));
     sections.push(
         nav_row(
@@ -105,35 +104,33 @@ pub(crate) fn side(s: &State, person: &str, workspace: &str, p: Palette) -> El {
             st.load_archive();
         }),
     );
-    sections.push(
-        nav_row(
-            "n-settings",
-            "Settings",
-            &ui::icon::SETTINGS,
-            s.place == Place::Settings,
-            p,
-        )
-        .on_press(|st: &mut State| st.place = Place::Settings),
-    );
+    // Pushes everything below it to the bottom, as the artboard's spacer does.
+    sections.push(el().key("spacer").w_full().grow(1.0));
     if s.invite_card {
         sections.push(invite_card(p));
     }
-    // Pushes the footer to the bottom, as the artboard's spacer does.
-    sections.push(el().key("spacer").w_full().grow(1.0));
+    // **The person last.** Settings and signing out are the two things you do
+    // least often, and macOS puts the account at the bottom of a sidebar for
+    // the same reason every other tool does.
+    sections.push(account(s, person, p));
     sections.push(footer(p));
 
     rail(p, sections)
 }
 
-/// The account chip: avatar, name, and a disclosure that opens sign-out.
+/// The person, at the foot of the rail. Opens [`Menu::Account`] above itself.
 fn account(s: &State, person: &str, p: Palette) -> El {
+    let open = matches!(s.menu, Some(Menu::Account));
     row()
         .key("acct")
         .w_full()
         .h(36.0)
         .center_y()
         .gap(space::S4)
-        .px(space::S2)
+        .px(space::S3)
+        .mt(space::S4)
+        .radius(radius::CARD)
+        .fill(if open { c(p.raised) } else { ui::clear() })
         .child(
             row()
                 .key("av")
@@ -153,46 +150,16 @@ fn account(s: &State, person: &str, p: Palette) -> El {
                 .color(c(p.text))
                 .grow(1.0),
         )
+        // Points the way the menu opens. A chevron that pointed down at a
+        // menu which rises is a small lie the eye catches before the mind.
         .child(row().key("chev").center().size(10.0, 10.0).child(
-            rune::icon(&ui::icon::CHEVRON, 10.0).color(c(if s.account_menu {
+            rune::icon(&ui::icon::CHEVRON_UP, 10.0).color(c(if open {
                 p.text
             } else {
                 p.text_faint
             })),
         ))
-        .on_press(|st: &mut State| {
-            st.account_menu = !st.account_menu;
-            st.switcher = false;
-        })
-}
-
-/// What the account chevron reveals. One real action, so one row.
-fn account_menu(p: Palette) -> El {
-    col()
-        .key("acct-menu")
-        .w_full()
-        .gap(space::S1)
-        .padding(space::S2)
-        .radius(radius::CARD)
-        .fill(c(p.raised))
-        .border(1.0, c(p.line_strong))
-        .child(
-            row()
-                .key("signout")
-                .w_full()
-                .h(28.0)
-                .center_y()
-                .gap(space::S4)
-                .px(space::S3)
-                .radius(radius::CONTROL)
-                .child(
-                    text("Sign out".to_owned())
-                        .font(ui_style())
-                        .color(c(p.text))
-                        .grow(1.0),
-                )
-                .on_press(|st: &mut State| st.sign_out()),
-        )
+        .on_press(|st: &mut State| st.toggle_menu(Menu::Account))
 }
 
 /// Search, as the artboard draws it: a well with the shortcut on the right.
@@ -277,20 +244,28 @@ fn learn_row(p: Palette) -> El {
 }
 
 /// The workspace, its plan, and the control that changes it (D-089).
-fn team_header(s: &State, workspace: &str, p: Palette) -> El {
+///
+/// Keyed `team`, because [`crate::menus::workspace`] anchors to that key —
+/// the popover follows the row wherever layout puts it rather than to a
+/// number typed twice.
+fn switcher_trigger(s: &State, workspace: &str, p: Palette) -> El {
+    let open = matches!(s.menu, Some(Menu::Workspace));
     row()
         .key("team")
         .w_full()
-        .h(28.0)
+        .h(36.0)
         .center_y()
         .gap(space::S4)
-        .px(space::S4)
+        .px(space::S3)
+        .radius(radius::CARD)
+        .fill(if open { c(p.raised) } else { ui::clear() })
+        // **The one coloured thing in the rail.** See `brand::FRESH`.
         .child(
             row()
-                .key("ic")
+                .key("mark")
                 .center()
                 .size(16.0, 16.0)
-                .child(rune::icon(&ui::icon::TEAM, 16.0).color(c(p.text))),
+                .child(rune::icon(&crate::brand::FRESH, 16.0)),
         )
         .child(
             text(workspace.to_owned())
@@ -299,17 +274,22 @@ fn team_header(s: &State, workspace: &str, p: Palette) -> El {
                 .grow(1.0),
         )
         .child(plan_chip(s, p))
-        .child(row().key("chev").center().size(10.0, 10.0).child(
-            rune::icon(&ui::icon::CHEVRON, 10.0).color(c(if s.switcher {
-                p.text
-            } else {
-                p.text_faint
-            })),
-        ))
+        // A bordered control rather than a bare chevron: it is the affordance
+        // the reference puts here, and it reads as "this swaps" where a
+        // chevron alone reads as "this expands".
+        .child(
+            row()
+                .key("switch")
+                .center()
+                .size(20.0, 20.0)
+                .radius(radius::CONTROL)
+                .fill(c(p.well))
+                .border(1.0, c(p.line_strong))
+                .child(rune::icon(&ui::icon::SWITCH, 10.0).color(c(p.text_dim))),
+        )
         .on_press(|st: &mut State| {
-            st.switcher = !st.switcher;
-            st.account_menu = false;
-            if st.switcher {
+            st.toggle_menu(Menu::Workspace);
+            if matches!(st.menu, Some(Menu::Workspace)) {
                 // Re-read on opening: a workspace made elsewhere since launch
                 // should be in the list the first time it is looked at.
                 st.load_memberships();
@@ -344,93 +324,6 @@ fn plan_chip(s: &State, p: Palette) -> El {
         )
 }
 
-/// **D-06a** — every workspace this person belongs to, and a new one.
-fn switcher(s: &State, p: Palette) -> El {
-    let current = s.workspace.me.workspace.clone().unwrap_or_default();
-    let mut menu = col()
-        .key("switcher")
-        .w_full()
-        .gap(space::S1)
-        .padding(space::S2)
-        .radius(radius::CARD)
-        .fill(c(p.raised))
-        .border(1.0, c(p.line_strong));
-
-    for membership in &s.memberships {
-        let id = membership.id.clone();
-        let on = membership.name == current;
-        menu = menu.child(
-            row()
-                .key(&membership.id)
-                .w_full()
-                .h(28.0)
-                .center_y()
-                .gap(space::S4)
-                .px(space::S3)
-                .radius(radius::CONTROL)
-                .fill(if on { c(p.well) } else { ui::clear() })
-                // A fixed lane whether or not the tick is drawn, so the names
-                // line up — the one thing a switcher must get right.
-                .child(row().key("tick").center().size(14.0, 14.0).child(if on {
-                    rune::icon(&ui::icon::CONFIRM, 14.0).color(c(p.accent))
-                } else {
-                    el().key("gap").size(14.0, 14.0)
-                }))
-                .child(
-                    text(membership.name.clone())
-                        .font(ui_style())
-                        .color(c(if on { p.text } else { p.text_dim }))
-                        .grow(1.0),
-                )
-                .child(
-                    text(role_word(&membership.role))
-                        .font(label_style())
-                        .color(c(p.text_faint)),
-                )
-                .on_press(move |st: &mut State| {
-                    if on {
-                        st.switcher = false;
-                    } else {
-                        st.switch_workspace(id.clone());
-                    }
-                }),
-        );
-    }
-
-    menu.child(
-        el().key("rule")
-            .w_full()
-            .h(1.0)
-            .my(3.0)
-            .mx(space::S3)
-            .fill(c(p.line)),
-    )
-    .child(
-        row()
-            .key("ws-new")
-            .w_full()
-            .h(28.0)
-            .center_y()
-            .gap(space::S4)
-            .px(space::S3)
-            .radius(radius::CONTROL)
-            .child(
-                row()
-                    .key("ic")
-                    .center()
-                    .size(14.0, 14.0)
-                    .child(rune::icon(&ui::icon::ADD, 14.0).color(c(p.accent))),
-            )
-            .child(
-                text("New workspace".to_owned())
-                    .font(ui_style())
-                    .color(c(p.accent))
-                    .grow(1.0),
-            )
-            .on_press(|st: &mut State| st.ask(Prompt::NewWorkspace)),
-    )
-}
-
 /// `Files`, then the projects inside it, then the way to make one.
 fn projects(s: &State, p: Palette) -> El {
     let mut list = col().key("projects").w_full().gap(space::S1).child(
@@ -453,16 +346,19 @@ fn projects(s: &State, p: Palette) -> El {
         let id = project.id.clone();
         let rename = project.id.clone();
         let delete = project.id.clone();
+        let menu_id = project.id.clone();
         let on = s.shelf == Shelf::Files && s.project.as_deref() == Some(project.id.as_str());
         list = list.child(
-            nav_row(&project.id, &project.name, &ui::icon::FOLDER, on, p).on_press(
-                move |st: &mut State| {
+            nav_row(&project.id, &project.name, &ui::icon::FOLDER, on, p)
+                .on_press(move |st: &mut State| {
                     st.place = Place::Dashboard;
                     st.shelf = Shelf::Files;
                     st.project = Some(id.clone());
                     st.found = None;
-                },
-            ),
+                })
+                .on_secondary_press(move |st: &mut State, at, _| {
+                    st.open_context(Menu::Project(menu_id.clone(), crate::menus::at(at.x, at.y)));
+                }),
         );
         // A project's actions appear under the project it is filtered to —
         // the rail has no room for three buttons on every row, and the open
@@ -525,14 +421,14 @@ fn invite_card(p: Palette) -> El {
         .border(1.0, c(p.line))
         .child(
             row().key("t").w_full().gap(space::S3).child(
-                text("Add members to your team".to_owned())
+                text("Collaborate with your team".to_owned())
                     .font(body_style())
                     .color(c(p.text))
                     .grow(1.0),
             ),
         )
         .child(
-            text("Better with others. Invite your colleagues to collaborate.".to_owned())
+            text("Invite your teammates to design, review and ship in one place.".to_owned())
                 .font(label_style())
                 .color(c(p.text_dim))
                 .wrap(),

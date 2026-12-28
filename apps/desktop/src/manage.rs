@@ -45,6 +45,33 @@ pub(crate) enum Task {
     Switched(Box<auth::Session>),
 }
 
+/// Which overlay is open, and what it is about.
+///
+/// **One field rather than a flag per menu.** Two menus open at once is a bug
+/// a person sees immediately, and with a flag each it is a bug every new
+/// handler has to remember not to write. Here it cannot be expressed.
+///
+/// The context menus carry the window point they were opened at, because
+/// `El::anchored_rect` positions a menu at a rect and a right-click gives a
+/// point — a menu that opened anywhere but under the cursor would feel broken
+/// however correct its contents.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Menu {
+    /// The workspace switcher, under the rail's top row.
+    Workspace,
+    /// The account menu, above the rail's bottom row.
+    Account,
+    /// A file's menu, at the point it was opened.
+    File(String, [f32; 4]),
+    /// A project's menu.
+    Project(String, [f32; 4]),
+    /// The file area's own menu, where there is no file under the cursor.
+    Background([f32; 4]),
+    /// An archived file's menu. Separate from [`Menu::File`] because the only
+    /// thing you can do with a deleted file is bring it back.
+    Archived(String, [f32; 4]),
+}
+
 /// What is being typed, and what will happen when it is.
 ///
 /// A text prompt rather than an inline edit: the shell routes keys to one
@@ -247,8 +274,35 @@ impl State {
         });
     }
 
+    /// Open this menu, or close it when it is the one already open.
+    ///
+    /// The toggle is here rather than in each caller so "clicking the open
+    /// trigger closes it" cannot be forgotten by one of them.
+    pub(crate) fn toggle_menu(&mut self, menu: Menu) {
+        self.menu = if self.menu.as_ref() == Some(&menu) {
+            None
+        } else {
+            Some(menu)
+        };
+    }
+
+    /// Open a context menu, and make its subject the selection.
+    ///
+    /// **Selecting first is the point.** A right-click that left the previous
+    /// selection alone would show a menu about one file while the bar below
+    /// describes another, and whichever one the next action used would be
+    /// wrong half the time.
+    pub(crate) fn open_context(&mut self, menu: Menu) {
+        match &menu {
+            Menu::File(id, _) | Menu::Archived(id, _) => self.selection = Some(id.clone()),
+            Menu::Background(_) => self.selection = None,
+            Menu::Project(..) | Menu::Workspace | Menu::Account => {}
+        }
+        self.menu = Some(menu);
+    }
+
     pub(crate) fn switch_workspace(&mut self, id: String) {
-        self.switcher = false;
+        self.menu = None;
         self.auth_task(move |token| {
             auth::switch_workspace(&token, &id).map(|s| Task::Switched(Box::new(s)))
         });
@@ -318,7 +372,7 @@ impl State {
             _ => String::new(),
         };
         self.prompt = Some(prompt);
-        self.switcher = false;
+        self.menu = None;
     }
 
     /// Stop typing and change nothing.
@@ -447,10 +501,12 @@ pub(crate) fn keys(s: &mut State, key: &rune::Key) -> Option<crate::Handled> {
         .map(|f| f.id.clone())
         .collect();
     match key {
+        // **The ladder, one rung per press.** A menu, then a search, then the
+        // selection: each is something the person can see, and collapsing two
+        // of them into one Escape makes the key feel like it skipped a step.
         Key::Escape => {
-            if s.switcher || s.account_menu {
-                s.switcher = false;
-                s.account_menu = false;
+            if s.menu.is_some() {
+                s.menu = None;
             } else if s.found.is_some() {
                 s.found = None;
             } else {
@@ -458,14 +514,20 @@ pub(crate) fn keys(s: &mut State, key: &rune::Key) -> Option<crate::Handled> {
             }
             return Some(Handled::Commit);
         }
-        Key::Down | Key::Up if !shown.is_empty() => {
-            let delta: i32 = if matches!(key, Key::Down) { 1 } else { -1 };
+        // Grid is two-dimensional, so left and right move too. In list view
+        // they do nothing, because there is nothing beside a row.
+        Key::Down | Key::Up | Key::Left | Key::Right if !shown.is_empty() => {
+            let forward = matches!(key, Key::Down | Key::Right);
+            if matches!(key, Key::Left | Key::Right) && s.list {
+                return Some(Handled::No);
+            }
+            let delta: i32 = if forward { 1 } else { -1 };
             let at = s
                 .selection
                 .as_deref()
                 .and_then(|id| shown.iter().position(|f| f == id));
             let next = match at {
-                // No selection yet: down takes the first, up the last.
+                // No selection yet: forward takes the first, back the last.
                 None if delta > 0 => 0,
                 None => shown.len() - 1,
                 Some(i) => {
@@ -475,16 +537,20 @@ pub(crate) fn keys(s: &mut State, key: &rune::Key) -> Option<crate::Handled> {
                 }
             };
             s.selection = Some(shown[next].clone());
+            s.menu = None;
             return Some(Handled::Commit);
         }
-        Key::Enter => {
-            if let Some(id) = s.selection.clone()
-                && let Some(file) = crate::home::visible(s)
-                    .into_iter()
-                    .find(|f| f.id == id)
-                    .cloned()
-            {
-                s.activate(&file);
+        // The Menu key and `⇧F10`, which Rune routes here when nothing else
+        // takes them. Opens the selection's menu at no particular point, so
+        // the rail's own anchor is used instead.
+        Key::ContextMenu => {
+            if let Some(id) = s.selection.clone() {
+                let at = [0.0, 0.0, 0.0, 0.0];
+                s.menu = Some(if s.shelf == Shelf::Archive {
+                    Menu::Archived(id, at)
+                } else {
+                    Menu::File(id, at)
+                });
                 return Some(Handled::Commit);
             }
             return Some(Handled::No);
@@ -493,4 +559,62 @@ pub(crate) fn keys(s: &mut State, key: &rune::Key) -> Option<crate::Handled> {
     }
 
     None
+}
+
+/// The row the selection names, if it still exists.
+///
+/// Looked up rather than stored: a rename or a move replaces the row, and a
+/// cached copy would let a menu act on a file as it was two requests ago.
+pub(crate) fn selected_file(s: &State) -> Option<api::FileRow> {
+    let id = s.selection.as_deref()?;
+    crate::home::visible(s)
+        .into_iter()
+        .find(|f| f.id == id)
+        .cloned()
+}
+
+/// Run one of the dashboard's [`crate::keys::Action`]s.
+///
+/// Separate from [`keys`] because the same action arrives two ways — a key and
+/// a menu item — and a menu item that re-implemented the key would be the next
+/// thing to drift out of step with it.
+pub(crate) fn run(s: &mut State, action: crate::keys::Action) -> crate::Handled {
+    use crate::Handled;
+    use crate::keys::Action;
+
+    // Every action closes whatever menu invoked it. Leaving it open after a
+    // rename prompt opens underneath is the sort of thing nobody reports and
+    // everybody notices.
+    s.menu = None;
+    match action {
+        Action::NewFile => s.new_file(),
+        Action::NewProject => s.ask(Prompt::NewProject),
+        Action::Search => {
+            s.place = crate::Place::Dashboard;
+            s.ask(Prompt::Search);
+        }
+        Action::Open => {
+            let Some(file) = selected_file(s) else {
+                return Handled::No;
+            };
+            s.activate(&file);
+        }
+        Action::Rename => {
+            let Some(file) = selected_file(s) else {
+                return Handled::No;
+            };
+            s.ask(Prompt::RenameFile(file.id));
+        }
+        Action::Delete => {
+            let Some(file) = selected_file(s) else {
+                return Handled::No;
+            };
+            s.delete_file(file.id);
+        }
+        Action::GridView => s.list = false,
+        Action::ListView => s.list = true,
+        Action::Settings => s.place = crate::Place::Settings,
+        Action::Refresh => s.refresh(),
+    }
+    Handled::Commit
 }

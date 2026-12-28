@@ -216,10 +216,19 @@ fn workspace() -> crate::api::Workspace {
             email: Some("puru@dahal.me".to_owned()),
             workspace_id: Some("org_1".to_owned()),
         },
-        projects: vec![crate::api::Project {
-            id: "fold_1".to_owned(),
-            name: "Drafts".to_owned(),
-        }],
+        // Two, not one: with a single project a file's menu can only ever
+        // offer *Move out*, and a capture of it would be evidence that the
+        // *Move to* branch draws when it has never been drawn.
+        projects: vec![
+            crate::api::Project {
+                id: "fold_1".to_owned(),
+                name: "Drafts".to_owned(),
+            },
+            crate::api::Project {
+                id: "fold_2".to_owned(),
+                name: "Checkout flow".to_owned(),
+            },
+        ],
         files: ["Inventive quartz", "Unique zenith", "Optimistic castle"]
             .iter()
             .enumerate()
@@ -278,7 +287,7 @@ pub(crate) fn scene_switcher(s: &mut State) {
             role: "member".to_owned(),
         },
     ];
-    s.switcher = true;
+    s.menu = Some(crate::manage::Menu::Workspace);
 }
 
 /// **D-06b** — one file chosen, with what can be done to it.
@@ -337,7 +346,37 @@ pub(crate) fn scene_sorted(s: &mut State) {
 /// The rail's account menu, open.
 pub(crate) fn scene_account(s: &mut State) {
     scene_home(s);
-    s.account_menu = true;
+    s.menu = Some(crate::manage::Menu::Account);
+}
+
+/// A file's context menu, where a right-click on the first card opens it.
+///
+/// The point is the card's own, so the capture shows the menu where a person
+/// would actually have put it rather than floating in the corner.
+pub(crate) fn scene_menu_file(s: &mut State) {
+    scene_home(s);
+    let id = s.workspace.files[0].id.clone();
+    s.open_context(crate::manage::Menu::File(id, [420.0, 300.0, 0.0, 0.0]));
+}
+
+/// A project's menu, from the rail.
+pub(crate) fn scene_menu_project(s: &mut State) {
+    scene_home(s);
+    let id = s.workspace.projects[0].id.clone();
+    s.open_context(crate::manage::Menu::Project(id, [120.0, 300.0, 0.0, 0.0]));
+}
+
+/// The menu the empty space behind the files opens.
+pub(crate) fn scene_menu_background(s: &mut State) {
+    scene_home(s);
+    s.open_context(crate::manage::Menu::Background([700.0, 480.0, 0.0, 0.0]));
+}
+
+/// The trash's one-item menu.
+pub(crate) fn scene_menu_archived(s: &mut State) {
+    scene_archive(s);
+    let id = s.archive[0].id.clone();
+    s.open_context(crate::manage::Menu::Archived(id, [520.0, 300.0, 0.0, 0.0]));
 }
 
 /// Naming a project, in the modal every name is typed into.
@@ -562,6 +601,10 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "home-invite" => scene_invite,
     "home-account" => scene_account,
     "home-sorted" => scene_sorted,
+    "home-menu-file" => scene_menu_file,
+    "home-menu-project" => scene_menu_project,
+    "home-menu-bg" => scene_menu_background,
+    "home-menu-archived" => scene_menu_archived,
 ];
 
 /// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
@@ -571,4 +614,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 60;
+pub(crate) const EXTRA_SCENES: usize = 68;

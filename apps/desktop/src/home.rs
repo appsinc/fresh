@@ -68,6 +68,19 @@ pub(crate) fn view(s: &State, p: Palette) -> El {
         .gap(space::S5)
         .child(heading(s, p));
 
+    // **Right-click on the space the files sit on.** On the column rather
+    // than on a backdrop element: a row's own handler runs first and stops
+    // here, so clicking a file opens the file's menu and clicking past the
+    // last one opens this. Only where something can be made — the trash
+    // offers nothing to create.
+    if s.shelf == Shelf::Files && s.place == Place::Dashboard {
+        content = content.on_secondary_press(|st: &mut State, at, _| {
+            st.open_context(crate::manage::Menu::Background(crate::menus::at(
+                at.x, at.y,
+            )));
+        });
+    }
+
     // Settings and the invite sheet replace the list, keeping the rail.
     if s.place == Place::Settings {
         content = content.child(settings(s, p));
@@ -109,7 +122,16 @@ fn shell(s: &State, person: &str, workspace: &str, content: El, p: Palette) -> E
         .child(window_tab_bar(
             p,
             vec![
-                tab("t-home", "Dashboard", true, p),
+                // **It has a handler because it needs one.** From Settings or
+                // the members sheet this tab is the way back to the files,
+                // and without one it was a control that did nothing from the
+                // two places you most want to press it (D-088).
+                tab("t-home", "Dashboard", s.place == Place::Dashboard, p).on_press(
+                    |st: &mut State| {
+                        st.place = Place::Dashboard;
+                        st.menu = None;
+                    },
+                ),
                 tab(
                     "t-file",
                     s.file.as_ref().map_or("Editor", |f| f.name.as_str()),
@@ -142,6 +164,15 @@ fn shell(s: &State, person: &str, workspace: &str, content: El, p: Palette) -> E
                 .child(el().key("rail-edge").w(1.0).h_full().fill(c(p.line)))
                 .child(content),
         );
+
+    // **The menu goes on the screen root, not in the rail.** `El::anchored`
+    // only escapes its clipping ancestors from here, and the whole point of
+    // the popovers is that they float over the content instead of shoving the
+    // rail's rows down (`menus`).
+    let screen = match crate::menus::open(s, p) {
+        Some(overlay) => screen.child(overlay),
+        None => screen,
+    };
 
     // The naming modal, over everything, in D-14's shape.
     match s.prompt.as_ref() {
@@ -329,7 +360,13 @@ fn grid(s: &State, files: &[&api::FileRow], p: Palette) -> El {
         if chosen {
             cell = cell.border(1.0, c(p.accent));
         }
-        grid = grid.child(cell.on_press(move |st: &mut State| st.choose(&id)));
+        let menu_id = file.id.clone();
+        grid = grid.child(
+            cell.on_press(move |st: &mut State| st.choose(&id))
+                .on_secondary_press(move |st: &mut State, at, _| {
+                    st.open_context(crate::menus::row_menu(st, &menu_id, at.x, at.y));
+                }),
+        );
     }
     grid
 }
@@ -375,6 +412,7 @@ fn table(s: &State, files: &[&api::FileRow], p: Palette) -> El {
         let id = file.id.clone();
         let chosen = s.selection.as_deref() == Some(file.id.as_str());
         let open = (*file).clone();
+        let menu_id = file.id.clone();
         rows = rows
             .child(
                 row()
@@ -409,7 +447,10 @@ fn table(s: &State, files: &[&api::FileRow], p: Palette) -> El {
                             .child(rune::icon(&ui::icon::MORE, 14.0).color(c(p.text_faint)))
                             .on_press(move |st: &mut State| st.choose(&id)),
                     )
-                    .on_press(move |st: &mut State| st.activate(&open)),
+                    .on_press(move |st: &mut State| st.activate(&open))
+                    .on_secondary_press(move |st: &mut State, at, _| {
+                        st.open_context(crate::menus::row_menu(st, &menu_id, at.x, at.y));
+                    }),
             )
             .child(el().key(format!("rule{i}")).w_full().h(1.0).fill(c(p.line)));
     }

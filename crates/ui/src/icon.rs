@@ -379,6 +379,18 @@ pub static CHEVRON_UP: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g transform="rotate(-90 8 8)">    <path d="M5.875 3.75 L10.125 8 L5.875 12.25"/>  </g></svg>"##,
 );
 
+/// `arrows/chevrons-up-down`
+pub static SWITCH: Icon = Icon::svg(
+    "chevrons-up-down",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M4.75 6 L8 2.75 L11.25 6"/>    <path d="M4.75 10 L8 13.25 L11.25 10"/>  </g></svg>"##,
+);
+
+/// `generic/log-out`
+pub static LOGOUT: Icon = Icon::svg(
+    "log-out",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M6.25 2.25 L4.75 2.25 C3.922 2.25 3.25 2.922 3.25 3.75 L3.25 12.25 C3.25 13.078 3.922 13.75 4.75 13.75 L6.25 13.75"/>    <line x1="6.75" y1="8" x2="13.5" y2="8"/>    <path d="M10.5 5 L13.5 8 L10.5 11"/>  </g></svg>"##,
+);
+
 /// `files/book-open`
 pub static LEARN: Icon = Icon::svg(
     "book-open",
@@ -448,6 +460,8 @@ pub static ALL: &[&Icon] = &[
     &LIST,
     &CHEVRON,
     &CHEVRON_UP,
+    &SWITCH,
+    &LOGOUT,
     &LEARN,
 ];
 

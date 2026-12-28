@@ -14,6 +14,20 @@
 
 use rune::Icon;
 
+/// **Ours**, which is why it is here and not in `ui::icon`: that module is the
+/// IconMCP registry and every glyph in it is a line drawing that takes the
+/// surrounding text colour. This is the published mark from `assets/`
+/// (`Transparent/favicon.svg`), gradients and all, and it is the one object in
+/// the rail that keeps its own colour — the same exemption D-090 gives a
+/// collaborator's presence hue, for the same reason: it is an identity rather
+/// than emphasis.
+///
+/// The gradient ids are prefixed so they cannot collide with another icon's.
+pub(crate) static FRESH: Icon = Icon::svg(
+    "fresh",
+    r##"<svg viewBox="0 0 100 100" fill="none"><defs><radialGradient id="fresh-glow" cx="0.57" cy="0.57" r="0.69"><stop offset="0" stop-color="#F7FF9D"/><stop offset="0.26" stop-color="#D4FF36"/><stop offset="0.43" stop-color="#96FF27"/><stop offset="0.6" stop-color="#2EFF6D"/><stop offset="0.75" stop-color="#00FBA4"/><stop offset="0.91" stop-color="#00C8B8"/><stop offset="1" stop-color="#00A5B6"/></radialGradient><radialGradient id="fresh-dot" cx="0.4" cy="0.23" r="0.88"><stop offset="0" stop-color="#F4FF8D"/><stop offset="0.23" stop-color="#DEFF49"/><stop offset="0.54" stop-color="#BEFF27"/><stop offset="0.74" stop-color="#87FF3F"/><stop offset="1" stop-color="#19FAA1"/></radialGradient></defs><g transform="translate(6.25 6.25) scale(0.9375)"><path fill="url(#fresh-glow)" d="M0 100V38C0 17.013 17.013 0 38 0H100L64 36H50Q36 36 36 50V64Z"/><circle cx="61" cy="61" r="16.5" fill="url(#fresh-dot)"/></g></svg>"##,
+);
+
 /// GitHub's mark. Source: github.com/logos, the Octocat glyph at 16px.
 pub(crate) static GITHUB: Icon = Icon::svg(
     "github",
