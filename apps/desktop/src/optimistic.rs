@@ -218,6 +218,22 @@ impl crate::State {
         self.workspace = crate::optimistic::fold(&self.server, &self.pending, self.now);
     }
 
+    /// Hand the local MCP server what the dashboard is now showing (D-094).
+    ///
+    /// **The folded workspace, not the server's snapshot.** An agent asking
+    /// what is in the workspace should get the same answer the person is
+    /// looking at, pending changes included — anything else would mean the
+    /// two of them disagree about a file one of them just made.
+    pub(crate) fn publish_to_agent(&self) {
+        self.agent.publish(
+            &self.memberships,
+            self.workspace.me.plan.as_deref(),
+            self.workspace.me.workspace_id.as_deref(),
+            &self.workspace,
+            &self.archive,
+        );
+    }
+
     /// A fresh snapshot from the server.
     ///
     /// Pending changes stay on top of it: a refresh that landed while a

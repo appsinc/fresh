@@ -13,18 +13,86 @@ use crate::protocol::{
     Capabilities, Implementation, PROTOCOL_VERSION, Request, Response, RpcError, ServerInfo,
     ToolsCapability,
 };
-use crate::{Host, tools};
+use crate::tool::Scope;
+use crate::workspace::{Command, Page, ProjectRow, Workspace, WorkspaceRow};
+use crate::{Host, HostError, tools};
 use serde_json::{Value, json};
 
-/// The MCP server over a [`Host`].
+/// The MCP server over a [`Host`], and optionally a
+/// [`Workspace`](crate::workspace::Workspace).
+///
+/// # Why the second host is optional
+///
+/// The Durable Object is a *document* and has no notion of a file list: it is
+/// reached by opening a file, so by the time it runs there is nothing left to
+/// look up. The Worker in front of it serves the workspace half from the
+/// product tables and forwards only document calls here. Both still show the
+/// agent one list, because the list comes from [`tools::all`] either way.
+///
+/// `NoWorkspace` is therefore not a stub for something unfinished — it is the
+/// honest shape of a host that is scoped to one document.
 #[derive(Debug)]
-pub struct Server<H: Host> {
+pub struct Server<H: Host, W: Workspace = NoWorkspace> {
     host: H,
+    workspace: W,
+}
+
+/// A host with no workspace behind it: the Durable Object's situation.
+///
+/// Every read is empty and every write is refused with a sentence that says
+/// where to go instead, rather than a silent empty answer that an agent would
+/// read as "your workspace has no files in it".
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoWorkspace;
+
+impl Workspace for NoWorkspace {
+    fn workspaces(&self) -> &[WorkspaceRow] {
+        &[]
+    }
+
+    fn projects(&self) -> &[ProjectRow] {
+        &[]
+    }
+
+    fn files(&self) -> &Page {
+        const EMPTY: &Page = &Page {
+            rows: Vec::new(),
+            total: 0,
+            next: None,
+        };
+        EMPTY
+    }
+
+    fn current(&self) -> Option<&str> {
+        None
+    }
+
+    fn stage(&mut self, _command: Command) -> Result<(), HostError> {
+        Err(HostError {
+            message: "this connection is scoped to one document; workspace tools are served \
+                      by the API, not by the document socket"
+                .to_owned(),
+        })
+    }
+
+    fn mint(&mut self, _kind: crate::workspace::Kind) -> String {
+        String::new()
+    }
 }
 
 impl<H: Host> Server<H> {
     pub const fn new(host: H) -> Self {
-        Self { host }
+        Self {
+            host,
+            workspace: NoWorkspace,
+        }
+    }
+}
+
+impl<H: Host, W: Workspace> Server<H, W> {
+    /// A server that serves both halves — what `apps/desktop` runs.
+    pub const fn with_workspace(host: H, workspace: W) -> Self {
+        Self { host, workspace }
     }
 
     pub const fn host(&self) -> &H {
@@ -33,6 +101,21 @@ impl<H: Host> Server<H> {
 
     pub const fn host_mut(&mut self) -> &mut H {
         &mut self.host
+    }
+
+    pub const fn workspace(&self) -> &W {
+        &self.workspace
+    }
+
+    pub const fn workspace_mut(&mut self) -> &mut W {
+        &mut self.workspace
+    }
+
+    /// Both hosts back, for a transport that has to carry out what they
+    /// staged. A server is one request's worth of work; this is how the
+    /// request ends.
+    pub fn into_parts(self) -> (H, W) {
+        (self.host, self.workspace)
     }
 
     /// Handle one request.
@@ -97,7 +180,16 @@ impl<H: Host> Server<H> {
             .ok_or_else(|| RpcError::invalid_params("`name` is required"))?;
         let args = params.get("arguments").cloned().unwrap_or(json!({}));
 
-        match tools::call(&mut self.host, name, &args) {
+        // **Routed on the descriptor, not on the name.** `tools::scope` is
+        // the same thing `apps/api` reads to decide where a call goes, so the
+        // two cannot disagree about which half owns a tool.
+        let result = match tools::scope(name) {
+            Some(Scope::Workspace) => tools::workspace::call(&mut self.workspace, name, &args),
+            Some(Scope::Document) => tools::document::call(&mut self.host, name, &args),
+            None => Err(tools::document::unknown(name)),
+        };
+
+        match result {
             Ok(result) => Ok(result.into_content()),
             // The tool's own structured reason travels in `data`, so an agent
             // can branch on it instead of parsing the sentence.

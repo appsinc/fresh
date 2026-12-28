@@ -22,6 +22,7 @@ mod keys;
 mod live;
 mod manage;
 mod mcp;
+mod mcp_workspace;
 mod menus;
 mod optimistic;
 mod rail;
@@ -664,6 +665,12 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= session::landing(s);
     changed |= session::workspace(s);
     changed |= manage::poll(s);
+
+    // **The agent's half of the dashboard** (D-094). Commands it staged are
+    // carried out through the same actions the buttons call, so an agent's
+    // rename is optimistic on exactly the same terms as a person's; then the
+    // fold is republished so the agent's next read sees what it just did.
+    changed |= manage::agent_commands(s);
 
     let Some(rx) = s.auth_rx.as_ref() else {
         return animating || changed;

@@ -1,4 +1,7 @@
-//! The tools, named at the level a designer thinks.
+//! The document tools: the node tree an agent reads and edits.
+//!
+//! Split from the workspace half when `tools.rs` outgrew one file. The
+//! registry in `super` is still the only list; these are its entries.
 //!
 //! **Intent, not primitives** (`0009-mcp-surface.md`). The set is closed:
 //! adding one is a decision, because every tool is something an agent will
@@ -18,18 +21,19 @@
 
 use crate::Host;
 use crate::diff::{Change, Diff};
-use crate::tool::{Tool, ToolError, ToolResult};
+use crate::tool::{Scope, Tool, ToolError, ToolResult};
 use crdt::{FracIndex, NodeId, Op, Stamp};
 use serde_json::{Map, Value, json};
 
-/// Every tool, in the order `tools/list` presents them: reads first, because
-/// an agent that mutates before it looks is the one that wrecks a file.
+/// The document tools, reads first — an agent that mutates before it looks
+/// is the one that wrecks a file.
 #[must_use]
 pub fn all() -> Vec<Tool> {
     vec![
         Tool {
             name: "get_document",
             mutates: false,
+            scope: Scope::Document,
             description: "The resolved node tree: every live node, its parent, and its \
                           properties. Start here — read before you write.",
             input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
@@ -37,6 +41,7 @@ pub fn all() -> Vec<Tool> {
         Tool {
             name: "get_node",
             mutates: false,
+            scope: Scope::Document,
             description: "One node with its properties and children.",
             input_schema: json!({
                 "type": "object",
@@ -48,6 +53,7 @@ pub fn all() -> Vec<Tool> {
         Tool {
             name: "get_tokens",
             mutates: false,
+            scope: Scope::Document,
             description: "The design token set this document is built against — colours, \
                           spacing, type. Style with these names, never with raw values.",
             input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
@@ -55,6 +61,7 @@ pub fn all() -> Vec<Tool> {
         Tool {
             name: "set_properties",
             mutates: true,
+            scope: Scope::Document,
             description: "Set one or more properties on a node, as one undoable step. \
                           Pass dryRun to see the diff without applying it.",
             input_schema: json!({
@@ -75,6 +82,7 @@ pub fn all() -> Vec<Tool> {
         Tool {
             name: "create_frame",
             mutates: true,
+            scope: Scope::Document,
             description: "Create a frame under a parent, optionally with properties. \
                           Frames are the structural unit; everything else lives inside one.",
             input_schema: json!({
@@ -91,6 +99,7 @@ pub fn all() -> Vec<Tool> {
         Tool {
             name: "move_node",
             mutates: true,
+            scope: Scope::Document,
             description: "Reparent a node. Identity survives the move, so references and \
                           comments follow it.",
             input_schema: json!({
@@ -107,6 +116,7 @@ pub fn all() -> Vec<Tool> {
         Tool {
             name: "remove_node",
             mutates: true,
+            scope: Scope::Document,
             description: "Remove a node and its descendants. Removal is permanent — undo \
                           re-creates under a new id rather than resurrecting this one.",
             input_schema: json!({
@@ -135,11 +145,18 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         "create_frame" => create_frame(host, args),
         "move_node" => move_node(host, args),
         "remove_node" => remove_node(host, args),
-        _ => Err(ToolError::BadParameter {
-            parameter: "name",
-            expected: "a known tool",
-            got: format!("{name:?}"),
-        }),
+        // Unknown here is not unknown everywhere — `super::call` tries the
+        // workspace half next, and only it can say a name is nobody's.
+        _ => Err(unknown(name)),
+    }
+}
+
+/// The error for a name this half does not serve.
+pub(crate) fn unknown(name: &str) -> ToolError {
+    ToolError::BadParameter {
+        parameter: "name",
+        expected: "a known tool",
+        got: format!("{name:?}"),
     }
 }
 
@@ -443,17 +460,4 @@ fn subtree(doc: &crdt::Document, root: NodeId) -> Vec<NodeId> {
         stack.extend(doc.children(node));
     }
     found
-}
-
-/// Whether a tool changes the document, by name.
-///
-/// The transport asks this before dispatching, so an unknown name is treated
-/// as mutating: refusing a read we do not recognise is recoverable, and
-/// allowing a write we do not recognise is not.
-#[must_use]
-pub fn mutates(name: &str) -> bool {
-    all()
-        .into_iter()
-        .find(|t| t.name == name)
-        .is_none_or(|t| t.mutates)
 }

@@ -524,9 +524,18 @@ fn reads_and_writes_are_labelled_so_a_transport_can_gate_them() {
     // `apps/api` refuses a mutating call from a viewer, and asks the crate
     // which calls mutate. A list of names kept in the app would be a second
     // source of truth that drifts the first time a tool is added.
+    // Named by what they do rather than listed, so a tool added to either
+    // half has to be classified rather than inheriting a default.
     for tool in mcp::tools::all() {
-        let expected = !matches!(tool.name, "get_document" | "get_node" | "get_tokens");
-        assert_eq!(tool.mutates, expected, "{} is labelled wrongly", tool.name);
+        let reads = tool.name.starts_with("get_")
+            || tool.name.starts_with("list_")
+            || tool.name.starts_with("search_");
+        assert_eq!(
+            tool.mutates, !reads,
+            "{} is labelled wrongly — a `get_`/`list_`/`search_` tool reads and \
+             everything else writes",
+            tool.name,
+        );
     }
 }
 

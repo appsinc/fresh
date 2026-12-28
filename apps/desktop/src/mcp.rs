@@ -70,6 +70,13 @@ struct Shared {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LocalDoc {
     shared: Arc<Mutex<Shared>>,
+    /// The workspace half of the surface (D-094).
+    ///
+    /// On the same handle because an agent sees **one** server: a transport
+    /// that had to be given two would be a transport that could be given one,
+    /// and the file tools would quietly be missing over stdio but present
+    /// over HTTP.
+    workspace: crate::mcp_workspace::LocalWorkspace,
 }
 
 impl LocalDoc {
@@ -125,9 +132,14 @@ impl LocalDoc {
     /// second request interleaving between replay and stage would build its
     /// document from a log that is about to change underneath it.
     pub(crate) fn handle(&self, request: &str) -> Option<String> {
+        // Taken before the document lock, and never while holding it: the UI
+        // thread publishes into the workspace and drains the document, so
+        // taking the two in different orders on different threads is the
+        // deadlock this ordering rules out.
+        let view = self.workspace.view();
         let mut shared = self.lock();
 
-        let mut server = Server::new(LogHost::replay(&shared.ops, AGENT_ACTOR));
+        let mut server = Server::with_workspace(LogHost::replay(&shared.ops, AGENT_ACTOR), view);
         let reply = server.handle_text(request);
 
         let staged = server.host_mut().take_pending();
@@ -135,7 +147,31 @@ impl LocalDoc {
             shared.ops.extend_from_slice(&staged);
             shared.inbox.extend_from_slice(&staged);
         }
+        drop(shared);
+        let (_, view) = server.into_parts();
+        self.workspace.commit(view);
         reply
+    }
+
+    /// Publish what the dashboard is showing, so the agent reads it.
+    ///
+    /// Called from the UI thread after every refold. See
+    /// `mcp_workspace::LocalWorkspace::publish`.
+    pub(crate) fn publish(
+        &self,
+        memberships: &[crate::auth::Membership],
+        plan: Option<&str>,
+        current: Option<&str>,
+        workspace: &crate::api::Workspace,
+        archive: &[crate::api::FileRow],
+    ) {
+        self.workspace
+            .publish(memberships, plan, current, workspace, archive);
+    }
+
+    /// Workspace commands the agent staged, taken once by the UI thread.
+    pub(crate) fn commands(&self) -> Vec<mcp::workspace::Command> {
+        self.workspace.drain()
     }
 
     /// How many ops the log holds. For tests and diagnostics.

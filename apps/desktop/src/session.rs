@@ -111,9 +111,6 @@ impl State {
     /// whichever project the dashboard is showing, because that is where the
     /// person is looking.
     pub(crate) fn new_file(&mut self) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
         // **The card is on screen before this function returns** (D-093).
         // The id is ours, so the row it draws and the row the server stores
         // are the same row — no temporary id, nothing to remap.
@@ -128,6 +125,20 @@ impl State {
         getrandom::fill(&mut seed).expect("the os random source");
         let name = ids::file_name(u128::from_le_bytes(seed));
         let project = self.project.clone();
+        self.create_file_with(id, name, project);
+    }
+
+    /// Make a file whose id and name are already decided.
+    ///
+    /// Split out of [`Self::new_file`] so an agent's `create_file` lands here
+    /// too (D-094). **The id is the caller's** — the MCP host minted it and
+    /// already returned it, so the row the agent was told about and the row
+    /// that appears have to be the same row.
+    pub(crate) fn create_file_with(&mut self, id: String, name: String, project: Option<String>) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let (id, name, project) = (id, name, project);
         self.optimistic_create_file(id.clone(), name.clone(), project.clone());
 
         // The editor still waits for the answer, and that is deliberate: the

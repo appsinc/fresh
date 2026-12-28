@@ -1,0 +1,143 @@
+//! The registry: one list, two halves.
+//!
+//! [`document`] reaches the node tree through [`Host`](crate::Host);
+//! [`workspace`] reaches files and projects through
+//! [`Workspace`](crate::workspace::Workspace). An agent sees one surface and
+//! does not know there are two, which is the point — D-094 says the client
+//! and the tool surface are one product, and a seam an agent can feel is a
+//! seam that will diverge.
+//!
+//! **The list is the only source of truth about the surface.** `mutates` and
+//! `scope` both live on the descriptor rather than in `apps/api`, because a
+//! list kept in a transport drifts the first time a tool is added — silently,
+//! and in the direction of allowing writes.
+
+pub mod document;
+pub mod workspace;
+
+use crate::tool::{Scope, Tool};
+
+/// Every tool, document first.
+///
+/// Order is what a harness shows a model, and the document tools are the
+/// ones an agent reaches for after it has found a file. Reads come before
+/// writes within each half for the same reason.
+#[must_use]
+pub fn all() -> Vec<Tool> {
+    let mut tools = document::all();
+    tools.extend(workspace::all());
+    tools
+}
+
+/// Whether a tool changes anything, by name.
+///
+/// The transport asks before dispatching, so an unknown name counts as
+/// mutating: refusing a read we do not recognise is recoverable, and allowing
+/// a write we do not recognise is not.
+#[must_use]
+pub fn mutates(name: &str) -> bool {
+    all()
+        .into_iter()
+        .find(|t| t.name == name)
+        .is_none_or(|t| t.mutates)
+}
+
+/// Which half serves this tool.
+///
+/// `None` for a name nobody serves. The transport uses it to decide where a
+/// call goes — a document call to the file's Durable Object, a workspace call
+/// to the product tables — and must not guess from the name.
+#[must_use]
+pub fn scope(name: &str) -> Option<Scope> {
+    all().into_iter().find(|t| t.name == name).map(|t| t.scope)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Scope, all, mutates, scope};
+
+    /// **No two tools share a name.** Two halves contributing to one list is
+    /// exactly how a collision gets introduced, and `tools/list` would show
+    /// both while `call` reached only the first.
+    #[test]
+    fn every_tool_name_is_unique() {
+        let mut names: Vec<&str> = all().iter().map(|t| t.name).collect();
+        let before = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(before, names.len(), "two tools share a name");
+    }
+
+    /// Every tool says what it is for, in a sentence an agent reads before
+    /// deciding. An empty description is a tool nobody will call correctly.
+    #[test]
+    fn every_tool_describes_itself_and_its_arguments() {
+        for tool in all() {
+            assert!(
+                !tool.description.is_empty(),
+                "{} has no description",
+                tool.name
+            );
+            assert_eq!(
+                tool.input_schema.get("type").and_then(|t| t.as_str()),
+                Some("object"),
+                "{}'s schema is not an object",
+                tool.name,
+            );
+            assert_eq!(
+                tool.input_schema.get("additionalProperties"),
+                Some(&serde_json::json!(false)),
+                "{} accepts arguments it does not document",
+                tool.name,
+            );
+        }
+    }
+
+    /// An unknown name is treated as a write. Stated as a test because the
+    /// safe direction is not the obvious one, and someone will one day
+    /// "simplify" `is_none_or` into `is_some_and`.
+    #[test]
+    fn an_unknown_tool_counts_as_mutating() {
+        assert!(mutates("drop_everything"));
+        assert!(!mutates("list_files"));
+        assert!(mutates("create_file"));
+    }
+
+    /// The transport routes on this, so a name nobody serves must say so
+    /// rather than defaulting to a half that would then answer it wrongly.
+    #[test]
+    fn scope_knows_both_halves_and_admits_a_stranger() {
+        assert_eq!(scope("get_document"), Some(Scope::Document));
+        assert_eq!(scope("list_files"), Some(Scope::Workspace));
+        assert_eq!(scope("nonsense"), None);
+    }
+
+    /// **Parity, as a test** (D-094). Every action the dashboard performs has
+    /// a tool. The list is the screen's, not the surface's — deriving it from
+    /// the tools would make this test assert that the tools are the tools.
+    ///
+    /// When the dashboard grows an action, this fails until MCP grows with
+    /// it, which is the whole mechanism D-094 asks for.
+    #[test]
+    fn every_dashboard_action_has_a_tool() {
+        const ACTIONS: [(&str, &str); 10] = [
+            ("switch workspace", "list_workspaces"),
+            ("open the project list", "list_projects"),
+            ("new project", "create_project"),
+            ("rename project", "rename_project"),
+            ("see the files", "list_files"),
+            ("search", "search_files"),
+            ("new file", "create_file"),
+            ("rename file", "rename_file"),
+            ("move file into a project", "move_file"),
+            ("send to the trash", "archive_file"),
+        ];
+        let names: Vec<&str> = all().iter().map(|t| t.name).collect();
+        for (action, tool) in ACTIONS {
+            assert!(
+                names.contains(&tool),
+                "a person can {action} and an agent cannot: `{tool}` is missing",
+            );
+        }
+    }
+}
