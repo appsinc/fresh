@@ -1,4 +1,4 @@
-/* Exported from the Paper file Fresh (01MAF9NR5FA5ZFV80RWX55VNGR) on 2026-12-26
+/* Exported from the Paper file Fresh (01MAF9NR5FA5ZFV80RWX55VNGR) on 2026-12-27
  * with get_tokens(format: "tailwind").
  *
  * This file is the SOURCE. Do not hand-edit it and do not hand-edit the Rust it
@@ -6,6 +6,12 @@
  *
  * Tailwind v4 `@theme` is our variable system (D-032). A `-lt` suffix is the light
  * twin of the token without it; a token with no twin is theme-independent.
+ *
+ * **The type scale below is AHEAD of the Paper file.** It was raised on 2026-12-26
+ * to sit beside macOS; Paper still holds the old one, drawn at `--text-body: 10px`.
+ * A blind full re-export therefore REGRESSES every size here. Until Paper is
+ * brought up, re-export colours only and leave the `--text-*` / `--leading-*`
+ * block alone.
  */
 @theme {
   --color-canvas: #0D0D0E;
@@ -28,11 +34,11 @@
   --color-text-lt: #11181C;
   --color-text-dim-lt: #52525B;
   --color-text-faint-lt: #8E8E96;
-  --color-accent: #34D399;
-  --color-accent-bright: #6EE7B7;
-  --color-accent-dim: #022C22;
-  --color-accent-wash: #ECFDF5;
-  --color-accent-lt: #047857;
+  --color-accent: #ECEDEE;
+  --color-accent-bright: #FFFFFF;
+  --color-accent-dim: #FFFFFF1F;
+  --color-accent-wash: #11181C14;
+  --color-accent-lt: #11181C;
   --color-accept: #17C964;
   --color-accept-bright: #45D483;
   --color-accept-dim: #052E16;
@@ -48,7 +54,7 @@
   --color-agent-dim: #2E1065;
   --color-agent-lt: #7E22CE;
   --color-select: #0D99FF;
-  --color-on-accent: #022C22;
+  --color-on-accent: #141416;
   --color-on-accent-lt: #FFFFFF;
   --color-knob: #FFFFFF;
   --font-ui: "Inter";
