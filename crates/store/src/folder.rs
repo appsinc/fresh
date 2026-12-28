@@ -108,3 +108,87 @@ pub async fn folder_belongs_to(client: &Client, folder_id: &str, owner: &Owner) 
         Err(StoreError::Forbidden)
     }
 }
+
+/// One folder, if it is not in the trash.
+///
+/// # Errors
+/// [`StoreError::NotFound`] when absent or deleted.
+pub async fn get_folder(client: &Client, id: &str) -> Result<Folder> {
+    let row = client
+        .query_opt(
+            &format!(r#"SELECT {COLUMNS} FROM folder WHERE id = $1 AND "deletedAt" IS NULL"#),
+            &[&id],
+        )
+        .await?
+        .ok_or(StoreError::NotFound)?;
+    Ok(map(&row))
+}
+
+/// Rename a project.
+///
+/// # Errors
+/// [`StoreError::NotFound`].
+pub async fn rename_folder(client: &Client, id: &str, name: &str) -> Result<Folder> {
+    let row = client
+        .query_opt(
+            &format!(
+                r#"UPDATE folder SET name = $2, "updatedAt" = now()
+                    WHERE id = $1 AND "deletedAt" IS NULL
+                RETURNING {COLUMNS}"#
+            ),
+            &[&id, &name],
+        )
+        .await?
+        .ok_or(StoreError::NotFound)?;
+    Ok(map(&row))
+}
+
+/// Delete a project. **The files in it survive, unfiled.**
+///
+/// Deleting a project is filing, not destruction: a person clearing up their
+/// sidebar has not asked to lose the work inside it, and a design tool that
+/// reads that click as "delete six files" is one nobody trusts twice. So the
+/// folder goes to the trash and its files land in *All files* with no project
+/// — recoverable by dragging them back, with nothing to recover.
+///
+/// Both writes in **one transaction**. Half of this is a folder nobody can
+/// reach holding files nobody can see.
+///
+/// # Errors
+/// [`StoreError::NotFound`] when the folder is absent or already deleted.
+pub async fn delete_folder(client: &mut Client, id: &str) -> Result<()> {
+    let tx = client.transaction().await?;
+    let affected = tx
+        .execute(
+            r#"UPDATE folder SET "deletedAt" = now() WHERE id = $1 AND "deletedAt" IS NULL"#,
+            &[&id],
+        )
+        .await?;
+    if affected == 0 {
+        // Dropped rather than committed — nothing was written, and rolling
+        // back explicitly says so.
+        tx.rollback().await?;
+        return Err(StoreError::NotFound);
+    }
+    // Children first would orphan them under a folder that still exists if
+    // the second statement failed; inside one transaction the order is free,
+    // so it reads in the order a person would describe it.
+    tx.execute(
+        r#"UPDATE file SET "folderId" = NULL, "updatedAt" = now()
+            WHERE "folderId" = $1 AND "deletedAt" IS NULL"#,
+        &[&id],
+    )
+    .await?;
+    // A subfolder of a deleted folder is unreachable, so it goes too. One
+    // level, because the product has one: nesting is not a thing a person can
+    // create yet, and a recursive CTE here would be a guess about what it will
+    // mean when they can.
+    tx.execute(
+        r#"UPDATE folder SET "deletedAt" = now()
+            WHERE "parentId" = $1 AND "deletedAt" IS NULL"#,
+        &[&id],
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}

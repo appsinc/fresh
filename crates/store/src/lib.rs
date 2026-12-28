@@ -19,10 +19,13 @@ mod share;
 
 pub use comment::{Comment, create_comment, list_comments, resolve_comment};
 pub use file::{
-    File, Owner, create_file, delete_file, get_file, list_files, move_file, rename_file,
-    restore_file,
+    File, Owner, create_file, delete_file, get_file, get_file_including_deleted,
+    list_deleted_files, list_files, move_file, rename_file, restore_file, search_files,
 };
-pub use folder::{Folder, create_folder, folder_belongs_to, list_folders};
+pub use folder::{
+    Folder, create_folder, delete_folder, folder_belongs_to, get_folder, list_folders,
+    rename_folder,
+};
 pub use share::{ShareLink, create_share_link, resolve_share_link, revoke_share_link};
 
 /// Anything that can go wrong talking to the database, plus the two product

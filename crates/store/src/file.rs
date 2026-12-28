@@ -235,3 +235,99 @@ pub async fn restore_file(client: &Client, id: &str) -> Result<File> {
         .ok_or(StoreError::NotFound)?;
     Ok(map(&row))
 }
+
+/// Files matching `query` by name, newest first.
+///
+/// `ILIKE` with the term escaped, not a full-text index: the thing being
+/// searched is a short human-chosen name, and `to_tsvector` would tokenise
+/// `Inventive quartz` into words a person typing `quar` never matches. The
+/// escape matters — a name containing `%` is a name, and without it a search
+/// for it returns the whole workspace.
+///
+/// # Errors
+/// [`StoreError::Database`].
+pub async fn search_files(client: &Client, owner: &Owner, query: &str) -> Result<Vec<File>> {
+    let pattern = format!("%{}%", escape_like(query));
+    let rows = client
+        .query(
+            &format!(
+                r#"SELECT {COLUMNS} FROM file
+                    WHERE "deletedAt" IS NULL
+                      AND ($1::text IS NULL OR "workspaceId" = $1)
+                      AND ($2::text IS NULL OR "ownerId" = $2)
+                      AND name ILIKE $3 ESCAPE '\'
+                    ORDER BY "createdAt" DESC"#
+            ),
+            &[&owner.workspace_id(), &owner.owner_id(), &pattern],
+        )
+        .await?;
+    Ok(rows.iter().map(map).collect())
+}
+
+/// What is in the trash, most recently deleted first.
+///
+/// # Errors
+/// [`StoreError::Database`].
+pub async fn list_deleted_files(client: &Client, owner: &Owner) -> Result<Vec<File>> {
+    let rows = client
+        .query(
+            &format!(
+                r#"SELECT {COLUMNS} FROM file
+                    WHERE "deletedAt" IS NOT NULL
+                      AND ($1::text IS NULL OR "workspaceId" = $1)
+                      AND ($2::text IS NULL OR "ownerId" = $2)
+                    ORDER BY "deletedAt" DESC"#
+            ),
+            &[&owner.workspace_id(), &owner.owner_id()],
+        )
+        .await?;
+    Ok(rows.iter().map(map).collect())
+}
+
+/// One file whether or not it is in the trash.
+///
+/// [`get_file`] deliberately hides deleted rows, which is right everywhere
+/// except restore: the caller has to be allowed to look at the thing it is
+/// about to bring back, and has to be checked for owning it first.
+///
+/// # Errors
+/// [`StoreError::NotFound`].
+pub async fn get_file_including_deleted(client: &Client, id: &str) -> Result<File> {
+    let row = client
+        .query_opt(
+            &format!(r#"SELECT {COLUMNS} FROM file WHERE id = $1"#),
+            &[&id],
+        )
+        .await?
+        .ok_or(StoreError::NotFound)?;
+    Ok(map(&row))
+}
+
+/// Make a `LIKE` term match itself.
+///
+/// `%`, `_` and the escape character are wildcards; a file named `100%` is not
+/// a request for every file.
+fn escape_like(term: &str) -> String {
+    let mut out = String::with_capacity(term.len());
+    for ch in term.chars() {
+        if matches!(ch, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+#[cfg(test)]
+mod like_tests {
+    use super::escape_like;
+
+    /// The wildcards, and the escape itself — a name is a name.
+    #[test]
+    fn wildcards_in_a_name_are_not_wildcards() {
+        assert_eq!(escape_like("100%"), r"100\%");
+        assert_eq!(escape_like("a_b"), r"a\_b");
+        assert_eq!(escape_like(r"back\slash"), r"back\\slash");
+        assert_eq!(escape_like("Inventive quartz"), "Inventive quartz");
+    }
+}
