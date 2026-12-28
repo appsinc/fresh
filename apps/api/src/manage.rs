@@ -13,8 +13,7 @@
 //! outcomes are deliberately indistinguishable from outside.
 
 use crate::access::Route;
-use crate::routes::{conn, error_response, file_json, owner_of, ready, store_error};
-use store::StoreError;
+use crate::routes::{error_response, file_json, owner_of, query, ready};
 use worker::{Request, Response, Result, RouteContext};
 
 /// The longest a name may be.
@@ -64,8 +63,8 @@ fn folder_json(folder: &store::Folder) -> serde_json::Value {
 /// The document id does not change, so nothing that is open is stranded and
 /// no socket has to reconnect.
 pub(crate) async fn rename_file(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Route::RenameFile).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, Route::RenameFile).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
     let Some(id) = ctx.param("id") else {
@@ -77,22 +76,20 @@ pub(crate) async fn rename_file(mut req: Request, ctx: RouteContext<()>) -> Resu
         Err(message) => return Ok(error_response(400, message)),
     };
 
-    match store::get_file(&client, id).await {
-        Ok(file) if file.owner == owner_of(&authed) => {
-            // A second query needs a second connection (D-091).
-            let client = match conn(&ctx).await {
-                Ok(c) => c,
-                Err(response) => return Ok(response),
-            };
-            match store::rename_file(&client, id, &name).await {
-                Ok(file) => Response::from_json(&file_json(&file)),
-                Err(e) => Ok(store_error(&e)),
-            }
-        }
-        Ok(_) | Err(StoreError::NotFound | StoreError::Forbidden) => {
-            Ok(error_response(404, "not found"))
-        }
-        Err(e) => Ok(store_error(&e)),
+    // **One query.** The owner check is a predicate inside the `UPDATE`, not a
+    // `SELECT` before it (D-091): a second query needs a second connection, an
+    // abandoned connection goes back to Hyperdrive's pool mid-conversation,
+    // and the next request to borrow it dies on `unexpected message from
+    // server`. Measured at **9 failures in 20** on this very route.
+    let target = id.clone();
+    let owner = owner_of(&authed);
+    match query(&ctx, |client| async move {
+        store::rename_file(&client, &target, &owner, &name).await
+    })
+    .await
+    {
+        Ok(file) => Response::from_json(&file_json(&file)),
+        Err(response) => Ok(response),
     }
 }
 
@@ -102,34 +99,24 @@ pub(crate) async fn rename_file(mut req: Request, ctx: RouteContext<()>) -> Resu
 /// deliberately will not do: the one caller allowed to look at a deleted row
 /// is the one about to bring it back, and it still has to own it.
 pub(crate) async fn restore_file(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Route::RestoreFile).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, Route::RestoreFile).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
     let Some(id) = ctx.param("id") else {
         return Ok(error_response(400, "missing file id"));
     };
 
-    match store::get_file_including_deleted(&client, id).await {
-        Ok(file) if file.owner == owner_of(&authed) => {
-            let client = match conn(&ctx).await {
-                Ok(c) => c,
-                Err(response) => return Ok(response),
-            };
-            match store::restore_file(&client, id).await {
-                Ok(file) => Response::from_json(&file_json(&file)),
-                // Already restored: not an error worth a 404, because the
-                // caller's intent — "this file should be in my workspace" —
-                // is satisfied. Idempotent on purpose; two clicks on a slow
-                // network is the common case, not a bug report.
-                Err(StoreError::NotFound) => Response::from_json(&file_json(&file)),
-                Err(e) => Ok(store_error(&e)),
-            }
-        }
-        Ok(_) | Err(StoreError::NotFound | StoreError::Forbidden) => {
-            Ok(error_response(404, "not found"))
-        }
-        Err(e) => Ok(store_error(&e)),
+    // One query, owner checked inside it (D-091).
+    let target = id.clone();
+    let owner = owner_of(&authed);
+    match query(&ctx, |client| async move {
+        store::restore_file(&client, &target, &owner).await
+    })
+    .await
+    {
+        Ok(file) => Response::from_json(&file_json(&file)),
+        Err(response) => Ok(response),
     }
 }
 
@@ -139,23 +126,28 @@ pub(crate) async fn restore_file(req: Request, ctx: RouteContext<()>) -> Result<
 /// list between two disjoint sets is a second endpoint wearing the first
 /// one's name, and `/files/:id` would have swallowed `/files/deleted`.
 pub(crate) async fn archive(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Route::ListArchive).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, Route::ListArchive).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
 
-    match store::list_deleted_files(&client, &owner_of(&authed)).await {
+    let owner = owner_of(&authed);
+    match query(&ctx, |client| async move {
+        store::list_deleted_files(&client, &owner).await
+    })
+    .await
+    {
         Ok(files) => Response::from_json(&serde_json::json!({
             "files": files.iter().map(file_json).collect::<Vec<_>>(),
         })),
-        Err(e) => Ok(store_error(&e)),
+        Err(response) => Ok(response),
     }
 }
 
 /// `PATCH /folders/:id` — rename a project.
 pub(crate) async fn rename_folder(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Route::RenameFolder).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, Route::RenameFolder).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
     let Some(id) = ctx.param("id") else {
@@ -170,16 +162,16 @@ pub(crate) async fn rename_folder(mut req: Request, ctx: RouteContext<()>) -> Re
     // `folder_belongs_to` is the same check `POST /files` makes before filing
     // a new file, so a project from another workspace is a 404 here for the
     // same reason it is there.
-    if let Err(e) = store::folder_belongs_to(&client, id, &owner_of(&authed)).await {
-        return Ok(store_error(&e));
-    }
-    let client = match conn(&ctx).await {
-        Ok(c) => c,
-        Err(response) => return Ok(response),
-    };
-    match store::rename_folder(&client, id, &name).await {
+    // One query, owner checked inside it (D-091).
+    let target = id.clone();
+    let owner = owner_of(&authed);
+    match query(&ctx, |client| async move {
+        store::rename_folder(&client, &target, &owner, &name).await
+    })
+    .await
+    {
         Ok(folder) => Response::from_json(&folder_json(&folder)),
-        Err(e) => Ok(store_error(&e)),
+        Err(response) => Ok(response),
     }
 }
 
@@ -189,8 +181,8 @@ pub(crate) async fn rename_folder(mut req: Request, ctx: RouteContext<()>) -> Re
 /// has not asked to lose the work inside it, and reading that click as
 /// "delete six files" is how a tool loses trust it does not get back.
 pub(crate) async fn delete_folder(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Route::DeleteFolder).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, Route::DeleteFolder).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
     let Some(id) = ctx.param("id") else {
@@ -200,14 +192,20 @@ pub(crate) async fn delete_folder(req: Request, ctx: RouteContext<()>) -> Result
     // No ownership query before this one: the check lives inside the statement
     // (D-091), which is both the only way to stay on one connection and the
     // only way the check and the write cannot be separated.
-    match store::delete_folder(&client, id, &owner_of(&authed)).await {
+    let target = id.clone();
+    let owner = owner_of(&authed);
+    match query(&ctx, |client| async move {
+        store::delete_folder(&client, &target, &owner).await
+    })
+    .await
+    {
         Ok(()) => Response::from_json(&serde_json::json!({
             "deleted": id,
             // Said out loud because it is the surprising half, and a client
             // that redraws on this answer should not have to guess.
             "filesKept": true,
         })),
-        Err(e) => Ok(store_error(&e)),
+        Err(response) => Ok(response),
     }
 }
 
