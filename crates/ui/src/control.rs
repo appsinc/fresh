@@ -233,7 +233,7 @@ pub fn layer_row(
     // one row you are looking at is not the one row that stops telling you what
     // it is.
     //
-    // **Since D-091 the accent is ink, so this is no longer a hue difference.**
+    // **Since D-090 the accent is ink, so this is no longer a hue difference.**
     // An instance now reads as full-strength text where a frame is `text_dim`,
     // and the `INSTANCE` diamond carries the rest. That is weaker than a colour
     // and it is deliberate: the alternative was a second reserved hue, and the
