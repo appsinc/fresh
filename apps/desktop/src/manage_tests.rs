@@ -286,3 +286,57 @@ fn the_app_raises_the_bundle_it_is_built_as() {
         crate::auth::BUNDLE_ID,
     );
 }
+
+// --- the token the app is handed ------------------------------------------
+
+/// **The bug that made the whole dashboard look broken.**
+///
+/// Without an RFC 8707 resource indicator the authorization server returns an
+/// *opaque* access token. `crates/apiauth` verifies a JWT and nothing else, so
+/// every call 401'd and the screen said *This Mac is no longer signed in* to
+/// somebody who had just signed in — six features appearing to fail at once,
+/// three layers from the cause.
+#[test]
+fn an_opaque_access_token_is_refused_at_sign_in() {
+    let opaque = serde_json::json!({
+        "access_token": "pRPbSYxKFTfwtGetiMdyEzbaKkGgxbxH",
+        "expires_in": 900,
+    });
+    let err = crate::auth::session_from(&opaque, None).expect_err("an opaque token is unusable");
+    assert!(
+        matches!(err, crate::auth::AuthError::Server(_)),
+        "it must fail at sign-in, not silently on every later request",
+    );
+}
+
+/// The shape that works, proven against production before it was written:
+/// `resource=https://api.freshdesign.ai/mcp` yields this, and `GET /me`
+/// answered 200.
+#[test]
+fn a_signed_token_is_accepted() {
+    let jwt = serde_json::json!({
+        "access_token": "aaa.bbb.ccc",
+        "refresh_token": "r",
+        "expires_in": 900,
+    });
+    let session = crate::auth::session_from(&jwt, None).expect("a JWT is usable");
+    assert_eq!(session.access_token, "aaa.bbb.ccc");
+    assert_eq!(session.refresh_token.as_deref(), Some("r"));
+}
+
+/// The indicator must be the **MCP** identifier, derived from the API base.
+///
+/// The bare REST origin is refused by the server with `invalid_target: …
+/// is not configured`, because `mcp({ resource })` is what registered one.
+/// Deriving it from `api::base_url` is what keeps the local stack working
+/// without a second variable to get wrong.
+#[test]
+fn the_resource_indicator_is_the_api_with_mcp_on_it() {
+    assert_eq!(
+        crate::auth::resource(),
+        format!("{}/mcp", crate::api::base_url()),
+    );
+    if std::env::var_os("FRESH_API_URL").is_none() {
+        assert_eq!(crate::auth::resource(), "https://api.freshdesign.ai/mcp");
+    }
+}

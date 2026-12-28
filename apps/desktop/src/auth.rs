@@ -464,7 +464,7 @@ fn server(e: impl std::fmt::Display) -> AuthError {
 /// Turn a token response into a `Session`, keeping the refresh token if one
 /// came back. A refresh response may omit it, which means "keep using the one
 /// you have" — dropping it there would sign the user out an hour later.
-fn session_from(
+pub(crate) fn session_from(
     json: &serde_json::Value,
     fallback_refresh: Option<String>,
 ) -> Result<Session, AuthError> {
@@ -480,6 +480,27 @@ fn session_from(
             AuthError::Server(msg.to_owned())
         })?
         .to_owned();
+
+    // **Refuse an opaque token here rather than 401 on every screen.**
+    //
+    // The authorization server returns a signed token or an opaque one
+    // depending on the resource indicator it was sent (see `resource`). When
+    // the app sent none it got an opaque string, `crates/apiauth` refused it
+    // on every call, and the dashboard rendered itself completely — rail,
+    // search, buttons — over a workspace it could not read, saying *This Mac
+    // is no longer signed in* to somebody who had just signed in.
+    //
+    // Nothing was wrong with any of those screens. The failure was three
+    // layers away and looked like six broken features, which is exactly the
+    // shape of bug worth spending a check on: a token that is not a JWT is
+    // not a token this app can use, and saying so at sign-in costs one `if`.
+    if access_token.split('.').count() != 3 {
+        return Err(AuthError::Server(
+            "the server returned a token this app cannot use. \
+             This usually means the resource indicator was refused."
+                .to_owned(),
+        ));
+    }
 
     let refresh_token = json
         .get("refresh_token")
@@ -499,6 +520,28 @@ fn session_from(
     })
 }
 
+/// The RFC 8707 resource indicator every token request must name.
+///
+/// **Omitting it is why the dashboard was dead.** The authorization server
+/// decides between a *signed* access token and an *opaque* one from the
+/// resource being asked for: name none, and it hands back an opaque string.
+/// `crates/apiauth` verifies a JWT signature and nothing else, so every call
+/// the app made — `/me`, `/start`, `/files`, search — came back 401 and the
+/// screen said *This Mac is no longer signed in* while the person was, in
+/// fact, signed in.
+///
+/// It is the **MCP** identifier and not the REST origin, because that is the
+/// resource the server has registered (`mcp({ resource })` in
+/// `apps/auth/src/auth.ts`); asking for the bare origin is refused with
+/// `invalid_target: … is not configured`. `apps/api` accepts both audiences,
+/// so one indicator serves the REST routes and the MCP endpoint alike.
+///
+/// Derived from the API base so the local stack works without a second
+/// variable to get wrong.
+pub(crate) fn resource() -> String {
+    format!("{}/mcp", crate::api::base_url())
+}
+
 fn exchange(
     base: &str,
     client_id: &str,
@@ -506,6 +549,7 @@ fn exchange(
     verifier: &str,
     redirect: &str,
 ) -> Result<Session, AuthError> {
+    let resource = resource();
     let mut reply = ureq::post(format!("{base}/api/auth/oauth2/token"))
         .send_form([
             ("grant_type", "authorization_code"),
@@ -513,6 +557,7 @@ fn exchange(
             ("redirect_uri", redirect),
             ("client_id", client_id),
             ("code_verifier", verifier),
+            ("resource", &resource),
         ])
         .map_err(server)?;
     let json: serde_json::Value = reply.body_mut().read_json().map_err(server)?;
@@ -520,11 +565,13 @@ fn exchange(
 }
 
 fn refresh(base: &str, client_id: &str, refresh_token: &str) -> Result<Session, AuthError> {
+    let resource = resource();
     let mut reply = ureq::post(format!("{base}/api/auth/oauth2/token"))
         .send_form([
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh_token),
             ("client_id", client_id),
+            ("resource", &resource),
         ])
         .map_err(server)?;
     let json: serde_json::Value = reply.body_mut().read_json().map_err(server)?;
