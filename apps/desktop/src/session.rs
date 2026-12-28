@@ -19,6 +19,13 @@ impl State {
         self.api = None;
         self.file = None;
         self.workspace = api::Workspace::default();
+        self.memberships.clear();
+        self.archive.clear();
+        self.found = None;
+        self.selection = None;
+        self.switcher = false;
+        self.prompt = None;
+        self.typed.clear();
         self.trouble = None;
         self.signin = true;
         // Back to a local document. The socket goes with the session: a room
@@ -46,6 +53,43 @@ impl State {
             move || api.workspace()
         }));
         self.api = Some(api);
+        // The switcher needs the list before it is opened, or the first click
+        // on the workspace name shows an empty menu and fills in afterwards.
+        self.load_memberships();
+    }
+
+    /// A token for a different workspace has arrived (D-089).
+    ///
+    /// **The open file does not survive this.** It belongs to the workspace
+    /// being left, its Durable Object is addressed by a token that no longer
+    /// names that workspace, and leaving it on screen would be a canvas the
+    /// person can edit and the server will refuse. So the editor goes back to
+    /// a local document, exactly as it does at sign-out.
+    ///
+    /// Everything else scoped to a workspace goes with it: the project filter,
+    /// the search, the trash. A filter naming a project in another workspace
+    /// is a grid that is empty for a reason nobody can see.
+    pub(crate) fn switched(&mut self, session: &auth::Session) {
+        self.api = Some(api::Api::new(session.access_token.clone()));
+        self.project = None;
+        self.found = None;
+        self.archive.clear();
+        self.selection = None;
+        self.switcher = false;
+        self.shelf = crate::manage::Shelf::Files;
+        self.trouble = None;
+
+        if self.file.take().is_some() {
+            let (editor, seed) = document::seeded_with_ops();
+            self.agent.reset(&seed);
+            self.doc = client::Live::new(editor, NativeSocket::offline(), "offline");
+        }
+
+        // The rail's name comes from `/me`, which is workspace-scoped, so it
+        // has to be re-read or the switcher would say one thing and the
+        // heading another.
+        self.refresh();
+        self.load_memberships();
     }
 
     /// Ask again for what the dashboard draws.
@@ -137,7 +181,15 @@ pub(crate) fn landing(s: &mut State) -> bool {
     match rx.try_recv() {
         Ok(Ok(landing)) => {
             s.landing_rx = None;
+            // The file is opened — its socket connects and it takes the second
+            // tab — and then the dashboard is put in front of it (D-087).
+            //
+            // **Both, not either.** D-086 landed in the file and D-087 reverses
+            // that; what makes the reversal cheap is that the editor is still
+            // *there*, one click away in the tab bar, rather than a navigation
+            // away. Opening it here is what buys that.
             s.open(landing.file);
+            s.place = Place::Dashboard;
             true
         }
         Ok(Err(e)) => {

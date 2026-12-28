@@ -1,0 +1,378 @@
+//! What the dashboard *does* — D-088, the half of D-06 that is not drawing.
+//!
+//! Every control on that screen ends in one of these: rename, move, delete,
+//! restore, search, a new project, a new workspace, or switching to one. They
+//! are collected here rather than in `session.rs` because that file is about
+//! the landing and this one is about a person clicking things, and together
+//! they would be past the line cap by the end of the week.
+//!
+//! # One channel, not one per action
+//!
+//! Each of these is a blocking HTTP call on a worker thread, and the shell
+//! learns the answer by polling. The landing has its own receiver because it
+//! arrives once per sign-in; everything here shares a single [`Task`] channel.
+//! Thirteen receivers on `State` would be thirteen `try_recv` arms in `poll`
+//! that differ only in which field they clear.
+//!
+//! # Optimism, and why there is none
+//!
+//! Nothing here edits the local list and then confirms. A dashboard that shows
+//! a renamed file before the server has agreed is a dashboard that has to be
+//! able to take it back, and the honest version of taking it back is a second
+//! redraw saying something different — which is worse than a redraw that waits.
+//! These calls are a round trip to a Worker next to its database; the screen
+//! says what it is doing and then says what happened.
+
+use crate::{State, api, auth, spawn};
+
+/// What a dashboard action came back with.
+///
+/// `Done` carries no payload because most of these are followed by a refresh:
+/// the server is the list, and re-reading it is cheaper to be right about than
+/// patching a local copy.
+pub(crate) enum Task {
+    /// Something changed; re-read the workspace.
+    Done,
+    /// The trash.
+    Archive(Vec<api::FileRow>),
+    /// Files matching the search, and the term they matched.
+    Found(String, Vec<api::FileRow>),
+    /// The workspaces this person belongs to.
+    Memberships(Vec<auth::Membership>),
+    /// A new token, for a workspace that is now the active one.
+    Switched(Box<auth::Session>),
+}
+
+/// What is being typed, and what will happen when it is.
+///
+/// A text prompt rather than an inline edit: the shell routes keys to one
+/// place at a time, and the thing a person is typing into has to be
+/// unambiguous when the answer is "whatever had focus".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Prompt {
+    /// Filter the workspace by name (D-10).
+    Search,
+    /// Name a new project.
+    NewProject,
+    /// Rename the project with this id.
+    RenameProject(String),
+    /// Rename the file with this id.
+    RenameFile(String),
+    /// Name a new workspace.
+    NewWorkspace,
+}
+
+impl Prompt {
+    /// What the field asks for, above the caret.
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::Search => "Search files",
+            Self::NewProject => "Name the project",
+            Self::RenameProject(_) => "Rename project",
+            Self::RenameFile(_) => "Rename file",
+            Self::NewWorkspace => "Name the workspace",
+        }
+    }
+
+    /// What the empty field says.
+    pub(crate) fn placeholder(&self) -> &'static str {
+        match self {
+            Self::Search => "Part of a name",
+            Self::NewProject | Self::RenameProject(_) => "Project name",
+            Self::RenameFile(_) => "File name",
+            Self::NewWorkspace => "Workspace name",
+        }
+    }
+
+    /// The button that commits it, named for what it does rather than "OK".
+    pub(crate) fn verb(&self) -> &'static str {
+        match self {
+            Self::Search => "Search",
+            Self::NewProject => "Create",
+            Self::NewWorkspace => "Create",
+            Self::RenameProject(_) | Self::RenameFile(_) => "Rename",
+        }
+    }
+
+    /// Whether every keystroke should act, rather than only `Enter`.
+    ///
+    /// Search filters as you type because the result *is* the feedback. A
+    /// rename must not: renaming on every keystroke would write `D`, `De`,
+    /// `Des` to the server and leave whichever arrived last as the name.
+    pub(crate) fn live(&self) -> bool {
+        matches!(self, Self::Search)
+    }
+}
+
+/// Which list the dashboard is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shelf {
+    /// Files that exist (D-06).
+    Files,
+    /// Files in the trash, with a way back (D-08).
+    Archive,
+}
+
+impl State {
+    /// Run a dashboard action on a worker thread.
+    ///
+    /// Takes the API client by clone so the closure owns everything it needs;
+    /// does nothing when there is no client, which is the signed-out case and
+    /// not an error.
+    fn task(&mut self, job: impl FnOnce(api::Api) -> Result<Task, api::ApiError> + Send + 'static) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        self.busy = true;
+        self.trouble = None;
+        self.task_rx = Some(spawn(self.waker.clone(), move || job(api)));
+    }
+
+    /// The same, for a call that goes to `apps/auth` rather than `apps/api`.
+    ///
+    /// A separate seam because the token is the only thing the two share: one
+    /// owns identity and the other owns documents, and a helper that blurred
+    /// them would be the first step towards either reading the other's tables.
+    fn auth_task(
+        &mut self,
+        job: impl FnOnce(String) -> Result<Task, auth::AuthError> + Send + 'static,
+    ) {
+        let Some(token) = self.api.as_ref().map(|a| a.token().to_owned()) else {
+            return;
+        };
+        self.busy = true;
+        self.trouble = None;
+        self.task_rx = Some(spawn(self.waker.clone(), move || {
+            job(token).map_err(|e| api::ApiError::Refused(e.to_string()))
+        }));
+    }
+
+    // --- files ---------------------------------------------------------
+
+    pub(crate) fn rename_file(&mut self, id: String, name: String) {
+        self.task(move |api| api.rename_file(&id, &name).map(|_| Task::Done));
+    }
+
+    /// Delete a file. **To the trash**, which is why there is no confirmation:
+    /// the undo is a visible place you can go and get it back from, and a
+    /// dialog guarding a reversible action teaches people to dismiss dialogs.
+    pub(crate) fn delete_file(&mut self, id: String) {
+        // The open file going to the trash leaves the editor on a document
+        // nothing points at any more.
+        if self.file.as_ref().is_some_and(|f| f.id == id) {
+            self.file = None;
+        }
+        self.task(move |api| api.delete_file(&id).map(|_| Task::Done));
+    }
+
+    pub(crate) fn restore_file(&mut self, id: String) {
+        self.task(move |api| api.restore_file(&id).map(|_| Task::Done));
+    }
+
+    /// Move a file into a project, or out of all of them.
+    pub(crate) fn move_file(&mut self, id: String, project: Option<String>) {
+        self.task(move |api| api.move_file(&id, project.as_deref()).map(|_| Task::Done));
+    }
+
+    pub(crate) fn load_archive(&mut self) {
+        self.task(move |api| api.archive().map(Task::Archive));
+    }
+
+    pub(crate) fn search(&mut self, term: String) {
+        if term.trim().is_empty() {
+            self.found = None;
+            return;
+        }
+        self.task(move |api| {
+            api.search(&term)
+                .map(|files| Task::Found(term.clone(), files))
+        });
+    }
+
+    // --- projects ------------------------------------------------------
+
+    pub(crate) fn create_project(&mut self, name: String) {
+        self.task(move |api| api.create_folder(&name).map(|_| Task::Done));
+    }
+
+    pub(crate) fn rename_project(&mut self, id: String, name: String) {
+        self.task(move |api| api.rename_folder(&id, &name).map(|_| Task::Done));
+    }
+
+    /// Delete a project. The files in it survive, unfiled.
+    pub(crate) fn delete_project(&mut self, id: String) {
+        // The filter cannot stay pointed at a project that is gone, or the
+        // grid would be permanently empty with no way to tell why.
+        if self.project.as_deref() == Some(id.as_str()) {
+            self.project = None;
+        }
+        self.task(move |api| api.delete_folder(&id).map(|_| Task::Done));
+    }
+
+    // --- workspaces ----------------------------------------------------
+
+    pub(crate) fn load_memberships(&mut self) {
+        self.auth_task(move |token| auth::workspaces(&token).map(Task::Memberships));
+    }
+
+    pub(crate) fn create_workspace(&mut self, name: String) {
+        self.auth_task(move |token| {
+            // Created and then switched into, because a workspace you are not
+            // in is not something a person asked to make.
+            let made = auth::create_workspace(&token, &name)?;
+            auth::switch_workspace(&token, &made.id).map(|s| Task::Switched(Box::new(s)))
+        });
+    }
+
+    pub(crate) fn switch_workspace(&mut self, id: String) {
+        self.switcher = false;
+        self.auth_task(move |token| {
+            auth::switch_workspace(&token, &id).map(|s| Task::Switched(Box::new(s)))
+        });
+    }
+
+    /// Select a file, or clear the selection by choosing it again.
+    ///
+    /// Selecting is deliberately a *different* gesture from opening: the row
+    /// opens, the trailing control selects. A dashboard where the only click
+    /// both navigates away and reveals a Delete button is one people press by
+    /// accident.
+    pub(crate) fn choose(&mut self, id: &str) {
+        self.selection = match self.selection.as_deref() {
+            Some(open) if open == id => None,
+            _ => Some(id.to_owned()),
+        };
+    }
+
+    // --- the prompt ----------------------------------------------------
+
+    /// Start typing, with whatever the thing is currently called.
+    pub(crate) fn ask(&mut self, prompt: Prompt) {
+        self.typed = match &prompt {
+            // Rename opens on the current name, because the common rename is
+            // an edit of it rather than a replacement.
+            Prompt::RenameFile(id) => self
+                .workspace
+                .files
+                .iter()
+                .find(|f| &f.id == id)
+                .map(|f| f.name.clone())
+                .unwrap_or_default(),
+            Prompt::RenameProject(id) => self
+                .workspace
+                .projects
+                .iter()
+                .find(|p| &p.id == id)
+                .map(|p| p.name.clone())
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        self.prompt = Some(prompt);
+        self.switcher = false;
+    }
+
+    /// Stop typing and change nothing.
+    pub(crate) fn dismiss(&mut self) {
+        // A dismissed search has to clear its results too, or the grid stays
+        // filtered by a term with nothing on screen saying so.
+        if self.prompt.as_ref().is_some_and(|p| *p == Prompt::Search) {
+            self.found = None;
+        }
+        self.prompt = None;
+        self.typed.clear();
+    }
+
+    /// Commit what was typed.
+    pub(crate) fn commit(&mut self) {
+        let Some(prompt) = self.prompt.clone() else {
+            return;
+        };
+        let typed = self.typed.trim().to_owned();
+        // An empty name is a dismissal, not a rename to nothing. The server
+        // refuses it too — this is so the person does not have to find out
+        // from an error.
+        if typed.is_empty() && !matches!(prompt, Prompt::Search) {
+            self.dismiss();
+            return;
+        }
+
+        match prompt {
+            Prompt::Search => {
+                self.search(typed);
+                // The field stays open: a search you cannot amend is a search
+                // you have to start again.
+                return;
+            }
+            Prompt::NewProject => self.create_project(typed),
+            Prompt::RenameProject(id) => self.rename_project(id, typed),
+            Prompt::RenameFile(id) => self.rename_file(id, typed),
+            Prompt::NewWorkspace => self.create_workspace(typed),
+        }
+        self.prompt = None;
+        self.typed.clear();
+    }
+
+    /// One character of typing.
+    pub(crate) fn typed(&mut self, ch: &str) {
+        self.typed.push_str(ch);
+        self.live_search();
+    }
+
+    /// Rub one out. Characters, not bytes — a `pop` on a `String` is already
+    /// char-wise, which is the one thing that makes this safe for a name with
+    /// an accent in it.
+    pub(crate) fn backspace(&mut self) {
+        self.typed.pop();
+        self.live_search();
+    }
+
+    fn live_search(&mut self) {
+        if self.prompt.as_ref().is_some_and(Prompt::live) {
+            let term = self.typed.clone();
+            self.search(term);
+        }
+    }
+}
+
+/// Collect a finished dashboard action.
+///
+/// Called every frame from `main`'s `poll`, like the landing beside it.
+pub(crate) fn poll(s: &mut State) -> bool {
+    use std::sync::mpsc::TryRecvError;
+
+    let Some(rx) = s.task_rx.as_ref() else {
+        return false;
+    };
+    match rx.try_recv() {
+        Ok(Ok(task)) => {
+            s.task_rx = None;
+            s.busy = false;
+            match task {
+                // The server is the list. Re-reading it is cheaper to be
+                // right about than patching a local copy, and it is the only
+                // way a delete that unfiled six files shows all seven changes.
+                Task::Done => s.refresh(),
+                Task::Archive(files) => s.archive = files,
+                Task::Found(term, files) => s.found = Some((term, files)),
+                Task::Memberships(list) => s.memberships = list,
+                Task::Switched(session) => s.switched(&session),
+            }
+            true
+        }
+        Ok(Err(e)) => {
+            s.task_rx = None;
+            s.busy = false;
+            // **Local-first: not a wall.** The dashboard keeps whatever it
+            // was showing and says what failed, rather than emptying itself.
+            s.trouble = Some(e.to_string());
+            true
+        }
+        Err(TryRecvError::Empty) => false,
+        Err(TryRecvError::Disconnected) => {
+            s.task_rx = None;
+            s.busy = false;
+            s.trouble = Some("That stopped unexpectedly.".to_owned());
+            true
+        }
+    }
+}

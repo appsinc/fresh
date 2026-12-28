@@ -99,7 +99,7 @@ pub(crate) fn header(p: Palette, title: &str) -> El {
 }
 
 /// One or two letters for the avatar, from whatever the provider gave us.
-fn initials(person: &str) -> String {
+pub(crate) fn initials(person: &str) -> String {
     let mut words = person.split_whitespace();
     match (words.next(), words.next()) {
         (Some(a), Some(b)) => format!(

@@ -201,6 +201,106 @@ impl Api {
         &self.token
     }
 
+    /// One request, with a method, a path and an optional body.
+    ///
+    /// `send` and `call` predate this and are kept because they read better at
+    /// their call sites; everything the dashboard added goes through here
+    /// rather than growing a third near-copy of the same five lines.
+    pub(crate) fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, ApiError> {
+        let url = format!("{}{path}", self.base);
+        let agent = self.agent();
+        let bearer = self.bearer();
+
+        // **Two arms, not four.** `ureq` gives a body-carrying builder a
+        // different type from a bodyless one, so a single `match` over the
+        // method does not type-check — which is the library saying out loud
+        // that `GET` with a body is not a thing.
+        let sent = match (method, body) {
+            ("PATCH", Some(json)) => agent
+                .patch(&url)
+                .header("authorization", &bearer)
+                .send_json(json),
+            ("POST", Some(json)) => agent
+                .post(&url)
+                .header("authorization", &bearer)
+                .send_json(json),
+            ("POST", None) => agent
+                .post(&url)
+                .header("authorization", &bearer)
+                .send_empty(),
+            ("DELETE", _) => agent.delete(&url).header("authorization", &bearer).call(),
+            _ => agent.get(&url).header("authorization", &bearer).call(),
+        };
+        self.read(sent)
+    }
+
+    /// `PATCH /files/:id` — rename. The document id does not change, so an
+    /// open socket is not disturbed.
+    pub(crate) fn rename_file(&self, id: &str, name: &str) -> Result<FileRow, ApiError> {
+        let body = serde_json::json!({ "name": name });
+        file_row(&self.request("PATCH", &format!("/files/{id}"), Some(&body))?)
+    }
+
+    /// `DELETE /files/:id` — to the trash, never destroyed.
+    pub(crate) fn delete_file(&self, id: &str) -> Result<(), ApiError> {
+        self.request("DELETE", &format!("/files/{id}"), None)?;
+        Ok(())
+    }
+
+    /// `POST /files/:id/restore` — back out of the trash.
+    pub(crate) fn restore_file(&self, id: &str) -> Result<FileRow, ApiError> {
+        file_row(&self.request("POST", &format!("/files/{id}/restore"), None)?)
+    }
+
+    /// `POST /files/:id/move` — into a project, or out of every project.
+    ///
+    /// `None` means *no project*, which is a real destination and not a
+    /// missing argument — it is where a file lands when its project is
+    /// deleted, and the only way back out of one.
+    pub(crate) fn move_file(&self, id: &str, project: Option<&str>) -> Result<FileRow, ApiError> {
+        let body = serde_json::json!({ "folderId": project });
+        file_row(&self.request("POST", &format!("/files/{id}/move"), Some(&body))?)
+    }
+
+    /// `GET /archive` — what is in the trash.
+    pub(crate) fn archive(&self) -> Result<Vec<FileRow>, ApiError> {
+        Ok(rows(&self.request("GET", "/archive", None)?))
+    }
+
+    /// `GET /files?q=` — search the workspace by name.
+    ///
+    /// The whole workspace, not the project filter: a person searching is
+    /// looking for the file they cannot find, and it is by definition not
+    /// where they are looking.
+    pub(crate) fn search(&self, query: &str) -> Result<Vec<FileRow>, ApiError> {
+        let path = format!("/files?q={}", encode(query));
+        Ok(rows(&self.request("GET", &path, None)?))
+    }
+
+    /// `POST /folders` — a new project.
+    pub(crate) fn create_folder(&self, name: &str) -> Result<Project, ApiError> {
+        let body = serde_json::json!({ "name": name });
+        project(&self.request("POST", "/folders", Some(&body))?)
+    }
+
+    /// `PATCH /folders/:id` — rename a project.
+    pub(crate) fn rename_folder(&self, id: &str, name: &str) -> Result<Project, ApiError> {
+        let body = serde_json::json!({ "name": name });
+        project(&self.request("PATCH", &format!("/folders/{id}"), Some(&body))?)
+    }
+
+    /// `DELETE /folders/:id` — delete a project. **The files in it survive**,
+    /// unfiled, which is why this returns nothing worth looking at.
+    pub(crate) fn delete_folder(&self, id: &str) -> Result<(), ApiError> {
+        self.request("DELETE", &format!("/folders/{id}"), None)?;
+        Ok(())
+    }
+
     /// A POST with a body.
     fn send(&self, path: &str, body: &serde_json::Value) -> Result<serde_json::Value, ApiError> {
         let url = format!("{}{path}", self.base);
@@ -268,6 +368,45 @@ impl Api {
     fn bearer(&self) -> String {
         format!("Bearer {}", self.token)
     }
+}
+
+/// Every file in a `{ "files": [...] }` answer.
+///
+/// A row this build cannot read is dropped rather than failing the list: one
+/// malformed file should not make the dashboard unreachable.
+fn rows(value: &serde_json::Value) -> Vec<FileRow> {
+    value
+        .get("files")
+        .and_then(serde_json::Value::as_array)
+        .map(|list| list.iter().filter_map(|f| file_row(f).ok()).collect())
+        .unwrap_or_default()
+}
+
+/// One project, from either the bare row or a `{ "folder": ... }` wrapper.
+fn project(value: &serde_json::Value) -> Result<Project, ApiError> {
+    Ok(Project {
+        id: string(value, "id").ok_or_else(|| missing("project id"))?,
+        name: string(value, "name").ok_or_else(|| missing("project name"))?,
+    })
+}
+
+/// Percent-encode a query value.
+///
+/// Hand-written because `apps/desktop` carries no URL crate and a search box
+/// is the only thing that needs one. Everything outside the unreserved set of
+/// RFC 3986 is escaped, which is stricter than necessary and never wrong — a
+/// space must not arrive as a space, and `&` must not start a second parameter.
+fn encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 /// One file from the JSON the API returns.
