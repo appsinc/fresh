@@ -90,6 +90,10 @@ pub(crate) fn owner_of(authed: &Authenticated) -> Owner {
 pub(crate) fn store_error(err: &StoreError) -> Response {
     match err {
         StoreError::NotFound | StoreError::Forbidden => error_response(404, "not found"),
+        // 400, not 404: the caller sent something unreadable, and telling
+        // them "not found" would send them looking for a row instead of at
+        // the cursor they passed.
+        StoreError::Invalid(what) => error_response(400, &format!("`{what}` cannot be read")),
         StoreError::Database(e) => {
             // The whole chain, not just `Display`. `tokio_postgres::Error`
             // renders as the bare word `db error` and keeps Postgres's actual
@@ -691,7 +695,7 @@ pub(crate) async fn move_file(mut req: Request, ctx: RouteContext<()>) -> Result
 }
 
 /// A resource id: type prefix, then a time-sortable UUIDv7 (D-058).
-fn new_id(kind: ids::Kind) -> String {
+pub(crate) fn new_id(kind: ids::Kind) -> String {
     let mut random = [0u8; 10];
     fill_random(&mut random);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

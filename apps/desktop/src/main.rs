@@ -19,6 +19,7 @@ mod home;
 mod input;
 mod inspector;
 mod keys;
+mod listing;
 mod live;
 mod manage;
 mod mcp;
@@ -670,7 +671,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // carried out through the same actions the buttons call, so an agent's
     // rename is optimistic on exactly the same terms as a person's; then the
     // fold is republished so the agent's next read sees what it just did.
-    changed |= manage::agent_commands(s);
+    changed |= mcp_workspace::agent_commands(s);
 
     let Some(rx) = s.auth_rx.as_ref() else {
         return animating || changed;

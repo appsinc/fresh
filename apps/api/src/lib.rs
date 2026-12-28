@@ -21,6 +21,7 @@ mod auth;
 mod db;
 mod limit;
 mod manage;
+mod mcp_workspace;
 mod routes;
 
 mod doc_room;
@@ -121,6 +122,11 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         // document. The surface behind it is crates/mcp — the same one
         // apps/desktop serves locally.
         .post_async("/files/:id/mcp", routes::mcp_call)
+        // **Two endpoints, one surface** (D-094). A document lives in a
+        // Durable Object and is reached by its file's id; files, projects
+        // and workspaces are rows and belong to no document. Both return the
+        // whole tool list, so an agent learns one vocabulary.
+        .post_async("/mcp", mcp_workspace::workspace_mcp)
         .run(req, env)
         .await
 }

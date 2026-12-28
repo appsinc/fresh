@@ -52,7 +52,7 @@ pub struct File {
     pub deleted: bool,
 }
 
-fn map(row: &Row) -> File {
+pub(crate) fn map(row: &Row) -> File {
     let workspace: Option<String> = row.get("workspaceId");
     let owner_id: Option<String> = row.get("ownerId");
     File {
@@ -84,7 +84,7 @@ fn map(row: &Row) -> File {
 // One line on purpose: `\` is not an escape inside a raw string, so a line
 // continuation here puts a literal backslash into the SQL and every query
 // using it fails with a syntax error.
-const COLUMNS: &str = r#"id, "workspaceId", "ownerId", "folderId", name, "documentId", "createdBy", "deletedAt", "updatedAt""#;
+pub(crate) const COLUMNS: &str = r#"id, "workspaceId", "ownerId", "folderId", name, "documentId", "createdBy", "deletedAt", "updatedAt""#;
 
 /// Create a file and the document id its Durable Object will be named by.
 ///
@@ -394,7 +394,7 @@ pub async fn get_file_including_deleted(client: &Client, id: &str) -> Result<Fil
 ///
 /// `%`, `_` and the escape character are wildcards; a file named `100%` is not
 /// a request for every file.
-fn escape_like(term: &str) -> String {
+pub(crate) fn escape_like(term: &str) -> String {
     let mut out = String::with_capacity(term.len());
     for ch in term.chars() {
         if matches!(ch, '%' | '_' | '\\') {

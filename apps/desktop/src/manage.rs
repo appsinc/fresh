@@ -521,65 +521,6 @@ pub(crate) fn poll(s: &mut State) -> bool {
     collect_task(s) || settled
 }
 
-/// Carry out what an agent asked for over MCP, and publish the result back.
-///
-/// **Through the same actions the buttons call** (D-094). `create_file` here
-/// is `State::new_file`; `rename_file` is the one the dialog commits. So an
-/// agent's write is optimistic, idempotent and retried on exactly the terms a
-/// person's is (D-093), and there is no second implementation of any of these
-/// to drift from the first.
-///
-/// Publishing afterwards — every frame, not only when something was staged —
-/// is what keeps the agent's view and the person's view the same view. A
-/// person renaming a file must change what the agent reads next.
-pub(crate) fn agent_commands(s: &mut State) -> bool {
-    use mcp::workspace::Command;
-
-    let mut acted = false;
-    for command in s.agent.commands() {
-        acted = true;
-        match command {
-            Command::CreateFile {
-                id,
-                name,
-                project,
-                workspace: _,
-            } => {
-                // **The agent's id, not a fresh one.** It was minted by the
-                // host and already returned to the caller, so the row the
-                // agent was told about and the row that appears must be the
-                // same row (D-093).
-                let name = if name.is_empty() {
-                    let mut seed = [0u8; 16];
-                    getrandom::fill(&mut seed).expect("the os random source");
-                    ids::file_name(u128::from_le_bytes(seed))
-                } else {
-                    name
-                };
-                s.create_file_with(id, name, project);
-            }
-            Command::RenameFile { id, name } => s.rename_file(id, name),
-            Command::MoveFile { id, project } => s.move_file(id, project),
-            Command::SetFileArchived { id, archived } => {
-                if archived {
-                    s.delete_file(id);
-                } else {
-                    s.restore_file(id);
-                }
-            }
-            Command::CreateProject {
-                id,
-                name,
-                workspace: _,
-            } => s.create_project_with(id, name),
-            Command::RenameProject { id, name } => s.rename_project(id, name),
-        }
-    }
-
-    s.publish_to_agent();
-    acted
-}
-
 /// Drain the optimistic requests that have answered (D-093).
 ///
 /// **All of them, every frame.** A burst — rename, move, delete — is the

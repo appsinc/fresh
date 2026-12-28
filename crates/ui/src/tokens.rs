@@ -175,14 +175,6 @@ pub mod radius {
 pub mod container {
     pub const INSPECTOR: f32 = 264.0;
     pub const RAIL: f32 = 240.0;
-    /// What the rail's docked foot needs, in points: the invite card, the
-    /// account row and the footer link, plus the rail's own bottom padding.
-    ///
-    /// **This is a window constraint, not decoration.** The account block is
-    /// how a person signs out and reaches Settings, so it is the one part of
-    /// the rail that may never be scrolled or clipped away. The window's
-    /// minimum height is built from it, which is why it is a number here
-    /// rather than a shape that falls out of layout.
     pub const RAIL_DOCK: f32 = 210.0;
     pub const TOOLRAIL: f32 = 48.0;
     pub const TOPBAR: f32 = 48.0;

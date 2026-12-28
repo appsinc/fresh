@@ -99,6 +99,11 @@
   --container-toolrail: 48px;
   --container-rail: 240px;
   --container-inspector: 264px;
+  /* What the rail's docked foot needs: the invite card, the account row and
+     the footer link, plus the rail's bottom padding. The window's minimum
+     height is derived from it, because the account block is how a person
+     signs out and may never be clipped away. Measured at 192pt + 10pt. */
+  --container-rail-dock: 210px;
   --spacing-1: 2px;
   --spacing-2: 4px;
   --spacing-3: 6px;

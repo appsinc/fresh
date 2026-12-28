@@ -66,6 +66,32 @@ struct Shared {
     inbox: Vec<Op>,
 }
 
+/// What one request needs loaded, from its own text.
+///
+/// A malformed body plans nothing, and `handle_text` below answers it with
+/// the parse error it deserves — parsing twice is cheaper than threading a
+/// half-parsed request through two layers.
+fn requested(request: &str) -> mcp::workspace::Load {
+    let Ok(body) = serde_json::from_str::<serde_json::Value>(request) else {
+        return mcp::workspace::Load::default();
+    };
+    if body.get("method").and_then(serde_json::Value::as_str) != Some("tools/call") {
+        return mcp::workspace::Load::default();
+    }
+    let params = body.get("params");
+    let Some(name) = params
+        .and_then(|p| p.get("name"))
+        .and_then(serde_json::Value::as_str)
+    else {
+        return mcp::workspace::Load::default();
+    };
+    let args = params
+        .and_then(|p| p.get("arguments"))
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    mcp::workspace::plan(name, &args)
+}
+
 /// A handle to the local document, cloneable across transports and threads.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LocalDoc {
@@ -136,7 +162,11 @@ impl LocalDoc {
         // thread publishes into the workspace and drains the document, so
         // taking the two in different orders on different threads is the
         // deadlock this ordering rules out.
-        let view = self.workspace.view();
+        // **The transport decides what to load, from the call alone.** Same
+        // function the Worker runs (`mcp::workspace::plan`), so neither side
+        // keeps its own idea of which rows a tool needs.
+        let want = requested(request);
+        let view = self.workspace.view(&want);
         let mut shared = self.lock();
 
         let mut server = Server::with_workspace(LogHost::replay(&shared.ops, AGENT_ACTOR), view);

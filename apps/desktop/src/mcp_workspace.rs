@@ -26,10 +26,18 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use mcp::workspace::{Command, Kind, Page, ProjectRow, Workspace, WorkspaceRow};
+use mcp::workspace::{Command, FileQuery, Kind, Load, Page, ProjectRow, Workspace, WorkspaceRow};
 use mcp::{FileRow, HostError};
 
 use crate::api;
+
+/// What `current` reports when the person is in no workspace.
+///
+/// A name rather than an id because the desktop has none to give: the
+/// Worker uses the user id, which this process never learns. Nothing reads
+/// the value — the token scopes every write — so the two transports
+/// differing here costs nothing, in the same way their node ids differ.
+const PERSONAL: &str = "personal";
 
 /// What the UI thread has published and what the agent has asked for.
 #[derive(Debug, Default)]
@@ -111,7 +119,26 @@ impl LocalWorkspace {
             rows,
             next: None,
         };
-        shared.current = current.map(ToOwned::to_owned);
+        // **A person with no workspace still has one, from here.** The API
+        // treats them as a personal owner and the rail says "Your
+        // workspace"; reporting no current workspace would make the agent
+        // refuse every write for a person the product serves fine. The id
+        // differs from the Worker's — it knows the user id and this does not
+        // — and nothing downstream reads it: the token is what scopes a
+        // write, on both transports.
+        shared.current = Some(current.unwrap_or(PERSONAL).to_owned());
+        if shared.workspaces.is_empty() {
+            shared.workspaces = vec![WorkspaceRow {
+                id: shared.current.clone().unwrap_or_default(),
+                name: workspace
+                    .me
+                    .workspace
+                    .clone()
+                    .unwrap_or_else(|| "Personal".to_owned()),
+                plan: plan.unwrap_or("unknown").to_owned(),
+                role: "owner".to_owned(),
+            }];
+        }
     }
 
     /// Commands the agent has staged, taken once.
@@ -147,13 +174,27 @@ pub(crate) struct View {
 }
 
 impl LocalWorkspace {
-    /// A snapshot for one request.
-    pub(crate) fn view(&self) -> View {
+    /// A snapshot for one request, holding exactly the rows that call asked
+    /// for.
+    ///
+    /// **The query is applied here, not skipped.** The desktop has the whole
+    /// workspace in memory, so it is tempting to hand all of it over and let
+    /// the tool return everything — and that is what the first version did.
+    /// An agent that asked for three files got thirty-eight: a cap ignored
+    /// rather than a cap reported, which is the failure D-094 names, and the
+    /// two transports disagreeing about what one call means.
+    ///
+    /// So the same `plan` the Worker runs against Postgres runs here against
+    /// the published rows. Same filters, same page, same `total`.
+    pub(crate) fn view(&self, want: &Load) -> View {
         let shared = self.lock();
         View {
             workspaces: shared.workspaces.clone(),
             projects: shared.projects.clone(),
-            files: shared.files.clone(),
+            files: want
+                .files
+                .as_ref()
+                .map_or_else(Page::default, |q| select(&shared.files.rows, q)),
             current: shared.current.clone(),
             staged: Vec::new(),
         }
@@ -195,6 +236,54 @@ impl Workspace for View {
     }
 }
 
+/// The page of a published list that one query names.
+///
+/// The in-memory twin of `store::page_files`, and it has to agree with it:
+/// same order (most recently edited first, id breaking ties), same
+/// exclusions, same cursor format. A difference here is a tool that means
+/// one thing locally and another remotely, which is the whole thing D-020
+/// forbids.
+fn select(rows: &[FileRow], q: &FileQuery) -> Page {
+    let search = q.search.as_ref().map(|s| s.to_lowercase());
+    let mut matched: Vec<FileRow> = rows
+        .iter()
+        .filter(|f| q.archived || !f.archived)
+        .filter(|f| match &q.project {
+            None => true,
+            Some(project) => f.project.as_deref() == project.as_deref(),
+        })
+        .filter(|f| {
+            search
+                .as_ref()
+                .is_none_or(|needle| f.name.to_lowercase().contains(needle))
+        })
+        .cloned()
+        .collect();
+    matched.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.id.cmp(&a.id)));
+
+    let total = matched.len();
+    // The cursor is the last row of the previous page, in the same
+    // `seconds|id` form `crates/store` emits. An unreadable one starts over
+    // rather than erroring, because unlike the database there is no query to
+    // refuse — but it can only ever cost a repeated page, never a wrong one.
+    let start = q.cursor.as_ref().map_or(0, |cursor| {
+        cursor.split_once('|').map_or(0, |(_, id)| {
+            matched.iter().position(|f| f.id == id).map_or(0, |i| i + 1)
+        })
+    });
+    let window: Vec<FileRow> = matched.into_iter().skip(start).take(q.limit).collect();
+    let next = if start + window.len() < total {
+        window.last().map(|f| format!("{}|{}", f.updated_at, f.id))
+    } else {
+        None
+    };
+    Page {
+        rows: window,
+        total,
+        next,
+    }
+}
+
 /// A fresh id, from the same generator the UI uses (D-093).
 ///
 /// The clock is read here rather than taken from `State`, because this runs
@@ -215,4 +304,194 @@ pub(crate) fn mint(kind: Kind) -> String {
         now_ms,
         random,
     )
+}
+
+/// Carry out what an agent asked for over MCP, and publish the result back.
+///
+/// **Through the same actions the buttons call** (D-094). `create_file` here
+/// is `State::new_file`; `rename_file` is the one the dialog commits. So an
+/// agent's write is optimistic, idempotent and retried on exactly the terms a
+/// person's is (D-093), and there is no second implementation of any of these
+/// to drift from the first.
+///
+/// Publishing afterwards — every frame, not only when something was staged —
+/// is what keeps the agent's view and the person's view the same view. A
+/// person renaming a file must change what the agent reads next.
+pub(crate) fn agent_commands(s: &mut crate::State) -> bool {
+    use mcp::workspace::Command;
+
+    let mut acted = false;
+    for command in s.agent.commands() {
+        acted = true;
+        match command {
+            Command::CreateFile {
+                id,
+                name,
+                project,
+                workspace: _,
+            } => {
+                // **The agent's id, not a fresh one.** It was minted by the
+                // host and already returned to the caller, so the row the
+                // agent was told about and the row that appears must be the
+                // same row (D-093).
+                let name = if name.is_empty() {
+                    let mut seed = [0u8; 16];
+                    getrandom::fill(&mut seed).expect("the os random source");
+                    ids::file_name(u128::from_le_bytes(seed))
+                } else {
+                    name
+                };
+                s.create_file_with(id, name, project);
+            }
+            Command::RenameFile { id, name } => s.rename_file(id, name),
+            Command::MoveFile { id, project } => s.move_file(id, project),
+            Command::SetFileArchived { id, archived } => {
+                if archived {
+                    s.delete_file(id);
+                } else {
+                    s.restore_file(id);
+                }
+            }
+            Command::CreateProject {
+                id,
+                name,
+                workspace: _,
+            } => s.create_project_with(id, name),
+            Command::RenameProject { id, name } => s.rename_project(id, name),
+        }
+    }
+
+    s.publish_to_agent();
+    acted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::select;
+    use mcp::workspace::{FileQuery, FileRow};
+
+    fn rows() -> Vec<FileRow> {
+        vec![
+            file("file_01", "Checkout flow", Some("fold_01"), 300, false),
+            file("file_02", "Pricing page", None, 200, false),
+            file("file_03", "Old draft", None, 100, true),
+            file("file_04", "Checkout tests", Some("fold_01"), 250, false),
+        ]
+    }
+
+    fn file(id: &str, name: &str, project: Option<&str>, at: u64, archived: bool) -> FileRow {
+        FileRow {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            project: project.map(ToOwned::to_owned),
+            updated_at: at,
+            archived,
+        }
+    }
+
+    fn query(limit: usize) -> FileQuery {
+        FileQuery {
+            limit,
+            ..FileQuery::default()
+        }
+    }
+
+    /// **The cap the agent asked for is the cap it gets.** The first version
+    /// published the whole workspace and ignored `limit` — three asked for,
+    /// thirty-eight returned — which is the silent truncation in reverse and
+    /// made the two transports disagree about one call (D-094).
+    #[test]
+    fn a_limit_is_obeyed_and_the_rest_is_counted() {
+        let page = select(&rows(), &query(2));
+        assert_eq!(page.rows.len(), 2);
+        // Three live files; the archived one is not in the default list.
+        assert_eq!(page.total, 3);
+        assert!(page.next.is_some(), "there is another page to ask for");
+    }
+
+    /// Most recently edited first, with the id breaking ties — the order
+    /// `store::page_files` uses, because a cursor into a different order is
+    /// a cursor into a different list.
+    #[test]
+    fn the_order_matches_the_databases() {
+        let page = select(&rows(), &query(10));
+        let ids: Vec<&str> = page.rows.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(ids, vec!["file_01", "file_04", "file_02"]);
+    }
+
+    /// The cursor reaches the next page rather than the first again — the
+    /// bug that presents as a working loop.
+    #[test]
+    fn a_cursor_continues_where_the_page_stopped() {
+        let first = select(&rows(), &query(2));
+        let cursor = first.next.clone().expect("another page");
+        let second = select(
+            &rows(),
+            &FileQuery {
+                limit: 2,
+                cursor: Some(cursor),
+                ..FileQuery::default()
+            },
+        );
+        assert_eq!(second.rows.len(), 1);
+        assert_eq!(second.rows[0].id, "file_02");
+        assert!(second.next.is_none(), "that was the last page");
+    }
+
+    /// The trash is a state, not a delete (D-12): out of the list unless
+    /// asked for, and reachable when it is.
+    #[test]
+    fn the_trash_is_excluded_until_asked_for() {
+        assert_eq!(select(&rows(), &query(10)).total, 3);
+        let with_trash = select(
+            &rows(),
+            &FileQuery {
+                limit: 10,
+                archived: true,
+                ..FileQuery::default()
+            },
+        );
+        assert_eq!(with_trash.total, 4);
+    }
+
+    /// `project: null` means the files in no project — a filter, distinct
+    /// from not filtering at all.
+    #[test]
+    fn a_null_project_selects_the_loose_files() {
+        let loose = select(
+            &rows(),
+            &FileQuery {
+                limit: 10,
+                project: Some(None),
+                ..FileQuery::default()
+            },
+        );
+        assert_eq!(loose.total, 1);
+        assert_eq!(loose.rows[0].id, "file_02");
+
+        let filed = select(
+            &rows(),
+            &FileQuery {
+                limit: 10,
+                project: Some(Some("fold_01".to_owned())),
+                ..FileQuery::default()
+            },
+        );
+        assert_eq!(filed.total, 2);
+    }
+
+    /// Search matches the way the dashboard's does: anywhere in the name,
+    /// ignoring case.
+    #[test]
+    fn search_matches_part_of_a_name_in_any_case() {
+        let found = select(
+            &rows(),
+            &FileQuery {
+                limit: 10,
+                search: Some("CHECKOUT".to_owned()),
+                ..FileQuery::default()
+            },
+        );
+        assert_eq!(found.total, 2);
+    }
 }
