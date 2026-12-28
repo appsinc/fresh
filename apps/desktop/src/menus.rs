@@ -31,7 +31,7 @@ use ui::tokens::{Palette, radius, space};
 
 use crate::State;
 use crate::keys::Action;
-use crate::manage::{Menu, Prompt, Shelf};
+use crate::manage::{At, Menu, Prompt, Shelf};
 use crate::rail::role_word;
 use crate::screens::dashboard;
 
@@ -48,30 +48,10 @@ pub(crate) fn open(s: &State, p: Palette) -> Option<El> {
     let body = match &menu {
         Menu::Workspace => workspace(s, p).anchored("team", Side::Bottom, Align::Start, GAP),
         Menu::Account => account(s, p).anchored("acct", Side::Top, Align::Start, GAP),
-        Menu::File(id, at) => render("m-file", id, &plan(s, &menu), p).anchored_rect(
-            *at,
-            Side::Bottom,
-            Align::Start,
-            0.0,
-        ),
-        Menu::Project(id, at) => render("m-project", id, &plan(s, &menu), p).anchored_rect(
-            *at,
-            Side::Bottom,
-            Align::Start,
-            0.0,
-        ),
-        Menu::Background(at) => render("m-bg", "", &plan(s, &menu), p).anchored_rect(
-            *at,
-            Side::Bottom,
-            Align::Start,
-            0.0,
-        ),
-        Menu::Archived(id, at) => render("m-archived", id, &plan(s, &menu), p).anchored_rect(
-            *at,
-            Side::Bottom,
-            Align::Start,
-            0.0,
-        ),
+        Menu::File(id, at) => at.place(render("m-file", id, &plan(s, &menu), p)),
+        Menu::Project(id, at) => at.place(render("m-project", id, &plan(s, &menu), p)),
+        Menu::Background(at) => at.place(render("m-bg", "", &plan(s, &menu), p)),
+        Menu::Archived(id, at) => at.place(render("m-archived", id, &plan(s, &menu), p)),
     };
     // Click-outside and Escape, from Rune rather than from a backdrop of our
     // own: a full-window catcher would also swallow the hover of whatever is
@@ -396,20 +376,31 @@ fn render(key: &str, subject: &str, items: &[Item], p: Palette) -> El {
 
 // --- the four context menus ---------------------------------------------
 
-/// Where a right-click on the file area opens its menu.
-///
-/// Takes the window point Rune hands the handler, as a zero-sized rect:
-/// `anchored_rect` positions against a rectangle and a cursor is a point.
-pub(crate) const fn at(x: f32, y: f32) -> [f32; 4] {
-    [x, y, 0.0, 0.0]
+/// Where a right-click opens its menu: the window point, as a zero-sized
+/// rect, because `anchored_rect` positions against a rectangle.
+pub(crate) const fn at(x: f32, y: f32) -> At {
+    At::Point([x, y, 0.0, 0.0])
+}
+
+impl At {
+    /// Position `menu` here.
+    fn place(&self, menu: El) -> El {
+        match self {
+            Self::Point(rect) => menu.anchored_rect(*rect, Side::Bottom, Align::Start, 0.0),
+            // `End` so the menu's right edge meets the button's: these
+            // buttons live at the right edge of a row, and a menu opening
+            // leftwards from there is the only one that fits.
+            Self::Beside(key) => menu.anchored(key.clone(), Side::Bottom, Align::End, 4.0),
+        }
+    }
 }
 
 /// Whether the dashboard is showing the trash, which decides whether a
 /// right-click on a row opens [`Menu::File`] or [`Menu::Archived`].
-pub(crate) fn row_menu(s: &State, id: &str, x: f32, y: f32) -> Menu {
+pub(crate) fn row_menu(s: &State, id: &str, where_: At) -> Menu {
     if s.shelf == Shelf::Archive {
-        Menu::Archived(id.to_owned(), at(x, y))
+        Menu::Archived(id.to_owned(), where_)
     } else {
-        Menu::File(id.to_owned(), at(x, y))
+        Menu::File(id.to_owned(), where_)
     }
 }

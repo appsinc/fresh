@@ -359,27 +359,38 @@ pub(crate) fn scene_account(s: &mut State) {
 pub(crate) fn scene_menu_file(s: &mut State) {
     scene_home(s);
     let id = s.workspace.files[0].id.clone();
-    s.open_context(crate::manage::Menu::File(id, [420.0, 300.0, 0.0, 0.0]));
+    s.open_context(crate::manage::Menu::File(
+        id,
+        crate::manage::At::Point([420.0, 300.0, 0.0, 0.0]),
+    ));
 }
 
 /// A project's menu, from the rail.
 pub(crate) fn scene_menu_project(s: &mut State) {
     scene_home(s);
     let id = s.workspace.projects[0].id.clone();
-    s.open_context(crate::manage::Menu::Project(id, [120.0, 300.0, 0.0, 0.0]));
+    s.open_context(crate::manage::Menu::Project(
+        id,
+        crate::manage::At::Point([120.0, 300.0, 0.0, 0.0]),
+    ));
 }
 
 /// The menu the empty space behind the files opens.
 pub(crate) fn scene_menu_background(s: &mut State) {
     scene_home(s);
-    s.open_context(crate::manage::Menu::Background([700.0, 480.0, 0.0, 0.0]));
+    s.open_context(crate::manage::Menu::Background(crate::manage::At::Point([
+        700.0, 480.0, 0.0, 0.0,
+    ])));
 }
 
 /// The trash's one-item menu.
 pub(crate) fn scene_menu_archived(s: &mut State) {
     scene_archive(s);
     let id = s.archive[0].id.clone();
-    s.open_context(crate::manage::Menu::Archived(id, [520.0, 300.0, 0.0, 0.0]));
+    s.open_context(crate::manage::Menu::Archived(
+        id,
+        crate::manage::At::Point([520.0, 300.0, 0.0, 0.0]),
+    ));
 }
 
 /// Naming a project, in the modal every name is typed into.

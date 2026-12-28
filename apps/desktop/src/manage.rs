@@ -44,6 +44,20 @@ pub(crate) enum Task {
     Switched(Box<auth::Session>),
 }
 
+/// Where a menu opens.
+///
+/// **Two cases, because there are two.** A right-click happens at a point and
+/// the menu belongs under the cursor; a button press happens *to a control*
+/// and the menu belongs beside it — `on_press` is given no position, and
+/// inventing one would put the menu somewhere the pointer is not.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum At {
+    /// The window point a right-click happened at.
+    Point([f32; 4]),
+    /// The key of the control that opened it.
+    Beside(String),
+}
+
 /// Which overlay is open, and what it is about.
 ///
 /// **One field rather than a flag per menu.** Two menus open at once is a bug
@@ -61,14 +75,14 @@ pub(crate) enum Menu {
     /// The account menu, above the rail's bottom row.
     Account,
     /// A file's menu, at the point it was opened.
-    File(String, [f32; 4]),
+    File(String, At),
     /// A project's menu.
-    Project(String, [f32; 4]),
+    Project(String, At),
     /// The file area's own menu, where there is no file under the cursor.
-    Background([f32; 4]),
+    Background(At),
     /// An archived file's menu. Separate from [`Menu::File`] because the only
     /// thing you can do with a deleted file is bring it back.
-    Archived(String, [f32; 4]),
+    Archived(String, At),
 }
 
 /// What is being typed, and what will happen when it is.
@@ -648,7 +662,10 @@ pub(crate) fn keys(s: &mut State, key: &rune::Key) -> Option<crate::Handled> {
         // the rail's own anchor is used instead.
         Key::ContextMenu => {
             if let Some(id) = s.selection.clone() {
-                let at = [0.0, 0.0, 0.0, 0.0];
+                // The Menu key names no point, so the menu goes beside the
+                // row's own button — which is where a pointer user would
+                // have opened it from too.
+                let at = At::Beside(format!("more-{id}"));
                 s.menu = Some(if s.shelf == Shelf::Archive {
                     Menu::Archived(id, at)
                 } else {

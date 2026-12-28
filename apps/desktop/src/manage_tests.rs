@@ -566,7 +566,11 @@ fn labels(s: &State, menu: &Menu) -> Vec<String> {
         .collect()
 }
 
-const SOMEWHERE: [f32; 4] = [10.0, 10.0, 0.0, 0.0];
+/// A cursor position, for the menus that open at one. Which point does not
+/// matter to any test here — only that a menu carries one.
+fn somewhere() -> crate::manage::At {
+    crate::manage::At::Point([10.0, 10.0, 0.0, 0.0])
+}
 
 /// **The rule that keeps a menu honest.** *Move to* offers the projects the
 /// file is not in, and never the one it is — an item that moved a file where
@@ -574,7 +578,7 @@ const SOMEWHERE: [f32; 4] = [10.0, 10.0, 0.0, 0.0];
 #[test]
 fn a_files_menu_omits_the_project_it_is_already_in() {
     let s = shell();
-    let menu = Menu::File("f1".to_owned(), SOMEWHERE);
+    let menu = Menu::File("f1".to_owned(), somewhere());
     let shown = labels(&s, &menu);
 
     assert!(
@@ -595,7 +599,7 @@ fn a_files_menu_omits_the_project_it_is_already_in() {
 #[test]
 fn an_unfiled_file_is_not_offered_a_way_out() {
     let s = shell();
-    let shown = labels(&s, &Menu::File("f3".to_owned(), SOMEWHERE));
+    let shown = labels(&s, &Menu::File("f3".to_owned(), somewhere()));
     assert!(shown.contains(&"Move to Drafts".to_owned()));
     assert!(shown.contains(&"Move to Product".to_owned()));
     assert!(
@@ -609,7 +613,7 @@ fn an_unfiled_file_is_not_offered_a_way_out() {
 #[test]
 fn the_archive_menu_offers_only_restore() {
     let s = shell();
-    let shown = labels(&s, &Menu::Archived("f1".to_owned(), SOMEWHERE));
+    let shown = labels(&s, &Menu::Archived("f1".to_owned(), somewhere()));
     assert_eq!(shown, vec!["Restore".to_owned()]);
 }
 
@@ -617,10 +621,10 @@ fn the_archive_menu_offers_only_restore() {
 #[test]
 fn the_background_menu_offers_the_view_you_are_not_in() {
     let mut s = shell();
-    assert!(labels(&s, &Menu::Background(SOMEWHERE)).contains(&"List view".to_owned()));
+    assert!(labels(&s, &Menu::Background(somewhere())).contains(&"List view".to_owned()));
     s.list = true;
-    assert!(labels(&s, &Menu::Background(SOMEWHERE)).contains(&"Grid view".to_owned()));
-    assert!(!labels(&s, &Menu::Background(SOMEWHERE)).contains(&"List view".to_owned()));
+    assert!(labels(&s, &Menu::Background(somewhere())).contains(&"Grid view".to_owned()));
+    assert!(!labels(&s, &Menu::Background(somewhere())).contains(&"List view".to_owned()));
 }
 
 /// A project the workspace no longer has keeps the one item that does not
@@ -629,10 +633,10 @@ fn the_background_menu_offers_the_view_you_are_not_in() {
 #[test]
 fn a_project_that_is_gone_offers_nothing_that_would_fail() {
     let s = shell();
-    let shown = labels(&s, &Menu::Project("ghost".to_owned(), SOMEWHERE));
+    let shown = labels(&s, &Menu::Project("ghost".to_owned(), somewhere()));
     assert_eq!(shown, vec!["New file here".to_owned()]);
 
-    let real = labels(&s, &Menu::Project("p1".to_owned(), SOMEWHERE));
+    let real = labels(&s, &Menu::Project("p1".to_owned(), somewhere()));
     assert!(real.contains(&"Rename".to_owned()));
     assert!(real.contains(&"Delete project".to_owned()));
 }
@@ -643,10 +647,10 @@ fn a_project_that_is_gone_offers_nothing_that_would_fail() {
 fn every_menu_action_is_a_real_binding() {
     let s = shell();
     let menus = [
-        Menu::File("f1".to_owned(), SOMEWHERE),
-        Menu::Background(SOMEWHERE),
-        Menu::Project("p1".to_owned(), SOMEWHERE),
-        Menu::Archived("f1".to_owned(), SOMEWHERE),
+        Menu::File("f1".to_owned(), somewhere()),
+        Menu::Background(somewhere()),
+        Menu::Project("p1".to_owned(), somewhere()),
+        Menu::Archived("f1".to_owned(), somewhere()),
     ];
     for menu in &menus {
         for item in menus::plan(&s, menu) {
@@ -667,11 +671,11 @@ fn every_menu_action_is_a_real_binding() {
 fn opening_a_files_menu_selects_that_file() {
     let mut s = shell();
     s.selection = Some("f2".to_owned());
-    s.open_context(Menu::File("f1".to_owned(), SOMEWHERE));
+    s.open_context(Menu::File("f1".to_owned(), somewhere()));
     assert_eq!(s.selection.as_deref(), Some("f1"));
 
     // And the background's menu is about no file, so it clears it.
-    s.open_context(Menu::Background(SOMEWHERE));
+    s.open_context(Menu::Background(somewhere()));
     assert_eq!(s.selection, None);
 }
 
@@ -683,7 +687,7 @@ fn escape_closes_one_thing_at_a_time() {
     let mut s = shell();
     s.found = Some(("quartz".to_owned(), vec![]));
     s.selection = Some("f1".to_owned());
-    s.menu = Some(Menu::Background(SOMEWHERE));
+    s.menu = Some(Menu::Background(somewhere()));
 
     // `manage::keys` directly, not `navigate`: the fixture has no API client
     // on purpose, and `navigate` routes the dashboard's keys only when there
@@ -721,7 +725,7 @@ fn only_one_menu_is_ever_open() {
 fn running_an_action_closes_the_menu() {
     let mut s = shell();
     s.selection = Some("f1".to_owned());
-    s.menu = Some(Menu::File("f1".to_owned(), SOMEWHERE));
+    s.menu = Some(Menu::File("f1".to_owned(), somewhere()));
     super::manage::run(&mut s, Action::Rename);
     assert_eq!(s.menu, None);
     assert_eq!(s.prompt, Some(Prompt::RenameFile("f1".to_owned())));
