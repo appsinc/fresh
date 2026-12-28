@@ -61,7 +61,7 @@ pub struct Palette {
 
 impl Palette {
     pub const DARK: Self = Self {
-        accent: Color::rgba(52, 211, 153, 255),
+        accent: Color::rgba(236, 237, 238, 255),
         accept: Color::rgba(23, 201, 100, 255),
         agent: Color::rgba(168, 85, 247, 255),
         bg: Color::rgba(20, 20, 22, 255),
@@ -69,7 +69,7 @@ impl Palette {
         caution: Color::rgba(245, 165, 36, 255),
         line: Color::rgba(255, 255, 255, 20),
         line_strong: Color::rgba(58, 58, 64, 255),
-        on_accent: Color::rgba(2, 44, 34, 255),
+        on_accent: Color::rgba(20, 20, 22, 255),
         panel: Color::rgba(28, 28, 31, 255),
         raised: Color::rgba(46, 46, 51, 255),
         reject: Color::rgba(194, 14, 77, 255),
@@ -80,7 +80,7 @@ impl Palette {
     };
 
     pub const LIGHT: Self = Self {
-        accent: Color::rgba(4, 120, 87, 255),
+        accent: Color::rgba(17, 24, 28, 255),
         accept: Color::rgba(14, 121, 60, 255),
         agent: Color::rgba(126, 34, 206, 255),
         bg: Color::rgba(255, 255, 255, 255),
@@ -112,9 +112,9 @@ impl Palette {
 /// identity, not chrome, so it must not flip with the theme.
 pub mod fixed {
     use super::Color;
-    pub const ACCENT_BRIGHT: Color = Color::rgba(110, 231, 183, 255);
-    pub const ACCENT_DIM: Color = Color::rgba(2, 44, 34, 255);
-    pub const ACCENT_WASH: Color = Color::rgba(236, 253, 245, 255);
+    pub const ACCENT_BRIGHT: Color = Color::rgba(255, 255, 255, 255);
+    pub const ACCENT_DIM: Color = Color::rgba(255, 255, 255, 31);
+    pub const ACCENT_WASH: Color = Color::rgba(17, 24, 28, 20);
     pub const ACCEPT_BRIGHT: Color = Color::rgba(69, 212, 131, 255);
     pub const ACCEPT_DIM: Color = Color::rgba(5, 46, 22, 255);
     pub const AGENT_DIM: Color = Color::rgba(46, 16, 101, 255);
