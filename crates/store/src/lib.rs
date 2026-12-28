@@ -21,6 +21,7 @@ pub use comment::{Comment, create_comment, list_comments, resolve_comment};
 pub use file::{
     File, Owner, create_file, delete_file, get_file, get_file_including_deleted,
     list_deleted_files, list_files, move_file, rename_file, restore_file, search_files,
+    start_workspace,
 };
 pub use folder::{
     Folder, create_folder, delete_folder, folder_belongs_to, get_folder, list_folders,

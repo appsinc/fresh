@@ -331,3 +331,52 @@ mod like_tests {
         assert_eq!(escape_like("Inventive quartz"), "Inventive quartz");
     }
 }
+
+/// First run: the project and the file, in **one statement** (D-086, D-090).
+///
+/// Two inserts that must both happen. They cannot be two statements here — a
+/// Hyperdrive connection serves one query — and they should not be even if
+/// they could: a folder that exists with no file in it means the next
+/// `POST /start` finds no files and creates a *second* `Drafts`. A
+/// data-modifying CTE commits both or neither.
+///
+/// # Errors
+/// [`StoreError::Database`].
+#[allow(clippy::too_many_arguments)]
+pub async fn start_workspace(
+    client: &Client,
+    folder_id: &str,
+    folder_name: &str,
+    file_id: &str,
+    document_id: &str,
+    owner: &Owner,
+    created_by: &str,
+    file_name: &str,
+) -> Result<File> {
+    let row = client
+        .query_one(
+            &format!(
+                r#"WITH new_folder AS (
+                       INSERT INTO folder (id, "workspaceId", "ownerId", "parentId", name)
+                       VALUES ($1, $2, $3, NULL, $4)
+                       RETURNING id
+                   )
+                   INSERT INTO file (id, "workspaceId", "ownerId", "folderId",
+                                     name, "documentId", "createdBy")
+                   SELECT $5, $2, $3, new_folder.id, $6, $7, $8 FROM new_folder
+                   RETURNING {COLUMNS}"#
+            ),
+            &[
+                &folder_id,
+                &owner.workspace_id(),
+                &owner.owner_id(),
+                &folder_name,
+                &file_id,
+                &file_name,
+                &document_id,
+                &created_by,
+            ],
+        )
+        .await?;
+    Ok(map(&row))
+}
