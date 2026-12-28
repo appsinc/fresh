@@ -243,6 +243,17 @@ pub(crate) fn scene_home(s: &mut State) {
     s.place = crate::Place::Dashboard;
     // Fixed, so `Edited` reads the same in every capture forever.
     s.now = 1_798_010_000;
+    // `Shared with` draws the workspace's members on every row.
+    s.members = vec![
+        crate::auth::Member {
+            name: "Puru Dahal".to_owned(),
+            role: "owner".to_owned(),
+        },
+        crate::auth::Member {
+            name: "Maya Krishnan".to_owned(),
+            role: "admin".to_owned(),
+        },
+    ];
 }
 
 /// The same screen for an account whose project has nothing in it.
@@ -315,16 +326,12 @@ pub(crate) fn scene_settings(s: &mut State) {
 pub(crate) fn scene_invite(s: &mut State) {
     scene_home(s);
     s.place = crate::Place::Invite;
-    s.members = vec![
-        crate::auth::Member {
-            name: "Puru Dahal".to_owned(),
-            role: "owner".to_owned(),
-        },
-        crate::auth::Member {
-            name: "Maya Krishnan".to_owned(),
-            role: "admin".to_owned(),
-        },
-    ];
+}
+
+/// The table ordered by name instead of by time.
+pub(crate) fn scene_sorted(s: &mut State) {
+    scene_list(s);
+    s.sort_by(crate::manage::Sort::Name);
 }
 
 /// The rail's account menu, open.
@@ -554,6 +561,7 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "home-settings" => scene_settings,
     "home-invite" => scene_invite,
     "home-account" => scene_account,
+    "home-sorted" => scene_sorted,
 ];
 
 /// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
@@ -563,4 +571,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 58;
+pub(crate) const EXTRA_SCENES: usize = 60;

@@ -75,6 +75,7 @@ FOLDER:folder:generic
 GRID:grid:generic
 LIST:list:generic
 CHEVRON:chevron-down:generic
+CHEVRON_UP:chevron-up:arrows
 LEARN:book-open:files
 '
 

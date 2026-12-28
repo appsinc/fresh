@@ -10,7 +10,7 @@
 //! no-op by design — which is also the signed-out behaviour.
 
 use super::api::{FileRow, Me, Project, Workspace};
-use super::manage::{Prompt, Shelf};
+use super::manage::{Prompt, Shelf, Sort};
 use super::{Key, State, home, navigate};
 
 fn file(id: &str, name: &str, project: Option<&str>) -> FileRow {
@@ -396,7 +396,7 @@ fn every_scene_renders_something_different() {
             "signin={} auth={:?} canvas={} live={} place={:?} screen={} dark={:?} shelf={:?} \
              list={} switcher={} account={} prompt={:?} typed={} selection={:?} \
              found={:?} archive={} members={} file={:?} splash={}/{:?} mode={} \
-             projects={} files={} edits={} field={} selected={:?}",
+             projects={} files={} edits={} field={} selected={:?} sort={:?}/{}",
             s.signin,
             // The splash's status line reads this, so two poses that are
             // otherwise identical still differ on screen.
@@ -429,6 +429,9 @@ fn every_scene_renders_something_different() {
             s.edits,
             s.field,
             s.doc.editor.selection().key(),
+            // Two scenes that differ only in order still differ on screen.
+            s.sort,
+            s.sort_desc,
         );
 
         if let Some(other) = seen.insert(signature.clone(), key) {
@@ -439,4 +442,86 @@ fn every_scene_renders_something_different() {
             );
         }
     }
+}
+
+// --- ordering -------------------------------------------------------------
+
+/// The artboard lights `Edited` and puts a chevron on it, which is a sort
+/// control. It was drawn and dead; these are what make the claim true.
+#[test]
+fn the_list_is_ordered_by_the_column_the_header_says() {
+    let mut s = shell();
+    s.workspace.files = vec![
+        at("a", "Banana", 300),
+        at("b", "apple", 100),
+        at("c", "Cherry", 200),
+    ];
+
+    // Default: newest first, which is what `Recents` means.
+    assert_eq!(names(&s), vec!["Banana", "Cherry", "apple"]);
+
+    s.sort_by(Sort::Name);
+    assert_eq!(
+        names(&s),
+        vec!["apple", "Banana", "Cherry"],
+        "A to Z, case-blind"
+    );
+
+    s.sort_by(Sort::Name);
+    assert_eq!(
+        names(&s),
+        vec!["Cherry", "Banana", "apple"],
+        "pressing again reverses"
+    );
+
+    s.sort_by(Sort::Edited);
+    assert_eq!(
+        names(&s),
+        vec!["Banana", "Cherry", "apple"],
+        "back to newest first"
+    );
+}
+
+/// The keyboard walks the order the eye sees. If `visible` sorted and the
+/// arrow keys did not, pressing Down would jump around the screen.
+#[test]
+fn the_arrows_follow_the_sorted_order() {
+    let mut s = shell();
+    s.workspace.files = vec![
+        at("a", "Banana", 300),
+        at("b", "apple", 100),
+        at("c", "Cherry", 200),
+    ];
+    s.sort_by(Sort::Name);
+
+    let order: Vec<String> = home::visible(&s).iter().map(|f| f.id.clone()).collect();
+    assert_eq!(order, vec!["b", "a", "c"]);
+}
+
+fn at(id: &str, name: &str, updated_at: u64) -> FileRow {
+    FileRow {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        project: None,
+        updated_at,
+    }
+}
+
+fn names(s: &State) -> Vec<String> {
+    home::visible(s).iter().map(|f| f.name.clone()).collect()
+}
+
+/// `load_members` needs a workspace id, and sign-in has not fetched one yet —
+/// so asking there is a silent no-op that leaves `Shared with` empty forever.
+#[test]
+fn members_are_only_asked_for_once_there_is_a_workspace_to_ask_about() {
+    let mut s = shell();
+    s.workspace.me.workspace_id = None;
+    s.load_members();
+    assert!(s.task_rx.is_none(), "nothing to ask about yet");
+
+    s.workspace.me.workspace_id = Some("org_1".to_owned());
+    // Still nothing without an API client, which is the signed-out case — the
+    // point is that the id is the gate, and it is checked first.
+    assert!(s.api.is_none());
 }

@@ -373,6 +373,12 @@ pub static CHEVRON: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g transform="rotate(90 8 8)">    <path d="M5.875 3.75 L10.125 8 L5.875 12.25"/>  </g></svg>"##,
 );
 
+/// `arrows/chevron-up`
+pub static CHEVRON_UP: Icon = Icon::svg(
+    "chevron-up",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g transform="rotate(-90 8 8)">    <path d="M5.875 3.75 L10.125 8 L5.875 12.25"/>  </g></svg>"##,
+);
+
 /// `files/book-open`
 pub static LEARN: Icon = Icon::svg(
     "book-open",
@@ -441,6 +447,7 @@ pub static ALL: &[&Icon] = &[
     &GRID,
     &LIST,
     &CHEVRON,
+    &CHEVRON_UP,
     &LEARN,
 ];
 

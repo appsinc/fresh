@@ -22,6 +22,7 @@
 pub mod chrome;
 pub mod control;
 pub mod icon;
+pub mod presence;
 pub mod tokens;
 
 pub use control::{Emphasis, c, clear};

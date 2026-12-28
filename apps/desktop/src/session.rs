@@ -240,6 +240,11 @@ pub(crate) fn workspace(s: &mut State) -> bool {
             }
             s.workspace = workspace;
             s.workspace_rx = None;
+            // **After the workspace, never before it.** `load_members` needs
+            // the workspace id, and at sign-in time there is not one yet — so
+            // calling it there was a silent no-op and `Shared with` stayed
+            // empty on every row.
+            s.load_members();
             true
         }
         // A dashboard nobody has asked for yet: worth a line in the log and

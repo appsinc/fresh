@@ -106,6 +106,19 @@ impl Prompt {
     }
 }
 
+/// Which column the list is ordered by.
+///
+/// The artboard puts a chevron on `Edited` and lights that header, which is a
+/// sort control saying it is the sorted column. It was drawn and dead; this is
+/// what makes the claim true.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sort {
+    /// Most recently edited first, which is what `Recents` means.
+    Edited,
+    /// A to Z, for finding a name you already know.
+    Name,
+}
+
 /// Which list the dashboard is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shelf {
@@ -251,6 +264,20 @@ impl State {
             self.restore_file(file.id.clone());
         } else {
             self.open(file.clone());
+        }
+    }
+
+    /// Order by a column, or reverse it when it is already the one.
+    ///
+    /// Pressing the sorted column again reverses it, which is what every table
+    /// in every tool does; pressing the other column switches to it in its own
+    /// natural direction — newest first for a time, A to Z for a name.
+    pub(crate) fn sort_by(&mut self, column: Sort) {
+        if self.sort == column {
+            self.sort_desc = !self.sort_desc;
+        } else {
+            self.sort = column;
+            self.sort_desc = matches!(column, Sort::Edited);
         }
     }
 

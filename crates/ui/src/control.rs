@@ -16,6 +16,16 @@ use crate::tokens::{Color, Palette, fixed, leading, radius, space, text as size,
 /// screen traces back to the Paper export — using `rune::tok::type_` here would
 /// quietly reintroduce a second scale.
 #[must_use]
+/// The smallest type in the ramp, for initials inside a 22px avatar and for
+/// a keyboard hint beside a field.
+///
+/// Without it those two used `label_style`, and `PD` overflowed its circle —
+/// two overlapped avatars read as one smear of letters.
+#[must_use]
+pub fn micro_style() -> TextStyle {
+    TextStyle::new(size::MICRO, f32::from(weight::SEMIBOLD)).lh(leading::MICRO)
+}
+
 pub fn label_style() -> TextStyle {
     TextStyle::new(size::LABEL, f32::from(weight::MEDIUM)).lh(leading::LABEL)
 }

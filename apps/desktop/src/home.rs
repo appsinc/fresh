@@ -39,7 +39,8 @@ use ui::chrome::{tab, window_tab_bar};
 use ui::control::{Emphasis, body_style, button, field, label_style, title_style, ui_style};
 use ui::tokens::{Palette, radius, space};
 
-use crate::manage::{Prompt, Shelf};
+use crate::destinations::{invite, settings};
+use crate::manage::{Prompt, Shelf, Sort};
 use crate::rail::side;
 use crate::screens::dashboard;
 use crate::{Place, State, api};
@@ -147,149 +148,6 @@ fn shell(s: &State, person: &str, workspace: &str, content: El, p: Palette) -> E
         Some(prompt) if !prompt.live() => modal(s, prompt, p),
         _ => screen,
     }
-}
-
-// --- destinations reached from the rail ---------------------------------
-
-/// **D-61** — the account, drawn from `/me` rather than from a fixture.
-fn settings(s: &State, p: Palette) -> El {
-    let field = |key: &'static str, label: &'static str, value: String| {
-        col()
-            .key(key)
-            .w_full()
-            .gap(space::S2)
-            .child(
-                text(label.to_owned())
-                    .font(label_style())
-                    .color(c(p.text_faint)),
-            )
-            .child(text(value).font(ui_style()).color(c(p.text)))
-    };
-
-    col()
-        .key("settings")
-        .w(420.0)
-        .gap(space::S6)
-        .child(field(
-            "s-name",
-            "NAME",
-            s.workspace
-                .me
-                .name
-                .clone()
-                .unwrap_or_else(|| "—".to_owned()),
-        ))
-        .child(field(
-            "s-email",
-            "EMAIL",
-            s.workspace
-                .me
-                .email
-                .clone()
-                .unwrap_or_else(|| "—".to_owned()),
-        ))
-        .child(field(
-            "s-workspace",
-            "WORKSPACE",
-            s.workspace
-                .me
-                .workspace
-                .clone()
-                .unwrap_or_else(|| "—".to_owned()),
-        ))
-        .child(field(
-            "s-plan",
-            "PLAN",
-            s.workspace
-                .me
-                .plan
-                .clone()
-                .unwrap_or_else(|| "—".to_owned()),
-        ))
-        .child(
-            row().key("s-actions").gap(space::S4).child(
-                button("s-signout", "Sign out", Emphasis::Secondary, p)
-                    .on_press(|st: &mut State| st.sign_out()),
-            ),
-        )
-}
-
-/// **D-14** — members and seats, reached from the rail's invite card.
-///
-/// It lists who is really in the workspace. Inviting somebody is `apps/auth`'s
-/// and is not built yet, so the field says so rather than offering a box that
-/// swallows an address — D-088's rule about controls that do nothing.
-fn invite(s: &State, p: Palette) -> El {
-    let mut panel = col()
-        .key("invite-sheet")
-        .w(420.0)
-        .gap(space::S5)
-        .padding(space::S7)
-        .radius(radius::MODAL)
-        .fill(c(p.raised))
-        .border(1.0, c(p.line_strong))
-        .child(
-            text(format!(
-                "Members of {}",
-                s.workspace.me.workspace.clone().unwrap_or_default()
-            ))
-            .font(title_style())
-            .color(c(p.text)),
-        );
-
-    for (i, member) in s.members.iter().enumerate() {
-        panel = panel.child(
-            row()
-                .key(format!("m{i}"))
-                .w_full()
-                .h(40.0)
-                .center_y()
-                .gap(space::S4)
-                .child(
-                    row()
-                        .key("av")
-                        .center()
-                        .size(26.0, 26.0)
-                        .radius(radius::PILL)
-                        .fill(c(p.accent))
-                        .child(
-                            text(dashboard::initials(&member.name))
-                                .font(label_style())
-                                .color(c(p.on_accent)),
-                        ),
-                )
-                .child(
-                    text(member.name.clone())
-                        .font(body_style())
-                        .color(c(p.text))
-                        .grow(1.0),
-                )
-                .child(
-                    text(crate::rail::role_word(&member.role))
-                        .font(body_style())
-                        .color(c(p.text_faint)),
-                ),
-        );
-    }
-
-    panel
-        .child(
-            text(format!(
-                "{} of 5 seats \u{00b7} {}",
-                s.members.len().max(1),
-                s.workspace
-                    .me
-                    .plan
-                    .clone()
-                    .unwrap_or_else(|| "Free".to_owned()),
-            ))
-            .font(label_style())
-            .color(c(p.text_faint)),
-        )
-        .child(
-            button("inv-back", "Back to files", Emphasis::Secondary, p)
-                .on_press(|st: &mut State| st.place = Place::Dashboard),
-        )
 }
 
 // --- the content column -------------------------------------------------
@@ -490,27 +348,15 @@ fn table(s: &State, files: &[&api::FileRow], p: Palette) -> El {
         .center_y()
         .gap(space::S6)
         .px(space::S6)
-        .child(
-            text("Name".to_owned())
-                .font(label_style())
-                .color(c(p.text_faint))
-                .w(NAME_LANE),
-        )
-        // `Edited` is the sorted column, which is why it is the lit one and
-        // the only one carrying a chevron.
-        .child(
-            row()
-                .key("h-edited")
-                .center_y()
-                .gap(5.0)
-                .w(EDITED_LANE)
-                .child(
-                    text("Edited".to_owned())
-                        .font(label_style())
-                        .color(c(p.text)),
-                )
-                .child(rune::icon(&ui::icon::CHEVRON, 9.0).color(c(p.text))),
-        )
+        .child(sort_header("h-name", "Name", Sort::Name, NAME_LANE, s, p))
+        .child(sort_header(
+            "h-edited",
+            "Edited",
+            Sort::Edited,
+            EDITED_LANE,
+            s,
+            p,
+        ))
         .child(
             text("Shared with".to_owned())
                 .font(label_style())
@@ -554,11 +400,7 @@ fn table(s: &State, files: &[&api::FileRow], p: Palette) -> El {
                             .color(c(p.text_faint))
                             .w(EDITED_LANE),
                     )
-                    // `Shared with` is a lane the artboard fills with avatars.
-                    // The API returns no member list, so it stays empty rather
-                    // than inventing collaborators — and the lane stays, or
-                    // every row below would shift left of the head.
-                    .child(row().key("shared").grow(1.0))
+                    .child(shared_with(s, p))
                     .child(
                         row()
                             .key("more")
@@ -572,6 +414,80 @@ fn table(s: &State, files: &[&api::FileRow], p: Palette) -> El {
             .child(el().key(format!("rule{i}")).w_full().h(1.0).fill(c(p.line)));
     }
     rows
+}
+
+/// One column head, which is also the control that orders by it.
+///
+/// The sorted column is lit and carries the chevron; the other is `text_faint`
+/// and carries nothing. That is the artboard's treatment of `Edited`, now
+/// applied to whichever column is doing the sorting — the chevron was drawn
+/// and dead until this.
+fn sort_header(key: &str, label: &str, column: Sort, width: f32, s: &State, p: Palette) -> El {
+    let on = s.sort == column;
+    let mut head = row().key(key).center_y().gap(5.0).w(width).child(
+        text(label.to_owned())
+            .font(label_style())
+            .color(c(if on { p.text } else { p.text_faint })),
+    );
+    if on {
+        // The chevron points the way the values run: down for newest-first and
+        // Z-to-A, up for the reverse.
+        let glyph = if s.sort_desc {
+            &ui::icon::CHEVRON
+        } else {
+            &ui::icon::CHEVRON_UP
+        };
+        head = head.child(rune::icon(glyph, 9.0).color(c(p.text)));
+    }
+    head.on_press(move |st: &mut State| st.sort_by(column))
+}
+
+/// Who can see this file: everyone in the workspace.
+///
+/// **Not an approximation.** A file owned by a workspace is readable by every
+/// member of it, so the people who can see this row are exactly that list. A
+/// per-file ACL would be a different product, and inventing one here to fill
+/// the lane would be a drawing of collaborators who do not exist.
+///
+/// Overlapped by a third with a ring in the page ground, as the artboard draws
+/// them, and capped at three with a `+n` — four avatars in this lane is a
+/// smear rather than information.
+fn shared_with(s: &State, p: Palette) -> El {
+    let mut lane = row().key("shared").center_y().grow(1.0);
+    for (i, member) in s.members.iter().take(3).enumerate() {
+        lane = lane.child(
+            row()
+                .key(format!("sh{i}"))
+                .center()
+                .size(22.0, 22.0)
+                .radius(radius::PILL)
+                // **A presence hue, not a neutral.** `raised` is `#FFFFFF` in
+                // the light theme and so is the page, so neutral avatars were
+                // invisible there — two initials floating with no circle. The
+                // chrome went neutral; a collaborator's identity did not
+                // (D-090 names presence as one of the things it leaves alone).
+                .fill(c(ui::presence::hue(ui::presence::seat(&member.name))))
+                // **Adjacent, not overlapped.** The artboard's row has no gap
+                // and no negative margin; the 1.5px ring in the page ground is
+                // what separates them. An overlap I invented clipped the first
+                // set of initials behind the second.
+                .border(1.5, c(p.bg))
+                .child(
+                    text(dashboard::initials(&member.name))
+                        .font(ui::control::micro_style())
+                        .color(c(ui::presence::INK)),
+                ),
+        );
+    }
+    if s.members.len() > 3 {
+        lane = lane.child(
+            text(format!("+{}", s.members.len() - 3))
+                .font(label_style())
+                .color(c(p.text_faint))
+                .ml(space::S3),
+        );
+    }
+    lane
 }
 
 /// The `Name` lane, from the artboard.
@@ -744,20 +660,34 @@ fn selected(s: &State) -> Option<&api::FileRow> {
 /// One function, because three call sites deciding this separately is how a
 /// heading comes to disagree with the grid under it.
 pub(crate) fn visible(s: &State) -> Vec<&api::FileRow> {
-    if s.shelf == Shelf::Archive {
-        return s.archive.iter().collect();
+    let mut files: Vec<&api::FileRow> = if s.shelf == Shelf::Archive {
+        s.archive.iter().collect()
+    } else if let Some((_, found)) = s.found.as_ref() {
+        found.iter().collect()
+    } else {
+        s.workspace
+            .files
+            .iter()
+            .filter(|f| match &s.project {
+                Some(id) => f.project.as_deref() == Some(id.as_str()),
+                None => true,
+            })
+            .collect()
+    };
+
+    // Ordered here, so the heading, the grid, the table and the keyboard all
+    // walk the same sequence. Arrows moving through a different order than the
+    // eye sees is the kind of bug that reads as the app being possessed.
+    match s.sort {
+        Sort::Edited => files.sort_by_key(|f| f.updated_at),
+        // Case-insensitive: `apple` and `Apple` landing in two different places
+        // is not an ordering anybody asked for.
+        Sort::Name => files.sort_by_key(|f| f.name.to_lowercase()),
     }
-    if let Some((_, found)) = s.found.as_ref() {
-        return found.iter().collect();
+    if s.sort_desc {
+        files.reverse();
     }
-    s.workspace
-        .files
-        .iter()
-        .filter(|f| match &s.project {
-            Some(id) => f.project.as_deref() == Some(id.as_str()),
-            None => true,
-        })
-        .collect()
+    files
 }
 
 /// Move between the editor and the dashboard.

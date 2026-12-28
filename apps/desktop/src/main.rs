@@ -13,6 +13,7 @@ mod api;
 mod auth;
 mod brand;
 mod canvas_host;
+mod destinations;
 mod document;
 mod home;
 mod inspector;
@@ -152,6 +153,9 @@ struct State {
     now: u64,
     /// Which list the dashboard is showing.
     shelf: manage::Shelf,
+    /// Which column the list is ordered by, and which way.
+    sort: manage::Sort,
+    sort_desc: bool,
     /// Which list shape the dashboard is drawn in — D-07's toggle.
     list: bool,
     /// The file the selection bar is describing, if any.
@@ -255,6 +259,8 @@ impl Default for State {
             members: Vec::new(),
             now: 0,
             shelf: manage::Shelf::Files,
+            sort: manage::Sort::Edited,
+            sort_desc: true,
             list: false,
             selection: None,
             prompt: None,
