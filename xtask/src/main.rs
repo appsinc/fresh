@@ -11,6 +11,7 @@ mod app;
 mod ci;
 mod dmg;
 mod migrate;
+mod pooling;
 mod release;
 mod tokens;
 
@@ -88,121 +89,12 @@ fn run_migrations() -> ExitCode {
     }
 }
 
-/// Whether a line calls a `store::` function, as opposed to naming a type.
-///
-/// `store::rename_file(` is a query; `&store::Folder` is a parameter. Rust's
-/// convention does the work — a lowercase first letter after the path is a
-/// function.
-fn is_store_call(line: &str) -> bool {
-    line.split("store::").skip(1).any(|rest| {
-        rest.chars().next().is_some_and(char::is_lowercase)
-            && rest
-                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .next()
-                .is_some_and(|name| rest[name.len()..].starts_with('('))
-    })
-}
-
-/// **A Hyperdrive connection serves exactly one query** (D-091).
-///
-/// Measured against production on 2026-12-27: four `SELECT $1::int` statements
-/// on one connection gave `q1: ok`, `q2: ERR connection closed`, while two
-/// fresh connections both answered. Every route in `apps/api` that read a row
-/// to check ownership and then wrote it was returning 500 — rename, move,
-/// delete, restore, both folder mutations, filing a new file into a project,
-/// and the half of `POST /start` that creates. `folder` sat empty in
-/// production for a day because of it.
-///
-/// **No test can catch this.** `wrangler dev` reaches Docker Postgres directly
-/// with no Hyperdrive in the path, so the live suite passes either way — the
-/// same blind spot that let D-075 through. A guard on the source is the only
-/// thing that runs before a deploy.
-///
-/// The rule it enforces: between any two `store::` calls in one function there
-/// must be a `conn(` — a second connection — or the two must be one statement.
-/// It is deliberately crude; it reads a function body and counts. A false
-/// positive is fixed by taking a second connection, which is never wrong.
-fn check_one_query_per_connection(root: &Path) -> Result<(), Vec<String>> {
-    let mut problems = Vec::new();
-    let dir = root.join("apps/api/src");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Err(vec![format!("{} is unreadable", dir.display())]);
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().is_none_or(|e| e != "rs") {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-
-        let mut function = String::from("<top level>");
-        let mut since_connection = 0usize;
-        // An opt-out covers the block it heads, not just its own line: the
-        // shape it exists for is a `match` whose arms are alternatives, and
-        // those arms are on the lines *after* the comment.
-        let mut suppressed = false;
-        for (number, line) in text.lines().enumerate() {
-            let trimmed = line.trim_start();
-            // A new function body resets the count, and so does taking a
-            // connection — `ready` hands one out, `conn` hands out another.
-            if trimmed.starts_with("pub(crate) async fn ") || trimmed.starts_with("async fn ") {
-                function = trimmed
-                    .split("fn ")
-                    .nth(1)
-                    .and_then(|rest| rest.split('(').next())
-                    .unwrap_or("?")
-                    .to_owned();
-                since_connection = 0;
-                suppressed = false;
-                continue;
-            }
-            if trimmed.contains("one-connection-ok") {
-                suppressed = true;
-                continue;
-            }
-            if suppressed {
-                // The block ends at its closing `};` or a blank line.
-                if trimmed == "};" || trimmed.is_empty() {
-                    suppressed = false;
-                }
-                continue;
-            }
-            if trimmed.contains("ready(") || trimmed.contains("conn(&ctx)") {
-                since_connection = 0;
-                continue;
-            }
-            // A *call*, not a type: `store::rename_file(` counts and
-            // `&store::Folder` does not. Without this every `folder_json`
-            // helper looked like a second query.
-            if is_store_call(trimmed) {
-                since_connection += 1;
-                if since_connection > 1 {
-                    problems.push(format!(
-                        "{}:{} `{function}` calls store:: twice on one connection — \
-                         take another with `conn(&ctx)`, or make it one statement (D-091)",
-                        path.display(),
-                        number + 1,
-                    ));
-                }
-            }
-        }
-    }
-    if problems.is_empty() {
-        Ok(())
-    } else {
-        Err(problems)
-    }
-}
-
 /// A guardrail: a name and a check that reports every problem it found.
 type Check = (&'static str, fn(&Path) -> Result<(), Vec<String>>);
 
 fn run_checks() -> ExitCode {
     let root = repo_root();
-    let checks: [Check; 17] = [
+    let checks: [Check; 18] = [
         ("renderer does not depend on rune", check_renderer_rune),
         ("portable crates stay portable", check_portable),
         ("apps/auth is the only JS package", check_single_js_package),
@@ -214,7 +106,11 @@ fn run_checks() -> ExitCode {
         ("apps/api writes no auth table", check_no_cross_writes),
         (
             "no two store calls share a connection",
-            check_one_query_per_connection,
+            pooling::check_one_query_per_connection,
+        ),
+        (
+            "the store names no prepared statement",
+            pooling::check_unnamed_statements,
         ),
         ("local MCP counts nothing", check_local_mcp_uncounted),
         (

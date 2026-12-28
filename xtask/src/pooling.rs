@@ -1,0 +1,174 @@
+//! The two rules a connection pool made expensive (D-091).
+//!
+//! Both are about `crates/store` talking to Postgres through Hyperdrive, and
+//! both exist because a green test suite and a green deploy said nothing was
+//! wrong while roughly a fifth of production's requests failed.
+
+use std::path::Path;
+
+/// **A Hyperdrive connection serves exactly one query** (D-091).
+///
+/// Measured against production on 2026-12-27: four `SELECT $1::int` statements
+/// on one connection gave `q1: ok`, `q2: ERR connection closed`, while two
+/// fresh connections both answered. Every route in `apps/api` that read a row
+/// to check ownership and then wrote it was returning 500 — rename, move,
+/// delete, restore, both folder mutations, filing a new file into a project,
+/// and the half of `POST /start` that creates. `folder` sat empty in
+/// production for a day because of it.
+///
+/// **No test can catch this.** `wrangler dev` reaches Docker Postgres directly
+/// with no Hyperdrive in the path, so the live suite passes either way — the
+/// same blind spot that let D-075 through. A guard on the source is the only
+/// thing that runs before a deploy.
+///
+/// The rule it enforces: **one `store::` call per handler**. Not "one per
+/// connection" — that was the first version of this rule and it was wrong.
+/// Taking a second connection makes the *second* query work and leaves the
+/// first connection abandoned mid-conversation; Hyperdrive pools it, and the
+/// next request to borrow it dies on `unexpected message from server`. The
+/// failure lands on somebody else's request, which is why it reads as random.
+///
+/// So an ownership check belongs **inside** the statement that writes, as a
+/// predicate. That is faster, it closes the time-of-check gap, and it is the
+/// only shape that does not poison the pool.
+/// Every query in `crates/store` binds to the **unnamed** prepared statement.
+///
+/// `Client::query` names the statement from a process-global counter and
+/// leaves it on the session, which behind a pool means a fresh isolate asks
+/// for a name the pool's session already has. It cost production about a fifth
+/// of its database-backed requests (D-091).
+///
+/// `crates/store/tests/session.rs` catches it in the four modules it exercises.
+/// This catches it in the fifth that somebody adds next, because a named
+/// statement passes every test a single connection can run.
+pub(crate) fn check_unnamed_statements(root: &Path) -> Result<(), Vec<String>> {
+    // `.query_typed(` and friends all contain `_typed(`, so matching on the
+    // bare names below cannot hit them.
+    const NAMED: [&str; 4] = [".query(", ".query_one(", ".query_opt(", ".execute("];
+    let mut problems = Vec::new();
+    let dir = root.join("crates/store/src");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Err(vec![format!("{} is unreadable", dir.display())]);
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for (number, line) in text.lines().enumerate() {
+            for call in NAMED {
+                if line.contains(call) {
+                    problems.push(format!(
+                        "{}:{} uses {call} — use the _typed form, which binds to the \
+                         unnamed statement (D-091)",
+                        path.display(),
+                        number + 1
+                    ));
+                }
+            }
+        }
+    }
+
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
+pub(crate) fn check_one_query_per_connection(root: &Path) -> Result<(), Vec<String>> {
+    let mut problems = Vec::new();
+    let dir = root.join("apps/api/src");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Err(vec![format!("{} is unreadable", dir.display())]);
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+
+        let mut function = String::from("<top level>");
+        let mut since_connection = 0usize;
+        // An opt-out covers the block it heads, not just its own line: the
+        // shape it exists for is a `match` whose arms are alternatives, and
+        // those arms are on the lines *after* the comment.
+        let mut suppressed = false;
+        for (number, line) in text.lines().enumerate() {
+            let trimmed = line.trim_start();
+            // A new function body resets the count, and so does taking a
+            // connection — `ready` hands one out, `conn` hands out another.
+            if trimmed.starts_with("pub(crate) async fn ") || trimmed.starts_with("async fn ") {
+                function = trimmed
+                    .split("fn ")
+                    .nth(1)
+                    .and_then(|rest| rest.split('(').next())
+                    .unwrap_or("?")
+                    .to_owned();
+                since_connection = 0;
+                suppressed = false;
+                continue;
+            }
+            if trimmed.contains("one-connection-ok") {
+                suppressed = true;
+                continue;
+            }
+            if suppressed {
+                // The block ends at its closing `};` or a blank line.
+                if trimmed == "};" || trimmed.is_empty() {
+                    suppressed = false;
+                }
+                continue;
+            }
+            if trimmed.contains("ready(") || trimmed.contains("conn(&ctx)") {
+                since_connection = 0;
+                continue;
+            }
+            // A *call*, not a type: `store::rename_file(` counts and
+            // `&store::Folder` does not. Without this every `folder_json`
+            // helper looked like a second query.
+            if is_store_call(trimmed) {
+                since_connection += 1;
+                if since_connection > 1 {
+                    problems.push(format!(
+                        "{}:{} `{function}` runs a second query — fold the check into \
+                         the statement instead. A Hyperdrive connection serves one \
+                         query, and the second connection a second query needs is \
+                         abandoned mid-conversation and poisons the pool for whoever \
+                         borrows it next: measured at 9 failures in 20 (D-091)",
+                        path.display(),
+                        number + 1,
+                    ));
+                }
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
+/// Whether a line calls a `store::` function, as opposed to naming a type.
+///
+/// `store::rename_file(` is a query; `&store::Folder` is a parameter. Rust's
+/// convention does the work — a lowercase first letter after the path is a
+/// function.
+fn is_store_call(line: &str) -> bool {
+    line.split("store::").skip(1).any(|rest| {
+        rest.chars().next().is_some_and(char::is_lowercase)
+            && rest
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .next()
+                .is_some_and(|name| rest[name.len()..].starts_with('('))
+    })
+}
