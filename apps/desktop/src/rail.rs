@@ -115,7 +115,9 @@ pub(crate) fn side(s: &State, person: &str, workspace: &str, p: Palette) -> El {
         )
         .on_press(|st: &mut State| st.place = Place::Settings),
     );
-    sections.push(invite_card(p));
+    if s.invite_card {
+        sections.push(invite_card(p));
+    }
     // Pushes the footer to the bottom, as the artboard's spacer does.
     sections.push(el().key("spacer").w_full().grow(1.0));
     sections.push(footer(p));
@@ -331,7 +333,9 @@ fn plan_chip(s: &State, p: Palette) -> El {
         .center()
         .h(18.0)
         .px(space::S3)
-        .radius(radius::PILL)
+        // `radius-control`, not a pill: `get_computed_styles` on the artboard's
+        // chip reports 4px. A pill reads as a status dot and this is a label.
+        .radius(radius::CONTROL)
         .fill(c(p.accent))
         .child(
             text(label.to_uppercase())

@@ -87,6 +87,13 @@ impl Call {
         Self::new(host, "DELETE", path)
     }
 
+    /// Renaming is a `PATCH`, and until the dashboard needed one the harness
+    /// could not make the request at all — which is part of why ten routes
+    /// reached production untested.
+    pub(crate) fn patch(host: &'static str, path: impl Into<String>) -> Self {
+        Self::new(host, "PATCH", path)
+    }
+
     fn new(host: &'static str, method: &'static str, path: impl Into<String>) -> Self {
         Self {
             host,

@@ -138,6 +138,10 @@ struct State {
     switcher: bool,
     /// Whether the account chevron's menu is open.
     account_menu: bool,
+    /// Whether the rail still shows the invite card. The artboard gives it a
+    /// dismiss, and a card that cannot be put away nags for the life of the
+    /// account.
+    invite_card: bool,
     /// Who else is in the workspace, for the invite sheet.
     members: Vec<auth::Member>,
     /// Now, in Unix seconds, for the `Edited` column.
@@ -247,6 +251,7 @@ impl Default for State {
             memberships: Vec::new(),
             switcher: false,
             account_menu: false,
+            invite_card: true,
             members: Vec::new(),
             now: 0,
             shelf: manage::Shelf::Files,

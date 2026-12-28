@@ -120,6 +120,14 @@ fn shell(s: &State, person: &str, workspace: &str, content: El, p: Palette) -> E
                         st.place = Place::Editor;
                     }
                 }),
+                // The artboard's `+`. It makes a file, which is the only thing
+                // a new tab could be.
+                row()
+                    .key("t-new")
+                    .center()
+                    .size(24.0, 24.0)
+                    .child(rune::icon(&ui::icon::ADD, 16.0).color(c(p.text_faint)))
+                    .on_press(|st: &mut State| st.new_file()),
             ],
         ))
         .child(
@@ -309,7 +317,12 @@ fn heading(s: &State, p: Palette) -> El {
         .center_y()
         .gap(space::S5)
         .child(text(title).font(title_style()).color(c(p.text)).grow(1.0))
-        .child(status(s, p))
+        // **No status line here.** The artboard's header is title, view toggle
+        // and `New file`, and `doc.status_label` is about the *document's*
+        // socket — the editor's concern, not a list of files. Only trouble
+        // appears, because an error the person cannot see is an error they
+        // cannot act on.
+        .child(trouble(s, p))
         .child(view_toggle(s, p));
 
     // Nothing is created from inside the trash.
@@ -344,20 +357,13 @@ fn view_toggle(s: &State, p: Palette) -> El {
         .child(cell("v-list", &ui::icon::LIST, s.list).on_press(|st: &mut State| st.list = true))
 }
 
-/// What the link is doing, in the one place a person looks for it.
-fn status(s: &State, p: Palette) -> El {
-    let label = if s.busy {
-        "Working…".to_owned()
-    } else {
-        s.trouble
-            .clone()
-            .unwrap_or_else(|| s.doc.status_label().to_owned())
-    };
-    // Trouble is the one thing here that must not read as furniture.
-    let tone = if s.trouble.is_some() && !s.busy {
-        p.reject
-    } else {
-        p.text_faint
+/// What went wrong, or what is in flight. Nothing when neither.
+fn trouble(s: &State, p: Palette) -> El {
+    let (label, tone) = match (&s.trouble, s.busy) {
+        (_, true) => ("Working\u{2026}".to_owned(), p.text_faint),
+        (Some(message), false) => (message.clone(), p.reject),
+        // The artboard has nothing here, so neither do we.
+        (None, false) => (String::new(), p.text_faint),
     };
     text(label).font(label_style()).color(c(tone))
 }
