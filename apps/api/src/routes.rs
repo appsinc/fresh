@@ -52,6 +52,39 @@ pub(crate) async fn ready(
     }
 }
 
+/// A connection for **one** query (D-090).
+///
+/// Measured against production on 2026-12-27 with a probe that ran four
+/// trivial `SELECT $1::int` statements on one connection:
+///
+/// ```text
+/// same-conn q1: ok (1 row)
+/// same-conn q2: ERR connection closed
+/// fresh-conn 1: ok
+/// fresh-conn 2: ok
+/// ```
+///
+/// A Hyperdrive connection here serves exactly one statement and is then gone.
+/// Every route that read a row to check ownership and *then* wrote it died on
+/// the second query — rename, move, delete, restore, both folder mutations,
+/// creating a file inside a project, and the half of `POST /start` that
+/// creates. `folder` was still empty in production because of it.
+///
+/// It never appeared locally: `wrangler dev` reaches Docker Postgres directly,
+/// with no real Hyperdrive in the path. The same blind spot as D-075.
+///
+/// Hyperdrive pools on its side, so this is a checkout rather than a TCP
+/// handshake. **Anything that must be atomic cannot be split across two of
+/// these** — it has to be one statement, which is why `delete_folder` is a CTE.
+pub(crate) async fn conn(
+    ctx: &RouteContext<()>,
+) -> std::result::Result<tokio_postgres::Client, Response> {
+    db::connect(&ctx.env).await.map_err(|e| {
+        worker::console_error!("database unavailable: {e}");
+        error_response(503, "the database is unavailable")
+    })
+}
+
 pub(crate) fn error_response(status: u16, message: &str) -> Response {
     Response::from_json(&serde_json::json!({ "error": message }))
         .map(|r| r.with_status(status))
@@ -113,6 +146,8 @@ pub(crate) async fn list(req: Request, ctx: RouteContext<()>) -> Result<Response
         .map(|q| q.trim().to_owned())
         .filter(|q| !q.is_empty());
 
+    // one-connection-ok: these are two arms of one match — exactly one of them
+    // runs, so this is a single query however it is read (D-090).
     let found = match &query {
         Some(q) => store::search_files(&client, &owner_of(&authed), q).await,
         None => store::list_files(&client, &owner_of(&authed), folder.as_deref()).await,
@@ -148,10 +183,16 @@ pub(crate) async fn create(mut req: Request, ctx: RouteContext<()>) -> Result<Re
 
     // A folder from somebody else's workspace would be a cross-workspace write
     // that every role check above here has already passed.
-    if let Some(folder_id) = folder
-        && let Err(e) = store::folder_belongs_to(&client, folder_id, &owner).await
-    {
-        return Ok(store_error(&e));
+    let mut client = client;
+    if let Some(folder_id) = folder {
+        if let Err(e) = store::folder_belongs_to(&client, folder_id, &owner).await {
+            return Ok(store_error(&e));
+        }
+        // The check used this connection up (D-090).
+        client = match conn(&ctx).await {
+            Ok(c) => c,
+            Err(response) => return Ok(response),
+        };
     }
 
     let id = new_id(ids::Kind::File);
@@ -221,37 +262,36 @@ pub(crate) async fn start(req: Request, ctx: RouteContext<()>) -> Result<Respons
     // A file has to be somewhere, and a person who never makes a second
     // project never has to learn the noun (D-086). `folder` is the schema's
     // word for it and must not reach a label.
-    let project = match store::create_folder(
-        &client,
-        &new_id(ids::Kind::Folder),
-        &owner,
-        FIRST_PROJECT,
-        None,
-    )
-    .await
-    {
-        Ok(folder) => folder,
-        Err(e) => return Ok(store_error(&e)),
+    //
+    // **One statement for both rows**, and on a second connection: the listing
+    // above used the first one (D-090). A folder created without its file
+    // would make the next `POST /start` find no files and create a *second*
+    // `Drafts`, so the two inserts commit together or not at all.
+    let client = match conn(&ctx).await {
+        Ok(c) => c,
+        Err(response) => return Ok(response),
     };
+    let folder_id = new_id(ids::Kind::Folder);
 
     // Two clients calling this at the same moment on an empty workspace would
     // each create a project and a file. That is two files on a desk rather
     // than a corrupt row, and the alternative — a lock or a unique index on
     // "the first file" — would be a constraint the product does not have.
-    match store::create_file(
+    match store::start_workspace(
         &client,
+        &folder_id,
+        FIRST_PROJECT,
         &new_id(ids::Kind::File),
         &new_id(ids::Kind::Document),
         &owner,
         &authed.caller.user_id,
         &new_file_name(),
-        Some(&project.id),
     )
     .await
     {
         Ok(file) => Response::from_json(&serde_json::json!({
             "file": file_json(&file),
-            "project": { "id": project.id, "name": project.name },
+            "project": { "id": folder_id, "name": FIRST_PROJECT },
             "created": true,
         }))
         .map(|r| r.with_status(201)),
@@ -292,6 +332,10 @@ pub(crate) async fn delete(req: Request, ctx: RouteContext<()>) -> Result<Respon
 
     match store::get_file(&client, id).await {
         Ok(file) if file.owner == owner_of(&authed) => {
+            let client = match conn(&ctx).await {
+                Ok(c) => c,
+                Err(response) => return Ok(response),
+            };
             match store::delete_file(&client, id).await {
                 Ok(()) => {
                     Response::from_json(&serde_json::json!({ "deleted": id, "restorable": true }))
@@ -329,6 +373,11 @@ pub(crate) async fn share(req: Request, ctx: RouteContext<()>) -> Result<Respons
     }
 
     let token = new_share_token();
+    // The ownership read above used this route's connection (D-090).
+    let client = match conn(&ctx).await {
+        Ok(c) => c,
+        Err(response) => return Ok(response),
+    };
     match store::create_share_link(
         &client,
         &new_id(ids::Kind::ShareLink),
@@ -386,6 +435,11 @@ pub(crate) async fn view(_req: Request, ctx: RouteContext<()>) -> Result<Respons
             .map(|r| r.with_status(401));
     }
 
+    // Resolving the link used this route's connection (D-090).
+    let client = match conn(&ctx).await {
+        Ok(c) => c,
+        Err(response) => return Ok(response),
+    };
     match store::get_file(&client, &link.file_id).await {
         Ok(file) => Response::from_json(&serde_json::json!({
             "name": file.name,
@@ -566,10 +620,16 @@ pub(crate) async fn create_folder(mut req: Request, ctx: RouteContext<()>) -> Re
 
     // A parent from another workspace would put this folder somewhere the
     // caller cannot see, which every role check above here already passed.
-    if let Some(parent_id) = parent
-        && let Err(e) = store::folder_belongs_to(&client, parent_id, &owner).await
-    {
-        return Ok(store_error(&e));
+    let mut client = client;
+    if let Some(parent_id) = parent {
+        if let Err(e) = store::folder_belongs_to(&client, parent_id, &owner).await {
+            return Ok(store_error(&e));
+        }
+        // The parent check used that connection up (D-090).
+        client = match conn(&ctx).await {
+            Ok(c) => c,
+            Err(response) => return Ok(response),
+        };
     }
 
     match store::create_folder(&client, &new_id(ids::Kind::Folder), &owner, name, parent).await {
@@ -609,14 +669,25 @@ pub(crate) async fn move_file(mut req: Request, ctx: RouteContext<()>) -> Result
     let body: serde_json::Value = req.json().await.unwrap_or(serde_json::Value::Null);
     let folder = body.get("folderId").and_then(serde_json::Value::as_str);
     // ...and the destination must be somewhere they may put it. Without this,
-    // a legitimate caller could file somebody else'"'"'s work into their own tree.
+    // a legitimate caller could file somebody else's work into their own tree.
     let destination = owner_of(&authed);
-    if let Some(folder_id) = folder
-        && let Err(e) = store::folder_belongs_to(&client, folder_id, &destination).await
-    {
-        return Ok(store_error(&e));
+    // Each of these gets its own connection (D-090): the ownership read
+    // above used the route's, the folder check uses the next, and the move
+    // the one after. A connection here serves exactly one statement.
+    if let Some(folder_id) = folder {
+        let client = match conn(&ctx).await {
+            Ok(c) => c,
+            Err(response) => return Ok(response),
+        };
+        if let Err(e) = store::folder_belongs_to(&client, folder_id, &destination).await {
+            return Ok(store_error(&e));
+        }
     }
 
+    let client = match conn(&ctx).await {
+        Ok(c) => c,
+        Err(response) => return Ok(response),
+    };
     match store::move_file(&client, id, &destination, folder).await {
         Ok(file) => Response::from_json(&file_json(&file)),
         Err(e) => Ok(store_error(&e)),

@@ -13,7 +13,7 @@
 //! outcomes are deliberately indistinguishable from outside.
 
 use crate::access::Route;
-use crate::routes::{error_response, file_json, owner_of, ready, store_error};
+use crate::routes::{conn, error_response, file_json, owner_of, ready, store_error};
 use store::StoreError;
 use worker::{Request, Response, Result, RouteContext};
 
@@ -79,6 +79,11 @@ pub(crate) async fn rename_file(mut req: Request, ctx: RouteContext<()>) -> Resu
 
     match store::get_file(&client, id).await {
         Ok(file) if file.owner == owner_of(&authed) => {
+            // A second query needs a second connection (D-090).
+            let client = match conn(&ctx).await {
+                Ok(c) => c,
+                Err(response) => return Ok(response),
+            };
             match store::rename_file(&client, id, &name).await {
                 Ok(file) => Response::from_json(&file_json(&file)),
                 Err(e) => Ok(store_error(&e)),
@@ -107,6 +112,10 @@ pub(crate) async fn restore_file(req: Request, ctx: RouteContext<()>) -> Result<
 
     match store::get_file_including_deleted(&client, id).await {
         Ok(file) if file.owner == owner_of(&authed) => {
+            let client = match conn(&ctx).await {
+                Ok(c) => c,
+                Err(response) => return Ok(response),
+            };
             match store::restore_file(&client, id).await {
                 Ok(file) => Response::from_json(&file_json(&file)),
                 // Already restored: not an error worth a 404, because the
@@ -164,6 +173,10 @@ pub(crate) async fn rename_folder(mut req: Request, ctx: RouteContext<()>) -> Re
     if let Err(e) = store::folder_belongs_to(&client, id, &owner_of(&authed)).await {
         return Ok(store_error(&e));
     }
+    let client = match conn(&ctx).await {
+        Ok(c) => c,
+        Err(response) => return Ok(response),
+    };
     match store::rename_folder(&client, id, &name).await {
         Ok(folder) => Response::from_json(&folder_json(&folder)),
         Err(e) => Ok(store_error(&e)),
@@ -176,7 +189,7 @@ pub(crate) async fn rename_folder(mut req: Request, ctx: RouteContext<()>) -> Re
 /// has not asked to lose the work inside it, and reading that click as
 /// "delete six files" is how a tool loses trust it does not get back.
 pub(crate) async fn delete_folder(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, mut client) = match ready(&req, &ctx, Route::DeleteFolder).await {
+    let (authed, client) = match ready(&req, &ctx, Route::DeleteFolder).await {
         Ok(pair) => pair,
         Err(response) => return Ok(response),
     };
@@ -184,10 +197,10 @@ pub(crate) async fn delete_folder(req: Request, ctx: RouteContext<()>) -> Result
         return Ok(error_response(400, "missing project id"));
     };
 
-    if let Err(e) = store::folder_belongs_to(&client, id, &owner_of(&authed)).await {
-        return Ok(store_error(&e));
-    }
-    match store::delete_folder(&mut client, id).await {
+    // No ownership query before this one: the check lives inside the statement
+    // (D-090), which is both the only way to stay on one connection and the
+    // only way the check and the write cannot be separated.
+    match store::delete_folder(&client, id, &owner_of(&authed)).await {
         Ok(()) => Response::from_json(&serde_json::json!({
             "deleted": id,
             // Said out loud because it is the surprising half, and a client
