@@ -97,6 +97,35 @@ pub(crate) struct Pending {
     /// Identifies the request that will settle it.
     pub(crate) seq: u64,
     pub(crate) change: Change,
+    /// The snapshot count when the server said yes, if it has.
+    ///
+    /// **A confirmed change is still applied**, and that is the whole point:
+    /// retiring it when the request returned — which is what the first
+    /// version did — drops it a full round trip before the snapshot that
+    /// contains it arrives, so the row flicks back to the old value and then
+    /// forward again.
+    pub(crate) confirmed: Option<u64>,
+}
+
+/// Whether `server` already says what `change` was trying to say.
+///
+/// The test for retiring a confirmed change: once the snapshot agrees, the
+/// overlay has nothing left to add and dropping it changes nothing on screen.
+#[must_use]
+pub(crate) fn satisfied(server: &Workspace, change: &Change) -> bool {
+    let file = |id: &String| server.files.iter().find(|f| &f.id == id);
+    match change {
+        Change::CreateFile { id, .. } | Change::RestoreFile { id, .. } => file(id).is_some(),
+        Change::CreateProject { id, .. } => server.projects.iter().any(|p| &p.id == id),
+        Change::RenameFile { id, name } => file(id).is_some_and(|f| &f.name == name),
+        Change::RenameProject { id, name } => server
+            .projects
+            .iter()
+            .any(|p| &p.id == id && &p.name == name),
+        Change::MoveFile { id, project } => file(id).is_some_and(|f| &f.project == project),
+        Change::DeleteFile { id } => file(id).is_none(),
+        Change::DeleteProject { id } => !server.projects.iter().any(|p| &p.id == id),
+    }
 }
 
 /// The snapshot with `pending` laid over it, oldest first.
@@ -195,6 +224,24 @@ impl crate::State {
     /// rename was in flight must not flash the old name back.
     pub(crate) fn snapshot(&mut self, server: api::Workspace) {
         self.server = server;
+        self.snapshots += 1;
+        let seen = self.snapshots;
+        let server = &self.server;
+        self.pending.retain(|p| {
+            let Some(at) = p.confirmed else {
+                // Still in flight; it stays on top whatever the snapshot says.
+                return true;
+            };
+            if crate::optimistic::satisfied(server, &p.change) {
+                return false;
+            }
+            // **A safety valve, not an optimisation.** A confirmed change the
+            // server never reflects — it stored something else, or another
+            // window changed it back — would otherwise sit on top of the
+            // truth forever. Two snapshots is one that may have been in
+            // flight when the answer came, and one that cannot have been.
+            seen < at + 2
+        });
         self.refold();
     }
 
@@ -216,6 +263,7 @@ impl crate::State {
         self.pending.push(crate::optimistic::Pending {
             seq,
             change: change.clone(),
+            confirmed: None,
         });
         self.refold();
         self.trouble = None;
@@ -231,26 +279,38 @@ impl crate::State {
     /// Separate from [`State::optimistic`] because the request is the
     /// landing's, not ours: it opens the editor as well as creating the row,
     /// so this registers the optimistic half and lets that own the answer.
-    pub(crate) fn optimistic_create_file(&mut self, id: String, project: Option<String>) {
+    pub(crate) fn optimistic_create_file(
+        &mut self,
+        id: String,
+        name: String,
+        project: Option<String>,
+    ) {
         self.seq += 1;
         self.pending.push(crate::optimistic::Pending {
             seq: self.seq,
-            change: Change::CreateFile {
-                id,
-                // The server names it (D-086) and the snapshot will bring the
-                // real one. Until then the card says what it is doing, which
-                // is better than a name we would have to take back.
-                name: "New file".to_owned(),
-                project,
-            },
+            confirmed: None,
+            change: Change::CreateFile { id, name, project },
         });
         self.refold();
     }
 
     /// The server has the file the optimistic card was standing in for.
-    pub(crate) fn settled_create(&mut self, id: &str) {
-        self.pending
-            .retain(|p| !matches!(&p.change, Change::CreateFile { id: made, .. } if made == id));
+    pub(crate) fn settled_create(&mut self, row: &api::FileRow) {
+        let seen = self.snapshots;
+        for p in &mut self.pending {
+            if let Change::CreateFile { id, name, project } = &mut p.change
+                && *id == row.id
+            {
+                // **Take the server's name here, not at the next snapshot.**
+                // The card said `New file` because the server names it
+                // (D-086) and we could not know it yet; this is the moment we
+                // learn it, so the card changes once, now, instead of once
+                // now and again in a second.
+                name.clone_from(&row.name);
+                project.clone_from(&row.project);
+                p.confirmed = Some(seen);
+            }
+        }
         self.refold();
     }
 
@@ -266,11 +326,23 @@ impl crate::State {
     /// Dropping is the rollback: the fold stops applying it, so the row goes
     /// back to whatever the server last said it was. Nothing is patched.
     pub(crate) fn settle(&mut self, seq: u64, outcome: Result<(), String>) {
-        self.pending.retain(|p| p.seq != seq);
-        self.refold();
-        if let Err(why) = outcome {
-            self.trouble = Some(why);
+        match outcome {
+            // **Confirmed, not retired.** The change stays applied until a
+            // snapshot carries it, because the snapshot is a round trip
+            // behind and the gap between the two is exactly the flicker.
+            Ok(()) => {
+                let seen = self.snapshots;
+                if let Some(p) = self.pending.iter_mut().find(|p| p.seq == seq) {
+                    p.confirmed = Some(seen);
+                }
+            }
+            // Refused: dropping it *is* the rollback.
+            Err(why) => {
+                self.pending.retain(|p| p.seq != seq);
+                self.trouble = Some(why);
+            }
         }
+        self.refold();
     }
 
     /// An id this client mints, which the server will store as-is (D-093).
@@ -317,6 +389,7 @@ mod tests {
             .map(|(i, change)| Pending {
                 seq: i as u64,
                 change,
+                confirmed: None,
             })
             .collect()
     }

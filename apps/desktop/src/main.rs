@@ -129,6 +129,8 @@ struct State {
     pending: Vec<optimistic::Pending>,
     /// Names the request that will settle the next change.
     seq: u64,
+    /// How many server snapshots have landed, for retiring confirmed changes.
+    snapshots: u64,
     /// Requests in flight, each carrying the change it will settle.
     ///
     /// A list, not the single slot the old `task_rx` was: an optimistic UI
@@ -284,6 +286,7 @@ impl Default for State {
             server: api::Workspace::default(),
             pending: Vec::new(),
             seq: 0,
+            snapshots: 0,
             flights: Vec::new(),
             project: None,
             place: Place::Editor,

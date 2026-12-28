@@ -118,8 +118,17 @@ impl State {
         // The id is ours, so the row it draws and the row the server stores
         // are the same row — no temporary id, nothing to remap.
         let id = self.fresh_id(ids::Kind::File);
+        // **The client names it too, from the same vocabulary the server
+        // uses** (`ids::file_name`, D-086). Without this the card reads
+        // `New file` for the round trip and then changes to the real name —
+        // no gap, but still two states where there should be one. Sending
+        // the name means the card is right in the first frame and never
+        // changes again.
+        let mut seed = [0u8; 16];
+        getrandom::fill(&mut seed).expect("the os random source");
+        let name = ids::file_name(u128::from_le_bytes(seed));
         let project = self.project.clone();
-        self.optimistic_create_file(id.clone(), project.clone());
+        self.optimistic_create_file(id.clone(), name.clone(), project.clone());
 
         // The editor still waits for the answer, and that is deliberate: the
         // document lives in a Durable Object the socket reaches through
@@ -127,7 +136,7 @@ impl State {
         // guessing at a room nobody has made. The *list* is instant; opening
         // costs the one round trip it genuinely needs.
         self.landing_rx = Some(spawn(self.waker.clone(), move || {
-            api.create_file(&id, project.as_deref())
+            api.create_file(&id, &name, project.as_deref())
                 .map(|file| api::Landing {
                     file,
                     created: true,
@@ -202,7 +211,7 @@ pub(crate) fn landing(s: &mut State) -> bool {
             // The row the fold drew is now the server's, so the optimistic
             // entry for it goes: the snapshot that follows carries the real
             // name and timestamp.
-            s.settled_create(&landing.file.id);
+            s.settled_create(&landing.file);
             s.open(landing.file);
             s.place = Place::Dashboard;
             true

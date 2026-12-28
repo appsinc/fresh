@@ -156,8 +156,13 @@ impl Api {
     /// Sending our own id is what lets the row be on screen before this call
     /// is made, and what makes the call safe to repeat: the server stores the
     /// id as given and a second create with it returns the same row.
-    pub(crate) fn create_file(&self, id: &str, project: Option<&str>) -> Result<FileRow, ApiError> {
-        let mut body = serde_json::json!({ "id": id });
+    pub(crate) fn create_file(
+        &self,
+        id: &str,
+        name: &str,
+        project: Option<&str>,
+    ) -> Result<FileRow, ApiError> {
+        let mut body = serde_json::json!({ "id": id, "name": name });
         if let Some(folder) = project {
             body["folderId"] = serde_json::Value::String(folder.to_owned());
         }
