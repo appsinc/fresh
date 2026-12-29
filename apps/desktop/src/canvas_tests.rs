@@ -1,0 +1,304 @@
+//! The canvas and the tools: selecting by pointer, and creating nodes.
+//!
+//! Split from `live_tests.rs` at the 800-line cap. The seam is the one these
+//! tests share: every one of them is about *the pointer and the tools*, and
+//! every one exists because clicking through the built app found something a
+//! green suite had not.
+
+use super::*;
+
+/// Clicking the canvas selects what is under the pointer.
+///
+/// **The whole point of a canvas.** Until this, the only way to change the
+/// selection was the keyboard, and a designer's first instinct is to click the
+/// thing. The test aims at a rect's centre rather than a remembered coordinate,
+/// so it keeps testing the hit test rather than a layout that happened once.
+#[test]
+fn a_click_on_the_canvas_selects_the_node_under_it() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let active = s.active();
+
+    // Start from a node that is *not* selected, so a pass cannot come from
+    // the seed's own selection staying put.
+    let page = crate::document::page(&s.doc.editor).expect("a page");
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    let rects = client::layout::solve_with(
+        &s.doc.editor,
+        page,
+        client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
+        active,
+        &library,
+        &theme,
+    );
+    let target = rects
+        .iter()
+        .rev()
+        .find(|r| !s.doc.editor.selection().contains(r.node) && r.w > 1.0 && r.h > 1.0)
+        .expect("a leaf that is not already selected");
+
+    // The pointer is in slot-local points; the scene is inset from the slot.
+    s.pointer = Some((
+        target.x + crate::document_scene::INSET + target.w / 2.0,
+        target.y + crate::document_scene::INSET + target.h / 2.0,
+    ));
+    s.select_at_pointer();
+
+    assert_eq!(
+        s.doc.editor.selection().key(),
+        Some(target.node),
+        "the click selected the node whose rect contains the pointer",
+    );
+}
+
+/// Clicking past the page clears the selection, which is how D-15 is reached.
+#[test]
+fn a_click_on_empty_canvas_clears_the_selection() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    assert!(
+        s.doc.editor.selection().key().is_some(),
+        "the seed starts with something selected",
+    );
+
+    // Far past the page, which is `PAGE` wide plus the inset either side.
+    s.pointer = Some((
+        crate::document::PAGE.0 + crate::document_scene::INSET * 4.0,
+        10.0,
+    ));
+    s.select_at_pointer();
+
+    assert_eq!(
+        s.doc.editor.selection().key(),
+        None,
+        "clicking nothing selects nothing",
+    );
+}
+
+/// A press with no pointer behind it selects nothing.
+///
+/// Guards the one way the last-move-wins approach could go wrong: a synthetic
+/// press, or a press after the pointer left, must not act on a stale position.
+#[test]
+fn a_press_with_no_pointer_changes_nothing() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let before = s.doc.editor.selection().key();
+    s.pointer = None;
+    s.select_at_pointer();
+    assert_eq!(s.doc.editor.selection().key(), before);
+}
+
+/// A selection draws eight handles, on its corners and edge midpoints.
+///
+/// **Counted and placed, not merely present.** A handle in the wrong place is
+/// still a handle, and the defect that would ship is eight of them bunched at
+/// one corner, which a "the scene grew" assertion passes happily.
+#[test]
+fn a_selection_draws_eight_handles_on_its_corners_and_edges() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let active = s.active();
+
+    let node = s.doc.editor.selection().key().expect("a selection");
+    // **The selected node's own rect, from the same solve the scene runs.**
+    // Looking it up in the scene by size instead matched a different node that
+    // happened to share the button's dimensions, and the test failed against
+    // handles that were in exactly the right place.
+    let page = crate::document::page(&s.doc.editor).expect("a page");
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    let solved = client::layout::solve_with(
+        &s.doc.editor,
+        page,
+        client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
+        active,
+        &library,
+        &theme,
+    )
+    .into_iter()
+    .find(|r| r.node == node)
+    .expect("the selection is in the solve");
+    let (x, y, w, h) = (
+        solved.x + crate::document_scene::INSET,
+        solved.y + crate::document_scene::INSET,
+        solved.w,
+        solved.h,
+    );
+    let scene = crate::document_scene::scene(&s.doc.editor, active, [0.0, 0.0, 0.0, 0.0]);
+
+    let handles: Vec<[f32; 4]> = scene
+        .nodes()
+        .iter()
+        .map(|n| n.rect)
+        .filter(|r| (r[2] - 7.0).abs() < 0.01 && (r[3] - 7.0).abs() < 0.01)
+        .collect();
+    assert_eq!(handles.len(), 8, "eight handles, one per corner and edge");
+
+    let centres: Vec<(f32, f32)> = handles.iter().map(|r| (r[0] + 3.5, r[1] + 3.5)).collect();
+    for want in [
+        (x, y),
+        (x + w / 2.0, y),
+        (x + w, y),
+        (x + w, y + h / 2.0),
+        (x + w, y + h),
+        (x + w / 2.0, y + h),
+        (x, y + h),
+        (x, y + h / 2.0),
+    ] {
+        assert!(
+            centres
+                .iter()
+                .any(|c| (c.0 - want.0).abs() < 0.01 && (c.1 - want.1).abs() < 0.01),
+            "a handle is centred on {want:?}; found {centres:?}",
+        );
+    }
+}
+
+/// A new file can be built on, which is the state every file starts in.
+///
+/// **This is the defect this test exists for.** `insert_here` asked for the
+/// page first and returned when there was none, so on an empty document every
+/// creation tool was inert: pick Text on a new file, click the canvas, nothing
+/// happens, and no amount of clicking ever produces a first node. The root is
+/// always there, so an empty document inserts into it.
+#[test]
+fn a_tool_can_create_the_first_node_in_an_empty_document() {
+    let mut s = State::default();
+    // An empty document, like a file the server has just created.
+    s.doc = client::Live::new(
+        client::Editor::new(1),
+        sync::NativeSocket::offline(),
+        "offline",
+    );
+    assert!(
+        client::tree::rows(&s.doc.editor).is_empty(),
+        "the document starts with nothing in it",
+    );
+
+    s.tool = crate::tools::Tool::Frame;
+    s.pointer = Some((100.0, 100.0));
+    s.press_canvas();
+
+    let rows = client::tree::rows(&s.doc.editor);
+    assert_eq!(rows.len(), 1, "the tool created the first node");
+    assert_eq!(rows[0].label, "Frame");
+    assert_eq!(
+        s.doc.editor.selection().key(),
+        Some(rows[0].node),
+        "and selected it, so the inspector has something to show",
+    );
+}
+
+/// D-21's size buttons create a frame at the size they name.
+#[test]
+fn the_first_frame_lands_at_the_size_its_button_names() {
+    for (label, w, h) in crate::screens::editor::FIRST_FRAMES {
+        let mut s = State::default();
+        s.doc = client::Live::new(
+            client::Editor::new(1),
+            sync::NativeSocket::offline(),
+            "offline",
+        );
+        s.insert_frame(*w, *h);
+
+        let node = s
+            .doc
+            .editor
+            .selection()
+            .key()
+            .unwrap_or_else(|| panic!("{label} created nothing"));
+        let class = s
+            .doc
+            .editor
+            .document()
+            .get(node, client::layout::CLASS)
+            .unwrap_or_default();
+        assert!(
+            class.contains(&format!("w-[{}px]", *w as i64))
+                && class.contains(&format!("h-[{}px]", *h as i64)),
+            "{label} should carry its own size; class was {class:?}",
+        );
+    }
+}
+
+/// A new file's first frame is visible, and fits in the view.
+///
+/// **Both halves were defects found by clicking, not by a test.** The frame
+/// came out `000000` at 0% because every `bg-*` resolves through the
+/// document's own `@theme` and a new file has none, so the first frame was an
+/// invisible rectangle you could select and could not see. And it was created
+/// at 100% in a slot two thirds its width, so only its top-left corner was on
+/// screen.
+#[test]
+fn the_first_frame_is_visible_and_fits_the_slot() {
+    let mut s = State::default();
+    s.doc = client::Live::new(
+        client::Editor::new(1),
+        sync::NativeSocket::offline(),
+        "offline",
+    );
+    s.canvas_slot = (936.0, 834.0);
+    s.insert_frame(1440.0, 900.0);
+
+    let node = s.doc.editor.selection().key().expect("a frame");
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    let fill = client::paint::fill_with(&s.doc.editor, node, s.active(), &library, &theme);
+    assert!(
+        fill[3] > 0.5,
+        "the frame has an opaque fill; got alpha {}",
+        fill[3],
+    );
+
+    assert!(
+        s.view.zoom < 1.0,
+        "a 1440-wide frame in a 936-wide slot zooms out; got {}",
+        s.view.zoom,
+    );
+    // The whole frame is inside the slot at that zoom, with the inset margin.
+    let inset = crate::document_scene::INSET;
+    assert!(
+        1440.0 * s.view.zoom <= 936.0 - inset && 900.0 * s.view.zoom <= 834.0 - inset,
+        "the frame fits; zoom {}",
+        s.view.zoom,
+    );
+}
+
+/// The text tool builds a real text node, for the day it can be drawn.
+///
+/// **Two defects found by clicking rather than by a test.** It was tagged
+/// `span`, which `Kind::from_tag` does not recognise, so the rail drew it with
+/// the frame glyph while calling it Text; and it had no content. Both are
+/// fixed here. The tool itself stays unavailable until the canvas can draw
+/// text, which `tools.rs` explains.
+#[test]
+fn the_text_tool_makes_a_text_layer_with_something_in_it() {
+    let mut s = State::default();
+    s.doc = client::Live::new(
+        client::Editor::new(1),
+        sync::NativeSocket::offline(),
+        "offline",
+    );
+    s.insert_frame(1440.0, 900.0);
+    // Text is not an available tool yet (there is no text rendering), so the
+    // insert is driven directly: what is under test is the node it builds, so
+    // that the shape is right the day the renderer can show it.
+    s.tool = crate::tools::Tool::Text;
+    s.pointer = Some((100.0, 100.0));
+    s.insert_here();
+
+    let node = s.doc.editor.selection().key().expect("a text layer");
+    let doc_ = s.doc.editor.document();
+    assert_eq!(
+        client::tree::Kind::from_tag(doc_.get(node, client::tree::TAG).unwrap_or_default()),
+        client::tree::Kind::Text,
+        "the rail and the inspector both read the kind off this tag",
+    );
+    assert_eq!(
+        doc_.get(node, doc::jsx::node::key::TEXT),
+        Some("Text"),
+        "a text layer with no content lays out at zero height",
+    );
+}

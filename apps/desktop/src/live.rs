@@ -236,3 +236,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
 #[cfg(test)]
 #[path = "live_tests.rs"]
 mod live_tests;
+
+#[cfg(test)]
+#[path = "canvas_tests.rs"]
+mod canvas_tests;
