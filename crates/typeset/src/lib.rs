@@ -14,6 +14,7 @@
 //! The three weights are the three the design system defines, and the mono
 //! face is the one the artboards set for code and measurements.
 
+pub mod atlas;
 pub mod raster;
 
 use rune_font::FontRef;
