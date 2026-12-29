@@ -526,9 +526,55 @@ pub(crate) fn scene(editor: &Editor, active: Active, chrome_line: [f32; 4]) -> S
                 chrome_line
             },
         });
+        if selected {
+            handles(&mut scene, rect.x + INSET, rect.y + INSET, rect.w, rect.h);
+        }
     }
     scene
 }
+
+/// A selection handle's side, in canvas units.
+///
+/// Small enough to sit on the ring rather than swallow it, big enough to be a
+/// pointer target. Figma's is 7 at 100%; this matches it.
+const HANDLE: f32 = 7.0;
+
+/// The eight handles around a selection.
+///
+/// **Centred on the corners, not inside them.** A handle drawn inside its
+/// corner reads as a decoration sitting near the selection; one centred on the
+/// corner reads as something you can take hold of, which is the whole point of
+/// drawing it. They are scene nodes rather than chrome because they have to
+/// move with the artwork at the artwork's zoom.
+fn handles(scene: &mut Scene, x: f32, y: f32, w: f32, h: f32) {
+    let half = HANDLE / 2.0;
+    let (midx, midy) = (x + w / 2.0, y + h / 2.0);
+    for (cx, cy) in [
+        (x, y),
+        (midx, y),
+        (x + w, y),
+        (x + w, midy),
+        (x + w, y + h),
+        (midx, y + h),
+        (x, y + h),
+        (x, midy),
+    ] {
+        scene.push(Node {
+            rect: [cx - half, cy - half, HANDLE, HANDLE],
+            // Barely rounded: a square handle on a rounded ring looks like a
+            // mistake, and a round one reads as a rotation grip.
+            radius: 1.5,
+            fill: HANDLE_FILL,
+            border_width: 1.0,
+            border: SELECTION_RING,
+        });
+    }
+}
+
+/// A handle's body. White in both modes, like the ring's companion in every
+/// editor: it has to read against the artwork, which does not follow the app
+/// theme (`0013-design-conventions.md`).
+const HANDLE_FILL: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 
 /// The accent ring drawn around the selected node.
 ///

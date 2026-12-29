@@ -682,3 +682,69 @@ fn a_press_with_no_pointer_changes_nothing() {
     s.select_at_pointer();
     assert_eq!(s.doc.editor.selection().key(), before);
 }
+
+/// A selection draws eight handles, on its corners and edge midpoints.
+///
+/// **Counted and placed, not merely present.** A handle in the wrong place is
+/// still a handle, and the defect that would ship is eight of them bunched at
+/// one corner, which a "the scene grew" assertion passes happily.
+#[test]
+fn a_selection_draws_eight_handles_on_its_corners_and_edges() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let active = s.active();
+
+    let node = s.doc.editor.selection().key().expect("a selection");
+    // **The selected node's own rect, from the same solve the scene runs.**
+    // Looking it up in the scene by size instead matched a different node that
+    // happened to share the button's dimensions, and the test failed against
+    // handles that were in exactly the right place.
+    let page = crate::document::page(&s.doc.editor).expect("a page");
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    let solved = client::layout::solve_with(
+        &s.doc.editor,
+        page,
+        client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
+        active,
+        &library,
+        &theme,
+    )
+    .into_iter()
+    .find(|r| r.node == node)
+    .expect("the selection is in the solve");
+    let (x, y, w, h) = (
+        solved.x + crate::document::INSET,
+        solved.y + crate::document::INSET,
+        solved.w,
+        solved.h,
+    );
+    let scene = crate::document::scene(&s.doc.editor, active, [0.0, 0.0, 0.0, 0.0]);
+
+    let handles: Vec<[f32; 4]> = scene
+        .nodes()
+        .iter()
+        .map(|n| n.rect)
+        .filter(|r| (r[2] - 7.0).abs() < 0.01 && (r[3] - 7.0).abs() < 0.01)
+        .collect();
+    assert_eq!(handles.len(), 8, "eight handles, one per corner and edge");
+
+    let centres: Vec<(f32, f32)> = handles.iter().map(|r| (r[0] + 3.5, r[1] + 3.5)).collect();
+    for want in [
+        (x, y),
+        (x + w / 2.0, y),
+        (x + w, y),
+        (x + w, y + h / 2.0),
+        (x + w, y + h),
+        (x + w / 2.0, y + h),
+        (x, y + h),
+        (x, y + h / 2.0),
+    ] {
+        assert!(
+            centres
+                .iter()
+                .any(|c| (c.0 - want.0).abs() < 0.01 && (c.1 - want.1).abs() < 0.01),
+            "a handle is centred on {want:?}; found {centres:?}",
+        );
+    }
+}
