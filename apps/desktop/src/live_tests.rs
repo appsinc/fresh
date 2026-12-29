@@ -773,17 +773,54 @@ fn a_tool_can_create_the_first_node_in_an_empty_document() {
         "the document starts with nothing in it",
     );
 
-    s.tool = crate::tools::Tool::Text;
+    s.tool = crate::tools::Tool::Frame;
     s.pointer = Some((100.0, 100.0));
     s.press_canvas();
 
     let rows = client::tree::rows(&s.doc.editor);
     assert_eq!(rows.len(), 1, "the tool created the first node");
-    assert_eq!(rows[0].label, "Text");
+    assert_eq!(rows[0].label, "Frame");
     assert_eq!(
         s.doc.editor.selection().key(),
         Some(rows[0].node),
         "and selected it, so the inspector has something to show",
+    );
+}
+
+/// The text tool builds a real text node, for the day it can be drawn.
+///
+/// **Two defects found by clicking rather than by a test.** It was tagged
+/// `span`, which `Kind::from_tag` does not recognise, so the rail drew it with
+/// the frame glyph while calling it Text; and it had no content. Both are
+/// fixed here. The tool itself stays unavailable until the canvas can draw
+/// text, which `tools.rs` explains.
+#[test]
+fn the_text_tool_makes_a_text_layer_with_something_in_it() {
+    let mut s = State::default();
+    s.doc = client::Live::new(
+        client::Editor::new(1),
+        sync::NativeSocket::offline(),
+        "offline",
+    );
+    s.insert_frame(1440.0, 900.0);
+    // Text is not an available tool yet (there is no text rendering), so the
+    // insert is driven directly: what is under test is the node it builds, so
+    // that the shape is right the day the renderer can show it.
+    s.tool = crate::tools::Tool::Text;
+    s.pointer = Some((100.0, 100.0));
+    s.insert_here_for_test();
+
+    let node = s.doc.editor.selection().key().expect("a text layer");
+    let doc_ = s.doc.editor.document();
+    assert_eq!(
+        client::tree::Kind::from_tag(doc_.get(node, client::tree::TAG).unwrap_or_default()),
+        client::tree::Kind::Text,
+        "the rail and the inspector both read the kind off this tag",
+    );
+    assert_eq!(
+        doc_.get(node, doc::jsx::node::key::TEXT),
+        Some("Text"),
+        "a text layer with no content lays out at zero height",
     );
 }
 
@@ -817,4 +854,47 @@ fn the_first_frame_lands_at_the_size_its_button_names() {
             "{label} should carry its own size; class was {class:?}",
         );
     }
+}
+
+/// A new file's first frame is visible, and fits in the view.
+///
+/// **Both halves were defects found by clicking, not by a test.** The frame
+/// came out `000000` at 0% because every `bg-*` resolves through the
+/// document's own `@theme` and a new file has none, so the first frame was an
+/// invisible rectangle you could select and could not see. And it was created
+/// at 100% in a slot two thirds its width, so only its top-left corner was on
+/// screen.
+#[test]
+fn the_first_frame_is_visible_and_fits_the_slot() {
+    let mut s = State::default();
+    s.doc = client::Live::new(
+        client::Editor::new(1),
+        sync::NativeSocket::offline(),
+        "offline",
+    );
+    s.canvas_slot = (936.0, 834.0);
+    s.insert_frame(1440.0, 900.0);
+
+    let node = s.doc.editor.selection().key().expect("a frame");
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    let fill = client::paint::fill_with(&s.doc.editor, node, s.active(), &library, &theme);
+    assert!(
+        fill[3] > 0.5,
+        "the frame has an opaque fill; got alpha {}",
+        fill[3],
+    );
+
+    assert!(
+        s.view.zoom < 1.0,
+        "a 1440-wide frame in a 936-wide slot zooms out; got {}",
+        s.view.zoom,
+    );
+    // The whole frame is inside the slot at that zoom, with the inset margin.
+    let inset = crate::document_scene::INSET;
+    assert!(
+        1440.0 * s.view.zoom <= 936.0 - inset && 900.0 * s.view.zoom <= 834.0 - inset,
+        "the frame fits; zoom {}",
+        s.view.zoom,
+    );
 }

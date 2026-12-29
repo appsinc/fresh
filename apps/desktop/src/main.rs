@@ -307,6 +307,12 @@ struct State {
     view: canvas::View,
     /// Which canvas tool is in force.
     tool: crate::tools::Tool,
+    /// The canvas slot's size in points, for fitting a frame to the view.
+    ///
+    /// Seeded with the slot a 1440 x 900 window gives, and corrected by the
+    /// pointer handler, which carries the element's real size. A stale value
+    /// only ever makes a fit slightly off, never wrong.
+    canvas_slot: (f32, f32),
     /// Where the pointer is inside the canvas slot, in layout points.
     ///
     /// Written by a handler that marks itself `live_only`, so tracking the
@@ -399,6 +405,7 @@ impl Default for State {
             canvas: false,
             view: canvas::View::default(),
             tool: crate::tools::Tool::default(),
+            canvas_slot: (936.0, 834.0),
             pointer: None,
         }
     }
@@ -440,6 +447,19 @@ impl State {
     /// anybody has drawn anything and a drag on a blank canvas has no
     /// reference to size against.
     pub(crate) fn insert_frame(&mut self, w: f32, h: f32) {
+        // **A new file has no `@theme`, so it has no colours.** Every `bg-*`
+        // resolves through the document's own variables, and a frame created
+        // before the theme exists came out `000000` at 0% -- an invisible
+        // rectangle you can select and cannot see. The first frame brings the
+        // document's defaults with it.
+        if client::theme::of(&self.doc.editor).tokens().is_empty() {
+            if let Ok(applied) = self
+                .doc
+                .run(client::theme::create(crate::document::NEW_FILE_TOKENS))
+            {
+                self.agent.record(&applied.ops);
+            }
+        }
         let parent = crate::document::page(&self.doc.editor).unwrap_or(client::ROOT);
         let props = vec![
             (client::tree::NAME.to_string(), "Frame".to_owned()),
@@ -468,7 +488,36 @@ impl State {
             }
             self.agent.record(&applied.ops);
             self.edits += 1;
+            self.fit_to(w, h);
         }
+    }
+
+    /// Zoom and pan so a `w` x `h` frame sits centred in the canvas slot.
+    ///
+    /// **Because a 1440-wide frame does not fit a 936-wide slot.** Created at
+    /// 100% you see its top-left corner and nothing else, which reads as the
+    /// frame having been put somewhere wrong rather than as the viewport being
+    /// too small for it.
+    fn fit_to(&mut self, w: f32, h: f32) {
+        let (sw, sh) = self.canvas_slot;
+        let inset = crate::document_scene::INSET;
+        // A margin so the frame does not touch the slot's edges, and a cap at
+        // 100%: zooming *in* on a small frame is not fitting, it is magnifying.
+        let zoom = ((sw - inset * 2.0) / w)
+            .min((sh - inset * 2.0) / h)
+            .min(1.0);
+        let zoom = if zoom.is_finite() && zoom > 0.01 {
+            zoom
+        } else {
+            1.0
+        };
+        self.view.zoom = zoom;
+        // The frame is laid out at `inset` from the page origin, so centring it
+        // means panning to where its centre sits minus half the slot.
+        self.view.pan = [
+            inset + w / 2.0 - sw / (2.0 * zoom),
+            inset + h / 2.0 - sh / (2.0 * zoom),
+        ];
     }
 
     /// Insert the current tool's node, and select it.
@@ -477,6 +526,11 @@ impl State {
     /// A new frame dropped at the page root whenever anything was selected
     /// would be technically correct and useless: the thing you had selected is
     /// almost always the thing you meant to add to.
+    #[cfg(test)]
+    pub(crate) fn insert_here_for_test(&mut self) {
+        self.insert_here();
+    }
+
     fn insert_here(&mut self) {
         let Some((name, tag, class)) = self.tool.seed() else {
             return;
@@ -505,11 +559,14 @@ impl State {
                 ) == client::tree::Kind::Frame
             })
             .unwrap_or(fallback);
-        let props = vec![
+        let mut props = vec![
             (client::tree::NAME.to_string(), name.to_string()),
             (client::tree::TAG.to_string(), tag.to_string()),
             (client::layout::CLASS.to_string(), class.to_string()),
         ];
+        if let Some(text) = self.tool.placeholder() {
+            props.push((doc::jsx::node::key::TEXT.to_string(), text.to_string()));
+        }
         if let Ok(applied) = self.doc.run(client::Command::Insert {
             parent,
             place: client::Place::Last,

@@ -7,9 +7,19 @@
 //! `--opacity-disabled` and refuse the press, which is the difference between
 //! a control that is not ready and a control that is broken.
 //!
-//! Each of the five becomes available when its own todo lands. The pen needs a
-//! path primitive, image needs an asset pipeline, component needs the library
+//! Each becomes available when its own todo lands. The pen needs a path
+//! primitive, image needs an asset pipeline, component needs the library
 //! picker (D-26), and comment needs the thread model (D-49).
+//!
+//! **Text is held back for a reason worth stating.** The document side of it
+//! works: the tool makes a real `#text` node, correctly tagged, with content,
+//! nested where you clicked. What does not work is showing it. There is no
+//! text measurement (`measure_leaf` says so, and `0010-roadmap.md` item 6 is
+//! the font stack it needs) and `canvas::Node` carries rect, radius, fill and
+//! border and nothing else, so a text layer lays out at zero height and draws
+//! as nothing. Shipping it would mean a tool whose only visible effect is a
+//! row appearing in the rail, which is the exact defect this file exists to
+//! avoid. The seed fakes its text layers as grey bars for the same reason.
 //!
 //! **No keyboard shortcuts here yet, deliberately.** Figma's letters are `V`,
 //! `H`, `F`, `T`, and every one of those is already bound in live mode to a
@@ -59,12 +69,12 @@ impl Tool {
 
     /// Whether this tool does anything yet.
     pub(crate) const fn available(self) -> bool {
-        matches!(self, Self::Select | Self::Hand | Self::Frame | Self::Text)
+        matches!(self, Self::Select | Self::Hand | Self::Frame)
     }
 
     /// Whether a click with this tool inserts a node.
     pub(crate) const fn inserts(self) -> bool {
-        matches!(self, Self::Frame | Self::Text)
+        matches!(self, Self::Frame)
     }
 
     /// The glyph, and whether the tool has more than one shape behind it.
@@ -89,12 +99,25 @@ impl Tool {
     /// without it would be a frame the inspector has nothing to say about.
     pub(crate) const fn seed(self) -> Option<(&'static str, &'static str, &'static str)> {
         match self {
-            Self::Frame => Some((
-                "Frame",
-                "div",
-                "flex flex-col gap-2 p-4 bg-panel rounded-lg",
-            )),
-            Self::Text => Some(("Text", "span", "text-ink")),
+            Self::Frame => Some(("Frame", "div", "flex flex-col gap-2 p-4 bg-page")),
+            // **`#text`, not `span`.** `Kind::from_tag` reads this exact tag
+            // and anything else falls through to `Frame`, so the layer came
+            // out carrying the frame glyph in the rail while calling itself
+            // Text, and the inspector called it a frame too.
+            Self::Text => Some(("Text", doc::jsx::TEXT_TAG, "text-ink")),
+            _ => None,
+        }
+    }
+
+    /// The text a new text layer starts with.
+    ///
+    /// **Not empty.** A `#text` node with no content lays out at zero height,
+    /// so the tool appeared to do nothing: the layer was in the rail and there
+    /// was nothing on the canvas to see or click. A placeholder word is what
+    /// every editor does, and it is immediately replaceable.
+    pub(crate) const fn placeholder(self) -> Option<&'static str> {
+        match self {
+            Self::Text => Some("Text"),
             _ => None,
         }
     }

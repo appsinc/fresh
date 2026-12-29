@@ -51,6 +51,20 @@ struct Seed {
 /// page carries `dark:bg-ink` for the other mode, because `0004-tailwind-subset.md`
 /// fixes mode as the `dark:` variant. The `-lt` suffix in `crates/ui/tokens.css`
 /// is our chrome's convention and belongs to the editor, not to documents.
+/// What a brand-new file's `@theme` holds.
+///
+/// **Deliberately four tokens, not forty.** A new document should be able to
+/// draw something the moment it exists, and nothing more: a page to put frames
+/// on, ink to write with, a line to separate things, and a muted grey. The
+/// rest is the designer's to add, and a file pre-filled with a palette nobody
+/// chose is a file that starts by arguing with them.
+pub(crate) const NEW_FILE_TOKENS: &[(Namespace, &str, &str)] = &[
+    (Namespace::Color, "page", "#FFFFFF"),
+    (Namespace::Color, "ink", "#18181B"),
+    (Namespace::Color, "line", "#E4E4E7"),
+    (Namespace::Color, "muted", "#A1A1AA"),
+];
+
 pub(crate) const TOKENS: &[(Namespace, &str, &str)] = &[
     (Namespace::Color, "page", "#FFFFFF"),
     (Namespace::Color, "panel", "#F4F4F5"),

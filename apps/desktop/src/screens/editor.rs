@@ -474,6 +474,10 @@ pub(super) fn live_canvas(p: Palette, dock: El, empty: bool) -> El {
                 // times a second to store two floats nothing draws.
                 .on_pointer_move_local(|st: &mut crate::State, e: rune::PointerEvent, tx| {
                     st.pointer = Some((e.x, e.y));
+                    // The event carries the element's own size, which is the
+                    // only exact source for it: the view function never sees a
+                    // layout result.
+                    st.canvas_slot = (e.w, e.h);
                     tx.live_only();
                 })
                 .on_press(|st: &mut crate::State| st.press_canvas()),
