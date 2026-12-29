@@ -393,6 +393,42 @@ fn number(value: f32) -> String {
     }
 }
 
+/// The inset between the canvas slot's corner and the page's.
+///
+/// Shared by [`scene`] and [`hit`] because they have to agree: a hit test that
+/// used a different inset would select the node 48 points away from the one
+/// under the pointer, which looks like a selection bug and is an arithmetic
+/// one.
+pub(crate) const INSET: f32 = 48.0;
+
+/// Which node is under a point, in canvas space.
+///
+/// **The last containing rect wins.** `solve_with` returns parents before
+/// children, so the deepest node under the pointer is the last one that
+/// contains it. Taking the first would select the page every time, since the
+/// page contains everything.
+#[must_use]
+pub(crate) fn hit(editor: &Editor, active: Active, x: f32, y: f32) -> Option<NodeId> {
+    let page = page(editor)?;
+    let theme = theme(editor);
+    let library = client::component::library(editor);
+    client::layout::solve_with(
+        editor,
+        page,
+        Space::Fixed(PAGE.0, PAGE.1),
+        active,
+        &library,
+        &theme,
+    )
+    .into_iter()
+    .filter(|rect| {
+        let (left, top) = (rect.x + INSET, rect.y + INSET);
+        x >= left && x <= left + rect.w && y >= top && y <= top + rect.h
+    })
+    .next_back()
+    .map(|rect| rect.node)
+}
+
 /// The selected node's solved size, for the status bar's readout.
 ///
 /// **Solved, not declared.** A node whose width is `Fill` has no width of its
@@ -454,10 +490,6 @@ pub(crate) fn scene(editor: &Editor, active: Active, chrome_line: [f32; 4]) -> S
     let Some(page) = page(editor) else {
         return scene;
     };
-
-    // The page sits inset from the slot's corner so it reads as artwork on a
-    // canvas rather than as a panel bolted to the edge.
-    const INSET: f32 = 48.0;
 
     let library = client::component::library(editor);
     for rect in client::layout::solve_with(

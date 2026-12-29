@@ -602,3 +602,83 @@ fn the_variant_scene_changes_the_variant_and_keeps_the_override() {
         "and the swap actually swapped"
     );
 }
+
+/// Clicking the canvas selects what is under the pointer.
+///
+/// **The whole point of a canvas.** Until this, the only way to change the
+/// selection was the keyboard, and a designer's first instinct is to click the
+/// thing. The test aims at a rect's centre rather than a remembered coordinate,
+/// so it keeps testing the hit test rather than a layout that happened once.
+#[test]
+fn a_click_on_the_canvas_selects_the_node_under_it() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let active = s.active();
+
+    // Start from a node that is *not* selected, so a pass cannot come from
+    // the seed's own selection staying put.
+    let page = crate::document::page(&s.doc.editor).expect("a page");
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    let rects = client::layout::solve_with(
+        &s.doc.editor,
+        page,
+        client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
+        active,
+        &library,
+        &theme,
+    );
+    let target = rects
+        .iter()
+        .rev()
+        .find(|r| !s.doc.editor.selection().contains(r.node) && r.w > 1.0 && r.h > 1.0)
+        .expect("a leaf that is not already selected");
+
+    // The pointer is in slot-local points; the scene is inset from the slot.
+    s.pointer = Some((
+        target.x + crate::document::INSET + target.w / 2.0,
+        target.y + crate::document::INSET + target.h / 2.0,
+    ));
+    s.select_at_pointer();
+
+    assert_eq!(
+        s.doc.editor.selection().key(),
+        Some(target.node),
+        "the click selected the node whose rect contains the pointer",
+    );
+}
+
+/// Clicking past the page clears the selection, which is how D-15 is reached.
+#[test]
+fn a_click_on_empty_canvas_clears_the_selection() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    assert!(
+        s.doc.editor.selection().key().is_some(),
+        "the seed starts with something selected",
+    );
+
+    // Far past the page, which is `PAGE` wide plus the inset either side.
+    s.pointer = Some((crate::document::PAGE.0 + crate::document::INSET * 4.0, 10.0));
+    s.select_at_pointer();
+
+    assert_eq!(
+        s.doc.editor.selection().key(),
+        None,
+        "clicking nothing selects nothing",
+    );
+}
+
+/// A press with no pointer behind it selects nothing.
+///
+/// Guards the one way the last-move-wins approach could go wrong: a synthetic
+/// press, or a press after the pointer left, must not act on a stale position.
+#[test]
+fn a_press_with_no_pointer_changes_nothing() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let before = s.doc.editor.selection().key();
+    s.pointer = None;
+    s.select_at_pointer();
+    assert_eq!(s.doc.editor.selection().key(), before);
+}

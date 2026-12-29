@@ -303,6 +303,11 @@ struct State {
     /// through `f.rt.state`. That is also what makes a pan a `Tx::live_only`
     /// change — it moves state the *canvas* reads, not state the view reads.
     view: canvas::View,
+    /// Where the pointer is inside the canvas slot, in layout points.
+    ///
+    /// Written by a handler that marks itself `live_only`, so tracking the
+    /// mouse does not rebuild the element tree sixty times a second.
+    pointer: Option<(f32, f32)>,
 }
 
 impl Default for State {
@@ -389,12 +394,37 @@ impl Default for State {
             edits: 0,
             canvas: false,
             view: canvas::View::default(),
+            pointer: None,
         }
     }
 }
 
 impl State {
     /// The variants in force for the document.
+    /// Select whatever is under the pointer on the canvas.
+    ///
+    /// **The pointer position comes from the last move, not from the press.**
+    /// Rune's press handler carries no coordinates, and a click is always
+    /// preceded by a move over the same element, so the two agree. A press with
+    /// no move before it (a synthetic one in a test) selects nothing rather
+    /// than selecting whatever was last hovered, which is why the field is
+    /// cleared when the pointer leaves.
+    pub(crate) fn select_at_pointer(&mut self) {
+        let Some((x, y)) = self.pointer else { return };
+        // Element-local points to canvas space: undo the zoom, then the pan.
+        let canvas_x = x / self.view.zoom + self.view.pan[0];
+        let canvas_y = y / self.view.zoom + self.view.pan[1];
+        match crate::document::hit(&self.doc.editor, self.active(), canvas_x, canvas_y) {
+            Some(node) => {
+                self.doc.editor.selection_mut().select(node);
+                self.field = 0;
+            }
+            // Clicking the empty canvas clears the selection, which is what
+            // every editor does and what makes D-15 reachable by mouse.
+            None => self.doc.editor.selection_mut().clear(),
+        }
+    }
+
     /// Select the nth row of the layers tree.
     ///
     /// By index rather than by [`crdt::NodeId`] because the panel is drawn

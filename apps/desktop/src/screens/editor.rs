@@ -953,7 +953,15 @@ pub(super) fn live_canvas(p: Palette) -> El {
             rune::effect(crate::canvas_host::SLOT)
                 .key(crate::canvas_host::KEY)
                 .w_full()
-                .grow(1.0),
+                .grow(1.0)
+                // **`live_only`, because this runs on every mouse move.**
+                // Committing here would rebuild the whole element tree sixty
+                // times a second to store two floats nothing draws.
+                .on_pointer_move_local(|st: &mut crate::State, e: rune::PointerEvent, tx| {
+                    st.pointer = Some((e.x, e.y));
+                    tx.live_only();
+                })
+                .on_press(|st: &mut crate::State| st.select_at_pointer()),
         )
 }
 
