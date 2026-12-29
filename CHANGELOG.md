@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.1.9-pre.1 — 2026-12-29
+
+### Added
+
+- **live** — the dashboard is real-time (D-098)
+- **agent** — hand the agent a prompt, not six half-recipes
+- **desktop** — a real Settings screen, with the keyboard behind ⌘/
+- **auth** — the team and billing a token-holding client can drive
+- **api** — remote MCP serves the workspace too, and the desktop pages
+- **mcp** — the workspace half of the surface, and local MCP serving it
+- **desktop** — open a row's menu from its "..." button
+- **desktop** — the dashboard stops shouting
+- **desktop** — the dashboard draws a fold, so a change is instant
+- **desktop** — the rail Figma users expect, and the menus they reach for
+- **desktop** — sorting, shared-with, and one presence palette
+- **desktop** — port the dashboard from the artboard, and wire every control
+- **xtask** — fail the build when two store calls share a connection
+- **desktop** — scenes for the dashboard's new states, and two fixes
+- **desktop** — sign-in lands on the dashboard, and every control works
+- **desktop** — the dashboard's actions, on one task channel
+- **desktop** — come forward after sign-in, and stop registering per launch
+- **auth** — one access token per workspace (D-089)
+- **api** — rename, move, delete, restore and search for the dashboard
+- **ui** — a danger emphasis, for the one action to not take by accident
+- **store** — search, the trash, and project rename and delete
+- **ui** — the accent becomes ink, not a hue
+
+### Fixed
+
+- **team** — a section that has not loaded stops claiming you lack permission
+- **auth** — no transactional email has ever worked in production
+- **settings** — the shortcuts dialog had no height
+- **team** — one vocabulary for roles, and a field that accepts text
+- **desktop** — keep the rail's foot on screen, and lighten the header
+- **desktop** — retire an optimistic change when the snapshot catches up
+- **desktop** — the dialogs had drawings where their inputs should be
+- **api** — scope the connection to the query, and log what Postgres said
+- **api** — keep the live management suite out of `just test`
+- **store** — bind every query to the unnamed prepared statement
+- **auth** — agent sign-in with GitHub or Google no longer strands the agent
+- **ui** — the micro style landed under another function's doc comment
+- **ci** — a test file nobody names runs nowhere, and still reports ok
+- **auth** — flip a signature byte that matters
+- **store** — keep start_workspace above the test module
+- **api** — one connection per query, which unbreaks ten routes
+- **store** — delete a project and first-run creation are each one statement
+- **desktop** — a failed landing lands on the dashboard, not a stranger's document
+- **desktop** — a headless capture must never read the keychain
+- **desktop** — name the resource, or the server hands back a token the API refuses
+- **justfile** — relaunch the app instead of activating the old one
+- **api** — name validation returns a message, not a Response
+- **ui** — three alignment icons were shipping a JSON error string
+- **web** — guard presence hues against select, not a deleted accent
+- **desktop** — agent purple is the agent's alone, not a component's
 ## 0.1.8-pre.1 — 2026-12-27
 
 ### Added
