@@ -1,0 +1,296 @@
+//! The inspector's paint half: Fill, Stroke, the theme swatches, and Export.
+//!
+//! Split from `inspector_panel.rs` at the 800-line cap. The seam is a real
+//! one: everything here is about colour and output, and what stays behind is
+//! geometry — position, layout, alignment.
+
+use client::Editor;
+use rune::{El, col, el, row, text};
+use ui::c;
+use ui::control::body_style;
+use ui::tokens::{Palette, space};
+
+/// Element keys for the swatch rows. Same reason as `LAYOUT_KEYS`: Rune wants a
+/// `&'static str` and the names come from the document.
+const SWATCH_KEYS: &[&str] = &[
+    "sw0", "sw1", "sw2", "sw3", "sw4", "sw5", "sw6", "sw7", "sw8", "sw9", "sw10", "sw11",
+];
+
+/// The `+` on the Stroke header when there is none, which is how a stroke
+/// starts: D-31's artboard puts creation on the header, like Fill's.
+pub(super) fn stroke_header_control(
+    p: Palette,
+    editor: &Editor,
+    node: crdt::NodeId,
+    active: doc::Active,
+) -> Option<El> {
+    let theme = crate::document::theme(editor);
+    let library = client::component::library(editor);
+    if client::paint::stroke_with(editor, node, active, &library, &theme).is_some() {
+        return None;
+    }
+    Some(
+        ui::control::icon_cell("st-add", &ui::icon::ADD, false, p).on_press(
+            |st: &mut crate::State| {
+                // `line` is what every seeded theme calls its hairline; the
+                // first colour the theme has otherwise. A stroke with no
+                // colour would be currentColor, which on a filled frame is
+                // usually invisible ink-on-ink.
+                let theme = crate::document::theme(&st.doc.editor);
+                let token = theme
+                    .get(doc::theme::Namespace::Color, "line")
+                    .map(|_| "line".to_owned())
+                    .or_else(|| {
+                        theme
+                            .names(doc::theme::Namespace::Color)
+                            .first()
+                            .map(|name| (*name).to_owned())
+                    });
+                if let Some(token) = token {
+                    st.set_stroke_token(&token);
+                }
+            },
+        ),
+    )
+}
+
+/// The stroke's own row: swatch, value, token, and the way to remove it.
+pub(super) fn stroke_group(
+    p: Palette,
+    editor: &Editor,
+    node: crdt::NodeId,
+    active: doc::Active,
+) -> El {
+    let theme = crate::document::theme(editor);
+    let library = client::component::library(editor);
+    let Some((colour, _)) = client::paint::stroke_with(editor, node, active, &library, &theme)
+    else {
+        return col().key("st-none");
+    };
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let (r, g, b) = (byte(colour[0]), byte(colour[1]), byte(colour[2]));
+    let token = {
+        let classes = client::layout::classes_with(editor, node, active, &library, &theme);
+        classes
+            .accepted()
+            .iter()
+            .rev()
+            .filter_map(|class| class.utility.strip_prefix("border-"))
+            .find(|t| theme.get(doc::theme::Namespace::Color, t).is_some())
+            .map(ToOwned::to_owned)
+    };
+    ui::chrome::prop_group(
+        "stroke",
+        vec![
+            row()
+                .key("stroke-row")
+                .w_full()
+                .center_y()
+                .gap(space::S3)
+                .child(
+                    el().key("sw")
+                        .size(16.0, 16.0)
+                        .radius(3.0)
+                        .fill(rune::Color::srgba_u8(r, g, b, 255))
+                        .border(1.0, c(p.line)),
+                )
+                .child(
+                    text(token.map_or_else(
+                        || format!("{r:02X}{g:02X}{b:02X}"),
+                        |t| format!("{r:02X}{g:02X}{b:02X}  {t}"),
+                    ))
+                    .font(ui::control::mono_label_style())
+                    .color(c(p.text))
+                    .grow(1.0),
+                )
+                .child(
+                    ui::control::icon_cell("st-del", &ui::icon::REMOVE, false, p)
+                        .on_press(|st: &mut crate::State| st.remove_stroke()),
+                )
+                .on_press(|st: &mut crate::State| {
+                    st.open_picker(crate::picker::Target::Stroke);
+                }),
+        ],
+    )
+}
+
+/// D-34's Export row: scale, format, and the button that writes the file.
+///
+/// One row rather than the artboard's list of three: v1 renders PNG and
+/// nothing else, and a format dropdown with one entry plus an SVG row that
+/// cannot run would be two dead controls dressed as settings. The scale menu
+/// is real; the button asks where to save and rasterises the real node.
+pub(super) fn export_group(p: Palette, name: &str, scale: u8) -> El {
+    use ui::control::{Emphasis, NumField, button, num_field};
+    let label = format!("Export {name}");
+    col()
+        .key("export")
+        .w_full()
+        .px(space::S5)
+        .pb(space::S5)
+        .gap(space::S3)
+        .child(
+            row()
+                .key("ex-row")
+                .w_full()
+                .gap(space::S2)
+                .child(
+                    num_field(
+                        "ex-scale",
+                        &NumField {
+                            value: match scale {
+                                2 => "2x",
+                                3 => "3x",
+                                _ => "1x",
+                            },
+                            dropdown: true,
+                            ..NumField::default()
+                        },
+                        p,
+                    )
+                    .on_press(|_st: &mut crate::State, tx: &mut rune::Tx| {
+                        let menu =
+                            rune::PopupMenu::picker([("1", "1x"), ("2", "2x"), ("3", "3x")], "");
+                        tx.popup_menu(menu, "ex-scale", |st: &mut crate::State, picked, _| {
+                            if let Some(value) = picked.and_then(|v| v.parse::<u8>().ok()) {
+                                st.export_scale = value;
+                                st.edits += 1;
+                            }
+                        });
+                    })
+                    .grow(1.0),
+                )
+                .child(
+                    num_field(
+                        "ex-format",
+                        &NumField {
+                            value: "PNG",
+                            ..NumField::default()
+                        },
+                        p,
+                    )
+                    .grow(1.0),
+                ),
+        )
+        .child(
+            button("ex-go", &label, Emphasis::Secondary, p)
+                .w_full()
+                .on_press(|st: &mut crate::State, tx: &mut rune::Tx| st.export_selection(tx)),
+        )
+}
+
+/// The node's resolved fill: a swatch, its hex, and its alpha.
+///
+/// Resolved through the component library and the document's theme, which is
+/// the same path the canvas takes, so the swatch and the rectangle on screen
+/// cannot disagree.
+pub(super) fn fill_group(
+    p: Palette,
+    editor: &Editor,
+    node: crdt::NodeId,
+    active: doc::Active,
+) -> El {
+    let library = client::component::library(editor);
+    let theme = crate::document::theme(editor);
+    let rgba = client::paint::fill_with(editor, node, active, &library, &theme);
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let (r, g, b) = (byte(rgba[0]), byte(rgba[1]), byte(rgba[2]));
+    // Which variable this node's fill names, so pressing the row can move it
+    // to the next one the document actually has.
+    let current = client::layout::classes_with(editor, node, active, &library, &theme)
+        .accepted()
+        .iter()
+        .filter_map(|class| class.utility.strip_prefix("bg-"))
+        .next_back()
+        .map(ToOwned::to_owned);
+    ui::chrome::prop_group(
+        "fill",
+        vec![
+            row()
+                .key("fill-row")
+                .w_full()
+                .center_y()
+                .gap(space::S3)
+                .child(
+                    el().key("sw")
+                        .size(16.0, 16.0)
+                        .radius(3.0)
+                        .fill(rune::Color::srgba_u8(r, g, b, 255))
+                        .border(1.0, c(p.line)),
+                )
+                .child(
+                    text(current.clone().map_or_else(
+                        || crate::document::EMPTY.to_owned(),
+                        |token| format!("{r:02X}{g:02X}{b:02X}  {token}"),
+                    ))
+                    .font(ui::control::mono_label_style())
+                    .color(c(if current.is_some() {
+                        p.text
+                    } else {
+                        p.text_faint
+                    }))
+                    .grow(1.0),
+                )
+                .child(
+                    text(format!("{}%", (rgba[3] * 100.0).round() as i32))
+                        .font(ui::control::mono_label_style())
+                        .color(c(p.text_dim)),
+                )
+                // D-31's picker, which the cycle stood in for.
+                .on_press(move |st: &mut crate::State| {
+                    st.open_picker(crate::picker::Target::Fill);
+                }),
+        ],
+    )
+}
+
+/// D-27's swatch list, from the **document's** variables.
+///
+/// `0013-v1-screens.md` D-27 is the theme and tokens panel: the `@theme` editor.
+/// It drew `p.accent` and the rest of the editor's own palette, which is the
+/// same defect the layer rail had before #26 one panel along: a panel showing
+/// values nothing in the document holds.
+///
+/// Each swatch paints the value the **mode in force** resolves to, so the panel
+/// and the canvas cannot disagree about what a token currently means.
+pub(super) fn theme_swatches(p: Palette, editor: &Editor, active: doc::Active) -> El {
+    let theme = crate::document::theme(editor);
+    let mut list = col().key("th").w_full().px(space::S5).gap(space::S1);
+    for (index, (name, value)) in crate::document::colour_tokens(&theme, active)
+        .into_iter()
+        .enumerate()
+    {
+        // The bare token, without the `--color-` the row prints.
+        let token = name.strip_prefix("--color-").unwrap_or(&name).to_owned();
+        // `srgb_u8` rather than a float constructor, because it names the
+        // colour space, and the document's values are sRGB hex (D-065). The
+        // round-trip through f32 is exact for anything that came from a byte.
+        let swatch = client::paint::rgba(&value).unwrap_or(client::paint::NONE);
+        let byte = |v: f32| (v * 255.0).round() as u8;
+        list = list.child(
+            row()
+                .key(SWATCH_KEYS[index.min(SWATCH_KEYS.len() - 1)])
+                .w_full()
+                .center_y()
+                .gap(space::S4)
+                .h(24.0)
+                .child(
+                    el().key("s")
+                        .size(14.0, 14.0)
+                        .radius(4.0)
+                        .fill(rune::Color::srgb_u8(
+                            byte(swatch[0]),
+                            byte(swatch[1]),
+                            byte(swatch[2]),
+                        ))
+                        .border(1.0, c(p.line)),
+                )
+                .child(text(&name).font(body_style()).color(c(p.text_dim)))
+                // The picker, on the variable this row names.
+                .on_press(move |st: &mut crate::State| {
+                    st.open_picker(crate::picker::Target::Token(token.clone()));
+                }),
+        );
+    }
+    list
+}

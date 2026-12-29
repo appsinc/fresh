@@ -367,9 +367,9 @@ impl State {
         client::layout::classes_with(&self.doc.editor, node, self.active(), &library, &theme)
             .accepted()
             .iter()
+            .rev()
             .filter_map(|class| class.utility.strip_prefix("border-"))
-            .filter(|token| theme.get(doc::theme::Namespace::Color, token).is_some())
-            .next_back()
+            .find(|token| theme.get(doc::theme::Namespace::Color, token).is_some())
             .map(ToOwned::to_owned)
     }
 
