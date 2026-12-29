@@ -205,13 +205,23 @@ pub fn all() -> Vec<Tool> {
             name: "move_node",
             mutates: true,
             scope: Scope::Document,
-            description: "Reparent a node. Identity survives the move, so references and \
-                          comments follow it.",
+            description: "Reparent a node, or reorder it among its siblings. Identity \
+                          survives the move, so references and comments follow it. \
+                          Every frame is auto layout, so a node's position among its \
+                          siblings is its position on the canvas: pass `before` to put \
+                          it ahead of a particular sibling, or omit it to append.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "node": { "type": "integer" },
                     "parent": { "type": "integer" },
+                    "before": {
+                        "type": "integer",
+                        "description": "A child of `parent` to land immediately before. \
+                                        A sibling rather than an index, because an index \
+                                        another edit has already shifted is a silent \
+                                        mistake and a missing sibling is a clear one.",
+                    },
                     "dryRun": { "type": "boolean", "default": false },
                 },
                 "required": ["node", "parent"],
@@ -245,14 +255,14 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
     match name {
         "get_document" => get_document(host),
         "get_node" => get_node(host, args),
-        "get_tokens" => get_tokens(host),
+        "get_tokens" => super::theme::get_tokens(host),
         "set_properties" => set_properties(host, args),
         "create_frame" => create_frame(host, args),
         "create_text" => create_text(host, args),
         "resize_node" => resize_node(host, args),
         "duplicate_node" => super::structure::duplicate_node(host, args),
         "group_nodes" => super::structure::group_nodes(host, args),
-        "set_token" => set_token(host, args),
+        "set_token" => super::theme::set_token(host, args),
         "move_node" => move_node(host, args),
         "remove_node" => remove_node(host, args),
         // Unknown here is not unknown everywhere — `super::call` tries the
@@ -288,40 +298,6 @@ fn get_node<H: Host>(host: &H, args: &Value) -> Result<ToolResult, ToolError> {
     let doc = host.document();
     live(doc, node)?;
     Ok(ToolResult::read(node_json(doc, node)))
-}
-
-fn get_tokens<H: Host>(host: &H) -> Result<ToolResult, ToolError> {
-    // The document's own theme node wins (0036): it is the live one, and it
-    // is what `set_token` writes. The host's parsed theme is the fallback for a
-    // document opened against a `theme.css` that is not in the tree yet.
-    let carried = document_theme(host.document());
-    let theme = match carried.as_ref() {
-        Some(theme) => theme,
-        None => host.theme().ok_or(ToolError::NoTheme)?,
-    };
-    // Enumerated here rather than taken from `doc::Namespace::ALL`, which is
-    // private. Listing them is the smaller evil: the alternative is widening
-    // another track's crate to suit this one. If `crates/doc` gains an owner,
-    // making that constant public and deleting this list is the right fix.
-    const NAMESPACES: [doc::Namespace; 8] = [
-        doc::Namespace::Color,
-        doc::Namespace::Spacing,
-        doc::Namespace::Radius,
-        doc::Namespace::Text,
-        doc::Namespace::Font,
-        doc::Namespace::FontWeight,
-        doc::Namespace::Leading,
-        doc::Namespace::Tracking,
-    ];
-
-    let mut sets = Map::new();
-    for ns in NAMESPACES {
-        let names: Vec<&str> = theme.names(ns);
-        if !names.is_empty() {
-            sets.insert(ns.prefix().to_owned(), json!(names));
-        }
-    }
-    Ok(ToolResult::read(json!({ "tokens": sets })))
 }
 
 fn node_json(doc: &crdt::Document, node: NodeId) -> Value {
@@ -379,107 +355,6 @@ fn set_properties<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, Too
     }
 
     finish(host, ops, diff, args, json!({ "node": node }))
-}
-
-/// Set one of the document's design variables.
-fn set_token<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolError> {
-    let token = args
-        .get("token")
-        .and_then(Value::as_str)
-        .ok_or(ToolError::BadParameter {
-            parameter: "token",
-            expected: "a variable name",
-            got: "nothing".to_owned(),
-        })?;
-    let value = args
-        .get("value")
-        .and_then(Value::as_str)
-        .ok_or(ToolError::BadParameter {
-            parameter: "value",
-            expected: "a value",
-            got: "nothing".to_owned(),
-        })?;
-    let namespace = args
-        .get("namespace")
-        .and_then(Value::as_str)
-        .unwrap_or("color");
-
-    // The theme is a node (0036), so this is a property set like any other,
-    // and undo therefore works on it for free.
-    let Some(node) = theme_node(host.document()) else {
-        return Err(ToolError::BadParameter {
-            parameter: "token",
-            expected: "a document with a theme",
-            got: "no theme node".to_owned(),
-        });
-    };
-    let Some(ns) = namespace_of(namespace) else {
-        return Err(ToolError::BadParameter {
-            parameter: "namespace",
-            expected: "one of color, spacing, radius, font, text",
-            got: namespace.to_owned(),
-        });
-    };
-    let key = doc::Theme::property(ns, token);
-    let from = host.document().get(node, &key).map(ToOwned::to_owned);
-    let mut diff = Diff::new();
-    diff.push(Change::SetProperty {
-        node,
-        key: key.clone(),
-        from,
-        to: value.to_owned(),
-    });
-    let ops = vec![Op::SetProperty {
-        node,
-        key,
-        value: value.to_owned(),
-        stamp: stamp(host),
-    }];
-    finish(
-        host,
-        ops,
-        diff,
-        args,
-        json!({ "token": token, "value": value }),
-    )
-}
-
-/// The document root. `crates/client` calls it `ROOT`; the id is the contract.
-const ROOT_NODE: NodeId = 0;
-
-/// The namespace a `set_token` call named.
-///
-/// The five a designer actually edits. `doc::Namespace::ALL` is private, so
-/// this list is the same smaller evil `get_tokens` already takes.
-fn namespace_of(name: &str) -> Option<doc::Namespace> {
-    match name {
-        "color" => Some(doc::Namespace::Color),
-        "spacing" => Some(doc::Namespace::Spacing),
-        "radius" => Some(doc::Namespace::Radius),
-        "font" => Some(doc::Namespace::Font),
-        "text" => Some(doc::Namespace::Text),
-        _ => None,
-    }
-}
-
-/// The document's theme node, if it has one.
-///
-/// A child of the root carrying the reserved tag, which is where
-/// `crates/client` puts it and `0036-variables-and-modes.md` specifies. Looked
-/// up rather than cached: the node can arrive over sync at any moment.
-fn theme_node(doc: &crdt::Document) -> Option<NodeId> {
-    doc.children(ROOT_NODE)
-        .into_iter()
-        .find(|node| doc.get(*node, "tag") == Some(doc::Theme::NODE_TAG))
-}
-
-/// The theme the document itself carries, if it carries one.
-fn document_theme(doc: &crdt::Document) -> Option<doc::Theme> {
-    let node = theme_node(doc)?;
-    let props = doc.properties(node);
-    Some(doc::Theme::from_node(
-        props.iter().map(|(k, v)| (k.as_str(), v.as_str())),
-    ))
 }
 
 /// Set a node's width or height.
@@ -630,7 +505,10 @@ fn move_node<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolErro
     }
 
     let from_parent = host.document().placement(node).map_or(0, |(p, _)| p);
-    let index = append_index(host.document(), parent);
+    let index = match args.get("before").and_then(Value::as_u64) {
+        Some(before) => before_index(host.document(), parent, before, node)?,
+        None => append_index(host.document(), parent),
+    };
     let mut diff = Diff::new();
     diff.push(Change::MoveNode {
         node,
@@ -684,7 +562,7 @@ fn remove_node<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolEr
 
 /// Apply, or preview. The single place `dryRun` is honoured, so a tool cannot
 /// forget to support it.
-pub(super) fn finish<H: Host>(
+pub(crate) fn finish<H: Host>(
     host: &mut H,
     ops: Vec<Op>,
     diff: Diff,
@@ -699,7 +577,7 @@ pub(super) fn finish<H: Host>(
     Ok(ToolResult::applied(applied, diff))
 }
 
-pub(super) fn stamp<H: Host>(host: &mut H) -> Stamp {
+pub(crate) fn stamp<H: Host>(host: &mut H) -> Stamp {
     Stamp::new(host.next_lamport(), host.actor())
 }
 
@@ -729,6 +607,40 @@ pub(super) fn live(doc: &crdt::Document, node: NodeId) -> Result<(), ToolError> 
 /// agents cannot pick the same one.
 pub(super) fn next_node_id(doc: &crdt::Document) -> NodeId {
     doc.nodes().iter().copied().max().unwrap_or(0) + 1
+}
+
+/// The index that lands a node immediately before `before`, among `parent`'s
+/// children.
+///
+/// **A sibling, not an ordinal.** An index that another edit has already
+/// shifted is a silent mistake; a sibling that is not there is a clear one,
+/// and this says so.
+fn before_index(
+    doc: &crdt::Document,
+    parent: NodeId,
+    before: u64,
+    moving: NodeId,
+) -> Result<FracIndex, ToolError> {
+    let siblings: Vec<NodeId> = doc
+        .children(parent)
+        .into_iter()
+        .filter(|child| *child != moving)
+        .collect();
+    let at = siblings
+        .iter()
+        .position(|child| *child == before)
+        .ok_or_else(|| ToolError::BadParameter {
+            parameter: "before",
+            expected: "a child of `parent`",
+            got: before.to_string(),
+        })?;
+    let low = at
+        .checked_sub(1)
+        .and_then(|previous| siblings.get(previous))
+        .and_then(|node| doc.placement(*node))
+        .map(|(_, index)| index);
+    let high = doc.placement(before).map(|(_, index)| index);
+    Ok(FracIndex::between(low.as_ref(), high.as_ref()))
 }
 
 pub(super) fn append_index(doc: &crdt::Document, parent: NodeId) -> FracIndex {

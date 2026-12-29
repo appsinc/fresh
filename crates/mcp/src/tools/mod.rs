@@ -14,6 +14,7 @@
 
 pub mod document;
 mod structure;
+mod theme;
 pub mod workspace;
 
 use crate::tool::{Scope, Tool};
@@ -154,7 +155,7 @@ mod tests {
     /// is the plan rather than only the score.
     #[test]
     fn every_editor_action_has_a_tool() {
-        const ACTIONS: [(&str, &str); 11] = [
+        const ACTIONS: [(&str, &str); 12] = [
             ("read the document", "get_document"),
             ("inspect a node", "get_node"),
             ("read the theme", "get_tokens"),
@@ -162,6 +163,7 @@ mod tests {
             ("draw a frame", "create_frame"),
             ("write some text", "create_text"),
             ("resize a node", "resize_node"),
+            ("drag a layer to reorder it", "move_node"),
             ("duplicate a layer", "duplicate_node"),
             ("group a selection", "group_nodes"),
             ("set a theme variable", "set_token"),
