@@ -156,7 +156,7 @@ mod tests {
     /// is the plan rather than only the score.
     #[test]
     fn every_editor_action_has_a_tool() {
-        const ACTIONS: [(&str, &str); 15] = [
+        const ACTIONS: [(&str, &str); 16] = [
             ("read the document", "get_document"),
             ("inspect a node", "get_node"),
             ("read the theme", "get_tokens"),
@@ -171,6 +171,11 @@ mod tests {
             ("rename a layer", "set_properties"),
             ("see the pages", "list_pages"),
             ("add a page", "create_page"),
+            // Aligning writes the parent's `justify-*` / `items-*`, which is
+            // a class like any other. A tool of its own would have to decide
+            // main-axis from cross-axis for the agent, which is the one thing
+            // an agent reading the class can already see.
+            ("align a selection", "set_properties"),
             ("duplicate a layer", "duplicate_node"),
             ("group a selection", "group_nodes"),
             ("set a theme variable", "set_token"),

@@ -259,5 +259,9 @@ mod picker_tests;
 mod page_tests;
 
 #[cfg(test)]
+#[path = "align_tests.rs"]
+mod align_tests;
+
+#[cfg(test)]
 #[path = "layer_tests.rs"]
 mod layer_tests;

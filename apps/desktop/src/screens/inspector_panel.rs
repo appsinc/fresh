@@ -273,31 +273,71 @@ fn node_header(p: Palette, name: &str, kind: Kind, renaming: Option<&rune::TextE
 
 /// Align and distribute, as D-16 draws them: six cells, a gap, then two more.
 fn align_row(p: Palette) -> El {
+    use crate::align::{Axis, Edge};
     use ui::control::icon_cell;
-    // **Every cell here is drawn and unwired.** Aligning a node inside an auto
-    // layout parent means changing the parent's `items-*` and `justify-*`,
-    // which is a different edit per cell and is its own todo. Dimmed, because
-    // six controls that take a click and do nothing is the defect this pass
-    // exists to remove.
-    ui::chrome::unbuilt(
-        row()
-            .key("align")
-            .w_full()
-            .h(32.0)
-            .center_y()
-            .gap(space::S1)
-            .px(space::S4)
-            .child(icon_cell("a-l", &ui::icon::ALIGN_LEFT, false, p))
-            .child(icon_cell("a-c", &ui::icon::ALIGN_CENTER, false, p))
-            .child(icon_cell("a-r", &ui::icon::ALIGN_RIGHT, false, p))
-            .child(el().key("a-sp").w(space::S3).h(1.0))
-            .child(icon_cell("a-t", &ui::icon::ALIGN_TOP, false, p))
-            .child(icon_cell("a-m", &ui::icon::ALIGN_MIDDLE, false, p))
-            .child(icon_cell("a-b", &ui::icon::ALIGN_BOTTOM, false, p))
-            .child(row().key("a-grow").grow(1.0))
-            .child(icon_cell("a-d", &ui::icon::DISTRIBUTE_V, false, p))
-            .child(icon_cell("a-more", &ui::icon::MORE, false, p)),
-    )
+    // **Every cell writes the parent's alignment**, because D-033 leaves a
+    // child no position of its own: "align left" means the frame holding it
+    // packs its children at the start of whichever axis runs left to right.
+    let cell = |key: &'static str, icon, axis, edge| {
+        icon_cell(key, icon, false, p).on_press(move |st: &mut crate::State| st.align(axis, edge))
+    };
+    row()
+        .key("align")
+        .w_full()
+        .h(32.0)
+        .center_y()
+        .gap(space::S1)
+        .px(space::S4)
+        .child(cell(
+            "a-l",
+            &ui::icon::ALIGN_LEFT,
+            Axis::Horizontal,
+            Edge::Start,
+        ))
+        .child(cell(
+            "a-c",
+            &ui::icon::ALIGN_CENTER,
+            Axis::Horizontal,
+            Edge::Centre,
+        ))
+        .child(cell(
+            "a-r",
+            &ui::icon::ALIGN_RIGHT,
+            Axis::Horizontal,
+            Edge::End,
+        ))
+        .child(el().key("a-sp").w(space::S3).h(1.0))
+        .child(cell(
+            "a-t",
+            &ui::icon::ALIGN_TOP,
+            Axis::Vertical,
+            Edge::Start,
+        ))
+        .child(cell(
+            "a-m",
+            &ui::icon::ALIGN_MIDDLE,
+            Axis::Vertical,
+            Edge::Centre,
+        ))
+        .child(cell(
+            "a-b",
+            &ui::icon::ALIGN_BOTTOM,
+            Axis::Vertical,
+            Edge::End,
+        ))
+        .child(row().key("a-grow").grow(1.0))
+        .child(
+            icon_cell("a-d", &ui::icon::DISTRIBUTE_V, false, p)
+                .on_press(|st: &mut crate::State| st.distribute()),
+        )
+        // The overflow is D-16's; what belongs behind it is the alignments
+        // this row has no cell for, and that is the context menu's todo.
+        .child(ui::chrome::unbuilt(icon_cell(
+            "a-more",
+            &ui::icon::MORE,
+            false,
+            p,
+        )))
 }
 
 /// X and Y, then rotation and the two flips.

@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+mod align;
 mod api;
 mod auth;
 mod brand;
