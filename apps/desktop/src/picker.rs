@@ -17,6 +17,13 @@ use ui::{c, clear};
 
 use crate::State;
 
+/// How many recent colours the picker keeps.
+///
+/// Eight, which is one row of swatches at this width. A longer list is a
+/// scroll in a popover, and a recents list nobody can see at a glance is a
+/// list nobody uses.
+pub(crate) const RECENTS: usize = 8;
+
 /// What the picker is choosing for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
@@ -121,7 +128,8 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
                         // focused and this is the path for the common one.
                         .on_submit(|st: &mut State, _| st.commit_hex()),
                 ))
-                .child(swatches),
+                .child(swatches)
+                .children(recents(s, p)),
         );
 
     Some(
@@ -132,7 +140,55 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
     )
 }
 
+/// The recents row, or nothing until this session has chosen a colour.
+///
+/// Under the variables rather than above them: a named colour is the common
+/// case in a document whose fills resolve through a `@theme` (0036), and the
+/// recents are how a value gets reused *before* it earns a name.
+fn recents(s: &State, p: Palette) -> Option<El> {
+    if s.recent_colours.is_empty() {
+        return None;
+    }
+    let mut swatches = row().key("pick-recent-row").w_full().gap(space::S2);
+    for (index, value) in s.recent_colours.iter().enumerate() {
+        let rgba = client::paint::rgba(value).unwrap_or(client::paint::NONE);
+        let byte = |v: f32| (v * 255.0).round() as u8;
+        let hex = value.clone();
+        swatches = swatches.child(
+            el().key(format!("recent-{index}"))
+                .size(20.0, 20.0)
+                .radius(4.0)
+                .fill(rune::Color::srgb_u8(
+                    byte(rgba[0]),
+                    byte(rgba[1]),
+                    byte(rgba[2]),
+                ))
+                .border(1.0, c(p.line))
+                .on_press(move |st: &mut State| st.pick_recent(&hex)),
+        );
+    }
+    Some(
+        col()
+            .key("pick-recents")
+            .w_full()
+            .gap(space::S2)
+            .child(el().key("pick-recent-rule").w_full().h(1.0).fill(c(p.line)))
+            .child(
+                text("Recent")
+                    .font(mono_label_style())
+                    .color(c(p.text_faint)),
+            )
+            .child(swatches),
+    )
+}
+
 impl State {
+    /// Choose a colour from the recents, which is typing it without typing it.
+    pub(crate) fn pick_recent(&mut self, value: &str) {
+        self.picker_hex.text = value.trim_start_matches('#').to_owned();
+        self.commit_hex();
+    }
+
     /// Open the picker for a target.
     pub(crate) fn open_picker(&mut self, target: Target) {
         // Seed the field with what is there, so editing starts from the
@@ -256,7 +312,15 @@ impl State {
         if let Some(token) = token {
             self.set_token_value(&token, &value);
         }
+        self.remember_colour(&value);
         self.close_picker();
+    }
+
+    /// Put a colour at the front of the recents, without duplicating it.
+    fn remember_colour(&mut self, value: &str) {
+        self.recent_colours.retain(|c| c != value);
+        self.recent_colours.insert(0, value.to_owned());
+        self.recent_colours.truncate(RECENTS);
     }
 
     /// Which variable the selection's fill names, if any.

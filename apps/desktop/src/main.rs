@@ -320,6 +320,13 @@ struct State {
     picker: Option<picker::Target>,
     /// The picker's hex field.
     picker_hex: rune::TextEdit,
+    /// The colours this session has chosen, newest first.
+    ///
+    /// **The session's, not the document's.** A recents list is a property of
+    /// the person working, the way it is in every tool that has one: writing
+    /// it into the file would put one designer's last eight choices into
+    /// everybody else's picker and into the commit.
+    recent_colours: Vec<String>,
     /// What was last copied, as values rather than ids.
     clipboard: Vec<layers::Clipped>,
     /// What the pointer is doing, between press and release.
@@ -440,6 +447,7 @@ impl Default for State {
             view: canvas::View::default(),
             picker: None,
             picker_hex: rune::TextEdit::default(),
+            recent_colours: Vec::new(),
             clipboard: Vec::new(),
             drag: None,
             tool: crate::tools::Tool::default(),

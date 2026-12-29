@@ -232,5 +232,9 @@ mod canvas_tests;
 mod drag_tests;
 
 #[cfg(test)]
+#[path = "picker_tests.rs"]
+mod picker_tests;
+
+#[cfg(test)]
 #[path = "layer_tests.rs"]
 mod layer_tests;
