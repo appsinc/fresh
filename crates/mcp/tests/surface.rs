@@ -735,3 +735,39 @@ fn set_properties_renames_a_layer() {
         );
     }
 }
+
+/// `find_nodes` matches names and text, and says when the cap bit.
+#[test]
+fn search_nodes_matches_and_admits_truncation() {
+    for (name, host) in hosts() {
+        let mut server = Server::new(host);
+        let frame = call(
+            &mut server,
+            "create_frame",
+            json!({ "parent": 0, "properties": { "prop:name": "Checkout button" } }),
+        )["node"]
+            .clone();
+        call(
+            &mut server,
+            "create_text",
+            json!({ "parent": frame, "text": "Press the button" }),
+        );
+
+        let found = call(&mut server, "search_nodes", json!({ "query": "BUTTON" }));
+        assert_eq!(found["count"], json!(2), "{name}: name and text: {found}");
+        assert_eq!(found["total"], json!(2), "{name}");
+
+        // The cap is visible: limit 1 keeps total honest.
+        let capped = call(
+            &mut server,
+            "search_nodes",
+            json!({ "query": "button", "limit": 1 }),
+        );
+        assert_eq!(capped["count"], json!(1), "{name}");
+        assert_eq!(
+            capped["total"],
+            json!(2),
+            "{name}: a truncated result must say so",
+        );
+    }
+}

@@ -24,6 +24,7 @@ pub(crate) mod foundations;
 pub(crate) mod inspector_panel;
 pub(crate) mod public;
 pub(crate) mod rail;
+pub(crate) mod search_panel;
 pub(crate) mod settings_screens;
 pub(crate) mod shell;
 pub(crate) mod theme_panel;

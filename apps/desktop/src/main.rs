@@ -39,6 +39,7 @@ mod picker;
 mod rail;
 mod scenes;
 mod screens;
+mod search;
 mod select;
 mod session;
 mod settings;
@@ -355,6 +356,16 @@ struct State {
     rail_tab: RailTab,
     /// What the components library's search field holds.
     component_filter: rune::TextEdit,
+    /// Whether the in-file search field is shown (D-28). `⌘F` opens it.
+    find_open: bool,
+    /// What it holds. Text present = results replace the Design panel.
+    find_field: rune::TextEdit,
+    /// The term the results were last built for, so the frame poll can
+    /// notice the field changed: Rune owns the field and has no change hook,
+    /// the same shape as the dashboard's `searched`.
+    find_searched: String,
+    /// Whether the search spans every page or only the one being shown.
+    find_all_pages: bool,
     /// Which theme variable's editor is open (D-27).
     token_open: Option<(doc::theme::Namespace, String)>,
     /// The open variable's name and value fields.
@@ -504,6 +515,10 @@ impl Default for State {
             guides: (None, None),
             rail_tab: RailTab::Design,
             component_filter: rune::TextEdit::default(),
+            find_open: false,
+            find_field: rune::TextEdit::default(),
+            find_searched: String::new(),
+            find_all_pages: true,
             token_open: None,
             token_name: rune::TextEdit::default(),
             token_value: rune::TextEdit::default(),

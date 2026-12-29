@@ -520,6 +520,10 @@ pub(crate) struct Live<'a> {
     pub document_theme: doc::theme::Theme,
     /// The Theme panel's rows, prebuilt (D-27). Empty on the other tabs.
     pub theme_body: Vec<El>,
+    /// The search results' rows, prebuilt (D-28). Empty unless searching.
+    pub search_body: Vec<El>,
+    /// The in-file search field, when it is open.
+    pub find: Option<rune::TextEdit>,
 }
 
 pub(crate) fn live(v: Live<'_>) -> El {
@@ -543,6 +547,8 @@ pub(crate) fn live(v: Live<'_>) -> El {
         search,
         document_theme,
         theme_body,
+        search_body,
+        find,
     } = v;
     col()
         .key("live")
@@ -597,8 +603,10 @@ pub(crate) fn live(v: Live<'_>) -> El {
                             components: &components,
                             search,
                             document_theme: &document_theme,
+                            find: find.as_ref(),
                         },
                         theme_body,
+                        search_body,
                     )]
                 } else {
                     vec![]

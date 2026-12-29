@@ -131,7 +131,7 @@ mod tests {
     fn every_item_names_a_menu() {
         for edit in Edit::ALL {
             assert!(
-                matches!(edit.menu(), None | Some("Object" | "View")),
+                matches!(edit.menu(), None | Some("Edit" | "Object" | "View")),
                 "{edit:?} belongs nowhere",
             );
         }

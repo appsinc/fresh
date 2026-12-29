@@ -69,7 +69,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
     // The search box, every frame. Rune owns the field now and gives no
     // change hook, so this is where a new term is noticed (`manage::keys`).
-    let searched = s.live_search();
+    let searched = s.live_search() || s.find_changed();
 
     // The document, every frame: a message that arrived on the socket thread
     // is only in the document once this runs, and a reconnect only happens

@@ -23,7 +23,7 @@ use crate::Host;
 use crate::diff::{Change, Diff};
 use crate::tool::{Scope, Tool, ToolError, ToolResult};
 use crdt::{FracIndex, NodeId, Op, Stamp};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 /// The document tools, reads first — an agent that mutates before it looks
 /// is the one that wrecks a file.
@@ -282,6 +282,29 @@ pub fn all() -> Vec<Tool> {
             }),
         },
         Tool {
+            name: "search_nodes",
+            mutates: false,
+            scope: Scope::Document,
+            description: "Find nodes by name or text content, case-insensitive. Returns \
+                          ids and names, not subtrees: fetch the one you want with \
+                          get_node. Capped at 50 matches — `total` beside `count` says \
+                          when the cap bit, so a truncated result cannot look complete.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "limit": {
+                        "type": "integer",
+                        "default": 50,
+                        "maximum": 50,
+                        "description": "At most this many matches, hard-capped at 50.",
+                    },
+                },
+                "required": ["query"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
             name: "remove_token",
             mutates: true,
             scope: Scope::Document,
@@ -355,9 +378,10 @@ pub fn all() -> Vec<Tool> {
 /// [`ToolError`], structured so the caller can branch on it.
 pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResult, ToolError> {
     match name {
-        "get_document" => get_document(host),
-        "get_node" => get_node(host, args),
+        "get_document" => super::reads::get_document(host),
+        "get_node" => super::reads::get_node(host, args),
         "get_tokens" => super::theme::get_tokens(host),
+        "search_nodes" => super::reads::search_nodes(host, args),
         "list_pages" => super::pages::list_pages(host),
         "create_page" => super::pages::create_page(host, args),
         "create_component" => super::components::create_component(host, args),
@@ -386,40 +410,6 @@ pub(crate) fn unknown(name: &str) -> ToolError {
         expected: "a known tool",
         got: format!("{name:?}"),
     }
-}
-
-// ---- reads -----------------------------------------------------------------
-
-fn get_document<H: Host>(host: &H) -> Result<ToolResult, ToolError> {
-    let doc = host.document();
-    let nodes: Vec<Value> = doc
-        .nodes()
-        .into_iter()
-        .filter(|n| !doc.is_removed(*n))
-        .map(|n| node_json(doc, n))
-        .collect();
-    Ok(ToolResult::read(json!({ "nodes": nodes })))
-}
-
-fn get_node<H: Host>(host: &H, args: &Value) -> Result<ToolResult, ToolError> {
-    let node = node_arg(args, "node")?;
-    let doc = host.document();
-    live(doc, node)?;
-    Ok(ToolResult::read(node_json(doc, node)))
-}
-
-fn node_json(doc: &crdt::Document, node: NodeId) -> Value {
-    let properties: Map<String, Value> = doc
-        .properties(node)
-        .into_iter()
-        .map(|(k, v)| (k, Value::String(v)))
-        .collect();
-    json!({
-        "id": node,
-        "parent": doc.placement(node).map(|(parent, _)| parent),
-        "properties": properties,
-        "children": doc.children(node),
-    })
 }
 
 // ---- writes ----------------------------------------------------------------

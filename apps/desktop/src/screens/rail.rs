@@ -34,6 +34,7 @@ pub(super) fn left_rail(
         components: &[],
         search: &field,
         document_theme: &theme,
+        find: None,
     })
 }
 
@@ -54,6 +55,8 @@ pub(crate) struct Rail<'a> {
     pub components: &'a [Component],
     pub search: &'a rune::TextEdit,
     pub document_theme: &'a doc::theme::Theme,
+    /// The in-file search field, when it is open (D-28).
+    pub find: Option<&'a rune::TextEdit>,
 }
 
 /// One component, as the library card needs it.
@@ -81,7 +84,7 @@ pub(crate) struct PageRow {
 
 /// [`left_rail`], with one row's name being edited in place.
 pub(super) fn left_rail_renaming(v: &Rail<'_>) -> El {
-    left_rail_with(v, Vec::new())
+    left_rail_with(v, Vec::new(), Vec::new())
 }
 
 /// [`left_rail_renaming`], with the Theme panel's rows already built.
@@ -89,7 +92,7 @@ pub(super) fn left_rail_renaming(v: &Rail<'_>) -> El {
 /// Built by the caller because the panel reads half the `State` — the theme,
 /// the mode, the open token, two fields, usage counts — and the rail only
 /// holds what it draws. An empty list is the Design and Components tabs' case.
-pub(super) fn left_rail_with(v: &Rail<'_>, theme_body: Vec<El>) -> El {
+pub(super) fn left_rail_with(v: &Rail<'_>, theme_body: Vec<El>, search_body: Vec<El>) -> El {
     let Rail {
         p,
         rows,
@@ -102,6 +105,7 @@ pub(super) fn left_rail_with(v: &Rail<'_>, theme_body: Vec<El>) -> El {
         components,
         search,
         document_theme,
+        find,
     } = *v;
     let mut layers = col().key("layers").w_full().px(space::S2);
     for (i, row) in rows.iter().enumerate() {
@@ -306,77 +310,114 @@ pub(super) fn left_rail_with(v: &Rail<'_>, theme_body: Vec<El>) -> El {
             },
         ]
     } else {
-        vec![
-            section_row(
-                "pages-h",
-                "Pages",
-                Some(&ui::icon::PAGE),
-                Some(!folded.contains(&crate::Section::Pages)),
-                // **The only way to make one.** A section header with an `+`
-                // is where every tool with pages puts it, and the alternative
-                // was a list you could look at and not add to.
-                Some(
-                    ui::control::icon_cell("pg-add", &ui::icon::ADD, false, p)
-                        .on_press(|st: &mut crate::State| st.new_page()),
+        // **Search replaces the panel, not a layer over it** (D-28): while
+        // the field holds a term, the results are what the Design tab shows,
+        // and clearing the field is the way back.
+        let mut sections: Vec<El> = Vec::new();
+        if let Some(find) = find {
+            sections.push(
+                row().key("find-row").w_full().px(space::S3).child(
+                    ui::control::field_shell(
+                        "find-shell",
+                        p,
+                        ui::control::input(find, "Search in file", p)
+                            .on_edit(|st: &mut crate::State| &mut st.find_field)
+                            .on_submit(|st: &mut crate::State, _| st.choose_first_hit()),
+                    )
+                    .h(28.0)
+                    .child(
+                        ui::control::icon_cell("find-x", &ui::icon::CLOSE, false, p)
+                            .on_press(|st: &mut crate::State| st.clear_search()),
+                    ),
                 ),
-                p,
-            )
-            .on_press(|st: &mut crate::State| st.toggle_section(crate::Section::Pages)),
-            // **The document's pages** (D-100), one row each. A page is a
-            // node under the root, so this list is the document rather than a
-            // picture of one: the row that is lit is the page the layer tree
-            // below it is showing.
-            if folded.contains(&crate::Section::Pages) {
-                col().key("pages")
-            } else {
-                let mut list = col().key("pages").w_full().px(space::S2);
-                for (index, page) in pages.iter().enumerate() {
-                    let node = page.node;
-                    list = list.child(
-                        page_row(&format!("pg{index}"), &page.name, page.active, p)
-                            .on_press(move |st: &mut crate::State| st.choose_page(node))
-                            .on_double_press(move |st: &mut crate::State| st.begin_rename(node)),
-                    );
-                }
-                // **The artboard's own affordance.** D-25 draws a `+ New page`
-                // row under the list as well as the `+` on the header: one is
-                // where you look when the list is the thing you are reading,
-                // and the other is where you look when the section is.
-                list.child(
-                    row()
-                        .key("pg-new")
-                        .w_full()
-                        .center_y()
-                        .gap(space::S3)
-                        .h(24.0)
-                        .pl(9.0)
-                        .pr(space::S4)
-                        .radius(radius::CONTROL)
-                        .child(rune::icon(&ui::icon::ADD, 12.0).color(c(p.text_faint)))
-                        .child(
-                            text("New page".to_owned())
-                                .font(body_style())
-                                .color(c(p.text_dim))
-                                .grow(1.0),
-                        )
-                        .on_press(|st: &mut crate::State| st.new_page()),
-                )
-            },
-            el().key("rule").w_full().h(1.0).fill(c(p.line)),
-            section_row(
-                "layers-h",
-                "Layers",
-                Some(&ui::icon::LAYERS),
-                Some(!folded.contains(&crate::Section::Layers)),
-                None,
-                p,
-            )
-            .on_press(|st: &mut crate::State| st.toggle_section(crate::Section::Layers)),
-            if folded.contains(&crate::Section::Layers) {
-                col().key("layers-folded")
-            } else {
-                layers
-            },
-        ]
+            );
+        }
+        if search_body.is_empty() {
+            sections.extend(design_sections(p, folded, pages, layers));
+        } else {
+            sections.extend(search_body);
+        }
+        sections
     })
+}
+
+/// The Design tab's own sections: pages, the rule, the layer tree.
+fn design_sections(
+    p: Palette,
+    folded: &std::collections::HashSet<crate::Section>,
+    pages: &[PageRow],
+    layers: El,
+) -> Vec<El> {
+    vec![
+        section_row(
+            "pages-h",
+            "Pages",
+            Some(&ui::icon::PAGE),
+            Some(!folded.contains(&crate::Section::Pages)),
+            // **The only way to make one.** A section header with an `+`
+            // is where every tool with pages puts it, and the alternative
+            // was a list you could look at and not add to.
+            Some(
+                ui::control::icon_cell("pg-add", &ui::icon::ADD, false, p)
+                    .on_press(|st: &mut crate::State| st.new_page()),
+            ),
+            p,
+        )
+        .on_press(|st: &mut crate::State| st.toggle_section(crate::Section::Pages)),
+        // **The document's pages** (D-100), one row each. A page is a
+        // node under the root, so this list is the document rather than a
+        // picture of one: the row that is lit is the page the layer tree
+        // below it is showing.
+        if folded.contains(&crate::Section::Pages) {
+            col().key("pages")
+        } else {
+            let mut list = col().key("pages").w_full().px(space::S2);
+            for (index, page) in pages.iter().enumerate() {
+                let node = page.node;
+                list = list.child(
+                    page_row(&format!("pg{index}"), &page.name, page.active, p)
+                        .on_press(move |st: &mut crate::State| st.choose_page(node))
+                        .on_double_press(move |st: &mut crate::State| st.begin_rename(node)),
+                );
+            }
+            // **The artboard's own affordance.** D-25 draws a `+ New page`
+            // row under the list as well as the `+` on the header: one is
+            // where you look when the list is the thing you are reading,
+            // and the other is where you look when the section is.
+            list.child(
+                row()
+                    .key("pg-new")
+                    .w_full()
+                    .center_y()
+                    .gap(space::S3)
+                    .h(24.0)
+                    .pl(9.0)
+                    .pr(space::S4)
+                    .radius(radius::CONTROL)
+                    .child(rune::icon(&ui::icon::ADD, 12.0).color(c(p.text_faint)))
+                    .child(
+                        text("New page".to_owned())
+                            .font(body_style())
+                            .color(c(p.text_dim))
+                            .grow(1.0),
+                    )
+                    .on_press(|st: &mut crate::State| st.new_page()),
+            )
+        },
+        el().key("rule").w_full().h(1.0).fill(c(p.line)),
+        section_row(
+            "layers-h",
+            "Layers",
+            Some(&ui::icon::LAYERS),
+            Some(!folded.contains(&crate::Section::Layers)),
+            None,
+            p,
+        )
+        .on_press(|st: &mut crate::State| st.toggle_section(crate::Section::Layers)),
+        if folded.contains(&crate::Section::Layers) {
+            col().key("layers-folded")
+        } else {
+            layers
+        },
+    ]
 }

@@ -206,6 +206,12 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             } else {
                 Vec::new()
             },
+            search_body: if s.rail_tab == crate::RailTab::Design && s.searching() {
+                screens::search_panel::body(s, p)
+            } else {
+                Vec::new()
+            },
+            find: s.find_open.then(|| s.find_field.clone()),
         }))
         // **Over the editor, the way it goes over the dashboard.** `⌘/` is
         // meant to answer "what was that key" at any moment; a reference that
@@ -278,6 +284,10 @@ mod component_tests;
 #[cfg(test)]
 #[path = "theme_panel_tests.rs"]
 mod theme_panel_tests;
+
+#[cfg(test)]
+#[path = "search_tests.rs"]
+mod search_tests;
 
 #[cfg(test)]
 #[path = "layer_tests.rs"]

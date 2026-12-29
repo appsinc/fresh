@@ -36,7 +36,8 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
     // belongs to the field, and the branches below would otherwise read `d`
     // as "go to the dashboard" and `t` as "flip the theme" while somebody is
     // typing into it.
-    if s.picker.is_some() || s.renaming.is_some() || s.token_open.is_some() {
+    if s.picker.is_some() || s.renaming.is_some() || s.token_open.is_some() || s.find_field.focused
+    {
         return Handled::No;
     }
 
@@ -130,6 +131,7 @@ pub(crate) fn run_edit(s: &mut State, edit: keys::Edit) {
         // checking afterwards that it had landed on the right layer.
         Edit::MakeComponent => s.make_component(),
         Edit::Detach => s.detach_selection(),
+        Edit::Find => s.open_search(),
         Edit::Rename => {
             if let Some(node) = s.doc.editor.selection().key() {
                 s.begin_rename(node);
@@ -260,6 +262,13 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
         }
     }
 
+    // An open search: Escape puts it away. Enter is the field's own
+    // `on_submit`, which selects the first hit.
+    if s.find_open && matches!(k.key, Key::Escape) {
+        s.clear_search();
+        return Some(true);
+    }
+
     // A theme variable being edited is the same mode again (D-27).
     if s.token_open.is_some() {
         match &k.key {
@@ -302,6 +311,7 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
         && s.picker.is_none()
         && s.renaming.is_none()
         && s.token_open.is_none()
+        && !s.find_field.focused
     {
         if let Some(edit) = keys::editing(k) {
             run_edit(s, edit);

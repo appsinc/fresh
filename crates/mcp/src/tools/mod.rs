@@ -15,6 +15,7 @@
 mod components;
 pub mod document;
 mod pages;
+mod reads;
 mod structure;
 mod theme;
 pub mod workspace;
@@ -157,7 +158,7 @@ mod tests {
     /// is the plan rather than only the score.
     #[test]
     fn every_editor_action_has_a_tool() {
-        const ACTIONS: [(&str, &str); 20] = [
+        const ACTIONS: [(&str, &str); 21] = [
             ("read the document", "get_document"),
             ("inspect a node", "get_node"),
             ("read the theme", "get_tokens"),
@@ -184,6 +185,7 @@ mod tests {
             ("group a selection", "group_nodes"),
             ("set a theme variable", "set_token"),
             ("delete a theme variable", "remove_token"),
+            ("search the file", "search_nodes"),
             ("delete a layer", "remove_node"),
         ];
         // Not yet, and each is a line in `0013-editor-production.md`:

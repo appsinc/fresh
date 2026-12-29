@@ -265,6 +265,7 @@ pub(crate) enum Edit {
     Delete,
     MakeComponent,
     Detach,
+    Find,
     Undo,
     Redo,
     ZoomIn,
@@ -288,6 +289,7 @@ impl Edit {
         Self::Rename,
         Self::MakeComponent,
         Self::Detach,
+        Self::Find,
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ZoomActual,
@@ -306,6 +308,7 @@ impl Edit {
             Self::Rename => "⌘R",
             Self::MakeComponent => "⌘K",
             Self::Detach => "⌥⌘B",
+            Self::Find => "⌘F",
             Self::Delete => "⌫",
             Self::Undo => "⌘Z",
             Self::Redo => "⇧⌘Z",
@@ -338,6 +341,7 @@ impl Edit {
             Self::Rename => "mod+r",
             Self::MakeComponent => "mod+k",
             Self::Detach => "mod+alt+b",
+            Self::Find => "mod+f",
             Self::Undo => "mod+z",
             Self::Redo => "mod+shift+z",
             Self::ZoomIn => "mod+equal",
@@ -372,6 +376,8 @@ impl Edit {
             | Self::Rename
             | Self::MakeComponent
             | Self::Detach => "Object",
+            // Where macOS keeps Find; our item joins the system's Edit menu.
+            Self::Find => "Edit",
             Self::Undo | Self::Redo | Self::Copy | Self::Paste => return None,
         })
     }
@@ -387,6 +393,7 @@ impl Edit {
             Self::Rename => "Rename layer",
             Self::MakeComponent => "Make component",
             Self::Detach => "Detach instance",
+            Self::Find => "Find in file",
             Self::Delete => "Delete",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
@@ -429,6 +436,9 @@ pub(crate) fn editing(k: &KeyEvent) -> Option<Edit> {
     }
     if k.is_command('b') && k.mods.alt {
         return Some(Edit::Detach);
+    }
+    if k.is_command('f') {
+        return Some(Edit::Find);
     }
     if k.is_command('0') {
         return Some(Edit::ZoomActual);

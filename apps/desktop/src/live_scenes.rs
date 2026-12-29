@@ -180,3 +180,10 @@ pub(crate) fn scene_theme(s: &mut State) {
     s.rail_tab = crate::RailTab::Theme;
     s.open_token(doc::theme::Namespace::Color, "brand");
 }
+
+/// Scene setup: search in file, with a term that matches all three groups.
+pub(crate) fn scene_search(s: &mut State) {
+    scene_live(s);
+    s.open_search();
+    s.find_field.text = "button".to_owned();
+}
