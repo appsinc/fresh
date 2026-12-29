@@ -33,13 +33,42 @@ pub(super) fn left_rail(
     folded: &std::collections::HashSet<crate::Section>,
     file: &str,
 ) -> El {
+    left_rail_renaming(p, rows, collapsed, folded, file, None)
+}
+
+/// [`left_rail`], with one row's name being edited in place.
+pub(super) fn left_rail_renaming(
+    p: Palette,
+    rows: &[client::tree::Row],
+    collapsed: &std::collections::HashSet<crdt::NodeId>,
+    folded: &std::collections::HashSet<crate::Section>,
+    file: &str,
+    renaming: Option<(crdt::NodeId, &rune::TextEdit)>,
+) -> El {
     let mut layers = col().key("layers").w_full().px(space::S2);
     for (i, row) in rows.iter().enumerate() {
         // Only an expandable row gets a fold control; a leaf keeps the spacer
         // that holds its glyph in the same lane as its siblings'.
         let node = row.expandable.then_some(row.node);
+        // The row being renamed draws a field where its name is, and nothing
+        // else about it changes: the indent, the glyph lane and the height
+        // stay put, so the row does not jump under the pointer that started
+        // the edit.
+        let field = renaming
+            .filter(|(target, _)| *target == row.node)
+            .map(|(_, edit)| {
+                ui::control::field_shell(
+                    "rename",
+                    p,
+                    ui::control::input(edit, "Name", p)
+                        .on_edit(|st: &mut crate::State| &mut st.rename_field)
+                        .on_submit(|st: &mut crate::State, _| st.commit_rename()),
+                )
+                .h(20.0)
+            });
+        let editing = field.is_some();
         layers = layers.child(
-            ui::control::layer_row_with(
+            ui::control::layer_row_named(
                 &format!("l{i}"),
                 &Layer {
                     label: row.label.as_str(),
@@ -57,6 +86,7 @@ pub(super) fn left_rail(
                     ui::chrome::fold_control(!collapsed.contains(&node), p)
                         .on_press(move |st: &mut crate::State| st.toggle_layer(node))
                 }),
+                field,
                 p,
             )
             // The layers panel is a way to select, not only a way to look.
@@ -64,7 +94,17 @@ pub(super) fn left_rail(
             // The row selects; its triangle folds. Two controls in one row,
             // which is why the triangle carries its own handler rather than
             // the row deciding from where the press landed.
-            .on_press(move |st: &mut crate::State| st.select_visible(i)),
+            //
+            // A press while this row is being renamed would steal the keyboard
+            // back from the field it just opened.
+            .on_press(move |st: &mut crate::State| {
+                if !editing {
+                    st.select_visible(i);
+                }
+            })
+            // **Double-click renames**, which is where every tree in every
+            // editor puts it.
+            .on_double_press(move |st: &mut crate::State| st.rename_visible(i)),
         );
     }
 
@@ -614,6 +654,8 @@ pub(crate) struct Live<'a> {
     pub rows: Vec<client::tree::Row>,
     pub collapsed: &'a std::collections::HashSet<crdt::NodeId>,
     pub folded: &'a std::collections::HashSet<crate::Section>,
+    /// The layer being renamed in place, and the field holding the new name.
+    pub renaming: Option<(crdt::NodeId, &'a rune::TextEdit)>,
 }
 
 pub(crate) fn live(v: Live<'_>) -> El {
@@ -630,6 +672,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         rows,
         collapsed,
         folded,
+        renaming,
     } = v;
     col()
         .key("live")
@@ -671,13 +714,15 @@ pub(crate) fn live(v: Live<'_>) -> El {
                 .w_full()
                 .grow(1.0)
                 .children(if rail {
-                    vec![left_rail(p, &rows, collapsed, folded, file)]
+                    vec![left_rail_renaming(
+                        p, &rows, collapsed, folded, file, renaming,
+                    )]
                 } else {
                     vec![]
                 })
                 .child(live_canvas(p, dock, tree::rows(editor).is_empty()))
-                .child(super::inspector_panel::live_inspector(
-                    p, editor, field, active, zoom,
+                .child(super::inspector_panel::live_inspector_renaming(
+                    p, editor, field, active, zoom, renaming,
                 )),
         )
         .child(ui::chrome::status_bar(p, status))

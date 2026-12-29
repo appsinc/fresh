@@ -333,6 +333,15 @@ struct State {
     clipboard: Vec<layers::Clipped>,
     /// What the pointer is doing, between press and release.
     drag: Option<edit::Drag>,
+    /// The layer being renamed in place, if one is.
+    ///
+    /// **In place, not in a dialog.** The row is the only place a layer's name
+    /// is written, so a rename that opened a dialog happened somewhere other
+    /// than where the name is, and left the person checking afterwards that it
+    /// had landed on the right layer.
+    renaming: Option<crdt::NodeId>,
+    /// What the inline rename field holds.
+    rename_field: rune::TextEdit,
     /// The edges the resize in progress has snapped to, in document space.
     ///
     /// A gesture's state, cleared when the drag ends: a guide left on screen
@@ -461,6 +470,8 @@ impl Default for State {
             picker: None,
             drag_start: (0.0, 0.0),
             guides: (None, None),
+            renaming: None,
+            rename_field: rune::TextEdit::default(),
             picker_hex: rune::TextEdit::default(),
             recent_colours: Vec::new(),
             clipboard: Vec::new(),

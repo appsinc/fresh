@@ -399,3 +399,102 @@ fn a_bare_letter_picks_a_tool_and_a_chord_does_not() {
         }
     }
 }
+
+/// Renaming happens where the name is, and Escape leaves it alone.
+///
+/// **In place, not in a dialog.** A rename that opened a dialog over the
+/// canvas happened somewhere other than where the name is, which left the
+/// person checking afterwards that it had landed on the right layer.
+#[test]
+fn a_layer_is_renamed_where_its_name_is_drawn() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let node = s.doc.editor.selection().key().expect("a selection");
+    let before = s
+        .doc
+        .editor
+        .document()
+        .get(node, client::tree::NAME)
+        .unwrap_or_default()
+        .to_owned();
+
+    s.begin_rename(node);
+    assert_eq!(
+        s.focus_field,
+        Some("rename"),
+        "the field asked for the keyboard through `Tx`, not through the flag",
+    );
+    assert_eq!(s.rename_field.text, before, "it opens on the current name");
+
+    // Every text key belongs to the field while it is open.
+    for ch in ["d", "t", "e", "f", "v"] {
+        assert_eq!(
+            crate::input::navigate(&mut s, &rune::Key::Text(ch.to_owned())),
+            crate::Handled::No,
+            "`{ch}` belongs to the field while a rename is open",
+        );
+    }
+
+    s.rename_field.text = "Checkout CTA".to_owned();
+    s.commit_rename();
+    assert_eq!(
+        s.doc.editor.document().get(node, client::tree::NAME),
+        Some("Checkout CTA"),
+    );
+    assert_eq!(s.renaming, None, "and the edit is over");
+    assert_eq!(s.focus_field, None, "with the focus request spent");
+
+    // Escape puts nothing back, because nothing was written.
+    s.begin_rename(node);
+    s.rename_field.text = "Discarded".to_owned();
+    s.cancel_rename();
+    assert_eq!(
+        s.doc.editor.document().get(node, client::tree::NAME),
+        Some("Checkout CTA"),
+        "Escape changed nothing",
+    );
+    assert_eq!(s.renaming, None);
+}
+
+/// An empty name is refused rather than written.
+#[test]
+fn a_rename_to_nothing_is_refused() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let node = s.doc.editor.selection().key().expect("a selection");
+    let before = s
+        .doc
+        .editor
+        .document()
+        .get(node, client::tree::NAME)
+        .unwrap_or_default()
+        .to_owned();
+
+    s.begin_rename(node);
+    s.rename_field.text = "   ".to_owned();
+    s.commit_rename();
+
+    assert_eq!(
+        s.doc.editor.document().get(node, client::tree::NAME),
+        Some(before.as_str()),
+        "a row with nothing in it is a row nobody can click to fix",
+    );
+}
+
+/// Double-clicking a layer row starts the rename, which is where every tree
+/// in every editor puts it.
+#[test]
+fn double_clicking_a_row_renames_it() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let rows = s.visible_rows();
+    let third = rows.get(2).map(|row| row.node).expect("a third row");
+
+    s.rename_visible(2);
+    assert_eq!(s.renaming, Some(third), "the row under the pointer");
+    assert_eq!(
+        s.doc.editor.selection().key(),
+        Some(third),
+        "and it is selected, so the inspector follows",
+    );
+}

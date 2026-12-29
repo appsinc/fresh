@@ -31,12 +31,12 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
         return Handled::Commit;
     }
 
-    // **The picker's field is a mode too**, for the reason the prompt above
-    // is. Enter and Escape are already claimed in `on_key`; everything else
+    // **A field on screen is a mode**, for the reason the prompt above is.
+    // Enter and Escape are already claimed in `on_key`; everything else
     // belongs to the field, and the branches below would otherwise read `d`
     // as "go to the dashboard" and `t` as "flip the theme" while somebody is
-    // typing a hex into it.
-    if s.picker.is_some() {
+    // typing into it.
+    if s.picker.is_some() || s.renaming.is_some() {
         return Handled::No;
     }
 
@@ -125,16 +125,13 @@ fn run_edit(s: &mut State, edit: keys::Edit) {
         Edit::Duplicate => s.duplicate_selection(),
         Edit::Group => s.group_selection(),
         Edit::Ungroup => s.ungroup_selection(),
+        // **In the rail, where the name is drawn**, not in a dialog over the
+        // canvas: a rename that happened somewhere else left the person
+        // checking afterwards that it had landed on the right layer.
         Edit::Rename => {
-            let name = s
-                .doc
-                .editor
-                .selection()
-                .key()
-                .and_then(|node| s.doc.editor.document().get(node, client::tree::NAME))
-                .unwrap_or_default()
-                .to_owned();
-            s.ask(manage::Prompt::RenameLayer(name));
+            if let Some(node) = s.doc.editor.selection().key() {
+                s.begin_rename(node);
+            }
         }
         Edit::Delete => s.delete_selection(),
         Edit::Undo => s.undo(),
@@ -199,6 +196,24 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
 
+    // **A rename in place owns Enter and Escape**, for the same reason the
+    // picker below does: a name being typed is the most specific thing on
+    // screen, and a key it does not claim would reach a tool letter and
+    // change the tool under the person's hands.
+    if s.renaming.is_some() {
+        match &k.key {
+            Key::Enter => {
+                s.commit_rename();
+                return true;
+            }
+            Key::Escape => {
+                s.cancel_rename();
+                return true;
+            }
+            _ => {}
+        }
+    }
+
     // **The picker owns Enter and Escape while it is open**, before anything
     // else reads them: a hex being typed into a field is the most specific
     // thing on screen, and a key it does not claim would fall through to a
@@ -221,7 +236,7 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
     // Resolved here for the reason the dashboard's are: `navigate` takes a
     // bare key on purpose, so anything with a modifier has to be read where
     // the `KeyEvent` still exists.
-    if s.live && s.prompt.is_none() && s.picker.is_none() {
+    if s.live && s.prompt.is_none() && s.picker.is_none() && s.renaming.is_none() {
         if let Some(edit) = keys::editing(k) {
             run_edit(s, edit);
             return true;

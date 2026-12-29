@@ -155,7 +155,7 @@ mod tests {
     /// is the plan rather than only the score.
     #[test]
     fn every_editor_action_has_a_tool() {
-        const ACTIONS: [(&str, &str); 12] = [
+        const ACTIONS: [(&str, &str); 13] = [
             ("read the document", "get_document"),
             ("inspect a node", "get_node"),
             ("read the theme", "get_tokens"),
@@ -164,6 +164,10 @@ mod tests {
             ("write some text", "create_text"),
             ("resize a node", "resize_node"),
             ("drag a layer to reorder it", "move_node"),
+            // A rename is a property, and `set_properties` writes `name` like
+            // any other. A tool of its own would be a second way to say the
+            // same thing, and a tool surface is a token budget.
+            ("rename a layer", "set_properties"),
             ("duplicate a layer", "duplicate_node"),
             ("group a selection", "group_nodes"),
             ("set a theme variable", "set_token"),

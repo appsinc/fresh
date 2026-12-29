@@ -704,3 +704,34 @@ fn group_nodes_wraps_siblings_and_refuses_strangers() {
         );
     }
 }
+
+/// A layer's name is a property, so `set_properties` renames it.
+///
+/// **Not a tool of its own.** A rename writes `name` like every other
+/// property, and a second way to say the same thing is a second thing every
+/// agent has to read before it can choose.
+#[test]
+fn set_properties_renames_a_layer() {
+    for (name, host) in hosts() {
+        let mut server = Server::new(host);
+        let node = call(
+            &mut server,
+            "create_frame",
+            json!({ "parent": 0, "properties": { "name": "Frame" } }),
+        )["node"]
+            .as_u64()
+            .expect("a frame");
+
+        call(
+            &mut server,
+            "set_properties",
+            json!({ "node": node, "properties": { "name": "Checkout CTA" } }),
+        );
+        let after = call(&mut server, "get_node", json!({ "node": node }));
+        assert_eq!(
+            after["properties"]["name"],
+            json!("Checkout CTA"),
+            "{name}: {after}",
+        );
+    }
+}

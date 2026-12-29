@@ -64,6 +64,16 @@ fn scene_dragging(s: &mut State) {
     s.drag_by(target.0 - press.0, target.1 - press.1);
 }
 
+/// Scene setup: a layer being renamed in place, in the rail and the header.
+///
+/// Driven through `rename_visible`, which is what a double-click on a row
+/// calls: a scene that set `renaming` itself would photograph the field
+/// without proving a double-click opens it.
+fn scene_renaming(s: &mut State) {
+    scene_live(s);
+    s.rename_visible(2);
+}
+
 /// Scene setup: a resize that has caught a sibling's edge, with its guide.
 ///
 /// Driven through `begin_drag` and `drag_by`, like the drag scene: the snap
@@ -700,6 +710,7 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "live-edited" => scene_edited,
     "live-dragging" => scene_dragging,
     "live-snapping" => scene_snapping,
+    "live-renaming" => scene_renaming,
     "live-mode" => scene_mode,
     "live-variable" => scene_variable,
     "live-overridden" => scene_overridden,
@@ -731,4 +742,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 72;
+pub(crate) const EXTRA_SCENES: usize = 74;

@@ -36,6 +36,18 @@ pub(super) fn live_inspector(
     active: doc::Active,
     zoom: f32,
 ) -> El {
+    live_inspector_renaming(p, editor, field, active, zoom, None)
+}
+
+/// [`live_inspector`], with the node's name being edited in its header.
+pub(super) fn live_inspector_renaming(
+    p: Palette,
+    editor: &Editor,
+    field: usize,
+    active: doc::Active,
+    zoom: f32,
+    renaming: Option<(crdt::NodeId, &rune::TextEdit)>,
+) -> El {
     let Some(node) = editor.selection().key() else {
         return page_inspector(p, editor, active, zoom);
     };
@@ -70,7 +82,14 @@ pub(super) fn live_inspector(
 
     let mut sections = vec![
         inspector_top(p, zoom),
-        node_header(p, &name, node_kind),
+        node_header(
+            p,
+            &name,
+            node_kind,
+            renaming
+                .filter(|(target, _)| *target == node)
+                .map(|(_, edit)| edit),
+        ),
         align_row(p),
         prop_header("pos-h", "Position", None, p),
         position_group(p, &value_of("X"), &value_of("Y")),
@@ -207,7 +226,7 @@ fn inspector_top(p: Palette, zoom: f32) -> El {
 }
 
 /// The selected node's name, with its kind's glyph.
-fn node_header(p: Palette, name: &str, kind: Kind) -> El {
+fn node_header(p: Palette, name: &str, kind: Kind, renaming: Option<&rune::TextEdit>) -> El {
     row()
         .key("node")
         .w_full()
@@ -226,12 +245,27 @@ fn node_header(p: Palette, name: &str, kind: Kind) -> El {
                 p.text_dim
             })),
         )
-        .child(
-            text(name.to_owned())
-                .font(ui_style())
-                .color(c(p.text))
-                .grow(1.0),
-        )
+        // **The second place a name is written, and the same edit.** A header
+        // that showed a name you could only change in the rail is a header
+        // telling you where not to click.
+        .child(renaming.map_or_else(
+            || {
+                text(name.to_owned())
+                    .font(ui_style())
+                    .color(c(p.text))
+                    .grow(1.0)
+            },
+            |edit| {
+                ui::control::field_shell(
+                    "rename-head",
+                    p,
+                    ui::control::input(edit, "Name", p)
+                        .on_edit(|st: &mut crate::State| &mut st.rename_field)
+                        .on_submit(|st: &mut crate::State, _| st.commit_rename()),
+                )
+                .h(22.0)
+            },
+        ))
         .child(ui::chrome::unbuilt(
             rune::icon(&ui::icon::RESET, 14.0).color(c(p.text_faint)),
         ))

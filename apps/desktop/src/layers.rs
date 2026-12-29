@@ -290,3 +290,52 @@ pub(crate) struct Clipped {
     pub props: Vec<(String, String)>,
     pub children: Vec<Clipped>,
 }
+
+impl State {
+    /// Start renaming a layer where its name is drawn.
+    ///
+    /// **Selected, not just filled**, like every other rename in this app: a
+    /// caret parked at the end turns "type the new name" into
+    /// `Old nameNew name`, which is what happened the first time anybody drove
+    /// the dashboard's.
+    pub(crate) fn begin_rename(&mut self, node: crdt::NodeId) {
+        let name = self
+            .doc
+            .editor
+            .document()
+            .get(node, client::tree::NAME)
+            .unwrap_or_default()
+            .to_owned();
+        let end = name.len();
+        self.rename_field.text = name;
+        self.rename_field.set_selection(0, end);
+        self.rename_field.focused = true;
+        // Focus is a `Tx` request, not a flag: see `picker::open_picker`.
+        self.focus_field = Some("rename");
+        self.doc.editor.selection_mut().select(node);
+        self.renaming = Some(node);
+    }
+
+    /// Keep what was typed.
+    pub(crate) fn commit_rename(&mut self) {
+        let Some(node) = self.renaming.take() else {
+            return;
+        };
+        self.focus_field = None;
+        self.rename_field.focused = false;
+        // One path for the write, shared with MCP's `rename_node` and with
+        // whatever else grows a rename: an empty name is refused there, which
+        // is where it should be refused.
+        let name = self.rename_field.text.clone();
+        self.doc.editor.selection_mut().select(node);
+        self.rename_selection(&name);
+    }
+
+    /// Stop renaming and change nothing.
+    pub(crate) fn cancel_rename(&mut self) {
+        self.renaming = None;
+        self.focus_field = None;
+        self.rename_field.focused = false;
+        self.rename_field.text.clear();
+    }
+}

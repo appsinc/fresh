@@ -193,6 +193,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             rows: s.visible_rows(),
             collapsed: &s.collapsed,
             folded: &s.folded,
+            renaming: s.renaming.map(|node| (node, &s.rename_field)),
         }))
 }
 

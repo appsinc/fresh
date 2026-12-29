@@ -8,8 +8,6 @@
 use crate::State;
 
 impl State {
-    /// folded.
-    /// folded.
     /// Select the nth *visible* layer row.
     ///
     /// **Visible, not absolute.** The rail draws folded subtrees away, so the
@@ -20,6 +18,14 @@ impl State {
         if let Some(row) = self.visible_rows().get(index) {
             self.doc.editor.selection_mut().select(row.node);
             self.field = 0;
+        }
+    }
+
+    /// Start renaming the row at `index`, in place.
+    pub(crate) fn rename_visible(&mut self, index: usize) {
+        if let Some(row) = self.visible_rows().get(index) {
+            let node = row.node;
+            self.begin_rename(node);
         }
     }
 
@@ -39,8 +45,6 @@ impl State {
         }
     }
 
-    /// one node from a selection without starting over.
-    /// one node from a selection without starting over.
     /// Add or remove the node under the pointer, for a shift-click.
     ///
     /// **Toggle, not add.** Shift-clicking something already chosen takes it
@@ -55,8 +59,6 @@ impl State {
         }
     }
 
-    /// rows without starting outside the frame that holds them.
-    /// rows without starting outside the frame that holds them.
     /// Select everything a marquee touches.
     ///
     /// **Intersecting, not containing.** Figma's default, and the useful one:
@@ -93,7 +95,6 @@ impl State {
         self.field = 0;
     }
 
-    /// What a press on the canvas does, which is whatever the tool says.
     /// What a press on the canvas does, which is whatever the tool says.
     pub(crate) fn press_canvas(&mut self) {
         if self.tool.inserts() {

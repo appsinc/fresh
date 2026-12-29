@@ -489,6 +489,26 @@ pub fn layer_row(key: &str, layer: &Layer<'_>, p: Palette) -> El {
 /// A layer row whose disclosure triangle carries a handler.
 #[must_use]
 pub fn layer_row_with(key: &str, layer: &Layer<'_>, fold: Option<El>, p: Palette) -> El {
+    layer_row_named(key, layer, fold, None, p)
+}
+
+/// [`layer_row_with`], with the name replaced by an element of the caller's.
+///
+/// **For renaming in place.** The row is the only place a layer's name is
+/// written, so a rename that opened a dialog was a rename that happened
+/// somewhere other than where the name is. `crates/ui` cannot know what a
+/// text field is bound to, so the caller hands one in and this keeps the row's
+/// geometry identical: the same indent, the same glyph lane, the same height.
+/// A row that changed shape when it entered edit mode would jump under the
+/// pointer that started the edit.
+#[must_use]
+pub fn layer_row_named(
+    key: &str,
+    layer: &Layer<'_>,
+    fold: Option<El>,
+    name: Option<El>,
+    p: Palette,
+) -> El {
     // An instance keeps its colour whether or not it is selected, so the one
     // row you are looking at is not the one row that stops telling you what it
     // is. **Since D-090 the accent is ink, so this is no longer a hue
@@ -569,7 +589,7 @@ pub fn layer_row_with(key: &str, layer: &Layer<'_>, fold: Option<El>, p: Palette
             _ => disclosure,
         })
         .child(rune::icon(icon, GLYPH).color(c(glyph)))
-        .child(text(layer.label).font(body_style()).color(c(fg)).grow(1.0));
+        .child(name.unwrap_or_else(|| text(layer.label).font(body_style()).color(c(fg)).grow(1.0)));
     if let Some(count) = layer.count {
         r = r.child(text(count).font(micro_mono_style()).color(c(p.text_faint)));
     }
