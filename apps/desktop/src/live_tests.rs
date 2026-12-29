@@ -751,3 +751,70 @@ fn a_selection_draws_eight_handles_on_its_corners_and_edges() {
         );
     }
 }
+
+/// A new file can be built on, which is the state every file starts in.
+///
+/// **This is the defect this test exists for.** `insert_here` asked for the
+/// page first and returned when there was none, so on an empty document every
+/// creation tool was inert: pick Text on a new file, click the canvas, nothing
+/// happens, and no amount of clicking ever produces a first node. The root is
+/// always there, so an empty document inserts into it.
+#[test]
+fn a_tool_can_create_the_first_node_in_an_empty_document() {
+    let mut s = State::default();
+    // An empty document, like a file the server has just created.
+    s.doc = client::Live::new(
+        client::Editor::new(1),
+        sync::NativeSocket::offline(),
+        "offline",
+    );
+    assert!(
+        client::tree::rows(&s.doc.editor).is_empty(),
+        "the document starts with nothing in it",
+    );
+
+    s.tool = crate::tools::Tool::Text;
+    s.pointer = Some((100.0, 100.0));
+    s.press_canvas();
+
+    let rows = client::tree::rows(&s.doc.editor);
+    assert_eq!(rows.len(), 1, "the tool created the first node");
+    assert_eq!(rows[0].label, "Text");
+    assert_eq!(
+        s.doc.editor.selection().key(),
+        Some(rows[0].node),
+        "and selected it, so the inspector has something to show",
+    );
+}
+
+/// D-21's size buttons create a frame at the size they name.
+#[test]
+fn the_first_frame_lands_at_the_size_its_button_names() {
+    for (label, w, h) in crate::screens::editor::FIRST_FRAMES {
+        let mut s = State::default();
+        s.doc = client::Live::new(
+            client::Editor::new(1),
+            sync::NativeSocket::offline(),
+            "offline",
+        );
+        s.insert_frame(*w, *h);
+
+        let node = s
+            .doc
+            .editor
+            .selection()
+            .key()
+            .unwrap_or_else(|| panic!("{label} created nothing"));
+        let class = s
+            .doc
+            .editor
+            .document()
+            .get(node, client::layout::CLASS)
+            .unwrap_or_default();
+        assert!(
+            class.contains(&format!("w-[{}px]", *w as i64))
+                && class.contains(&format!("h-[{}px]", *h as i64)),
+            "{label} should carry its own size; class was {class:?}",
+        );
+    }
+}

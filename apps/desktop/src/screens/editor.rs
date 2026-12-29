@@ -10,7 +10,7 @@ use ui::chrome::{
     section_row, tab, tab_bar,
 };
 use ui::control::{Emphasis, Layer, LayerKind, body_style, button, layer_row, page_row, ui_style};
-use ui::tokens::{Palette, space};
+use ui::tokens::{Palette, radius, space};
 
 use super::inspector_panel::NO_FOCUS;
 
@@ -380,7 +380,85 @@ pub(super) fn with_panels(
 /// How far the toolbar dock floats above the canvas region's foot.
 const DOCK_FOOT: f32 = 28.0;
 
-pub(super) fn live_canvas(p: Palette, dock: El) -> El {
+/// **D-21** -- what the canvas says before anything is on it.
+///
+/// Three sizes rather than one button, because "add a frame" has no useful
+/// default: a designer opening a file already knows whether they are drawing a
+/// phone or a desktop, and asking costs one click less than drawing the wrong
+/// one and resizing it. The sizes are the breakpoints from `--breakpoint-*`,
+/// so the frame you get is the one the document's own variants are written
+/// against.
+pub(crate) const FIRST_FRAMES: &[(&str, f32, f32)] = &[
+    ("Desktop", 1440.0, 900.0),
+    ("Tablet", 768.0, 1024.0),
+    ("Mobile", 390.0, 844.0),
+];
+
+fn empty_canvas(p: Palette) -> El {
+    let mut sizes = row().key("sizes").center_y().gap(space::S4);
+    for (label, w, h) in FIRST_FRAMES {
+        let (w, h) = (*w, *h);
+        sizes = sizes.child(
+            col()
+                .key(*label)
+                .center()
+                .gap(space::S1)
+                .px(space::S6)
+                .py(space::S4)
+                .radius(radius::CARD)
+                .fill(c(p.well))
+                .border(1.0, c(p.line))
+                .child(text(*label).font(ui_style()).color(c(p.text)))
+                .child(
+                    text(format!("{} \u{00D7} {}", w as i64, h as i64))
+                        .font(ui::control::micro_mono_style())
+                        .color(c(p.text_faint)),
+                )
+                .on_press(move |st: &mut crate::State| st.insert_frame(w, h)),
+        );
+    }
+    col()
+        .key("empty")
+        .w_full()
+        .grow(1.0)
+        .center()
+        .gap(space::S5)
+        .child(rune::icon(&ui::icon::FRAME, 40.0).color(c(p.line_strong)))
+        .child(
+            text("Add your first frame")
+                .font(ui::control::title_style())
+                .color(c(p.text)),
+        )
+        .child(
+            text("Pick a size to get started.")
+                .font(body_style())
+                .color(c(p.text_faint)),
+        )
+        .child(sizes)
+}
+
+pub(super) fn live_canvas(p: Palette, dock: El, empty: bool) -> El {
+    if empty {
+        // The GPU slot is left out rather than drawn empty: there is nothing
+        // to put in it, and the compositor already draws the UI alone when the
+        // slot is absent.
+        return col()
+            .key("canvas")
+            .grow(1.0)
+            .h_full()
+            .fill(c(p.canvas))
+            .child(empty_canvas(p))
+            .child(
+                row()
+                    .key("dock")
+                    .w_full()
+                    .center_y()
+                    .pb(DOCK_FOOT)
+                    .child(row().key("dl").grow(1.0))
+                    .child(dock)
+                    .child(row().key("dr").grow(1.0)),
+            );
+    }
     col()
         .key("canvas")
         .grow(1.0)
@@ -468,7 +546,7 @@ pub(crate) fn live(
                 .w_full()
                 .grow(1.0)
                 .child(left_rail(p, editor, file))
-                .child(live_canvas(p, dock))
+                .child(live_canvas(p, dock, tree::rows(editor).is_empty()))
                 .child(super::inspector_panel::live_inspector(
                     p, editor, field, active,
                 )),

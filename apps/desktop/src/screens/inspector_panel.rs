@@ -20,7 +20,7 @@ use ui::chrome::{inspector, prop_header};
 use ui::control::{Emphasis, body_style, button, ui_style};
 use ui::tokens::{Palette, space};
 
-use super::editor::{kind_icon, right_inspector};
+use super::editor::kind_icon;
 
 /// The inspector, reading the editor's selection.
 ///
@@ -30,7 +30,7 @@ use super::editor::{kind_icon, right_inspector};
 /// Reading the selection makes that disagreement unrepresentable.
 pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize, active: doc::Active) -> El {
     let Some(node) = editor.selection().key() else {
-        return right_inspector(p, None);
+        return page_inspector(p, editor, active);
     };
     let name = editor
         .document()
@@ -93,6 +93,39 @@ pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize, active: 
     // rather than empty when the selection is a frame.
     if node_kind == Kind::Instance {
         sections.insert(3, variants_panel(p, editor, field));
+    }
+    inspector(p, sections)
+}
+
+/// **D-15** -- the inspector with nothing selected.
+///
+/// Not an empty panel. The artboard keeps the top bar, says what to do, and
+/// then shows the *page's* own properties, because with nothing selected the
+/// page is what you are looking at. A panel that went blank would make the
+/// most common state in the editor the one that tells you least.
+fn page_inspector(p: Palette, editor: &Editor, active: doc::Active) -> El {
+    let mut sections = vec![
+        inspector_top(p),
+        col()
+            .key("none")
+            .w_full()
+            .center()
+            .gap(space::S4)
+            .py(space::S9)
+            .child(rune::icon(&ui::icon::SELECT, 20.0).color(c(p.text_faint)))
+            .child(
+                text("Select a layer to inspect it")
+                    .font(body_style())
+                    .color(c(p.text_faint)),
+            ),
+    ];
+    // The page's own fill, read the same way a node's is. An empty document
+    // has no page at all, and inventing a swatch for one would be a value with
+    // nothing behind it.
+    if let Some(page) = crate::document::page(editor) {
+        sections.push(inspector_rule("r-page", p));
+        sections.push(prop_header("page-h", "Page", None, p));
+        sections.push(fill_group(p, editor, page, active));
     }
     inspector(p, sections)
 }

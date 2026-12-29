@@ -434,6 +434,43 @@ impl State {
         }
     }
 
+    /// Create the first frame, at one of D-21's sizes.
+    ///
+    /// A size rather than a drag, because the empty state is reached before
+    /// anybody has drawn anything and a drag on a blank canvas has no
+    /// reference to size against.
+    pub(crate) fn insert_frame(&mut self, w: f32, h: f32) {
+        let parent = crate::document::page(&self.doc.editor).unwrap_or(client::ROOT);
+        let props = vec![
+            (client::tree::NAME.to_string(), "Frame".to_owned()),
+            (client::tree::TAG.to_string(), "div".to_owned()),
+            (
+                client::layout::CLASS.to_string(),
+                // Arbitrary lengths, which `0004-tailwind-subset.md` accepts
+                // because a static one is a deterministic lookup (D-022).
+                format!(
+                    "flex flex-col w-[{}px] h-[{}px] bg-page",
+                    w as i64, h as i64
+                ),
+            ),
+        ];
+        if let Ok(applied) = self.doc.run(client::Command::Insert {
+            parent,
+            place: client::Place::Last,
+            props,
+        }) {
+            if let Some(node) = applied.ops.iter().find_map(|op| match op {
+                crdt::Op::InsertNode { node, .. } => Some(*node),
+                _ => None,
+            }) {
+                self.doc.editor.selection_mut().select(node);
+                self.field = 0;
+            }
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
     /// Insert the current tool's node, and select it.
     ///
     /// **Into the selection when it can hold children, otherwise beside it.**
@@ -444,9 +481,13 @@ impl State {
         let Some((name, tag, class)) = self.tool.seed() else {
             return;
         };
-        let Some(page) = crate::document::page(&self.doc.editor) else {
-            return;
-        };
+        // **An empty document has no page, and that is where every file
+        // starts.** This used to return here, which meant the one state every
+        // real file opens in was the one state where no tool could create
+        // anything: pick Text on a new file, click the canvas, nothing. The
+        // root is always there, so a document with nothing in it inserts into
+        // it and the result becomes the page.
+        let fallback = crate::document::page(&self.doc.editor).unwrap_or(client::ROOT);
         let parent = self
             .doc
             .editor
@@ -463,7 +504,7 @@ impl State {
                         .unwrap_or_default(),
                 ) == client::tree::Kind::Frame
             })
-            .unwrap_or(page);
+            .unwrap_or(fallback);
         let props = vec![
             (client::tree::NAME.to_string(), name.to_string()),
             (client::tree::TAG.to_string(), tag.to_string()),
