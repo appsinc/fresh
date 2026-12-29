@@ -720,3 +720,30 @@ fn a_locked_layer_is_not_clickable() {
         Some(frame),
     );
 }
+
+/// While a rename is open, the live view mounts **exactly one** text input.
+///
+/// The header used to mount a second live field over the same `TextEdit`,
+/// and two shown inputs both claiming the model's focus left Rune focusing
+/// neither: the rail's rename drew a caret while every keystroke fell on the
+/// floor. The inspector now mirrors the text; the rail keeps the one field.
+#[test]
+fn renaming_mounts_exactly_one_field() {
+    fn inputs(e: &rune::El) -> usize {
+        usize::from(e.key.as_deref() == Some("input"))
+            + e.children.iter().map(inputs).sum::<usize>()
+    }
+
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let node = s.doc.editor.selection().key().expect("a selection");
+    s.begin_rename(node);
+
+    let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+    assert_eq!(
+        inputs(&view),
+        1,
+        "one rename, one field: a second input over the same model steals \
+         the focus the first one asked for",
+    );
+}

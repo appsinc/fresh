@@ -286,9 +286,13 @@ fn node_header(
                 p.text_dim
             })),
         )
-        // **The second place a name is written, and the same edit.** A header
-        // that showed a name you could only change in the rail is a header
-        // telling you where not to click.
+        // **A mirror of the rename, never a second input.** The first version
+        // mounted another live field over the same `TextEdit` here, and two
+        // shown inputs both claiming the model's focus left Rune focusing
+        // neither: the rail's rename drew a caret while every keystroke fell
+        // on the floor. No rename begins at this header (the rail's double
+        // press and the Object menu are the entries), so it only has to show
+        // the text as it is typed, and the rail keeps the one real field.
         .child(renaming.map_or_else(
             || {
                 text(name.to_owned())
@@ -297,14 +301,10 @@ fn node_header(
                     .grow(1.0)
             },
             |edit| {
-                ui::control::field_shell(
-                    "rename-head",
-                    p,
-                    ui::control::input(edit, "Name", p)
-                        .on_edit(|st: &mut crate::State| &mut st.rename_field)
-                        .on_submit(|st: &mut crate::State, _| st.commit_rename()),
-                )
-                .h(22.0)
+                text(edit.text.clone())
+                    .font(ui_style())
+                    .color(c(p.text))
+                    .grow(1.0)
             },
         ))
         // **Reset overrides, on an instance that has some.** Live only then:
