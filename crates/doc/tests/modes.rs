@@ -220,3 +220,52 @@ fn a_width_falls_into_its_breakpoint() {
     assert_eq!(Breakpoint::at_width(1024.0), Breakpoint::Lg);
     assert_eq!(Breakpoint::at_width(1440.0), Breakpoint::Lg);
 }
+
+/// An interaction preview puts exactly its own family in force (D-36).
+#[test]
+fn a_state_preview_applies_its_own_variants_only() {
+    use doc::resolve::Preview;
+    let at = |state| Active {
+        state,
+        ..Active::light()
+    };
+
+    let rest = applied("bg-page hover:bg-ink", &at(Preview::Default));
+    assert!(rest.contains(&"bg-page".to_string()), "{rest:?}");
+    assert!(!rest.iter().any(|c| c.contains("hover:")), "{rest:?}");
+
+    let hover = applied("bg-page hover:bg-ink", &at(Preview::Hover));
+    assert!(hover.contains(&"bg-ink".to_string()), "{hover:?}");
+    assert!(!hover.contains(&"bg-page".to_string()), "{hover:?}");
+
+    // Hover does not leak into the other states.
+    let disabled = applied("bg-page hover:bg-ink", &at(Preview::Disabled));
+    assert!(disabled.contains(&"bg-page".to_string()), "{disabled:?}");
+
+    // The focus family is one preview: a switcher cannot say how focus
+    // arrived, so `focus` and `focus-visible` light together.
+    let focus = applied("bg-page focus-visible:bg-ink", &at(Preview::Focus));
+    assert!(focus.contains(&"bg-ink".to_string()), "{focus:?}");
+}
+
+/// A state composes with a breakpoint: `md:hover:` needs both in force.
+#[test]
+fn a_state_composes_with_a_breakpoint() {
+    use doc::resolve::{Breakpoint, Preview};
+    let both = Active {
+        breakpoint: Breakpoint::Md,
+        state: Preview::Hover,
+        ..Active::light()
+    };
+    let only_hover = Active {
+        state: Preview::Hover,
+        ..Active::light()
+    };
+
+    let on = applied("bg-page md:hover:bg-ink", &both);
+    assert!(on.contains(&"bg-ink".to_string()), "{on:?}");
+
+    let off = applied("bg-page md:hover:bg-ink", &only_hover);
+    assert!(off.contains(&"bg-page".to_string()), "{off:?}");
+    assert!(!off.contains(&"bg-ink".to_string()), "{off:?}");
+}

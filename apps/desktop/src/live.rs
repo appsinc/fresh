@@ -222,6 +222,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
                 Vec::new()
             },
             find: s.find_open.then(|| s.find_field.clone()),
+            states: crate::breakpoint::state_switcher(s, p),
             typography: screens::typography_panel::section(s, p),
             export_scale: s.export_scale,
         }))

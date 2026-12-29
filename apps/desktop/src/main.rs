@@ -181,6 +181,8 @@ struct State {
     project: Option<String>,
     /// Which of the product's two surfaces is showing (D-086).
     place: Place,
+    /// D-36: the interaction state the canvas previews.
+    preview: doc::resolve::Preview,
     /// The landing, and the dashboard fetch, in flight.
     landing_rx: Option<std::sync::mpsc::Receiver<Result<api::Landing, api::ApiError>>>,
     workspace_rx: Option<std::sync::mpsc::Receiver<Result<api::Workspace, api::ApiError>>>,
@@ -475,6 +477,7 @@ impl Default for State {
             flights: Vec::new(),
             project: None,
             place: Place::Editor,
+            preview: doc::resolve::Preview::default(),
             landing_rx: None,
             workspace_rx: None,
             trouble: None,
@@ -557,6 +560,8 @@ impl State {
             // so the breakpoint in force is derived per frame from its width
             // during the solve (D-35), never set globally.
             breakpoint: doc::resolve::Breakpoint::Base,
+            // The interaction preview is canvas-wide, like the mode (D-36).
+            state: self.preview,
         }
     }
 

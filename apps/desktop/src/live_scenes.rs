@@ -267,3 +267,39 @@ pub(crate) fn scene_breakpoint(s: &mut State) {
     s.doc.editor.selection_mut().select(frame);
     s.choose_breakpoint(1);
 }
+
+/// D-36 — the canvas previewing Hover, with the switcher pill up.
+///
+/// The seed's button gets a `hover:` fill, so the capture shows the pill,
+/// the lit chip, and a paint the default state would not produce.
+pub(crate) fn scene_state(s: &mut State) {
+    crate::scenes::scene_live(s);
+    let Some(page) = s.active_page() else {
+        return;
+    };
+    let Some((node, class)) = (|| {
+        let doc = s.doc.editor.document();
+        let mut stack = vec![page];
+        while let Some(node) = stack.pop() {
+            if let Some(class) = doc.get(node, client::layout::CLASS)
+                && class.contains("bg-")
+                && doc
+                    .placement(node)
+                    .is_some_and(|(parent, _)| parent != page)
+            {
+                return Some((node, class.to_owned()));
+            }
+            stack.extend(s.doc.editor.children(node));
+        }
+        None
+    })() else {
+        return;
+    };
+    let _ = s.doc.run(client::Command::Set {
+        node,
+        key: client::layout::CLASS.to_string(),
+        value: format!("{class} hover:bg-ink"),
+    });
+    s.doc.editor.selection_mut().select(node);
+    s.preview = doc::resolve::Preview::Hover;
+}

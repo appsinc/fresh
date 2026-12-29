@@ -380,7 +380,7 @@ fn empty_canvas(p: Palette) -> El {
         .child(sizes)
 }
 
-pub(super) fn live_canvas(p: Palette, dock: El, empty: bool) -> El {
+pub(super) fn live_canvas(p: Palette, dock: El, states: Option<El>, empty: bool) -> El {
     if empty {
         // The GPU slot is left out rather than drawn empty: there is nothing
         // to put in it, and the compositor already draws the UI alone when the
@@ -466,6 +466,18 @@ pub(super) fn live_canvas(p: Palette, dock: El, empty: bool) -> El {
         // the only real difference is that the slot is 50 points shorter --
         // which culling notices and a person does not. It moves to an overlay
         // when panning can take artwork under it.
+        // D-36's state pill sits the same way, one row above the dock, and
+        // only while the page gives it something to preview.
+        .children(states.map(|pill| {
+            row()
+                .key("states")
+                .w_full()
+                .center_y()
+                .pb(space::S3)
+                .child(row().key("sl").grow(1.0))
+                .child(pill)
+                .child(row().key("sr").grow(1.0))
+        }))
         .child(
             row()
                 .key("dock")
@@ -527,6 +539,10 @@ pub(crate) struct Live<'a> {
     /// D-30's Typography section, prebuilt. Empty unless a text node is
     /// selected.
     pub typography: Vec<El>,
+    /// D-36's state switcher, prebuilt by the caller. `None` while the page
+    /// has no interaction variant to preview: a switcher over a document
+    /// with no states is five chips that all draw the same picture.
+    pub states: Option<El>,
     /// The export scale the inspector shows (D-34).
     pub export_scale: u8,
 }
@@ -556,6 +572,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         find,
         typography,
         export_scale,
+        states,
     } = v;
     col()
         .key("live")
@@ -618,7 +635,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
                 } else {
                     vec![]
                 })
-                .child(live_canvas(p, dock, tree::rows(editor).is_empty()))
+                .child(live_canvas(p, dock, states, tree::rows(editor).is_empty()))
                 .child(super::inspector_panel::live_inspector_full(
                     p,
                     editor,

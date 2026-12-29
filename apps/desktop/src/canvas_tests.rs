@@ -689,3 +689,35 @@ fn a_breakpoint_chip_resizes_the_previewed_frame() {
         assert!(class.contains("w-[390px]"), "sm resizes to 390: {class}");
     }
 }
+
+/// D-36: the switcher appears only when the page has a state to preview,
+/// and choosing one changes what the selection resolves to.
+#[test]
+fn the_state_switcher_previews_hover() {
+    use doc::resolve::Preview;
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let p = ui::tokens::Palette::DARK;
+    // The seed has no interaction variants, so there is nothing to switch.
+    assert!(
+        crate::breakpoint::state_switcher(&s, p).is_none(),
+        "no states, no pill",
+    );
+
+    crate::live_scenes::scene_state(&mut s);
+    assert!(
+        crate::breakpoint::state_switcher(&s, p).is_some(),
+        "a hover class brings the pill up",
+    );
+    assert_eq!(s.preview, Preview::Hover);
+
+    let node = s.doc.editor.selection().key().expect("the posed node");
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    let hovered =
+        client::paint::fill_with(&s.doc.editor, node, s.selection_active(), &library, &theme);
+    s.preview = Preview::Default;
+    let rest =
+        client::paint::fill_with(&s.doc.editor, node, s.selection_active(), &library, &theme);
+    assert_ne!(hovered, rest, "hover resolves a different fill");
+}

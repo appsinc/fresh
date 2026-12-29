@@ -72,3 +72,69 @@ impl State {
         None
     }
 }
+
+/// D-36's switcher pill, or `None` while the page has nothing to preview.
+///
+/// The chips are the artboard's, plus Pressed: the subset accepts `active:`
+/// (`crates/doc`'s interaction set), and D-053 says every class a document
+/// can carry needs a control that can reach it — a preview bar missing one
+/// state would make that state authorable by an agent and invisible to a
+/// person.
+pub(crate) fn state_switcher(s: &State, p: ui::tokens::Palette) -> Option<rune::El> {
+    use doc::resolve::Preview;
+    if s.preview == Preview::Default && !page_has_states(s) {
+        return None;
+    }
+    let chips = [
+        Preview::Default,
+        Preview::Hover,
+        Preview::Focus,
+        Preview::Pressed,
+        Preview::Disabled,
+    ]
+    .into_iter()
+    .map(|state| {
+        ui::chrome::breakpoint_chip(state.label(), state == s.preview, p).on_press(
+            move |st: &mut State| {
+                st.preview = state;
+                st.edits += 1;
+            },
+        )
+    })
+    .collect();
+    Some(ui::chrome::breakpoint_pill(chips, p).key("state-pill"))
+}
+
+/// Whether any class on the page carries an interaction variant.
+fn page_has_states(s: &State) -> bool {
+    let Some(page) = s.active_page() else {
+        return false;
+    };
+    let doc = s.doc.editor.document();
+    let mut stack = vec![page];
+    while let Some(node) = stack.pop() {
+        if let Some(class) = doc.get(node, client::layout::CLASS)
+            && class.split_whitespace().any(|part| {
+                // Every segment but the last is a variant; the state can sit
+                // behind a breakpoint or the mode (`md:hover:bg-ink`).
+                let mut variants: Vec<&str> = part.split(':').collect();
+                variants.pop();
+                variants.iter().any(|head| {
+                    matches!(
+                        *head,
+                        "hover"
+                            | "focus"
+                            | "focus-visible"
+                            | "focus-within"
+                            | "active"
+                            | "disabled"
+                    )
+                })
+            })
+        {
+            return true;
+        }
+        stack.extend(s.doc.editor.children(node));
+    }
+    false
+}

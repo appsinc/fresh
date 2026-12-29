@@ -79,6 +79,50 @@ impl Breakpoint {
     }
 }
 
+/// The interaction state the canvas is previewing (D-36).
+///
+/// One at a time, which is the switcher's shape: a pointer can be over an
+/// element while a different one holds focus, but a *preview* answers "what
+/// does this state look like", and showing two at once answers neither.
+/// `Focus` puts the whole focus family in force — `focus`, `focus-visible`
+/// and `focus-within` — because a preview has no way to say how focus
+/// arrived, and the switcher's artboard draws one Focus chip, not three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Preview {
+    #[default]
+    Default,
+    Hover,
+    Focus,
+    Pressed,
+    Disabled,
+}
+
+impl Preview {
+    /// What the chip prints.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Default",
+            Self::Hover => "Hover",
+            Self::Focus => "Focus",
+            Self::Pressed => "Pressed",
+            Self::Disabled => "Disabled",
+        }
+    }
+
+    /// Whether one interaction variant is in force under this preview.
+    #[must_use]
+    pub fn allows(self, text: &str) -> bool {
+        match self {
+            Self::Default => false,
+            Self::Hover => text == "hover",
+            Self::Focus => matches!(text, "focus" | "focus-visible" | "focus-within"),
+            Self::Pressed => text == "active",
+            Self::Disabled => text == "disabled",
+        }
+    }
+}
+
 /// Which variants are currently in force.
 ///
 /// Grows a field per variant kind as each one gains a control. Everything it
@@ -91,6 +135,8 @@ pub struct Active {
     pub dark: bool,
     /// The breakpoint the document is being viewed at (D-35).
     pub breakpoint: Breakpoint,
+    /// The interaction state being previewed (D-36).
+    pub state: Preview,
 }
 
 impl Active {
@@ -100,6 +146,7 @@ impl Active {
         Self {
             dark: false,
             breakpoint: Breakpoint::Base,
+            state: Preview::Default,
         }
     }
 
@@ -108,16 +155,16 @@ impl Active {
         Self {
             dark: true,
             breakpoint: Breakpoint::Base,
+            state: Preview::Default,
         }
     }
 
     /// Whether one variant is in force.
     ///
-    /// **A variant we cannot evaluate does not apply.** With no interaction
-    /// state modelled, `hover:bg-x` simply does not win — the correct answer
-    /// at rest and the wrong one mid-hover. That is a gap for D-36 to close,
-    /// not a reason to guess now, and a wrong guess here would paint a canvas
-    /// that no pointer produces.
+    /// **A variant we cannot evaluate does not apply.** The relational,
+    /// structural and data kinds have no control yet, so they never win:
+    /// the correct answer everywhere a guess would paint a canvas no
+    /// pointer, sibling or attribute produces.
     #[must_use]
     pub fn allows(&self, variant: &Variant) -> bool {
         match variant.kind {
@@ -126,10 +173,8 @@ impl Active {
             VariantKind::Breakpoint => {
                 Breakpoint::of(&variant.text).is_some_and(|b| b <= self.breakpoint)
             }
-            VariantKind::Relational
-            | VariantKind::Structural
-            | VariantKind::Data
-            | VariantKind::Interaction => false,
+            VariantKind::Interaction => self.state.allows(&variant.text),
+            VariantKind::Relational | VariantKind::Structural | VariantKind::Data => false,
         }
     }
 }
