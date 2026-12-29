@@ -3,7 +3,7 @@
 
 use rune::{El, col, el, row, text};
 use ui::c;
-use ui::control::{Emphasis, button, field, label_style, title_style, ui_style};
+use ui::control::{Emphasis, button, field_static, label_style, title_style, ui_style};
 use ui::tokens::{Palette, space};
 
 fn share_chrome(p: Palette, key: &'static str, body: El) -> El {
@@ -112,6 +112,6 @@ pub(super) fn password_gate(p: Palette) -> El {
                 .font(title_style())
                 .color(c(p.text)),
         )
-        .child(field("pw", "", "Password", true, p))
+        .child(field_static("pw", "", "Password", true, p))
         .child(button("unlock", "Unlock", Emphasis::Primary, p))
 }

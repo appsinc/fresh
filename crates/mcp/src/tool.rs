@@ -19,6 +19,26 @@ pub struct Tool {
     /// second source of truth that drifts the first time a tool is added.
     #[serde(skip)]
     pub mutates: bool,
+    /// What this tool operates on.
+    ///
+    /// Here for the same reason `mutates` is: **the transport has to gate on
+    /// it.** A document call is forwarded to the file's Durable Object and a
+    /// workspace call is answered from the product tables, and deriving that
+    /// from a list of names kept in `apps/api` would be a second source of
+    /// truth that drifts the first time a tool is added.
+    #[serde(skip)]
+    pub scope: Scope,
+}
+
+/// Which half of the product a tool reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Scope {
+    /// The open document's node tree, through [`Host`](crate::Host).
+    #[default]
+    Document,
+    /// Files, projects and workspaces, through
+    /// [`Workspace`](crate::workspace::Workspace).
+    Workspace,
 }
 
 /// What a tool call produced.
@@ -116,6 +136,23 @@ pub enum ToolError {
     /// A move that would put a node inside itself.
     #[serde(rename_all = "camelCase")]
     WouldCycle { node: u64, parent: u64 },
+    /// No file by that id among the rows this call was given.
+    ///
+    /// Deliberately the same answer as "a file you may not see", so the
+    /// surface cannot be used to probe for ids in someone else's workspace.
+    #[serde(rename_all = "camelCase")]
+    NoSuchFile { file: String },
+    #[serde(rename_all = "camelCase")]
+    NoSuchProject { project: String },
+    /// A workspace the caller is not a member of, or does not exist. One
+    /// answer for both, for the reason above.
+    #[serde(rename_all = "camelCase")]
+    NoSuchWorkspace { workspace: String },
+    /// No workspace was named and the host has no current one to fall back
+    /// on. Never a guess at the first row — an agent writing into the wrong
+    /// workspace is the one mistake here nobody notices.
+    #[serde(rename_all = "camelCase")]
+    NoWorkspace,
 }
 
 impl ToolError {
@@ -152,6 +189,14 @@ impl ToolError {
             }
             Self::NoTheme => "this document has no theme loaded".to_owned(),
             Self::HostRefused { message } => message.clone(),
+            Self::NoSuchFile { file } => format!("no file `{file}` you can reach"),
+            Self::NoSuchProject { project } => format!("no project `{project}` in this workspace"),
+            Self::NoSuchWorkspace { workspace } => {
+                format!("no workspace `{workspace}` you are a member of")
+            }
+            Self::NoWorkspace => {
+                "name a workspace: `list_workspaces` shows the ones you can use".to_owned()
+            }
             Self::WouldCycle { node, parent } => {
                 format!("node {node} cannot be moved inside {parent}, which is its own descendant")
             }
@@ -172,7 +217,7 @@ mod tests {
     #[cfg(target_arch = "wasm32")]
     use wasm_bindgen_test::wasm_bindgen_test as test;
 
-    use super::{Tool, ToolError, ToolResult};
+    use super::{Scope, Tool, ToolError, ToolResult};
     use crate::diff::{Change, Diff};
     use serde_json::json;
 
@@ -250,6 +295,7 @@ mod tests {
             description: "d",
             input_schema: json!({ "type": "object", "properties": { "node": { "type": "integer" } } }),
             mutates: false,
+            scope: Scope::Document,
         };
         let text = serde_json::to_string(&tool).expect("serialises");
         // The harness looks for `inputSchema`, not `input_schema`.

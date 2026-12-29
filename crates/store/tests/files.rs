@@ -116,7 +116,9 @@ async fn deleting_is_a_trip_to_the_trash_and_back() {
     .await
     .expect("create");
 
-    delete_file(&db.client, &id).await.expect("delete");
+    delete_file(&db.client, &id, &Owner::Workspace(org.clone()))
+        .await
+        .expect("delete");
 
     // Gone from every list and every read...
     assert!(matches!(
@@ -132,7 +134,9 @@ async fn deleting_is_a_trip_to_the_trash_and_back() {
 
     // ...but still there. A design tool that destroys work on a misclick is
     // one nobody trusts twice.
-    let restored = restore_file(&db.client, &id).await.expect("restore");
+    let restored = restore_file(&db.client, &id, &Owner::Workspace(org.clone()))
+        .await
+        .expect("restore");
     assert_eq!(restored.name, "Draft");
     assert!(!restored.deleted);
     assert!(get_file(&db.client, &id).await.is_ok());
@@ -149,7 +153,7 @@ async fn deleting_twice_is_refused_rather_than_silently_fine() {
         &db.client,
         &id,
         &uuid(),
-        &Owner::Workspace(org),
+        &Owner::Workspace(org.clone()),
         &user,
         "Once",
         None,
@@ -157,10 +161,12 @@ async fn deleting_twice_is_refused_rather_than_silently_fine() {
     .await
     .expect("create");
 
-    delete_file(&db.client, &id).await.expect("first");
+    delete_file(&db.client, &id, &Owner::Workspace(org.clone()))
+        .await
+        .expect("first");
     // Otherwise a second call looks like it did something.
     assert!(matches!(
-        delete_file(&db.client, &id).await,
+        delete_file(&db.client, &id, &Owner::Workspace(org.clone())).await,
         Err(StoreError::NotFound)
     ));
 
@@ -186,11 +192,19 @@ async fn moving_between_owners_is_a_column_write_and_keeps_the_document() {
     .await
     .expect("create");
 
-    let moved = move_file(&db.client, &id, &Owner::Workspace(org.clone()), None)
-        .await
-        .expect("move");
+    // Personal → workspace: `from` is where it is, `to` is where it lands.
+    // That asymmetry is the conversion D-046 exists to make a column write.
+    let moved = move_file(
+        &db.client,
+        &id,
+        &Owner::Personal(user.clone()),
+        &Owner::Workspace(org.clone()),
+        None,
+    )
+    .await
+    .expect("move");
 
-    assert_eq!(moved.owner, Owner::Workspace(org));
+    assert_eq!(moved.owner, Owner::Workspace(org.clone()));
     // The whole point of D-046: the document id is untouched, so nothing is
     // stranded and no share link breaks.
     assert_eq!(moved.document_id, doc);
@@ -209,7 +223,7 @@ async fn renaming_keeps_the_document_id() {
         &db.client,
         &id,
         &doc,
-        &Owner::Workspace(org),
+        &Owner::Workspace(org.clone()),
         &user,
         "Before",
         None,
@@ -217,7 +231,9 @@ async fn renaming_keeps_the_document_id() {
     .await
     .expect("create");
 
-    let renamed = rename_file(&db.client, &id, "After").await.expect("rename");
+    let renamed = rename_file(&db.client, &id, &Owner::Workspace(org.clone()), "After")
+        .await
+        .expect("rename");
     assert_eq!(renamed.name, "After");
     assert_eq!(renamed.document_id, doc);
 
@@ -273,7 +289,7 @@ async fn a_folder_from_another_owner_is_refused() {
 async fn folders_list_by_parent_including_the_root() {
     let db = TestDb::new("folderlist").await;
     let (org, _user) = db.seed_workspace().await;
-    let owner = Owner::Workspace(org);
+    let owner = Owner::Workspace(org.clone());
 
     let root = uuid();
     create_folder(&db.client, &root, &owner, "Design system", None)
@@ -307,7 +323,7 @@ async fn a_revoked_share_link_looks_exactly_like_one_that_never_existed() {
         &db.client,
         &file,
         &uuid(),
-        &Owner::Workspace(org),
+        &Owner::Workspace(org.clone()),
         &user,
         "Shared",
         None,
@@ -317,9 +333,16 @@ async fn a_revoked_share_link_looks_exactly_like_one_that_never_existed() {
 
     let link_id = uuid();
     let token = uuid();
-    let link = create_share_link(&db.client, &link_id, &file, &token, &user, None)
-        .await
-        .expect("create link");
+    let link = create_share_link(
+        &db.client,
+        &link_id,
+        &file,
+        &token,
+        &user,
+        &Owner::Workspace(org.clone()),
+    )
+    .await
+    .expect("create link");
     assert!(!link.has_password);
     assert!(!link.revoked);
 
@@ -358,7 +381,7 @@ async fn an_expired_link_stops_resolving() {
         &db.client,
         &file,
         &uuid(),
-        &Owner::Workspace(org),
+        &Owner::Workspace(org.clone()),
         &user,
         "Shared",
         None,
@@ -368,9 +391,16 @@ async fn an_expired_link_stops_resolving() {
 
     let id = uuid();
     let token = uuid();
-    create_share_link(&db.client, &id, &file, &token, &user, None)
-        .await
-        .expect("link");
+    create_share_link(
+        &db.client,
+        &id,
+        &file,
+        &token,
+        &user,
+        &Owner::Workspace(org.clone()),
+    )
+    .await
+    .expect("link");
     db.client
         .execute(
             r#"UPDATE share_link SET "expiresAt" = now() - interval '1 hour' WHERE id = $1"#,
@@ -396,7 +426,7 @@ async fn an_agent_comment_is_attributed_and_a_reply_is_a_comment() {
         &db.client,
         &file,
         &uuid(),
-        &Owner::Workspace(org),
+        &Owner::Workspace(org.clone()),
         &user,
         "Reviewed",
         None,
@@ -457,7 +487,7 @@ async fn deleting_a_file_takes_its_comments_and_links_with_it() {
         &db.client,
         &file,
         &uuid(),
-        &Owner::Workspace(org),
+        &Owner::Workspace(org.clone()),
         &user,
         "Doomed",
         None,
@@ -476,13 +506,22 @@ async fn deleting_a_file_takes_its_comments_and_links_with_it() {
     )
     .await
     .expect("comment");
-    create_share_link(&db.client, &uuid(), &file, &uuid(), &user, None)
-        .await
-        .expect("link");
+    create_share_link(
+        &db.client,
+        &uuid(),
+        &file,
+        &uuid(),
+        &user,
+        &Owner::Workspace(org.clone()),
+    )
+    .await
+    .expect("link");
 
     // The soft delete leaves everything in place, which is what makes restore
     // whole rather than partial.
-    delete_file(&db.client, &file).await.expect("delete");
+    delete_file(&db.client, &file, &Owner::Workspace(org.clone()))
+        .await
+        .expect("delete");
     assert_eq!(
         list_comments(&db.client, &file).await.expect("list").len(),
         1

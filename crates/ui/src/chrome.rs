@@ -50,27 +50,117 @@ pub fn tab(key: &str, label: &str, active: bool, p: Palette) -> El {
 /// The window's top strip: traffic lights, then open documents.
 #[must_use]
 pub fn tab_bar(p: Palette, tabs: Vec<El>) -> El {
-    row()
+    bar(p, tabs, true)
+}
+
+/// The same bar for a **real window**, which already has real buttons.
+///
+/// The artboards draw traffic lights inside the tab bar because an artboard
+/// depicts a whole window — it has no title bar of its own to borrow. A live
+/// screen does: macOS draws the real three at (7, 6), and drawing ours as well
+/// put **two sets on screen**, one under the other. The gallery keeps the
+/// drawn ones so it still matches what was designed; the app does not.
+#[must_use]
+pub fn window_tab_bar(p: Palette, tabs: Vec<El>) -> El {
+    bar(p, tabs, false)
+}
+
+fn bar(p: Palette, tabs: Vec<El>, lights: bool) -> El {
+    let mut b = row()
         .key("tab-bar")
         .w_full()
         .h(container::TOPBAR * 0.75)
         .center_y()
         .gap(space::S5)
         .px(space::S5)
-        .fill(c(p.bg))
-        .child(traffic_lights())
-        .children(tabs)
+        .fill(c(p.bg));
+    if lights {
+        b = b.child(traffic_lights());
+    } else {
+        // The real buttons sit over this space, so it is reserved rather than
+        // reclaimed — without it the first tab slides under them.
+        b = b.child(el().key("tl-inset").size(60.0, 12.0));
+    }
+    b.children(tabs)
 }
 
 /// The left rail: pages, then layers. 240pt, from `container::RAIL`.
 #[must_use]
 pub fn rail(p: Palette, sections: Vec<El>) -> El {
+    // Ported from the artboard, which gives the rail a right edge, its own
+    // padding and a 2px rhythm between rows. Without them every row sat flush
+    // against the window edge and the panel had no boundary at all.
     col()
         .key("rail")
         .w(container::RAIL)
         .h_full()
         .fill(c(p.panel))
+        // The artboard's right edge is drawn by the caller as a 1px divider:
+        // Rune has a uniform `border` and no per-side one, and a box border
+        // would draw three edges nobody asked for.
+        .pt(space::S4)
+        .pb(10.0)
+        .px(space::S4)
+        .gap(space::S1)
         .children(sections)
+}
+
+/// The rail, with a foot that is pinned rather than laid out after the rest.
+///
+/// # Why this is not [`rail`] with a spacer in it
+///
+/// It was, and the foot fell off the bottom of the window. A spacer only
+/// pushes the account block down while the column fits; the moment anything
+/// makes the body taller than the viewport — a long file list beside it, a
+/// short window, twenty projects — the column grows past the window edge and
+/// takes signing out with it, silently, because an overflowing flex column
+/// draws exactly as if nothing were wrong.
+///
+/// So the two regions are separated structurally. `body` is the only thing
+/// that may shrink (`min_h(0.0)`) and the only thing that scrolls; `foot` is
+/// laid out after it at its natural height and therefore always on screen.
+/// `container::RAIL_DOCK` is what the foot needs, and the window's minimum
+/// height is built from it so the body can never be squeezed to nothing.
+#[must_use]
+pub fn rail_docked(p: Palette, sections: Vec<El>, foot: Vec<El>) -> El {
+    col()
+        .key("rail")
+        .w(container::RAIL)
+        .h_full()
+        .min_h(0.0)
+        .fill(c(p.panel))
+        .pt(space::S4)
+        .pb(10.0)
+        .px(space::S4)
+        .child(
+            col()
+                .key("rail-body")
+                .w_full()
+                .grow(1.0)
+                // Both are required. Without `min_h` the column is sized to
+                // its content and `scroll` has nothing to clip against, which
+                // is the bug this function exists to make unrepresentable.
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                // One child, not `children(sections)`: a Rune scroll
+                // viewport is a box around a single content element, and a
+                // viewport with four siblings in it took the gesture and
+                // moved nothing.
+                .child(
+                    col()
+                        .key("rail-stack")
+                        .w_full()
+                        .gap(space::S1)
+                        .children(sections),
+                ),
+        )
+        .child(
+            col()
+                .key("rail-foot")
+                .w_full()
+                .gap(space::S1)
+                .children(foot),
+        )
 }
 
 /// The right inspector. 264pt, from `container::INSPECTOR`.

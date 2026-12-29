@@ -90,7 +90,7 @@ pub(super) fn login(p: Palette) -> El {
                         .center()
                         .gap(space::S3)
                         .child(
-                            text("Or continue offline — your files stay on this Mac.")
+                            text("Or continue offline. Your files stay on this Mac.")
                                 .font(label_style())
                                 .color(c(p.text_faint)),
                         )
@@ -234,7 +234,13 @@ pub(super) fn create_account(p: Palette) -> El {
                 .font(body_style())
                 .color(c(p.text_faint)),
         )
-        .child(ui::control::field("em", "", "Email address", false, p))
+        .child(ui::control::field_static(
+            "em",
+            "",
+            "Email address",
+            false,
+            p,
+        ))
         .child(button("cont", "Continue", Emphasis::Primary, p))
         .child(oauth("gh", "Continue with GitHub"))
         .child(oauth("go", "Continue with Google"))
@@ -336,7 +342,7 @@ pub(super) fn agent_connected(p: Palette) -> El {
             "6ms",
         ))
         .child(
-            text("Unlimited on local — no quota, no account needed.")
+            text("Unlimited on local. No quota, no account needed.")
                 .font(label_style())
                 .color(c(p.text_faint)),
         );

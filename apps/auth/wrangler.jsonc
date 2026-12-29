@@ -19,5 +19,13 @@
     { "pattern": "auth.freshdesign.ai", "custom_domain": true }
   ],
 
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+
+  // apps/api, over a service binding and never over public HTTPS (D-031).
+  // Used for one thing: telling a workspace's open dashboards that members,
+  // invitations or the plan changed, because those are this app's tables and
+  // the Durable Object that fans out lives over there (D-098).
+  "services": [
+    { "binding": "FRESH_API", "service": "fresh-api" }
+  ]
 }

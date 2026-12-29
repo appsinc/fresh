@@ -17,39 +17,10 @@ use rune::{El, col, icon, row, text};
 use sync::Present;
 use ui::c;
 use ui::control::{label_style, ui_style};
+use ui::presence::INK;
+#[cfg(test)]
+use ui::presence::PALETTE;
 use ui::tokens::{Color, Palette, space};
-
-/// Text on a presence fill. White on `#FF8A3D` fails contrast.
-const INK: Color = Color::rgba(0x1A, 0x12, 0x08, 255);
-
-/// The presence palette.
-///
-/// `0013-design-collaboration.md` defines **two** collaborator colours, Mira
-/// and Theo, and a room has more people than that. The three additions were
-/// chosen by measuring hue and lightness against every reserved token rather
-/// than by eye, because "looks different enough" is how two people end up the
-/// same colour on somebody else's monitor.
-///
-/// | | hue | nearest reserved |
-/// |---|---|---|
-/// | `#FF8A3D` Mira | 24° | caution 37° — **documented and shipped**; caution is status chrome and never appears on canvas |
-/// | `#9BE15D` lime | 92° | pin 42°, 50° clear |
-/// | `#00C2D1` Theo | 184° | select 205°, 21° clear |
-/// | `#7C8CFF` periwinkle | 233° | select 205°, 28° clear |
-/// | `#E862C8` magenta | 314° | reject 339°, 25° apart and 24 points lighter |
-///
-/// **Five, not six.** A sixth was tried and dropped: every remaining hue sat
-/// on a reserved token — a sand `#FFD166` is *hue-identical* to the comment
-/// pin `#FFC53D`, and an aqua `#5EEAD4` lands 13° from Theo, which is the one
-/// collision that matters most because both are presence. Shipping a sixth
-/// colour that collides is worse than wrapping at five.
-pub(crate) const PALETTE: [Color; 5] = [
-    Color::rgba(0xFF, 0x8A, 0x3D, 255),
-    Color::rgba(0x9B, 0xE1, 0x5D, 255),
-    Color::rgba(0x00, 0xC2, 0xD1, 255),
-    Color::rgba(0x7C, 0x8C, 0xFF, 255),
-    Color::rgba(0xE8, 0x62, 0xC8, 255),
-];
 
 /// A peer's colour.
 ///
@@ -57,7 +28,9 @@ pub(crate) const PALETTE: [Color; 5] = [
 /// is orange without a message being spent on it.
 #[must_use]
 pub(crate) fn colour(peer: &Present) -> Color {
-    PALETTE[peer.colour(PALETTE.len())]
+    // The palette lives in `crates/ui` so the dashboard's `Shared with` column
+    // and these cursors cannot drift into two different sets of people.
+    ui::presence::hue(peer.colour(ui::presence::PALETTE.len()))
 }
 
 /// The initials on an avatar.

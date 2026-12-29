@@ -4,7 +4,7 @@
 use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::section_header;
-use ui::control::{Emphasis, button, chip, field, label_style, title_style, toggle};
+use ui::control::{Emphasis, button, chip, field_static, label_style, title_style, toggle};
 use ui::tokens::{Color, Palette, leading, radius, space, text as size, weight};
 
 /// **F-1** — the colour tokens, both themes side by side.
@@ -154,8 +154,8 @@ pub(super) fn f4_components(p: Palette) -> El {
                 .key("f")
                 .gap(space::S4)
                 .center_y()
-                .child(field("f1", "", "Placeholder", false, p))
-                .child(field("f2", "Focused", "", true, p)),
+                .child(field_static("f1", "", "Placeholder", false, p))
+                .child(field_static("f2", "Focused", "", true, p)),
         )
         .child(
             row()

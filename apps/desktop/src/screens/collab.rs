@@ -4,7 +4,9 @@
 use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::{section_header, tab, tab_bar};
-use ui::control::{Emphasis, body_style, button, chip, field, label_style, toggle, ui_style};
+use ui::control::{
+    Emphasis, body_style, button, chip, field_static, label_style, toggle, ui_style,
+};
 use ui::tokens::{Color, Palette, radius, space};
 
 use super::editor::{canvas, left_rail, status_bar};
@@ -260,15 +262,15 @@ pub(super) fn share_modal(p: Palette) -> El {
                 .w_full()
                 .gap(space::S3)
                 .center_y()
-                .child(field("e", "", "Email address", false, p))
+                .child(field_static("e", "", "Email address", false, p))
                 .child(button("i", "Invite", Emphasis::Primary, p)),
             section_header("lh", "LINK ACCESS", p),
             row()
                 .key("la")
                 .w_full()
                 .gap(space::S3)
-                .child(field("l1", "Only invited people", "", false, p))
-                .child(field("l2", "Can view", "", false, p)),
+                .child(field_static("l1", "Only invited people", "", false, p))
+                .child(field_static("l2", "Can view", "", false, p)),
             row()
                 .key("cp")
                 .w_full()
@@ -305,7 +307,7 @@ pub(super) fn public_link(p: Palette) -> El {
         "Share Checkout flow",
         vec![
             section_header("lh", "LINK ACCESS", p),
-            field("l1", "Anyone with the link", "", true, p),
+            field_static("l1", "Anyone with the link", "", true, p),
             opt("pw", "Require password", true),
             opt("cp", "Allow copying", false),
             opt("cm", "Show comments", true),
@@ -329,7 +331,7 @@ pub(super) fn public_link(p: Palette) -> El {
                                 .color(c(p.text_faint)),
                         )
                         .child(
-                            text("Checkout flow — Northbound")
+                            text("Checkout flow, Northbound")
                                 .font(body_style())
                                 .color(c(p.text)),
                         ),

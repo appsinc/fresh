@@ -14,18 +14,31 @@ mod auth;
 mod brand;
 mod canvas_host;
 mod document;
+mod frame;
 mod home;
+mod input;
 mod inspector;
+mod keys;
+mod listing;
 mod live;
+mod manage;
 mod mcp;
+mod mcp_workspace;
+mod menus;
+mod optimistic;
+mod rail;
 mod scenes;
 mod screens;
 mod session;
+mod settings;
 mod signin;
 mod splash;
+mod team;
 mod theme;
 
-use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, row, text};
+pub(crate) use input::{navigate, on_key};
+
+use rune::{App, AppSpec, Cx, El, col, row, text};
 use sync::NativeSocket;
 use ui::c;
 use ui::control::{body_style, label_style};
@@ -46,6 +59,10 @@ pub(crate) enum Place {
     Editor,
     /// D-06: the workspace, its projects and its files.
     Dashboard,
+    /// D-61: the account, reached from the rail.
+    Settings,
+    /// D-14: members and seats, reached from the rail's invite card.
+    Invite,
 }
 
 /// The shell's state.
@@ -106,7 +123,24 @@ struct State {
     /// The file that is open, when one is.
     file: Option<api::FileRow>,
     /// What the dashboard draws. Empty until it has been fetched.
+    /// **What is drawn**: the snapshot with our unconfirmed changes laid over
+    /// it. Derived — assign `server` or `pending` and call `refold`, never
+    /// this (D-093).
     workspace: api::Workspace,
+    /// The last thing the API said.
+    server: api::Workspace,
+    /// What we have done since, oldest first.
+    pending: Vec<optimistic::Pending>,
+    /// Names the request that will settle the next change.
+    seq: u64,
+    /// How many server snapshots have landed, for retiring confirmed changes.
+    snapshots: u64,
+    /// Requests in flight, each carrying the change it will settle.
+    ///
+    /// A list, not the single slot the old `task_rx` was: an optimistic UI
+    /// invites a burst — rename, move, delete, one after another — and a
+    /// single slot would drop every answer but the last.
+    flights: Vec<Flight>,
     /// The project the dashboard is filtered to, if any.
     project: Option<String>,
     /// Which of the product's two surfaces is showing (D-086).
@@ -116,6 +150,113 @@ struct State {
     workspace_rx: Option<std::sync::mpsc::Receiver<Result<api::Workspace, api::ApiError>>>,
     /// What to tell the person when the API would not answer.
     trouble: Option<String>,
+    /// The dashboard's own work, in flight (D-088). One channel rather than
+    /// one per action — see `manage.rs`.
+    task_rx: Option<std::sync::mpsc::Receiver<Result<manage::Task, api::ApiError>>>,
+    /// Whether a dashboard action is waiting on the server.
+    busy: bool,
+    /// Files in the trash, once Archive has been opened.
+    archive: Vec<api::FileRow>,
+    /// The search term and what it matched. `None` means not searching, which
+    /// is a different state from searching and finding nothing.
+    found: Option<(String, Vec<api::FileRow>)>,
+    /// Every workspace this person belongs to (D-089).
+    memberships: Vec<auth::Membership>,
+    /// The one overlay that is open, if any.
+    menu: Option<manage::Menu>,
+    /// Whether the rail still shows the invite card. The artboard gives it a
+    /// dismiss, and a card that cannot be put away nags for the life of the
+    /// account.
+    invite_card: bool,
+    /// Who else is in the workspace, for the invite sheet.
+    members: Vec<team::Member>,
+    /// Which section of Settings is showing.
+    settings_tab: settings::Tab,
+    /// The keyboard reference, which floats over whatever is behind it.
+    shortcuts_open: bool,
+    /// The address being typed into the invite field.
+    invite_draft: rune::TextEdit,
+    /// The role the next invitation carries.
+    invite_role: String,
+    /// Invitations sent and not yet accepted.
+    invitations: Vec<team::Invitation>,
+    /// Whether this caller may change the team, from the server.
+    ///
+    /// **`None` until the server has said.** It used to default to "cannot",
+    /// which is indistinguishable on screen from a workspace you really
+    /// cannot administer — so a section that had simply not loaded told the
+    /// owner they were not allowed to invite anybody.
+    team_permission: Option<team::TeamPermission>,
+    /// The plan, once Plan & billing has been opened.
+    billing: Option<team::Billing>,
+    /// The workspace's live channel (D-098).
+    ///
+    /// **Idle until sign-in**, rather than an `Option` every caller unwraps.
+    /// A dashboard with no feed is not broken, it is merely back to the
+    /// manual refresh it had before this existed.
+    feed: sync::WorkspaceFeed,
+    /// The frame clock, in seconds since the app started.
+    ///
+    /// Parked here by `poll` because a handler has no other way to know what
+    /// time it is, and a confirmation that fades needs to know when it
+    /// started. Distinct from `now`, which is Unix seconds for the `Edited`
+    /// column and far too coarse to animate against.
+    clock: f64,
+    /// Which copy button was last pressed, and when — see `ui::COPIED_FOR`.
+    copied: Option<(String, f64)>,
+    /// Whether the Agent page is describing a remote agent rather than one
+    /// on this Mac. The two need different addresses and different words.
+    agent_remote: bool,
+    /// Whether local MCP's HTTP transport actually bound its port.
+    ///
+    /// **Observed, not assumed.** The port can be taken by something else, in
+    /// which case stdio still works and HTTP does not — and the Agent page
+    /// has to say which, or it sends somebody debugging their harness
+    /// instead of their port.
+    mcp_http: bool,
+    /// Now, in Unix seconds, for the `Edited` column.
+    ///
+    /// **Stamped when the workspace arrives, not read per frame.** A capture
+    /// whose text changes with the clock is a capture that can never be
+    /// diffed, and a scene sets this to a fixed value for the same reason.
+    now: u64,
+    /// Which list the dashboard is showing.
+    shelf: manage::Shelf,
+    /// Which column the list is ordered by, and which way.
+    sort: manage::Sort,
+    sort_desc: bool,
+    /// Which list shape the dashboard is drawn in — D-07's toggle.
+    list: bool,
+    /// The file the selection bar is describing, if any.
+    ///
+    /// An id rather than the row, so a rename or a move cannot leave the bar
+    /// describing a file as it was two requests ago.
+    selection: Option<String>,
+    /// What is being typed, and what will happen when it is.
+    prompt: Option<manage::Prompt>,
+    /// What the prompt's field holds.
+    ///
+    /// **Rune's, not ours.** It used to be a `String` this shell appended to
+    /// from the key handler, which meant no caret, no selection, no paste and
+    /// — because nothing on screen was focusable — no space either: the space
+    /// bar went to whatever Rune had focused and pressed it. A `TextEdit` is
+    /// the model Rune's own input edits, so all of that is the framework's
+    /// problem again.
+    prompt_field: rune::TextEdit,
+    /// A field to put the keyboard in on the next frame, by element key.
+    ///
+    /// **Focus is a `Tx` request, not a flag.** Setting `TextEdit::focused`
+    /// looked like it should do it and quietly did nothing — the dialog
+    /// opened with no caret and swallowed every keystroke. `Tx::focus` is the
+    /// documented way, and the only hook with a `Tx` in reach of every caller
+    /// of `ask` is the frame poll, so the request is parked here and spent
+    /// there.
+    focus_field: Option<&'static str>,
+    /// What the workspace switcher's own filter holds.
+    workspace_filter: rune::TextEdit,
+    /// The term the live search last ran for, so [`poll`] can notice the field
+    /// changed. Rune edits `field` directly and has no change hook.
+    searched: String,
     /// Show the GPU canvas instead of the gallery. Not a product mode — it is
     /// the spike surface for `0005-canvas-gpu-seam`.
     canvas: bool,
@@ -190,11 +331,47 @@ impl Default for State {
             api: None,
             file: None,
             workspace: api::Workspace::default(),
+            server: api::Workspace::default(),
+            pending: Vec::new(),
+            seq: 0,
+            snapshots: 0,
+            flights: Vec::new(),
             project: None,
             place: Place::Editor,
             landing_rx: None,
             workspace_rx: None,
             trouble: None,
+            task_rx: None,
+            busy: false,
+            archive: Vec::new(),
+            found: None,
+            memberships: Vec::new(),
+            menu: None,
+            invite_card: true,
+            members: Vec::new(),
+            settings_tab: settings::Tab::default(),
+            shortcuts_open: false,
+            invite_draft: rune::TextEdit::default(),
+            invite_role: "member".to_owned(),
+            invitations: Vec::new(),
+            team_permission: None,
+            billing: None,
+            feed: sync::WorkspaceFeed::idle(),
+            clock: 0.0,
+            copied: None,
+            agent_remote: false,
+            mcp_http: false,
+            now: 0,
+            shelf: manage::Shelf::Files,
+            sort: manage::Sort::Edited,
+            sort_desc: true,
+            list: false,
+            selection: None,
+            prompt: None,
+            prompt_field: rune::TextEdit::default(),
+            focus_field: None,
+            workspace_filter: rune::TextEdit::default(),
+            searched: String::new(),
             agent,
             field: 0,
             mode_dark: false,
@@ -232,7 +409,7 @@ impl State {
     /// without a `cfg!(test)` anywhere near the production path.
     fn serving() -> Self {
         let mut state = Self::default();
-        mcp::serve(&state.agent);
+        state.mcp_http = mcp::serve(&state.agent);
         // The one process that is a person launching the app is the one process
         // that plays the launch animation.
         state.splash_on = true;
@@ -280,6 +457,20 @@ impl canvas_host::HasView for State {
     }
 }
 
+/// The smallest window we let a person make.
+///
+/// **Derived, not chosen.** The height is the tab bar plus the rail's docked
+/// foot (`container::RAIL_DOCK` — the invite card, the account row and the
+/// footer link) plus room for the search field and a nav row or two above it.
+/// Below this the account block — the only way to reach Settings or sign out
+/// — would have to be clipped, and `chrome::rail_docked` exists precisely so
+/// that cannot happen quietly. The width is the rail plus enough content
+/// column to show a file row with its date.
+const FLOOR: (f32, f32) = (
+    ui::tokens::container::RAIL + 360.0,
+    36.0 + ui::tokens::container::RAIL_DOCK + 140.0,
+);
+
 /// The size every screen was drawn at, from `docs/specs/0013-design-conventions.md`.
 ///
 /// A capture at any other size cannot be compared to its artboard: the rail and
@@ -314,7 +505,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.canvas {
         return canvas_view(&p);
     }
-    if matches!(s.place, Place::Dashboard) {
+    // Settings and the invite sheet are destinations *inside* the dashboard,
+    // reached from its rail and keeping its chrome, so the dashboard draws
+    // them. Leaving this as `Dashboard` alone sent both scenes to the gallery,
+    // which rendered D-01 and produced two byte-identical captures of a screen
+    // nobody had asked for.
+    if matches!(s.place, Place::Dashboard | Place::Settings | Place::Invite) {
         return home::view(s, p);
     }
     if s.live {
@@ -444,113 +640,15 @@ pub(crate) enum Handled {
     LiveOnly,
 }
 
-/// Returns what the key did, which is what consumes it.
-pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
-    let last = screens::SCREENS.len() - 1;
-
-    // On the canvas, the arrows pan instead of changing screen. A pan is a
-    // viewport change, so it never commits.
-    if s.canvas {
-        let step = 64.0;
-        match key {
-            Key::Right => s.view.pan[0] += step,
-            Key::Left => s.view.pan[0] -= step,
-            Key::Down => s.view.pan[1] += step,
-            Key::Up => s.view.pan[1] -= step,
-            Key::Text(c) if c == "+" || c == "=" => s.view.zoom *= 1.25,
-            Key::Text(c) if c == "-" => s.view.zoom /= 1.25,
-            Key::Text(c) if c.eq_ignore_ascii_case("t") => {
-                s.theme = s.theme.next();
-                return Handled::Commit;
-            }
-            Key::Text(c) if c.eq_ignore_ascii_case("c") => {
-                s.canvas = false;
-                return Handled::Commit;
-            }
-            _ => return Handled::No,
-        }
-        return Handled::LiveOnly;
-    }
-
-    // The way between the product's two surfaces (D-086). Before the live
-    // branch below, so it works from the editor as well as from the gallery —
-    // and only when signed in, because a dashboard with no workspace behind it
-    // is an empty screen pretending to be a product.
-    if s.api.is_some()
-        && let Key::Text(ch) = key
-        && ch.eq_ignore_ascii_case("d")
-    {
-        home::toggle(s);
-        return Handled::Commit;
-    }
-
-    // In live mode the arrows move the *selection* rather than the screen, which
-    // is what they mean in a layer panel. Everything else still passes through,
-    // so the theme key and the way out are where they always were.
-    if s.live
-        && let Some(handled) = live::live_key(s, key)
-    {
-        return handled;
-    }
-
-    match key {
-        // Wrapping at both ends matters more than it sounds: F-5 is the last
-        // screen and D-01 the first, and they are the two you most want to
-        // flip between when checking a token against its use.
-        Key::Right | Key::Down => s.screen = if s.screen == last { 0 } else { s.screen + 1 },
-        Key::Left | Key::Up => s.screen = if s.screen == 0 { last } else { s.screen - 1 },
-        Key::Home => s.screen = 0,
-        Key::End => s.screen = last,
-        Key::Text(c) if c.eq_ignore_ascii_case("t") => s.theme = s.theme.next(),
-        // The canvas is not one of the 64 designed screens, so an arrow walk
-        // never reaches it and a window opens on the default state. `--scene`
-        // does reach it, now that the `tooling` feature is on, but only for a
-        // capture — this key is how you look at it by hand.
-        Key::Text(c) if c.eq_ignore_ascii_case("c") => s.canvas = !s.canvas,
-        // The live screen is not one of the 64 either: it is D-16 driven by a
-        // document rather than by fixtures, and it changes under the keyboard.
-        Key::Text(c) if c.eq_ignore_ascii_case("e") => s.live = !s.live,
-        _ => return Handled::No,
-    }
-    Handled::Commit
-}
-
-/// Nothing in the gallery takes focus, so every key arrives here.
-fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
-    // Whatever an agent did since the last key, applied before this one is.
-    //
-    // On the key rather than on a timer because this shell has no frame hook to
-    // hang it on, and a keystroke is the moment the document is about to be read
-    // anyway. The cost is that an agent's edit lands on the next interaction
-    // rather than instantly — honest for a shell whose redraw is key-driven,
-    // and the thing to revisit when live rendering arrives.
-    let agent_ops = s.agent.drain();
-    let agent_edited = !agent_ops.is_empty();
-    if agent_edited {
-        // `receive`, not a command: these ops are already stamped and already
-        // in the log. Re-running them as commands would mint a second set.
-        s.doc.incorporate(&agent_ops);
-        s.edits += 1;
-    }
-
-    match navigate(s, &k.key) {
-        Handled::No => agent_edited,
-        Handled::Commit => true,
-        Handled::LiveOnly if !agent_edited => {
-            // The canvas is not built from Rune elements (D-005), so a viewport
-            // change moves nothing the *view* reads. Committing would rebuild
-            // and relayout the whole shell to draw an identical tree.
-            tx.live_only();
-            true
-        }
-        // An agent's edit *does* move what the view reads, so a pan that
-        // arrives in the same breath has to commit rather than stay live-only.
-        Handled::LiveOnly => true,
-    }
+/// A request in flight, and the optimistic change waiting on it.
+pub(crate) struct Flight {
+    pub(crate) seq: u64,
+    pub(crate) change: optimistic::Change,
+    pub(crate) rx: std::sync::mpsc::Receiver<Result<(), api::ApiError>>,
 }
 
 /// Run `job` off the UI thread and wake the shell when it answers.
-fn spawn<T: Send + 'static>(
+pub(crate) fn spawn<T: Send + 'static>(
     waker: Option<rune::Waker>,
     // `FnOnce`, not a bare `fn` pointer: the caller chooses a provider before
     // the thread starts, and that choice has to travel with the job.
@@ -569,93 +667,16 @@ fn spawn<T: Send + 'static>(
     rx
 }
 
-/// Keep the waker, and try to resume a session without showing a browser.
-///
-/// Somebody who signed in yesterday should find the app already signed in.
-fn setup(s: &mut State, waker: rune::Waker) {
-    s.waker = Some(waker.clone());
-    if !s.auth_auto {
-        return;
-    }
-    s.auth = signin::SignIn::Waiting;
-    s.auth_rx = Some(spawn(Some(waker), || {
-        // `resume` answers `Ok(None)` when nobody has ever signed in here,
-        // which is not an error and must not be shown as one.
-        match auth::resume() {
-            Ok(Some(session)) => Ok(session),
-            Ok(None) => Err(auth::AuthError::Abandoned),
-            Err(e) => Err(e),
-        }
-    }));
-}
-
-/// Collect whatever the auth thread has finished.
-///
-/// Returns `true` only when something changed, so an idle app still draws
-/// nothing — `poll` runs every frame and committing on every one of them would
-/// rebuild the tree sixty times a second for no reason.
-fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    use std::sync::mpsc::TryRecvError;
-
-    // The splash first, because it is the only thing on screen while it runs
-    // and it has to keep drawing whether or not the auth thread has anything
-    // to say.
-    let animating = splash::poll(s, now, tx);
-
-    // The document, every frame: a message that arrived on the socket thread
-    // is only in the document once this runs, and a reconnect only happens
-    // because a tick noticed the socket had gone.
-    let mut changed = s.doc.tick(now) > 0;
-    if changed {
-        // A collaborator's op is an edit to the same document an agent reads
-        // over local MCP, so the mount hears about it too (D-020).
-        let arrived = s.doc.drain_arrived();
-        s.agent.record(&arrived);
-        s.edits += 1;
-    }
-    changed |= session::landing(s);
-    changed |= session::workspace(s);
-
-    let Some(rx) = s.auth_rx.as_ref() else {
-        return animating || changed;
-    };
-    match rx.try_recv() {
-        Ok(Ok(session)) => {
-            s.signed_in(&session);
-            s.auth = signin::SignIn::Done(session);
-            s.auth_rx = None;
-            true
-        }
-        // A resume that found nothing lands here as `Abandoned`, and the
-        // honest screen for that is the idle one, not an error.
-        Ok(Err(auth::AuthError::Abandoned)) if matches!(s.auth, signin::SignIn::Waiting) => {
-            s.auth = signin::SignIn::Idle;
-            s.auth_rx = None;
-            true
-        }
-        Ok(Err(e)) => {
-            s.auth = signin::SignIn::describe(&e);
-            s.auth_rx = None;
-            true
-        }
-        Err(TryRecvError::Empty) => animating || changed,
-        Err(TryRecvError::Disconnected) => {
-            s.auth = signin::SignIn::Failed("Sign-in stopped unexpectedly.".to_owned());
-            s.auth_rx = None;
-            true
-        }
-    }
-}
-
 fn main() {
     // `App::new(..).compositor(..)` rather than `rune::run(..)`: the compositor is
     // how our own GPU draw gets into Rune's pass, and `rune::run` has no seam for
     // one. Everything else about the spec is unchanged.
     App::new(AppSpec::<State> {
+        min_size: Some(FLOOR),
         scenes: scenes::SCENES,
         on_key: Some(on_key),
-        setup: Some(setup),
-        poll: Some(poll),
+        setup: Some(frame::setup),
+        poll: Some(frame::poll),
         // The stage at its designed size, plus the caption stacked above it.
         ..AppSpec::new(
             "Fresh",
@@ -671,3 +692,11 @@ fn main() {
 #[cfg(test)]
 #[path = "shell_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "manage_tests.rs"]
+mod manage_tests;
+
+#[cfg(test)]
+#[path = "optimistic_tests.rs"]
+mod optimistic_tests;

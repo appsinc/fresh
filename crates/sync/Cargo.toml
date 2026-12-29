@@ -11,6 +11,10 @@ publish.workspace = true
 # merge are crdt's, and the encoding is docwire's.
 crdt.workspace = true
 docwire.workspace = true
+# For the reconnect jitter: every client in a workspace is dropped by the
+# same deploy at the same instant, and a fixed delay brings them all back
+# together.
+getrandom.workspace = true
 
 # The offline, reconnect and conflict suite runs on every target the crate
 # claims. A bare #[test] on wasm32 registers with nothing and reports zero.

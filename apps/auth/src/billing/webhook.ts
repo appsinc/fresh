@@ -18,7 +18,10 @@ import type Stripe from "stripe";
 import type { Pool } from "pg";
 
 export type WebhookOutcome =
-  | { applied: true; type: string }
+  // **The workspace comes back with the outcome**, because the caller has to
+  // tell that workspace's open dashboards that its plan moved (D-098) and
+  // only the row we just wrote knows which one it was.
+  | { applied: true; type: string; workspaceId: string | null }
   | { applied: false; reason: "duplicate" | "stale" | "ignored" };
 
 /** Events that change what a workspace may do. Everything else is noise to us. */
@@ -53,7 +56,7 @@ export async function handleStripeEvent(pool: Pool, event: Stripe.Event): Promis
 
   // 3. Ordering. `"lastEventAt"` is the high-water mark; an event older than
   //    it describes a past the database has already moved beyond.
-  const result = await pool.query(
+  const result = await pool.query<{ referenceId: string }>(
     `UPDATE subscription
         SET status = COALESCE($1, status),
             "stripeSubscriptionId" = COALESCE($2, "stripeSubscriptionId"),
@@ -64,7 +67,8 @@ export async function handleStripeEvent(pool: Pool, event: Stripe.Event): Promis
             seats = COALESCE($7, seats),
             "lastEventAt" = to_timestamp($8)
       WHERE ("stripeSubscriptionId" = $2 OR "stripeCustomerId" = $3)
-        AND ("lastEventAt" IS NULL OR "lastEventAt" <= to_timestamp($8))`,
+        AND ("lastEventAt" IS NULL OR "lastEventAt" <= to_timestamp($8))
+      RETURNING "referenceId"`,
     [
       status,
       stripeSubscriptionId,
@@ -79,7 +83,7 @@ export async function handleStripeEvent(pool: Pool, event: Stripe.Event): Promis
 
   return result.rowCount === 0
     ? { applied: false, reason: "stale" }
-    : { applied: true, type: event.type };
+    : { applied: true, type: event.type, workspaceId: result.rows[0]?.referenceId ?? null };
 }
 
 type Extracted = {

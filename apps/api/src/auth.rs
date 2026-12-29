@@ -37,6 +37,11 @@ struct CachedJwks {
 pub(crate) struct Authenticated {
     pub(crate) caller: Caller,
     pub(crate) plan: Plan,
+    /// What the plan is *called*, for the rail's chip. [`Plan`] deliberately
+    /// folds "free and solo" and "paid and current" into `Active`, because the
+    /// gate treats them the same — but a chip that said `PRO` over a free
+    /// workspace would be the same lie as a shortcut that does nothing.
+    pub(crate) plan_label: &'static str,
 }
 
 /// Read the bearer token, verify it, and resolve the workspace's plan.
@@ -104,14 +109,18 @@ pub(crate) async fn authenticate(req: &Request, env: &Env) -> Result<Authenticat
         other => other?,
     };
 
-    let plan = match &caller.workspace_id {
+    let (plan, plan_label) = match &caller.workspace_id {
         Some(id) => fetch_plan(env, id).await,
         // No workspace means personal files, which are never gated by a plan:
         // local and personal use is free and unlimited.
-        None => Plan::Active,
+        None => (Plan::Active, FREE),
     };
 
-    Ok(Authenticated { caller, plan })
+    Ok(Authenticated {
+        caller,
+        plan,
+        plan_label,
+    })
 }
 
 /// Run `f` against the cached key set, fetching first if stale or forced.
@@ -201,33 +210,38 @@ async fn fetch_revocations(env: &Env) -> Revocations {
 /// Defaults to [`Plan::Active`] when `apps/auth` cannot be reached. Writes
 /// continuing briefly for a workspace that has lapsed is a smaller harm than
 /// an entire paying team going read-only because of an unrelated outage.
-async fn fetch_plan(env: &Env, workspace_id: &str) -> Plan {
+async fn fetch_plan(env: &Env, workspace_id: &str) -> (Plan, &'static str) {
     let Ok(auth) = env.service("FRESH_AUTH") else {
-        return Plan::Active;
+        return (Plan::Active, FREE);
     };
     let url = format!("https://auth/internal/workspace/{workspace_id}/plan");
     let Ok(request) = Request::new(&url, worker::Method::Get) else {
-        return Plan::Active;
+        return (Plan::Active, FREE);
     };
     let Ok(mut response) = auth.fetch_request(request).await else {
-        return Plan::Active;
+        return (Plan::Active, FREE);
     };
     let Ok(body) = response.text().await else {
-        return Plan::Active;
+        return (Plan::Active, FREE);
     };
     let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&body) else {
-        return Plan::Active;
+        return (Plan::Active, FREE);
     };
 
     match parsed.get("status").and_then(serde_json::Value::as_str) {
-        Some("active" | "trialing" | "incomplete" | "none") => Plan::Active,
-        Some("past_due") => Plan::PastDue,
-        Some("canceled" | "unpaid" | "incomplete_expired") => Plan::ReadOnly,
+        // `none` is a workspace with no subscription: free, and writable.
+        Some("none") => (Plan::Active, FREE),
+        Some("active" | "trialing" | "incomplete") => (Plan::Active, "Pro"),
+        Some("past_due") => (Plan::PastDue, "Past due"),
+        Some("canceled" | "unpaid" | "incomplete_expired") => (Plan::ReadOnly, FREE),
         // An unrecognised status is new, not broken. Treating it as read-only
         // would lock out a paying team over a string we have not seen before.
-        _ => Plan::Active,
+        _ => (Plan::Active, FREE),
     }
 }
+
+/// What a workspace with no subscription is called.
+const FREE: &str = "Free";
 
 /// The status and body for a refusal.
 ///

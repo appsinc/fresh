@@ -18,10 +18,14 @@
   // One Durable Object per document (0007-cloudflare.md). new_sqlite_classes puts
   // DO storage on SQLite, which is where the live CRDT lives.
   "durable_objects": {
-    "bindings": [{ "name": "FRESH_DOC_ROOM", "class_name": "DocRoom" }]
+    "bindings": [
+      { "name": "FRESH_DOC_ROOM", "class_name": "DocRoom" },
+      { "name": "FRESH_WORKSPACE_ROOM", "class_name": "WorkspaceRoom" }
+    ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["DocRoom"] }
+    { "tag": "v1", "new_sqlite_classes": ["DocRoom"] },
+    { "tag": "v2", "new_sqlite_classes": ["WorkspaceRoom"] }
   ],
 
   // apps/auth, reached over a service binding and never over public HTTPS

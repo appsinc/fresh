@@ -139,22 +139,22 @@ pub static ALIGN_RIGHT: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <line x1="13.75" y1="2.25" x2="13.75" y2="13.75"/>    <rect x="2.25" y="3.5" width="9" height="3" rx="1"/>    <rect x="5.75" y="9.5" width="5.5" height="3" rx="1"/>  </g></svg>"##,
 );
 
-/// `editor/align-objects-top`
+/// `editor/align-vertical-top`
 pub static ALIGN_TOP: Icon = Icon::svg(
-    "align-objects-top",
-    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">{"error":"No icon named \"align-objects-top\".","didYouMean":["align-vertical-top","align-objects-left","align-objects-center","align-objects-right","align-vertical-center"]}</svg>"##,
+    "align-vertical-top",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <line x1="2.25" y1="2.25" x2="13.75" y2="2.25"/>    <rect x="3.5" y="4.75" width="3" height="9" rx="1"/>    <rect x="9.5" y="4.75" width="3" height="5.5" rx="1"/>  </g></svg>"##,
 );
 
-/// `editor/align-objects-middle`
+/// `editor/align-vertical-center`
 pub static ALIGN_MIDDLE: Icon = Icon::svg(
-    "align-objects-middle",
-    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">{"error":"No icon named \"align-objects-middle\".","didYouMean":["align-vertical-center","align-objects-left","align-objects-center","align-objects-right","align-center"]}</svg>"##,
+    "align-vertical-center",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="3.5" y="2.5" width="3" height="11" rx="1"/>    <rect x="9.5" y="4.75" width="3" height="6.5" rx="1"/>    <line x1="1.75" y1="8" x2="14.25" y2="8"/>  </g></svg>"##,
 );
 
-/// `editor/align-objects-bottom`
+/// `editor/align-vertical-bottom`
 pub static ALIGN_BOTTOM: Icon = Icon::svg(
-    "align-objects-bottom",
-    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">{"error":"No icon named \"align-objects-bottom\".","didYouMean":["align-vertical-bottom","align-objects-left","align-objects-center","align-objects-right","align-vertical-top"]}</svg>"##,
+    "align-vertical-bottom",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <line x1="2.25" y1="13.75" x2="13.75" y2="13.75"/>    <rect x="3.5" y="2.25" width="3" height="9" rx="1"/>    <rect x="9.5" y="5.75" width="3" height="5.5" rx="1"/>  </g></svg>"##,
 );
 
 /// `editor/distribute-vertical`
@@ -337,6 +337,66 @@ pub static RENAME: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g transform="rotate(45 8 8)">    <path d="M6.25 10.028 L6.25 2.25 L9.75 2.25 L9.75 10.25 L8.875 12.125 C8.528 12.868 7.472 12.868 7.125 12.125 L6.344 10.451 C6.282 10.319 6.25 10.174 6.25 10.028 Z"/>    <line x1="6.25" y1="4.75" x2="9.75" y2="4.75"/>    <line x1="6.25" y1="10.25" x2="9.75" y2="10.25"/>  </g></svg>"##,
 );
 
+/// `generic/clock`
+pub static RECENT: Icon = Icon::svg(
+    "clock",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="8" cy="8" r="6"/>    <path d="M8 4.75 L8 8 L10.5 9.5"/>  </g></svg>"##,
+);
+
+/// `files/archive`
+pub static ARCHIVE: Icon = Icon::svg(
+    "archive",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="1.75" y="2.75" width="12.5" height="3.5" rx="1"/>    <path d="M2.75 6.25 L2.75 11.25 C2.75 12.355 3.645 13.25 4.75 13.25 L11.25 13.25 C12.355 13.25 13.25 12.355 13.25 11.25 L13.25 6.25"/>    <line x1="6.5" y1="9" x2="9.5" y2="9"/>  </g></svg>"##,
+);
+
+/// `generic/folder`
+pub static FOLDER: Icon = Icon::svg(
+    "folder",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M4.25 3.25 L5.33 3.25 C5.914 3.25 6.469 3.505 6.849 3.948 L7.151 4.302 C7.531 4.745 8.086 5 8.67 5 L11.75 5 C12.855 5 13.75 5.895 13.75 7 L13.75 10.75 C13.75 11.855 12.855 12.75 11.75 12.75 L4.25 12.75 C3.145 12.75 2.25 11.855 2.25 10.75 L2.25 5.25 C2.25 4.145 3.145 3.25 4.25 3.25 Z"/>  </g></svg>"##,
+);
+
+/// `generic/grid`
+pub static GRID: Icon = Icon::svg(
+    "grid",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.25" width="4.25" height="4.25" rx="1"/>    <rect x="9.5" y="2.25" width="4.25" height="4.25" rx="1"/>    <rect x="2.25" y="9.5" width="4.25" height="4.25" rx="1"/>    <rect x="9.5" y="9.5" width="4.25" height="4.25" rx="1"/>  </g></svg>"##,
+);
+
+/// `generic/list`
+pub static LIST: Icon = Icon::svg(
+    "list",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="2.75" cy="3.75" r="0.66" fill="currentColor" stroke="none"/>    <circle cx="2.75" cy="8" r="0.66" fill="currentColor" stroke="none"/>    <circle cx="2.75" cy="12.25" r="0.66" fill="currentColor" stroke="none"/>    <line x1="6" y1="3.75" x2="13.25" y2="3.75"/>    <line x1="6" y1="8" x2="13.25" y2="8"/>    <line x1="6" y1="12.25" x2="13.25" y2="12.25"/>  </g></svg>"##,
+);
+
+/// `generic/chevron-down`
+pub static CHEVRON: Icon = Icon::svg(
+    "chevron-down",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g transform="rotate(90 8 8)">    <path d="M5.875 3.75 L10.125 8 L5.875 12.25"/>  </g></svg>"##,
+);
+
+/// `arrows/chevron-up`
+pub static CHEVRON_UP: Icon = Icon::svg(
+    "chevron-up",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g transform="rotate(-90 8 8)">    <path d="M5.875 3.75 L10.125 8 L5.875 12.25"/>  </g></svg>"##,
+);
+
+/// `arrows/chevrons-up-down`
+pub static SWITCH: Icon = Icon::svg(
+    "chevrons-up-down",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M4.75 6 L8 2.75 L11.25 6"/>    <path d="M4.75 10 L8 13.25 L11.25 10"/>  </g></svg>"##,
+);
+
+/// `generic/log-out`
+pub static LOGOUT: Icon = Icon::svg(
+    "log-out",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M6.25 2.25 L4.75 2.25 C3.922 2.25 3.25 2.922 3.25 3.75 L3.25 12.25 C3.25 13.078 3.922 13.75 4.75 13.75 L6.25 13.75"/>    <line x1="6.75" y1="8" x2="13.5" y2="8"/>    <path d="M10.5 5 L13.5 8 L10.5 11"/>  </g></svg>"##,
+);
+
+/// `files/book-open`
+pub static LEARN: Icon = Icon::svg(
+    "book-open",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M8 4 C6.5 3 4.5 2.75 2 2.75 V12.25 C4.5 12.25 6.5 12.5 8 13.5 C9.5 12.5 11.5 12.25 14 12.25 V2.75 C11.5 2.75 9.5 3 8 4 Z"/>    <line x1="8" y1="4" x2="8" y2="13.5"/>  </g></svg>"##,
+);
+
 /// Every icon in the registry, for the gallery and the coverage tests.
 pub static ALL: &[&Icon] = &[
     &SELECT,
@@ -393,6 +453,16 @@ pub static ALL: &[&Icon] = &[
     &TOGGLE_PANELS,
     &TOGGLE_ONE_PANEL,
     &RENAME,
+    &RECENT,
+    &ARCHIVE,
+    &FOLDER,
+    &GRID,
+    &LIST,
+    &CHEVRON,
+    &CHEVRON_UP,
+    &SWITCH,
+    &LOGOUT,
+    &LEARN,
 ];
 
 #[cfg(test)]

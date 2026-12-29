@@ -11,6 +11,7 @@ mod app;
 mod ci;
 mod dmg;
 mod migrate;
+mod pooling;
 mod release;
 mod tokens;
 
@@ -93,7 +94,7 @@ type Check = (&'static str, fn(&Path) -> Result<(), Vec<String>>);
 
 fn run_checks() -> ExitCode {
     let root = repo_root();
-    let checks: [Check; 16] = [
+    let checks: [Check; 21] = [
         ("renderer does not depend on rune", check_renderer_rune),
         ("portable crates stay portable", check_portable),
         ("apps/auth is the only JS package", check_single_js_package),
@@ -103,6 +104,20 @@ fn run_checks() -> ExitCode {
         ("generated tokens are up to date", check_tokens_current),
         ("the capability matrix does not overlap", check_matrix_split),
         ("apps/api writes no auth table", check_no_cross_writes),
+        (
+            "no two store calls share a connection",
+            pooling::check_one_query_per_connection,
+        ),
+        (
+            "the store names no prepared statement",
+            pooling::check_unnamed_statements,
+        ),
+        ("every text input is bound", pooling::check_inputs_are_bound),
+        ("no em-dash reaches a person", pooling::check_no_em_dash),
+        (
+            "email renders in a Worker",
+            pooling::check_email_render_import,
+        ),
         ("local MCP counts nothing", check_local_mcp_uncounted),
         (
             "diagnostics reach stderr",
@@ -388,7 +403,7 @@ fn deps_of(root: &Path, krate: &str) -> Result<BTreeSet<String>, String> {
         .collect())
 }
 
-fn rs_files(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn rs_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     walk(dir, &mut |p| {
         if p.extension().is_some_and(|e| e == "rs") {

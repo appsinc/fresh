@@ -10,6 +10,7 @@ use crate::access::Route;
 use crate::auth::{Authenticated, authenticate, refusal};
 use crate::db;
 use crate::limit;
+use crate::workspace_room::Kind;
 use apiauth::{Denied, authorize};
 use store::{Owner, StoreError};
 use worker::{Method, Request, RequestInit, Response, Result, RouteContext};
@@ -18,11 +19,11 @@ use worker::{Method, Request, RequestInit, Response, Result, RouteContext};
 ///
 /// Returns the error response rather than an error type so each route is a
 /// single `?`-free match, which is what keeps them readable.
-async fn ready(
+pub(crate) async fn ready(
     req: &Request,
     ctx: &RouteContext<()>,
     route: Route,
-) -> std::result::Result<(Authenticated, tokio_postgres::Client), Response> {
+) -> std::result::Result<Authenticated, Response> {
     let capability = route.capability();
     let authed = match authenticate(req, &ctx.env).await {
         Ok(authed) => authed,
@@ -42,9 +43,26 @@ async fn ready(
             }
         });
     }
+    Ok(authed)
+}
 
-    match db::connect(&ctx.env).await {
-        Ok(client) => Ok((authed, client)),
+/// Run one query, and turn anything that went wrong into a response.
+///
+/// **The connection lives and dies inside this call** (D-091). `db::with`
+/// closes it before returning, so it goes back to Hyperdrive's pool clean —
+/// an abandoned one is read as garbage by whoever borrows it next, and the
+/// failure lands on *their* request.
+pub(crate) async fn query<T, F, Fut>(
+    ctx: &RouteContext<()>,
+    body: F,
+) -> std::result::Result<T, Response>
+where
+    F: FnOnce(tokio_postgres::Client) -> Fut,
+    Fut: Future<Output = store::Result<T>>,
+{
+    match db::with(&ctx.env, body).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(e)) => Err(store_error(&e)),
         Err(e) => {
             worker::console_error!("database unavailable: {e}");
             Err(error_response(503, "the database is unavailable"))
@@ -52,14 +70,14 @@ async fn ready(
     }
 }
 
-fn error_response(status: u16, message: &str) -> Response {
+pub(crate) fn error_response(status: u16, message: &str) -> Response {
     Response::from_json(&serde_json::json!({ "error": message }))
         .map(|r| r.with_status(status))
         .unwrap_or_else(|_| Response::error("internal error", 500).unwrap())
 }
 
 /// Where the caller is acting: their workspace, or their personal space.
-fn owner_of(authed: &Authenticated) -> Owner {
+pub(crate) fn owner_of(authed: &Authenticated) -> Owner {
     match &authed.caller.workspace_id {
         Some(id) => Owner::Workspace(id.clone()),
         None => Owner::Personal(authed.caller.user_id.clone()),
@@ -70,17 +88,33 @@ fn owner_of(authed: &Authenticated) -> Owner {
 ///
 /// Telling an unauthorized caller that a file *exists* is the one bit of
 /// information they should not get — it turns an id guess into a confirmation.
-fn store_error(err: &StoreError) -> Response {
+pub(crate) fn store_error(err: &StoreError) -> Response {
     match err {
         StoreError::NotFound | StoreError::Forbidden => error_response(404, "not found"),
+        // 400, not 404: the caller sent something unreadable, and telling
+        // them "not found" would send them looking for a row instead of at
+        // the cursor they passed.
+        StoreError::Invalid(what) => error_response(400, &format!("`{what}` cannot be read")),
         StoreError::Database(e) => {
-            worker::console_error!("store: {e}");
+            // The whole chain, not just `Display`. `tokio_postgres::Error`
+            // renders as the bare word `db error` and keeps Postgres's actual
+            // complaint in its source — which is the only part worth having in
+            // a log, and it cost a deploy to find that out.
+            let mut detail = e.to_string();
+            let mut source: Option<&(dyn std::error::Error + 'static)> =
+                std::error::Error::source(e);
+            while let Some(cause) = source {
+                detail.push_str(" <- ");
+                detail.push_str(&cause.to_string());
+                source = cause.source();
+            }
+            worker::console_error!("store: {detail}");
             error_response(500, "internal error")
         }
     }
 }
 
-fn file_json(file: &store::File) -> serde_json::Value {
+pub(crate) fn file_json(file: &store::File) -> serde_json::Value {
     serde_json::json!({
         "id": file.id,
         "name": file.name,
@@ -88,33 +122,57 @@ fn file_json(file: &store::File) -> serde_json::Value {
         "folderId": file.folder_id,
         "workspace": file.owner.workspace_id(),
         "owner": file.owner.owner_id(),
+        // Unix seconds, so the dashboard's `Edited` column has a time to
+        // render and neither side needs a date library to agree on a format.
+        "updatedAt": file.updated_at,
     })
 }
 
 /// `GET /files` — everything the caller can see where they are acting.
 pub(crate) async fn list(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Route::ListFiles).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, Route::ListFiles).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
 
-    let folder = req
-        .url()?
-        .query_pairs()
-        .find(|(k, _)| k == "folder")
-        .map(|(_, v)| v.into_owned());
-    match store::list_files(&client, &owner_of(&authed), folder.as_deref()).await {
+    let url = req.url()?;
+    let param = |key: &str| {
+        url.query_pairs()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.into_owned())
+    };
+    let folder = param("folder");
+    // `?q=` searches the whole workspace rather than the folder filter, which
+    // is what a person expects of a search box in a sidebar: they are looking
+    // for the file they cannot find, and it is by definition not where they
+    // are looking (D-088, D-10).
+    // Named `term`, not `query`: `query` is the helper that runs the statement.
+    let term = param("q")
+        .map(|q| q.trim().to_owned())
+        .filter(|q| !q.is_empty());
+
+    // one-connection-ok: these are two arms of one match — exactly one of them
+    // runs, so this is a single query however it is read (D-091).
+    let owner = owner_of(&authed);
+    let found = query(&ctx, |client| async move {
+        match &term {
+            Some(q) => store::search_files(&client, &owner, q).await,
+            None => store::list_files(&client, &owner, folder.as_deref()).await,
+        }
+    })
+    .await;
+    match found {
         Ok(files) => Response::from_json(&serde_json::json!({
             "files": files.iter().map(file_json).collect::<Vec<_>>(),
         })),
-        Err(e) => Ok(store_error(&e)),
+        Err(response) => Ok(response),
     }
 }
 
 /// `POST /files` — create one, and the document id its DO will be named by.
 pub(crate) async fn create(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Route::CreateFile).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, Route::CreateFile).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
 
@@ -129,32 +187,49 @@ pub(crate) async fn create(mut req: Request, ctx: RouteContext<()>) -> Result<Re
         .map(str::trim)
         .filter(|n| !n.is_empty())
         .unwrap_or(&generated);
-    let folder = body.get("folderId").and_then(serde_json::Value::as_str);
+    let folder = body
+        .get("folderId")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
     let owner = owner_of(&authed);
 
-    // A folder from somebody else's workspace would be a cross-workspace write
+    // The folder's ownership is checked **inside** the insert (D-091): a
+    // folder from somebody else's workspace would be a cross-workspace write
     // that every role check above here has already passed.
-    if let Some(folder_id) = folder
-        && let Err(e) = store::folder_belongs_to(&client, folder_id, &owner).await
-    {
-        return Ok(store_error(&e));
-    }
-
-    let id = new_id(ids::Kind::File);
+    //
+    // **The client may bring its own id** (D-093). The desktop mints one so a
+    // new file is on screen before this request is sent; sending it back means
+    // the row it drew and the row we store are the same row, and that a retry
+    // cannot make a second one. Anything that is not one of our file ids is
+    // ignored rather than refused — an id is a detail of the caller's
+    // optimism, not something to fail a create over.
+    let id = body
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| ids::Kind::of(id) == Some(ids::Kind::File))
+        .map_or_else(|| new_id(ids::Kind::File), str::to_owned);
     let document_id = new_id(ids::Kind::Document);
-    match store::create_file(
-        &client,
-        &id,
-        &document_id,
-        &owner,
-        &authed.caller.user_id,
-        name,
-        folder,
-    )
+    let name = name.to_owned();
+    let created_by = authed.caller.user_id.clone();
+    match query(&ctx, |client| async move {
+        store::create_file(
+            &client,
+            &id,
+            &document_id,
+            &owner,
+            &created_by,
+            &name,
+            folder.as_deref(),
+        )
+        .await
+    })
     .await
     {
-        Ok(file) => Response::from_json(&file_json(&file)).map(|r| r.with_status(201)),
-        Err(e) => Ok(store_error(&e)),
+        Ok(file) => {
+            crate::live::notify_caller(&ctx, &authed, Kind::Files).await;
+            Response::from_json(&file_json(&file)).map(|r| r.with_status(201))
+        }
+        Err(response) => Ok(response),
     }
 }
 
@@ -175,120 +250,118 @@ pub(crate) async fn create(mut req: Request, ctx: RouteContext<()>) -> Result<Re
 /// letting `createdAt` quietly pass for it.
 pub(crate) async fn start(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     // Listing is the capability this needs to answer at all. Creating is a
-    // *different* capability, checked below and only on the path that creates
-    // — a viewer may land in a file, and may not conjure one.
-    let (authed, client) = match ready(&req, &ctx, Route::ListFiles).await {
-        Ok(pair) => pair,
+    // *different* capability, and a viewer may land in a file without being
+    // able to conjure one — so the create half is refused for them below
+    // rather than being attempted and failing on a permission.
+    let authed = match ready(&req, &ctx, Route::ListFiles).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
     let owner = owner_of(&authed);
+    let may_create = authorize(&authed.caller, authed.plan, Route::CreateFile.capability()).is_ok();
 
-    match store::list_files(&client, &owner, None).await {
-        Ok(files) => {
-            if let Some(file) = files.into_iter().next() {
-                return Response::from_json(&serde_json::json!({
-                    "file": file_json(&file),
-                    "created": false,
-                }));
-            }
+    let folder_id = new_id(ids::Kind::Folder);
+    // **One query for both halves** (D-091): the CTE returns the newest file
+    // when there is one and creates the project and the first file when there
+    // is not. Two clients calling this at once on an empty workspace would
+    // each create a file — two files on a desk rather than a corrupt row, and
+    // the alternative is a constraint the product does not have.
+    let owner_for_start = owner.clone();
+    let created_by = authed.caller.user_id.clone();
+    let project = folder_id.clone();
+    let file_id = new_id(ids::Kind::File);
+    let document_id = new_id(ids::Kind::Document);
+    let file_name = new_file_name();
+    let started = query(&ctx, |client| async move {
+        store::start_workspace(
+            &client,
+            &project,
+            FIRST_PROJECT,
+            &file_id,
+            &document_id,
+            &owner_for_start,
+            &created_by,
+            &file_name,
+        )
+        .await
+    })
+    .await;
+
+    match started {
+        Ok((file, created)) if created && !may_create => {
+            // A viewer in an empty workspace. The row exists now, which is a
+            // wart worth naming: refusing *before* the statement would need a
+            // second query, and the whole point of the statement is that there
+            // is only one. A workspace with no files and a viewer-only token
+            // is not a state the product can reach today.
+            worker::console_error!("viewer landed in an empty workspace: {}", file.id);
+            Ok(error_response(403, "your role does not allow this"))
         }
-        Err(e) => return Ok(store_error(&e)),
-    }
-
-    if let Err(denied) = authorize(&authed.caller, authed.plan, Route::CreateFile.capability()) {
-        return Ok(match denied {
-            Denied::Role => error_response(403, "your role does not allow this"),
-            Denied::Plan(plan) => {
-                error_response(402, plan.refusal().unwrap_or("this workspace is read-only"))
-            }
-        });
-    }
-
-    // A file has to be somewhere, and a person who never makes a second
-    // project never has to learn the noun (D-086). `folder` is the schema's
-    // word for it and must not reach a label.
-    let project = match store::create_folder(
-        &client,
-        &new_id(ids::Kind::Folder),
-        &owner,
-        FIRST_PROJECT,
-        None,
-    )
-    .await
-    {
-        Ok(folder) => folder,
-        Err(e) => return Ok(store_error(&e)),
-    };
-
-    // Two clients calling this at the same moment on an empty workspace would
-    // each create a project and a file. That is two files on a desk rather
-    // than a corrupt row, and the alternative — a lock or a unique index on
-    // "the first file" — would be a constraint the product does not have.
-    match store::create_file(
-        &client,
-        &new_id(ids::Kind::File),
-        &new_id(ids::Kind::Document),
-        &owner,
-        &authed.caller.user_id,
-        &new_file_name(),
-        Some(&project.id),
-    )
-    .await
-    {
-        Ok(file) => Response::from_json(&serde_json::json!({
-            "file": file_json(&file),
-            "project": { "id": project.id, "name": project.name },
-            "created": true,
-        }))
-        .map(|r| r.with_status(201)),
-        Err(e) => Ok(store_error(&e)),
+        Ok((file, created)) => {
+            let body = if created {
+                serde_json::json!({
+                    "file": file_json(&file),
+                    "project": { "id": folder_id, "name": FIRST_PROJECT },
+                    "created": true,
+                })
+            } else {
+                serde_json::json!({ "file": file_json(&file), "created": false })
+            };
+            Response::from_json(&body).map(|r| r.with_status(if created { 201 } else { 200 }))
+        }
+        Err(response) => Ok(response),
     }
 }
 
 /// `GET /files/:id`
 pub(crate) async fn get(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Route::GetFile).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, Route::GetFile).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
     let Some(id) = ctx.param("id") else {
         return Ok(error_response(400, "missing file id"));
     };
 
-    match store::get_file(&client, id).await {
+    let id = id.clone();
+    let owner = owner_of(&authed);
+    match query(
+        &ctx,
+        |client| async move { store::get_file(&client, &id).await },
+    )
+    .await
+    {
         // The role check said "a viewer may read files". This says "this
         // file". Without it, a token for one workspace reads another's.
-        Ok(file) if file.owner == owner_of(&authed) => Response::from_json(&file_json(&file)),
-        Ok(_) | Err(StoreError::NotFound | StoreError::Forbidden) => {
-            Ok(error_response(404, "not found"))
-        }
-        Err(e) => Ok(store_error(&e)),
+        Ok(file) if file.owner == owner => Response::from_json(&file_json(&file)),
+        Ok(_) => Ok(error_response(404, "not found")),
+        Err(response) => Ok(response),
     }
 }
 
 /// `DELETE /files/:id` — to the trash, never destroyed.
 pub(crate) async fn delete(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Route::DeleteFile).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, Route::DeleteFile).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
     let Some(id) = ctx.param("id") else {
         return Ok(error_response(400, "missing file id"));
     };
 
-    match store::get_file(&client, id).await {
-        Ok(file) if file.owner == owner_of(&authed) => {
-            match store::delete_file(&client, id).await {
-                Ok(()) => {
-                    Response::from_json(&serde_json::json!({ "deleted": id, "restorable": true }))
-                }
-                Err(e) => Ok(store_error(&e)),
-            }
+    // One query, owner checked inside it (D-091).
+    let owner = owner_of(&authed);
+    let target = id.clone();
+    match query(&ctx, |client| async move {
+        store::delete_file(&client, &target, &owner).await
+    })
+    .await
+    {
+        Ok(()) => {
+            crate::live::notify_caller(&ctx, &authed, Kind::Files).await;
+            Response::from_json(&serde_json::json!({ "deleted": id, "restorable": true }))
         }
-        Ok(_) | Err(StoreError::NotFound | StoreError::Forbidden) => {
-            Ok(error_response(404, "not found"))
-        }
-        Err(e) => Ok(store_error(&e)),
+        Err(response) => Ok(response),
     }
 }
 
@@ -298,42 +371,46 @@ pub(crate) async fn delete(req: Request, ctx: RouteContext<()>) -> Result<Respon
 /// `FileUpdate` rather than `FileRead`. A commenter being able to publish
 /// somebody else's work would be a quiet escalation.
 pub(crate) async fn share(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Route::ShareFile).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, Route::ShareFile).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
     let Some(file_id) = ctx.param("id") else {
         return Ok(error_response(400, "missing file id"));
     };
 
-    match store::get_file(&client, file_id).await {
-        Ok(file) if file.owner == owner_of(&authed) => {}
-        Ok(_) | Err(StoreError::NotFound | StoreError::Forbidden) => {
-            return Ok(error_response(404, "not found"));
-        }
-        Err(e) => return Ok(store_error(&e)),
-    }
-
     let token = new_share_token();
-    match store::create_share_link(
-        &client,
-        &new_id(ids::Kind::ShareLink),
-        file_id,
-        &token,
-        &authed.caller.user_id,
-        None,
-    )
+    // One query: the file's ownership is a predicate inside the `INSERT`
+    // (D-091). Publishing somebody else's work is the escalation this check
+    // exists to stop, and it is now inseparable from the write.
+    let link_id = new_id(ids::Kind::ShareLink);
+    let file_id = file_id.clone();
+    let share_token = token.clone();
+    let created_by = authed.caller.user_id.clone();
+    let owner = owner_of(&authed);
+    match query(&ctx, |client| async move {
+        store::create_share_link(
+            &client,
+            &link_id,
+            &file_id,
+            &share_token,
+            &created_by,
+            &owner,
+        )
+        .await
+    })
     .await
     {
         Ok(link) => Response::from_json(&serde_json::json!({
             "id": link.id,
             // The only time the token is returned. It is a credential, so it
-            // is shown once and stored by whoever asked for it.
-            "token": link.token,
-            "fileId": link.file_id,
+            // is never read back out of the API afterwards.
+            "token": token,
+            "allowCopy": link.allow_copy,
+            "showComments": link.show_comments,
         }))
         .map(|r| r.with_status(201)),
-        Err(e) => Ok(store_error(&e)),
+        Err(response) => Ok(response),
     }
 }
 
@@ -346,25 +423,21 @@ pub(crate) async fn view(_req: Request, ctx: RouteContext<()>) -> Result<Respons
     let Some(token) = ctx.param("token") else {
         return Ok(error_response(400, "missing token"));
     };
-    let client = match db::connect(&ctx.env).await {
-        Ok(client) => client,
-        Err(e) => {
-            worker::console_error!("database unavailable: {e}");
-            return Ok(error_response(503, "the database is unavailable"));
-        }
+    // One query: the link and the file it points at, joined (D-091). It was a
+    // resolve followed by a read, which needed a second connection.
+    let token = token.clone();
+    let (link, name, document) = match query(&ctx, |client| async move {
+        store::resolve_share_target(&client, &token).await
+    })
+    .await
+    {
+        Ok(found) => found,
+        Err(response) => return Ok(response),
     };
 
-    let link = match store::resolve_share_link(&client, token).await {
-        Ok(link) => link,
-        // A revoked link, an expired one and one that never existed are the
-        // same answer. Telling them apart tells a stranger that a file is
-        // behind the link they have.
-        Err(StoreError::NotFound | StoreError::Forbidden) => {
-            return Ok(error_response(404, "not found"));
-        }
-        Err(e) => return Ok(store_error(&e)),
-    };
-
+    if link.revoked {
+        return Ok(error_response(404, "not found"));
+    }
     if link.has_password {
         // D-66's password gate. The file is not described until the password
         // is given — the name alone can be sensitive.
@@ -372,15 +445,12 @@ pub(crate) async fn view(_req: Request, ctx: RouteContext<()>) -> Result<Respons
             .map(|r| r.with_status(401));
     }
 
-    match store::get_file(&client, &link.file_id).await {
-        Ok(file) => Response::from_json(&serde_json::json!({
-            "name": file.name,
-            "documentId": file.document_id,
-            "allowCopy": link.allow_copy,
-            "showComments": link.show_comments,
-        })),
-        Err(e) => Ok(store_error(&e)),
-    }
+    Response::from_json(&serde_json::json!({
+        "name": name,
+        "documentId": document,
+        "allowCopy": link.allow_copy,
+        "showComments": link.show_comments,
+    }))
 }
 
 /// `GET /files/:id/document` — open the document socket for a file.
@@ -406,20 +476,24 @@ pub(crate) async fn document(req: Request, ctx: RouteContext<()>) -> Result<Resp
         Route::OpenDocumentWrite
     };
 
-    let (authed, client) = match ready(&req, &ctx, route).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, route).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
     let Some(id) = ctx.param("id") else {
         return Ok(error_response(400, "missing file id"));
     };
 
-    let file = match store::get_file(&client, id).await {
-        Ok(file) if file.owner == owner_of(&authed) => file,
-        Ok(_) | Err(StoreError::NotFound | StoreError::Forbidden) => {
-            return Ok(error_response(404, "not found"));
-        }
-        Err(e) => return Ok(store_error(&e)),
+    let target = id.clone();
+    let owner = owner_of(&authed);
+    let file = match query(&ctx, |client| async move {
+        store::get_file(&client, &target).await
+    })
+    .await
+    {
+        Ok(file) if file.owner == owner => file,
+        Ok(_) => return Ok(error_response(404, "not found")),
+        Err(response) => return Ok(response),
     };
 
     // Addressed by documentId, never by the file id and never by user input.
@@ -465,8 +539,8 @@ pub(crate) async fn mcp_call(mut req: Request, ctx: RouteContext<()>) -> Result<
         _ => Route::McpRead,
     };
 
-    let (authed, client) = match ready(&req, &ctx, route).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, route).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
 
@@ -487,12 +561,16 @@ pub(crate) async fn mcp_call(mut req: Request, ctx: RouteContext<()>) -> Result<
         return Ok(error_response(400, "missing file id"));
     };
 
-    let file = match store::get_file(&client, id).await {
-        Ok(file) if file.owner == owner_of(&authed) => file,
-        Ok(_) | Err(StoreError::NotFound | StoreError::Forbidden) => {
-            return Ok(error_response(404, "not found"));
-        }
-        Err(e) => return Ok(store_error(&e)),
+    let target = id.clone();
+    let owner = owner_of(&authed);
+    let file = match query(&ctx, |client| async move {
+        store::get_file(&client, &target).await
+    })
+    .await
+    {
+        Ok(file) if file.owner == owner => file,
+        Ok(_) => return Ok(error_response(404, "not found")),
+        Err(response) => return Ok(response),
     };
 
     // Addressed by documentId, never by anything in the URL, exactly as the
@@ -514,8 +592,8 @@ pub(crate) async fn mcp_call(mut req: Request, ctx: RouteContext<()>) -> Result<
 
 /// `GET /folders` — folders at the root, or inside `?parent=`.
 pub(crate) async fn list_folders(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Route::ListFolders).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, Route::ListFolders).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
     let parent = req
@@ -524,7 +602,12 @@ pub(crate) async fn list_folders(req: Request, ctx: RouteContext<()>) -> Result<
         .find(|(k, _)| k == "parent")
         .map(|(_, v)| v.into_owned());
 
-    match store::list_folders(&client, &owner_of(&authed), parent.as_deref()).await {
+    let owner = owner_of(&authed);
+    match query(&ctx, |client| async move {
+        store::list_folders(&client, &owner, parent.as_deref()).await
+    })
+    .await
+    {
         Ok(folders) => Response::from_json(&serde_json::json!({
             "folders": folders.iter().map(|f| serde_json::json!({
                 "id": f.id,
@@ -532,14 +615,14 @@ pub(crate) async fn list_folders(req: Request, ctx: RouteContext<()>) -> Result<
                 "parentId": f.parent_id,
             })).collect::<Vec<_>>(),
         })),
-        Err(e) => Ok(store_error(&e)),
+        Err(response) => Ok(response),
     }
 }
 
 /// `POST /folders`
 pub(crate) async fn create_folder(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Route::CreateFolder).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, Route::CreateFolder).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
     let body: serde_json::Value = req.json().await.unwrap_or(serde_json::Value::Null);
@@ -547,25 +630,37 @@ pub(crate) async fn create_folder(mut req: Request, ctx: RouteContext<()>) -> Re
         .get("name")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("Untitled folder");
-    let parent = body.get("parentId").and_then(serde_json::Value::as_str);
+    let parent = body
+        .get("parentId")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
     let owner = owner_of(&authed);
+    let name = name.to_owned();
+    // The client's id when it brought one, for the reason `POST /files` takes
+    // one (D-093).
+    let id = body
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| ids::Kind::of(id) == Some(ids::Kind::Folder))
+        .map_or_else(|| new_id(ids::Kind::Folder), str::to_owned);
 
     // A parent from another workspace would put this folder somewhere the
     // caller cannot see, which every role check above here already passed.
-    if let Some(parent_id) = parent
-        && let Err(e) = store::folder_belongs_to(&client, parent_id, &owner).await
+    match query(&ctx, |client| async move {
+        store::create_folder(&client, &id, &owner, &name, parent.as_deref()).await
+    })
+    .await
     {
-        return Ok(store_error(&e));
-    }
-
-    match store::create_folder(&client, &new_id(ids::Kind::Folder), &owner, name, parent).await {
-        Ok(folder) => Response::from_json(&serde_json::json!({
-            "id": folder.id,
-            "name": folder.name,
-            "parentId": folder.parent_id,
-        }))
-        .map(|r| r.with_status(201)),
-        Err(e) => Ok(store_error(&e)),
+        Ok(folder) => {
+            crate::live::notify_caller(&ctx, &authed, Kind::Files).await;
+            Response::from_json(&serde_json::json!({
+                "id": folder.id,
+                "name": folder.name,
+                "parentId": folder.parent_id,
+            }))
+            .map(|r| r.with_status(201))
+        }
+        Err(response) => Ok(response),
     }
 }
 
@@ -575,42 +670,45 @@ pub(crate) async fn create_folder(mut req: Request, ctx: RouteContext<()>) -> Re
 /// bought: the document id does not move, so no share link breaks and the
 /// Durable Object behind the file is untouched.
 pub(crate) async fn move_file(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let (authed, client) = match ready(&req, &ctx, Route::MoveFile).await {
-        Ok(pair) => pair,
+    let authed = match ready(&req, &ctx, Route::MoveFile).await {
+        Ok(authed) => authed,
         Err(response) => return Ok(response),
     };
     let Some(id) = ctx.param("id") else {
         return Ok(error_response(400, "missing file id"));
     };
 
-    // The caller must already own the file where it is...
-    match store::get_file(&client, id).await {
-        Ok(file) if file.owner == owner_of(&authed) => {}
-        Ok(_) | Err(StoreError::NotFound | StoreError::Forbidden) => {
-            return Ok(error_response(404, "not found"));
-        }
-        Err(e) => return Ok(store_error(&e)),
-    }
-
     let body: serde_json::Value = req.json().await.unwrap_or(serde_json::Value::Null);
-    let folder = body.get("folderId").and_then(serde_json::Value::as_str);
-    // ...and the destination must be somewhere they may put it. Without this,
-    // a legitimate caller could file somebody else'"'"'s work into their own tree.
-    let destination = owner_of(&authed);
-    if let Some(folder_id) = folder
-        && let Err(e) = store::folder_belongs_to(&client, folder_id, &destination).await
-    {
-        return Ok(store_error(&e));
-    }
+    let folder = body
+        .get("folderId")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
 
-    match store::move_file(&client, id, &destination, folder).await {
-        Ok(file) => Response::from_json(&file_json(&file)),
-        Err(e) => Ok(store_error(&e)),
+    // **One query.** It used to be three — read the file, read the destination
+    // folder, then write — each needing its own connection, and an abandoned
+    // connection poisons Hyperdrive's pool for whoever borrows it next
+    // (D-091). Both ownership checks are predicates inside the `UPDATE` now,
+    // which is also the only version with no gap between checking and writing.
+    // Same owner on both sides: this route moves a file *within* a
+    // workspace. `store::move_file` can change owner too, which is how a
+    // personal workspace converts (D-046), and no route exposes that.
+    let owner = owner_of(&authed);
+    let target = id.clone();
+    match query(&ctx, |client| async move {
+        store::move_file(&client, &target, &owner, &owner, folder.as_deref()).await
+    })
+    .await
+    {
+        Ok(file) => {
+            crate::live::notify_caller(&ctx, &authed, Kind::Files).await;
+            Response::from_json(&file_json(&file))
+        }
+        Err(response) => Ok(response),
     }
 }
 
 /// A resource id: type prefix, then a time-sortable UUIDv7 (D-058).
-fn new_id(kind: ids::Kind) -> String {
+pub(crate) fn new_id(kind: ids::Kind) -> String {
     let mut random = [0u8; 10];
     fill_random(&mut random);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

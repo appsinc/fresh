@@ -56,6 +56,10 @@ pub(crate) struct FileRow {
     pub(crate) name: String,
     /// The project it is filed under, if any.
     pub(crate) project: Option<String>,
+    /// When it last changed, in Unix seconds, for the `Edited` column. `0`
+    /// from a server too old to send one, which reads as `—` rather than as
+    /// an invented time.
+    pub(crate) updated_at: u64,
 }
 
 /// A project — `folder` in the schema, and never that word on screen (D-086).
@@ -79,6 +83,13 @@ pub(crate) struct Landing {
 pub(crate) struct Me {
     pub(crate) name: Option<String>,
     pub(crate) workspace: Option<String>,
+    /// What the rail's plan chip says — `Free`, `Pro`, `Past due`. The server
+    /// decides, so a free workspace cannot be shown wearing `PRO`.
+    pub(crate) plan: Option<String>,
+    /// The address, for the settings screen.
+    pub(crate) email: Option<String>,
+    /// The workspace id, needed to ask `apps/auth` who else is in it.
+    pub(crate) workspace_id: Option<String>,
 }
 
 /// Everything the dashboard draws.
@@ -140,11 +151,21 @@ impl Api {
     /// The name is deliberately not ours to choose: one vocabulary, filled in
     /// where the row is created, so the desktop, the browser and an agent over
     /// MCP cannot drift into three.
-    pub(crate) fn create_file(&self, project: Option<&str>) -> Result<FileRow, ApiError> {
-        let body = match project {
-            Some(id) => serde_json::json!({ "folderId": id }),
-            None => serde_json::json!({}),
-        };
+    /// `POST /files`, with the id this client minted (D-093).
+    ///
+    /// Sending our own id is what lets the row be on screen before this call
+    /// is made, and what makes the call safe to repeat: the server stores the
+    /// id as given and a second create with it returns the same row.
+    pub(crate) fn create_file(
+        &self,
+        id: &str,
+        name: &str,
+        project: Option<&str>,
+    ) -> Result<FileRow, ApiError> {
+        let mut body = serde_json::json!({ "id": id, "name": name });
+        if let Some(folder) = project {
+            body["folderId"] = serde_json::Value::String(folder.to_owned());
+        }
         file_row(&self.send("/files", &body)?)
     }
 
@@ -154,14 +175,38 @@ impl Api {
     /// is waiting on, and two threads to save one round trip is complexity
     /// bought with nothing.
     pub(crate) fn workspace(&self) -> Result<Workspace, ApiError> {
-        let me = self.call("GET", "/me")?;
-        let folders = self.call("GET", "/folders")?;
-        let files = self.call("GET", "/files")?;
+        // **Three at once, not three in a row.** Measured against production
+        // they are about 500, 500 and 750ms, and in sequence that was most of
+        // what a refresh cost (D-093). Nothing here depends on anything else
+        // here, so the only reason they were serial was that it was easier to
+        // write.
+        let (me, folders, files) = std::thread::scope(|scope| {
+            let me = scope.spawn(|| self.call("GET", "/me"));
+            let folders = scope.spawn(|| self.call("GET", "/folders"));
+            let files = self.call("GET", "/files");
+            (
+                me.join().unwrap_or_else(|_| {
+                    Err(ApiError::Unreachable(
+                        "that request stopped unexpectedly".to_owned(),
+                    ))
+                }),
+                folders.join().unwrap_or_else(|_| {
+                    Err(ApiError::Unreachable(
+                        "that request stopped unexpectedly".to_owned(),
+                    ))
+                }),
+                files,
+            )
+        });
+        let (me, folders, files) = (me?, folders?, files?);
 
         Ok(Workspace {
             me: Me {
                 name: string(&me, "name"),
                 workspace: string(&me, "workspaceName"),
+                plan: string(&me, "plan"),
+                email: string(&me, "email"),
+                workspace_id: string(&me, "workspace"),
             },
             projects: folders
                 .get("folders")
@@ -197,8 +242,123 @@ impl Api {
         format!("{base}/files/{file}/document")
     }
 
+    /// The workspace's live channel (D-098).
+    ///
+    /// **The workspace is not in the URL.** The room is the one this token
+    /// was minted for, so there is nothing here for a caller to guess at and
+    /// nothing for the client to get wrong when somebody switches workspace:
+    /// a new token means a new room.
+    pub(crate) fn events_url(&self) -> String {
+        let base = self
+            .base
+            .replacen("https://", "wss://", 1)
+            .replacen("http://", "ws://", 1);
+        format!("{base}/events")
+    }
+
     pub(crate) fn token(&self) -> &str {
         &self.token
+    }
+
+    /// One request, with a method, a path and an optional body.
+    ///
+    /// `send` and `call` predate this and are kept because they read better at
+    /// their call sites; everything the dashboard added goes through here
+    /// rather than growing a third near-copy of the same five lines.
+    pub(crate) fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, ApiError> {
+        let url = format!("{}{path}", self.base);
+        let agent = self.agent();
+        let bearer = self.bearer();
+
+        // **Two arms, not four.** `ureq` gives a body-carrying builder a
+        // different type from a bodyless one, so a single `match` over the
+        // method does not type-check — which is the library saying out loud
+        // that `GET` with a body is not a thing.
+        let sent = match (method, body) {
+            ("PATCH", Some(json)) => agent
+                .patch(&url)
+                .header("authorization", &bearer)
+                .send_json(json),
+            ("POST", Some(json)) => agent
+                .post(&url)
+                .header("authorization", &bearer)
+                .send_json(json),
+            ("POST", None) => agent
+                .post(&url)
+                .header("authorization", &bearer)
+                .send_empty(),
+            ("DELETE", _) => agent.delete(&url).header("authorization", &bearer).call(),
+            _ => agent.get(&url).header("authorization", &bearer).call(),
+        };
+        self.read(sent)
+    }
+
+    /// `PATCH /files/:id` — rename. The document id does not change, so an
+    /// open socket is not disturbed.
+    pub(crate) fn rename_file(&self, id: &str, name: &str) -> Result<FileRow, ApiError> {
+        let body = serde_json::json!({ "name": name });
+        file_row(&self.request("PATCH", &format!("/files/{id}"), Some(&body))?)
+    }
+
+    /// `DELETE /files/:id` — to the trash, never destroyed.
+    pub(crate) fn delete_file(&self, id: &str) -> Result<(), ApiError> {
+        self.request("DELETE", &format!("/files/{id}"), None)?;
+        Ok(())
+    }
+
+    /// `POST /files/:id/restore` — back out of the trash.
+    pub(crate) fn restore_file(&self, id: &str) -> Result<FileRow, ApiError> {
+        file_row(&self.request("POST", &format!("/files/{id}/restore"), None)?)
+    }
+
+    /// `POST /files/:id/move` — into a project, or out of every project.
+    ///
+    /// `None` means *no project*, which is a real destination and not a
+    /// missing argument — it is where a file lands when its project is
+    /// deleted, and the only way back out of one.
+    pub(crate) fn move_file(&self, id: &str, project: Option<&str>) -> Result<FileRow, ApiError> {
+        let body = serde_json::json!({ "folderId": project });
+        file_row(&self.request("POST", &format!("/files/{id}/move"), Some(&body))?)
+    }
+
+    /// `GET /archive` — what is in the trash.
+    pub(crate) fn archive(&self) -> Result<Vec<FileRow>, ApiError> {
+        Ok(rows(&self.request("GET", "/archive", None)?))
+    }
+
+    /// `GET /files?q=` — search the workspace by name.
+    ///
+    /// The whole workspace, not the project filter: a person searching is
+    /// looking for the file they cannot find, and it is by definition not
+    /// where they are looking.
+    pub(crate) fn search(&self, query: &str) -> Result<Vec<FileRow>, ApiError> {
+        let path = format!("/files?q={}", encode(query));
+        Ok(rows(&self.request("GET", &path, None)?))
+    }
+
+    /// `POST /folders` — a new project.
+    /// `POST /folders`, with our id, for the reason `create_file` sends one.
+    pub(crate) fn create_folder(&self, id: &str, name: &str) -> Result<Project, ApiError> {
+        let body = serde_json::json!({ "id": id, "name": name });
+        project(&self.request("POST", "/folders", Some(&body))?)
+    }
+
+    /// `PATCH /folders/:id` — rename a project.
+    pub(crate) fn rename_folder(&self, id: &str, name: &str) -> Result<Project, ApiError> {
+        let body = serde_json::json!({ "name": name });
+        project(&self.request("PATCH", &format!("/folders/{id}"), Some(&body))?)
+    }
+
+    /// `DELETE /folders/:id` — delete a project. **The files in it survive**,
+    /// unfiled, which is why this returns nothing worth looking at.
+    pub(crate) fn delete_folder(&self, id: &str) -> Result<(), ApiError> {
+        self.request("DELETE", &format!("/folders/{id}"), None)?;
+        Ok(())
     }
 
     /// A POST with a body.
@@ -270,12 +430,55 @@ impl Api {
     }
 }
 
+/// Every file in a `{ "files": [...] }` answer.
+///
+/// A row this build cannot read is dropped rather than failing the list: one
+/// malformed file should not make the dashboard unreachable.
+fn rows(value: &serde_json::Value) -> Vec<FileRow> {
+    value
+        .get("files")
+        .and_then(serde_json::Value::as_array)
+        .map(|list| list.iter().filter_map(|f| file_row(f).ok()).collect())
+        .unwrap_or_default()
+}
+
+/// One project, from either the bare row or a `{ "folder": ... }` wrapper.
+fn project(value: &serde_json::Value) -> Result<Project, ApiError> {
+    Ok(Project {
+        id: string(value, "id").ok_or_else(|| missing("project id"))?,
+        name: string(value, "name").ok_or_else(|| missing("project name"))?,
+    })
+}
+
+/// Percent-encode a query value.
+///
+/// Hand-written because `apps/desktop` carries no URL crate and a search box
+/// is the only thing that needs one. Everything outside the unreserved set of
+/// RFC 3986 is escaped, which is stricter than necessary and never wrong — a
+/// space must not arrive as a space, and `&` must not start a second parameter.
+fn encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 /// One file from the JSON the API returns.
 pub(crate) fn file_row(value: &serde_json::Value) -> Result<FileRow, ApiError> {
     Ok(FileRow {
         id: string(value, "id").ok_or_else(|| missing("id"))?,
         name: string(value, "name").unwrap_or_else(|| "Untitled".to_owned()),
         project: string(value, "folderId"),
+        updated_at: value
+            .get("updatedAt")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0),
     })
 }
 
@@ -398,5 +601,82 @@ mod tests {
         // The same rule sign-in follows: reaching production takes nothing,
         // leaving it takes a deliberate variable (D-080).
         assert_eq!(PRODUCTION, "https://api.freshdesign.ai");
+    }
+
+    // --- what production actually sends -----------------------------------
+    //
+    // These four bodies are **verbatim** responses from `api.freshdesign.ai`,
+    // captured on 2026-12-27 with a real token. A hand-written fixture only
+    // proves the decoder reads what its author imagined; these prove it reads
+    // what the server emits, and they fail if either side's shape drifts.
+
+    /// `GET /me` — the two names the rail draws.
+    #[test]
+    fn the_real_me_payload_decodes() {
+        let body: serde_json::Value = serde_json::from_str(
+            r#"{"email":"puru@dahal.me","may":{"export":true,"read":true,"write":true},
+                "name":"Puru Dahal","role":"owner","user":"AXAhlJr1Fl6lrIj96VOHAEpyjqcgb88E",
+                "workspace":"30fe9ee8-3605-4400-ad42-04a7ee3d8e00","workspaceName":"Probe team"}"#,
+        )
+        .expect("production sends valid JSON");
+
+        assert_eq!(string(&body, "name").as_deref(), Some("Puru Dahal"));
+        assert_eq!(
+            string(&body, "workspaceName").as_deref(),
+            Some("Probe team")
+        );
+    }
+
+    /// `GET /files` — note `owner` is **null** for a workspace file. An
+    /// earlier decoder that required it would have shown an empty dashboard
+    /// over a workspace with files in it, which is exactly the symptom that
+    /// sent us looking at the client when the fault was elsewhere.
+    #[test]
+    fn the_real_files_payload_decodes() {
+        let body: serde_json::Value = serde_json::from_str(
+            r#"{"files":[{"documentId":"doc_06HBP7SEESSSX5MAYSA7HQQXBG",
+                "folderId":"fold_06HBP7SEESS1S5C934XD6ZH014",
+                "id":"file_06HBP7SEESZ1H1V3THMNPJ525R","name":"Hopeful signal",
+                "owner":null,"workspace":"30fe9ee8-3605-4400-ad42-04a7ee3d8e00"}]}"#,
+        )
+        .expect("production sends valid JSON");
+
+        let files = rows(&body);
+        assert_eq!(files.len(), 1, "one file, not zero");
+        assert_eq!(files[0].name, "Hopeful signal");
+        assert_eq!(
+            files[0].project.as_deref(),
+            Some("fold_06HBP7SEESS1S5C934XD6ZH014"),
+            "the project a file is in is what the card's meta line says",
+        );
+    }
+
+    /// `GET /folders` — the rail's projects.
+    #[test]
+    fn the_real_folders_payload_decodes() {
+        let body: serde_json::Value = serde_json::from_str(
+            r#"{"folders":[{"id":"fold_06HBP7SEESS1S5C934XD6ZH014","name":"Drafts","parentId":null}]}"#,
+        )
+        .expect("production sends valid JSON");
+
+        let project = project(&body["folders"][0]).expect("a project decodes");
+        assert_eq!(project.name, "Drafts");
+    }
+
+    /// An empty trash is an empty list, not a missing key.
+    #[test]
+    fn the_real_archive_payload_decodes() {
+        let body: serde_json::Value = serde_json::from_str(r#"{"files":[]}"#).expect("valid JSON");
+        assert!(rows(&body).is_empty());
+    }
+
+    /// The search term is escaped, so a name with a space or an `&` in it
+    /// cannot become a second query parameter.
+    #[test]
+    fn a_search_term_cannot_smuggle_a_parameter() {
+        assert_eq!(encode("Hopeful signal"), "Hopeful%20signal");
+        assert_eq!(encode("a&b=c"), "a%26b%3Dc");
+        assert_eq!(encode("100%"), "100%25");
+        assert_eq!(encode("plain-name_1.2~"), "plain-name_1.2~");
     }
 }

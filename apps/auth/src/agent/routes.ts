@@ -129,6 +129,17 @@ async function formBody(request: Request): Promise<Record<string, string>> {
 }
 
 /**
+ * Where a provider round trip comes back to, carrying the request with it.
+ *
+ * On the auth origin rather than the app's: it has to be somewhere that can
+ * resume `authorize`, and the app is a different deployment that may not even
+ * be installed on the machine the browser is running on (D-063).
+ */
+function resumeUrl(env: Env, oauthQuery: string): string {
+  return `${env.BETTER_AUTH_URL}/agent/resume?oauth_query=${encodeURIComponent(oauthQuery)}`;
+}
+
+/**
  * Hand a sign-in off to GitHub or Google.
  *
  * **`oauth_query` is the whole trick, here as everywhere else.** The provider
@@ -143,9 +154,28 @@ async function startSocial(auth: Auth, env: Env, provider: string, oauthQuery: s
   const response = await auth.handler(
     selfRequest(env, "/api/auth/sign-in/social", {
       provider,
-      // Only reached if the resume above fails; the app is the right place
-      // to land somebody who is, by then, genuinely signed in.
-      callbackURL: env.APP_URL,
+      // **The request rides on `callbackURL`, because nothing else survives.**
+      //
+      // The comment above describes how this was *meant* to work, and it
+      // stopped: core's `/sign-in/social` validates its body against a schema
+      // that does not know `oauth_query`, so the field is stripped before the
+      // provider plugin's `before` hook can match on it. The hook never fires,
+      // `addOAuthServerContext` is never called, and `generateState` embeds no
+      // `serverContext` — measured by dumping `verification` after a redirect.
+      //
+      // Nothing errors. The 303 to github.com is perfectly correct, the person
+      // signs in, and the callback lands them on `APP_URL` with a session while
+      // the agent waits forever for a code. That is why two tests asserting the
+      // *state record* caught it and a redirect assertion never could.
+      //
+      // `callbackURL` is a documented field that better-auth carries through
+      // the round trip verbatim, so the signed query goes there and
+      // `/agent/resume` picks it up. It is still signed, so a forged callback
+      // cannot drive `authorize` with parameters of its own choosing.
+      callbackURL: resumeUrl(env, oauthQuery),
+      // Kept so that a future upstream fix resumes directly, which is strictly
+      // better: the plugin holds the state and does not need a round trip
+      // through a URL we constructed.
       oauth_query: oauthQuery,
     }),
   );
@@ -203,6 +233,29 @@ export function agentRoutes(
       return c.html(signInPage({ oauthQuery: query.toString(), clientName: client?.name, mode }));
     });
   }
+
+  /**
+   * Back from GitHub or Google, with a session and the request still attached.
+   *
+   * The provider callback has already created the session and set its cookie;
+   * all that is left is to re-enter `authorize`, which now finds a signed-in
+   * person and goes on to consent. The query is **verified before it is
+   * followed** — it is the same signature `/agent/sign-in` checks — so this is
+   * not an open redirect dressed as a resume.
+   */
+  app.get("/agent/resume", async (c) => {
+    const oauthQuery = c.req.query("oauth_query") ?? "";
+    if (!(await verifyOAuthQueryParams(oauthQuery, c.env.BETTER_AUTH_SECRET))) {
+      return problem(
+        "This sign-in could not be completed",
+        "The authorization request is missing or has expired.",
+      );
+    }
+    return new Response(null, {
+      status: 302,
+      headers: { location: `${c.env.BETTER_AUTH_URL}/api/auth/oauth2/authorize?${oauthQuery}` },
+    });
+  });
 
   /** GitHub or Google, from the page's own button. */
   app.post("/agent/social", async (c) => {

@@ -76,7 +76,15 @@ describe("stripe webhooks", () => {
       db.pool,
       subscriptionEvent({ ...ws, type: "created", status: "active", created: 1_000 }),
     );
-    expect(result).toEqual({ applied: true, type: "customer.subscription.created" });
+    // **The workspace comes back with the outcome.** The caller rings that
+    // workspace's open dashboards (D-098), and a plan that moved while
+    // nobody clicked anything is exactly the change they cannot otherwise
+    // learn about.
+    expect(result).toEqual({
+      applied: true,
+      type: "customer.subscription.created",
+      workspaceId: ws.orgId,
+    });
     expect(await statusOf(ws.orgId)).toBe("active");
   });
 

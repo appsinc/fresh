@@ -99,7 +99,7 @@ pub(crate) fn header(p: Palette, title: &str) -> El {
 }
 
 /// One or two letters for the avatar, from whatever the provider gave us.
-fn initials(person: &str) -> String {
+pub(crate) fn initials(person: &str) -> String {
     let mut words = person.split_whitespace();
     match (words.next(), words.next()) {
         (Some(a), Some(b)) => format!(
@@ -113,46 +113,100 @@ fn initials(person: &str) -> String {
     }
 }
 
-pub(crate) fn card(key: impl Into<String>, name: &str, meta: &str, accent: bool, p: Palette) -> El {
-    // Artwork does not follow the app theme — a thumbnail is the user's design.
-    let ink = |r: u8, g: u8, b: u8| rune::Color::srgba_u8(r, g, b, 255);
-    let thumb = ui::chrome::artwork_plate("th", p)
-        .w_full()
-        .h(104.0)
-        .gap(space::S3)
-        .padding(space::S5)
-        .child(
-            el().key("b1")
-                .size(70.0, 8.0)
-                .radius(3.0)
-                .fill(ink(0x2A, 0x2A, 0x2E)),
-        )
-        .child(
-            el().key("b2")
-                .size(44.0, 6.0)
-                .radius(3.0)
-                .fill(ink(0x23, 0x23, 0x27)),
-        )
-        .child(el().key("b3").size(96.0, 36.0).radius(4.0).fill(if accent {
-            ink(0x1C, 0x3A, 0x66)
-        } else {
-            ink(0x1E, 0x1E, 0x21)
-        }));
+/// How wide a file card is, and the lane the grid wraps on.
+pub(crate) const CARD: f32 = 268.0;
 
+/// A file, as a card.
+///
+/// # Why the name is above the thumbnail
+///
+/// It was below, which is how a photo grid is laid out — and a file browser
+/// is not a photo grid. You scan these by **name**, and a name that sits
+/// under its picture makes every row read bottom-up: picture, name, picture,
+/// name. Title first puts the thing you are looking for on a straight line
+/// down the left of the grid.
+///
+/// # And why there is no border
+///
+/// A 1px line around every card, times twenty cards, is a lot of lines. The
+/// plate is a soft fill instead: it separates from the page without drawing
+/// a box, which is the difference between a surface and a container.
+pub(crate) fn card(
+    key: impl Into<String>,
+    name: &str,
+    meta: &str,
+    _accent: bool,
+    p: Palette,
+) -> El {
     col()
         .key(key.into())
-        .w(184.0)
-        .gap(space::S3)
-        .padding(space::S4)
+        .w(CARD)
+        .gap(space::S5)
+        .padding(space::S5)
+        .radius(radius::PANEL)
+        .fill(c(p.panel))
+        .child(
+            col()
+                .key("t")
+                .w_full()
+                .gap(space::S1)
+                .px(space::S1)
+                .child(text(name.to_owned()).font(ui_style()).color(c(p.text)))
+                .child(
+                    text(meta.to_owned())
+                        .font(label_style())
+                        .color(c(p.text_faint)),
+                ),
+        )
+        .child(preview(p))
+}
+
+/// Where a file's preview will go.
+///
+/// **Empty, and deliberately so.** It used to draw three grey bars on every
+/// card, which made every file in the workspace look like it contained the
+/// same wireframe — a picture of a document nobody had made. We do not render
+/// previews yet, and a card that admits it is better than twenty identical
+/// lies. When there is a real render it goes here.
+///
+/// It is also the one part of a card that follows the theme. The artwork ink
+/// in `ui::chrome` is for a canvas showing the user's drawing, where not
+/// following the theme is the point; an empty slot is not artwork, and a
+/// near-black rectangle on a white page reads as a hole.
+fn preview(p: Palette) -> El {
+    el().key("th")
+        .w_full()
+        .h(148.0)
+        .radius(radius::CARD)
+        .fill(c(p.well))
+}
+
+/// A project, as a card in the file area.
+///
+/// Short and wide rather than square: a folder has no thumbnail to show, and
+/// a square one would claim as much of the grid as a file that does.
+pub(crate) fn folder_card(key: impl Into<String>, name: &str, p: Palette) -> El {
+    row()
+        .key(key.into())
+        .w(CARD)
+        .h(48.0)
+        .center_y()
+        .gap(space::S5)
+        .px(space::S5)
         .radius(radius::CARD)
         .fill(c(p.panel))
-        .border(1.0, c(p.line))
-        .child(thumb)
-        .child(text(name.to_owned()).font(ui_style()).color(c(p.text)))
         .child(
-            text(meta.to_owned())
-                .font(label_style())
-                .color(c(p.text_faint)),
+            row()
+                .key("ic")
+                .center()
+                .size(16.0, 16.0)
+                .child(rune::icon(&ui::icon::FOLDER, 16.0).color(c(p.text_dim))),
+        )
+        .child(
+            text(name.to_owned())
+                .font(ui_style())
+                .color(c(p.text))
+                .grow(1.0),
         )
 }
 

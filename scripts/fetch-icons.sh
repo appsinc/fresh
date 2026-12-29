@@ -36,9 +36,9 @@ ZOOM_IN:zoom-in:interface
 ALIGN_LEFT:align-objects-left:editor
 ALIGN_CENTER:align-objects-center:editor
 ALIGN_RIGHT:align-objects-right:editor
-ALIGN_TOP:align-objects-top:editor
-ALIGN_MIDDLE:align-objects-middle:editor
-ALIGN_BOTTOM:align-objects-bottom:editor
+ALIGN_TOP:align-vertical-top:editor
+ALIGN_MIDDLE:align-vertical-center:editor
+ALIGN_BOTTOM:align-vertical-bottom:editor
 DISTRIBUTE_V:distribute-vertical:editor
 UNGROUP:ungroup:editor
 MOVE:move:editor
@@ -69,6 +69,16 @@ TEAM:users:generic
 TOGGLE_PANELS:layout-two-sidebars:interface
 TOGGLE_ONE_PANEL:sidebar-left:interface
 RENAME:pencil:education
+RECENT:clock:generic
+ARCHIVE:archive:files
+FOLDER:folder:generic
+GRID:grid:generic
+LIST:list:generic
+CHEVRON:chevron-down:generic
+CHEVRON_UP:chevron-up:arrows
+SWITCH:chevrons-up-down:arrows
+LOGOUT:log-out:generic
+LEARN:book-open:files
 '
 
 tmp=$(mktemp); failed=$(mktemp)
@@ -148,6 +158,19 @@ mod tests {
     }
 }
 TESTS
+
+# **A name IconMCP does not have comes back as a JSON error, and the error is
+# what gets embedded.** Three icons shipped that way — `align-objects-top`,
+# `-middle` and `-bottom` do not exist, so the inspector's alignment controls
+# drew an error string inside an `<svg>` for as long as they have existed, and
+# every gate stayed green because the file was still valid Rust. The body is
+# the only place the failure is visible, so that is where it is checked.
+if grep -q '{"error"' "$tmp"; then
+  echo "refusing to write $OUT: IconMCP did not have one of these names" >&2
+  grep -o '"error":"[^"]*"' "$tmp" | sort -u >&2
+  rm -f "$tmp"
+  exit 1
+fi
 
 mv "$tmp" "$OUT"
 echo "wrote $OUT with ${#names[@]} icons"

@@ -84,7 +84,12 @@ goldens:
 # four manual steps is a suite nobody runs — which is exactly why this app had
 # no tests for four rounds.
 test-live: dev-up
-    cargo test -p api --test live --test transports
+    # **Every integration suite is named here.** `--test` is a allow-list, so
+    # a new file in `apps/api/tests/` runs nowhere until it is added — and the
+    # run still reports `ok`, just with fewer tests. Splitting `live.rs` once
+    # silently dropped eight. `cargo xtask check` now fails when a suite in
+    # that directory is missing from this line.
+    cargo test -p api --test live --test manage --test transports --test feed
 
 fmt-check:
     cargo fmt --all -- --check
@@ -122,15 +127,37 @@ deny:
 # window sat under the app until it quit. `cargo xtask app` wraps the same
 # binary in `Fresh.app` with the real icon and identifier, and `open` hands it
 # to launchd.
+# A fresh build of the app, against **production** (D-080), relaunched.
+#
+# **Quits a running copy first, and that is the whole point.** `open` on a
+# bundle that is already running *activates* it — launchd does not replace the
+# process — so without the quit you rebuild, watch the old binary come to the
+# front, and conclude your change did nothing. That cost a debugging detour
+# once already; the only reliable tell was comparing the process start time
+# against the binary's mtime.
+#
+# Use `just dev-desktop` to point the same bundle at the local stack instead.
 desktop:
     #!/usr/bin/env bash
     set -euo pipefail
     id=$(security find-identity -v -p codesigning 2>/dev/null | awk 'NR==1 && /\)/ {print $2}')
     if [[ -n "${id:-}" ]]; then
-      cargo xtask app --sign "$id" --open
+      app=$(cargo xtask app --sign "$id" | tail -1)
     else
       echo "no code-signing identity: the Keychain will prompt on every launch" >&2
-      cargo xtask app --open
+      app=$(cargo xtask app | tail -1)
+    fi
+    osascript -e 'tell application "Fresh" to quit' >/dev/null 2>&1 || true
+    open "$app"
+    # Proof the thing now running is the thing just built, rather than a
+    # window that merely came to the front.
+    sleep 1
+    pid=$(pgrep -f "Fresh.app/Contents/MacOS/Fresh" | head -1 || true)
+    if [[ -n "${pid:-}" ]]; then
+      echo "Fresh is running against production (pid $pid, built $(date -r "$app/Contents/MacOS/Fresh" '+%H:%M:%S'))."
+    else
+      echo "Fresh did not come up — look at Console.app" >&2
+      exit 1
     fi
 
 # The app against the local stack, relaunched — the loop for building a screen.

@@ -15,7 +15,7 @@
  * first time nobody is watching.
  */
 
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { assertEnv, MissingEnvError, type Env } from "./env";
 import { createAuth, stripeFor } from "./auth";
@@ -27,7 +27,28 @@ import { pendingFor } from "./invitations";
 import { identityFor } from "./identity";
 import { liveRevocations } from "./revocations";
 import { normalizeRegistration } from "./registration";
+import { callerFor } from "./bearer";
+import { ensureFirstPartyClient } from "./firstparty";
+import {
+  activateWorkspace,
+  insertWorkspace,
+  membersOf,
+  membershipOf,
+  membershipsFor,
+} from "./workspace";
 import { agentRoutes } from "./agent/routes";
+import {
+  cancelInvitation,
+  invite,
+  isRole,
+  listInvitations,
+  permissionFor,
+  removeMember,
+  setMemberRole,
+} from "./team";
+import { billingState, checkoutUrl, portalUrl } from "./billing/checkout";
+import { resendSender } from "./email/send";
+import { changed } from "./live";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -94,6 +115,15 @@ app.get("/ready", async (c) => {
  */
 app.on(["GET", "POST"], "/api/auth/*", async (c) => {
   assertEnv(c.env);
+  // The first-party desktop client, provisioned where the environment is in
+  // hand (D-089). Only on `authorize`, which is the first step of every sign-in
+  // and the one that fails with `invalid_target` when the client is not linked
+  // to the API resource — so the cost is two idempotent statements per sign-in
+  // rather than per request. See `firstparty.ts` for why this is not SQL in a
+  // migration.
+  if (new URL(c.req.url).pathname === "/api/auth/oauth2/authorize") {
+    await ensureFirstPartyClient(db(c.env), c.env);
+  }
   // A self-registering harness asks for a loopback redirect without declaring
   // itself native, and the OIDC default would make that invalid. See
   // `registration.ts` — this is the difference between a harness connecting
@@ -204,6 +234,112 @@ app.get("/internal/invitations", async (c) => {
 });
 
 /**
+ * The workspaces a person belongs to (D-089).
+ *
+ * Reached over public HTTPS with a bearer token, because the caller is the
+ * **desktop app** — a client, like a browser. D-031 governs service-to-service
+ * calls and says nothing about this.
+ *
+ * `apps/api` cannot answer it: `organization` and `member` are this app's
+ * tables and nothing else reads them directly (D-027, D-028).
+ */
+app.get("/workspaces", async (c) => {
+  assertEnv(c.env);
+  const pool = db(c.env);
+  const caller = await callerFor(pool, c.env, c.req.header("authorization"));
+  if (!caller) return c.json({ error: "a valid access token is required" }, 401);
+  return c.json({ workspaces: await membershipsFor(pool, caller.userId) });
+});
+
+/**
+ * Create a workspace, with the caller as its owner.
+ *
+ * Here rather than in `apps/api` for the same reason the list is: one writer
+ * per table. `insertWorkspace` carries the slug-collision retry D-075
+ * measured, which is why creating the second workspace cannot be a second
+ * implementation of creating the first.
+ */
+app.post("/workspaces", async (c) => {
+  assertEnv(c.env);
+  const pool = db(c.env);
+  const caller = await callerFor(pool, c.env, c.req.header("authorization"));
+  if (!caller) return c.json({ error: "a valid access token is required" }, 401);
+
+  const body = await c.req.json<{ name?: unknown }>().catch(() => ({}) as { name?: unknown });
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (!name) return c.json({ error: "a name is required" }, 400);
+  if (name.length > 120) return c.json({ error: "that name is too long" }, 400);
+
+  // better-auth's own limit, applied here too: the plugin enforces it for a
+  // session-driven create and this path does not go through the plugin.
+  const existing = await membershipsFor(pool, caller.userId);
+  if (existing.length >= 20) {
+    return c.json({ error: "you are in as many workspaces as an account may hold" }, 409);
+  }
+
+  return c.json({ workspace: await insertWorkspace(pool, caller.userId, name) }, 201);
+});
+
+/**
+ * Everyone in a workspace, for the dashboard's invite sheet.
+ *
+ * Membership is checked first: naming a workspace id is not the same as being
+ * in it, and the answer carries colleagues' addresses.
+ */
+app.get("/workspaces/:id/members", async (c) => {
+  assertEnv(c.env);
+  const pool = db(c.env);
+  const caller = await callerFor(pool, c.env, c.req.header("authorization"));
+  if (!caller) return c.json({ error: "a valid access token is required" }, 401);
+
+  const id = c.req.param("id");
+  if (!(await membershipOf(pool, caller.userId, id))) {
+    // The same answer as a workspace that does not exist.
+    return c.json({ error: "not found" }, 404);
+  }
+  return c.json({ members: await membersOf(pool, id) });
+});
+
+/**
+ * Switch the workspace the caller's next token is minted for (D-089).
+ *
+ * This writes `session."activeOrganizationId"`; the client then **refreshes
+ * its token**, and the refresh grant re-runs `grant.ts` and picks the claim up.
+ * Nothing here mints a JWT: the `org` claim still comes from the one function
+ * that resolves it, and membership is re-checked there as well as here.
+ *
+ * **First party only, failing closed.** An agent's token was granted through a
+ * consent screen that named one workspace. Letting it switch would make every
+ * consent screen we have ever shown retroactively untrue — so a client that is
+ * not one we shipped is refused here even though its *user* is a member of the
+ * workspace it asked for. The marker is a `metadata` column only a migration
+ * writes (`0003_first_party_client.sql`); nothing a registration body can
+ * claim reaches it.
+ */
+app.post("/workspaces/:id/activate", async (c) => {
+  assertEnv(c.env);
+  const pool = db(c.env);
+  const caller = await callerFor(pool, c.env, c.req.header("authorization"));
+  if (!caller) return c.json({ error: "a valid access token is required" }, 401);
+  if (!caller.firstParty) {
+    return c.json(
+      {
+        error:
+          "this token was granted for one workspace and cannot be moved to another. " +
+          "Authorize again for the workspace you want.",
+      },
+      403,
+    );
+  }
+
+  const workspace = await activateWorkspace(pool, caller.userId, c.req.param("id"));
+  // Not a member: the same answer as a workspace that does not exist, because
+  // telling the caller it exists is telling them something.
+  if (!workspace) return c.json({ error: "not found" }, 404);
+  return c.json({ workspace });
+});
+
+/**
  * A missing variable should read as a missing variable.
  *
  * Without this it surfaces as a 500 with a stack trace, and the actual cause —
@@ -219,3 +355,169 @@ app.onError((err, c) => {
 });
 
 export default app;
+
+// ---- the team, for a caller holding an access token (D-096) ----------------
+//
+// `team.ts` says why these are not better-auth's own organization routes:
+// those resolve a session cookie and the desktop has an OAuth JWT. Every one
+// of these resolves the caller the same way `/workspaces` already does, and
+// checks membership before it answers — naming a workspace id is not the
+// same as being in it.
+
+/** The caller, their membership, and the pool — or the response that refuses. */
+async function inWorkspace(c: Context<{ Bindings: Env }>) {
+  assertEnv(c.env);
+  const pool = db(c.env);
+  const caller = await callerFor(pool, c.env, c.req.header("authorization"));
+  if (!caller) {
+    return { refused: c.json({ error: "a valid access token is required" }, 401) } as const;
+  }
+  // A generic `Context` types every parameter as possibly absent; these
+  // routes all declare `:id`, so an absent one is a routing bug and the same
+  // 404 is the honest answer either way.
+  const id = c.req.param("id");
+  const membership = id ? await membershipOf(pool, caller.userId, id) : null;
+  if (!id || !membership) {
+    // The same answer as a workspace that does not exist.
+    return { refused: c.json({ error: "not found" }, 404) } as const;
+  }
+  return { pool, caller, membership, workspaceId: id } as const;
+}
+
+app.get("/workspaces/:id/invitations", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+  return c.json({
+    invitations: await listInvitations(ctx.pool, ctx.workspaceId),
+    permission: permissionFor(ctx.membership.role),
+  });
+});
+
+app.post("/workspaces/:id/invitations", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+
+  const body = await c.req
+    .json<{ email?: unknown; role?: unknown }>()
+    .catch(() => ({}) as { email?: unknown; role?: unknown });
+  const email = typeof body.email === "string" ? body.email : "";
+  const role = isRole(body.role) ? body.role : "member";
+
+  const me = await identityFor(ctx.pool, ctx.caller.userId, ctx.workspaceId);
+  const sender = resendSender(c.env.RESEND_API_KEY, c.env.EMAIL_FROM, c.env.EMAIL_REPLY_TO);
+  const outcome = await invite(ctx.pool, sender, c.env.APP_URL, {
+    organizationId: ctx.workspaceId,
+    workspaceName: ctx.membership.name,
+    inviterId: ctx.caller.userId,
+    inviterName: me.user?.name || me.user?.email || "A teammate",
+    callerRole: ctx.membership.role,
+    email,
+    role,
+    // The plugin's own expiry, so an invitation from here and one from the
+    // web live exactly as long as each other.
+    expiresInSeconds: 60 * 60 * 24 * 7,
+  });
+  if (!outcome.ok) return c.json({ error: outcome.error }, outcome.status);
+  await changed(c.env, ctx.workspaceId, "team");
+  // `emailed` travels with the invitation: the row exists either way, and
+  // the person who invited somebody is the only one who can tell them by
+  // another route if the mail did not go.
+  return c.json({ invitation: outcome.invitation, emailed: outcome.emailed }, 201);
+});
+
+app.delete("/workspaces/:id/invitations/:invitationId", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+  if (!permissionFor(ctx.membership.role).manage) {
+    return c.json({ error: "only an owner or an admin can withdraw an invitation" }, 403);
+  }
+  const removed = await cancelInvitation(ctx.pool, ctx.workspaceId, c.req.param("invitationId") ?? "");
+  if (!removed) return c.json({ error: "not found" }, 404);
+  await changed(c.env, ctx.workspaceId, "team");
+  return c.json({ ok: true });
+});
+
+app.patch("/workspaces/:id/members/:userId", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+  const body = await c.req.json<{ role?: unknown }>().catch(() => ({}) as { role?: unknown });
+  if (!isRole(body.role)) return c.json({ error: "a role is required" }, 400);
+
+  const outcome = await setMemberRole(ctx.pool, {
+    organizationId: ctx.workspaceId,
+    userId: c.req.param("userId") ?? "",
+    role: body.role,
+    callerRole: ctx.membership.role,
+  });
+  if (!outcome.ok) return c.json({ error: outcome.error }, outcome.status);
+  await changed(c.env, ctx.workspaceId, "team");
+  return c.json({ ok: true });
+});
+
+app.delete("/workspaces/:id/members/:userId", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+
+  const outcome = await removeMember(ctx.pool, {
+    organizationId: ctx.workspaceId,
+    userId: c.req.param("userId") ?? "",
+    callerRole: ctx.membership.role,
+    callerUserId: ctx.caller.userId,
+  });
+  if (!outcome.ok) return c.json({ error: outcome.error }, outcome.status);
+
+  // A seat freed is a seat Stripe should stop charging for, now rather than
+  // at the next webhook (D-049).
+  await syncSeats(ctx.pool, stripeFor(c.env), ctx.workspaceId).catch((error: unknown) => {
+    console.error(`seat sync after removal failed: ${String(error)}`);
+  });
+  // Two slices: one fewer person, and one fewer seat on the invoice.
+  await changed(c.env, ctx.workspaceId, "team");
+  await changed(c.env, ctx.workspaceId, "billing");
+  return c.json({ ok: true });
+});
+
+// ---- paying ----------------------------------------------------------------
+
+app.get("/workspaces/:id/billing", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+  return c.json(
+    await billingState(ctx.pool, stripeFor(c.env), {
+      organizationId: ctx.workspaceId,
+      callerRole: ctx.membership.role,
+      priceId: c.env.STRIPE_SEAT_PRICE_ID,
+    }),
+  );
+});
+
+/**
+ * Start paying. Returns a Stripe-hosted URL for the app to open in a browser.
+ *
+ * The card never reaches us and never reaches the app — see `checkout.ts`.
+ */
+app.post("/workspaces/:id/billing/checkout", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+  const me = await identityFor(ctx.pool, ctx.caller.userId, ctx.workspaceId);
+  const link = await checkoutUrl(ctx.pool, stripeFor(c.env), {
+    organizationId: ctx.workspaceId,
+    workspaceName: ctx.membership.name,
+    callerRole: ctx.membership.role,
+    callerEmail: me.user?.email ?? "",
+    priceId: c.env.STRIPE_SEAT_PRICE_ID,
+    appUrl: c.env.APP_URL,
+  });
+  return link.ok ? c.json({ url: link.url }) : c.json({ error: link.error }, link.status);
+});
+
+app.post("/workspaces/:id/billing/portal", async (c) => {
+  const ctx = await inWorkspace(c);
+  if ("refused" in ctx) return ctx.refused;
+  const link = await portalUrl(ctx.pool, stripeFor(c.env), {
+    organizationId: ctx.workspaceId,
+    callerRole: ctx.membership.role,
+    appUrl: c.env.APP_URL,
+  });
+  return link.ok ? c.json({ url: link.url }) : c.json({ error: link.error }, link.status);
+});

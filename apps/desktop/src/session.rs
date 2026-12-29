@@ -19,6 +19,13 @@ impl State {
         self.api = None;
         self.file = None;
         self.workspace = api::Workspace::default();
+        self.memberships.clear();
+        self.archive.clear();
+        self.found = None;
+        self.selection = None;
+        self.menu = None;
+        self.prompt = None;
+        self.prompt_field.text.clear();
         self.trouble = None;
         self.signin = true;
         // Back to a local document. The socket goes with the session: a room
@@ -45,7 +52,94 @@ impl State {
             let api = api.clone();
             move || api.workspace()
         }));
+        // **Listen before the first fetch finishes.** A colleague's change
+        // between the two would otherwise be missed by exactly the window
+        // the fetch takes, and nothing would ever correct it (D-098).
+        self.listen(&api);
         self.api = Some(api);
+        // The switcher needs the list before it is opened, or the first click
+        // on the workspace name shows an empty menu and fills in afterwards.
+        self.load_memberships();
+    }
+
+    /// A token for a different workspace has arrived (D-089).
+    ///
+    /// **The open file does not survive this.** It belongs to the workspace
+    /// being left, its Durable Object is addressed by a token that no longer
+    /// names that workspace, and leaving it on screen would be a canvas the
+    /// person can edit and the server will refuse. So the editor goes back to
+    /// a local document, exactly as it does at sign-out.
+    ///
+    /// Everything else scoped to a workspace goes with it: the project filter,
+    /// the search, the trash. A filter naming a project in another workspace
+    /// is a grid that is empty for a reason nobody can see.
+    pub(crate) fn switched(&mut self, session: &auth::Session) {
+        self.api = Some(api::Api::new(session.access_token.clone()));
+        self.project = None;
+        self.found = None;
+        self.archive.clear();
+        self.selection = None;
+        self.menu = None;
+        self.shelf = crate::manage::Shelf::Files;
+        self.trouble = None;
+
+        if self.file.take().is_some() {
+            let (editor, seed) = document::seeded_with_ops();
+            self.agent.reset(&seed);
+            self.doc = client::Live::new(editor, NativeSocket::offline(), "offline");
+        }
+
+        // The rail's name comes from `/me`, which is workspace-scoped, so it
+        // has to be re-read or the switcher would say one thing and the
+        // heading another.
+        self.refresh();
+        self.load_memberships();
+    }
+
+    /// Open the workspace's live channel.
+    ///
+    /// Replacing the feed drops the old one, which asks its thread to stop:
+    /// switching workspace must not leave an ear on the one you left.
+    pub(crate) fn listen(&mut self, api: &api::Api) {
+        let waker = self.waker.clone();
+        self.feed = sync::WorkspaceFeed::connect(&api.events_url(), Some(api.token()), move || {
+            if let Some(wake) = waker.as_ref() {
+                wake();
+            }
+        });
+    }
+
+    /// Act on whatever the workspace's channel has said.
+    ///
+    /// Returns whether anything was asked for, so the frame is drawn.
+    pub(crate) fn live(&mut self) -> bool {
+        let slices = self.feed.drain();
+        if slices.is_empty() {
+            return false;
+        }
+        for slice in slices {
+            match slice {
+                sync::workspace::Slice::Files => {
+                    self.refresh();
+                    // The trash is a separate list and goes stale with the
+                    // rest of it, but only when somebody is looking at it.
+                    if self.shelf == crate::manage::Shelf::Archive {
+                        self.load_archive();
+                    }
+                }
+                sync::workspace::Slice::Team => {
+                    self.load_members();
+                    self.load_invitations();
+                }
+                sync::workspace::Slice::Billing => {
+                    self.load_billing();
+                    // A plan change moves the rail's chip too, and that comes
+                    // from `/me` rather than from the billing endpoint.
+                    self.load_memberships();
+                }
+            }
+        }
+        true
     }
 
     /// Ask again for what the dashboard draws.
@@ -67,12 +161,43 @@ impl State {
     /// whichever project the dashboard is showing, because that is where the
     /// person is looking.
     pub(crate) fn new_file(&mut self) {
+        // **The card is on screen before this function returns** (D-093).
+        // The id is ours, so the row it draws and the row the server stores
+        // are the same row — no temporary id, nothing to remap.
+        let id = self.fresh_id(ids::Kind::File);
+        // **The client names it too, from the same vocabulary the server
+        // uses** (`ids::file_name`, D-086). Without this the card reads
+        // `New file` for the round trip and then changes to the real name —
+        // no gap, but still two states where there should be one. Sending
+        // the name means the card is right in the first frame and never
+        // changes again.
+        let mut seed = [0u8; 16];
+        getrandom::fill(&mut seed).expect("the os random source");
+        let name = ids::file_name(u128::from_le_bytes(seed));
+        let project = self.project.clone();
+        self.create_file_with(id, name, project);
+    }
+
+    /// Make a file whose id and name are already decided.
+    ///
+    /// Split out of [`Self::new_file`] so an agent's `create_file` lands here
+    /// too (D-094). **The id is the caller's** — the MCP host minted it and
+    /// already returned it, so the row the agent was told about and the row
+    /// that appears have to be the same row.
+    pub(crate) fn create_file_with(&mut self, id: String, name: String, project: Option<String>) {
         let Some(api) = self.api.clone() else {
             return;
         };
-        let project = self.project.clone();
+        let (id, name, project) = (id, name, project);
+        self.optimistic_create_file(id.clone(), name.clone(), project.clone());
+
+        // The editor still waits for the answer, and that is deliberate: the
+        // document lives in a Durable Object the socket reaches through
+        // `GET /files/:id`, so connecting before the row exists would be
+        // guessing at a room nobody has made. The *list* is instant; opening
+        // costs the one round trip it genuinely needs.
         self.landing_rx = Some(spawn(self.waker.clone(), move || {
-            api.create_file(project.as_deref())
+            api.create_file(&id, &name, project.as_deref())
                 .map(|file| api::Landing {
                     file,
                     created: true,
@@ -137,17 +262,41 @@ pub(crate) fn landing(s: &mut State) -> bool {
     match rx.try_recv() {
         Ok(Ok(landing)) => {
             s.landing_rx = None;
+            // The file is opened — its socket connects and it takes the second
+            // tab — and then the dashboard is put in front of it (D-087).
+            //
+            // **Both, not either.** D-086 landed in the file and D-087 reverses
+            // that; what makes the reversal cheap is that the editor is still
+            // *there*, one click away in the tab bar, rather than a navigation
+            // away. Opening it here is what buys that.
+            // The row the fold drew is now the server's, so the optimistic
+            // entry for it goes: the snapshot that follows carries the real
+            // name and timestamp.
+            s.settled_create(&landing.file);
             s.open(landing.file);
+            s.place = Place::Dashboard;
             true
         }
         Ok(Err(e)) => {
-            // **Local-first: this is not a wall.** The editor stays on the
-            // local document and says what went wrong, rather than leaving
-            // somebody looking at a sign-in screen that has already succeeded.
+            // **Local-first: this is not a wall.** The gate clears and the
+            // trouble is shown, rather than leaving somebody looking at a
+            // sign-in screen that has already succeeded.
+            //
+            // **And it lands on the dashboard, not the editor** (D-087). The
+            // first version left `place` wherever it was — `Editor` by default
+            // — so a failed `/start` dropped the person into a canvas holding
+            // a *local seeded fixture* called `Untitled`, with somebody else's
+            // checkout page in it. That reads as "the app is broken and also
+            // showing me a document I have never seen", when the truth is one
+            // request failed. The dashboard can say so and still be useful.
             s.landing_rx = None;
+            // The optimistic card has to go with it, or a file that was never
+            // made sits in the list until the next refresh.
+            s.failed_create();
             s.trouble = Some(e.to_string());
             s.signin = false;
             s.live = true;
+            s.place = Place::Dashboard;
             true
         }
         Err(TryRecvError::Empty) => false,
@@ -168,12 +317,30 @@ pub(crate) fn workspace(s: &mut State) -> bool {
     };
     match rx.try_recv() {
         Ok(Ok(workspace)) => {
+            // One clock reading per fetch, so every row in a redraw measures
+            // against the same instant.
+            s.now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
             // The editor announces the person by name once there is one.
             if let Some(name) = workspace.me.name.clone() {
                 s.doc.set_name(name);
             }
-            s.workspace = workspace;
+            s.snapshot(workspace);
             s.workspace_rx = None;
+            // **After the workspace, never before it.** `load_members` needs
+            // the workspace id, and at sign-in time there is not one yet — so
+            // calling it there was a silent no-op and `Shared with` stayed
+            // empty on every row.
+            s.load_members();
+            // **And whatever Settings is showing, for the same reason.**
+            // Opening Team before this landed meant `load_invitations` found
+            // no workspace id, returned, and never ran again: the section sat
+            // in its read-only state forever and read as "you are not allowed
+            // to invite people" rather than "this has not loaded".
+            if s.place == crate::Place::Settings {
+                crate::settings::Tab::load(s, s.settings_tab);
+            }
             true
         }
         // A dashboard nobody has asked for yet: worth a line in the log and

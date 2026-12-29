@@ -24,6 +24,8 @@ pub mod room;
 #[cfg(target_arch = "wasm32")]
 pub mod socket;
 pub mod transport;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod workspace;
 
 pub use client::{LOCAL_ACTOR, Status, SyncClient};
 pub use link::{Link, OPTIMISTIC_ACTOR};
@@ -34,3 +36,5 @@ pub use room::{Reply, Room};
 #[cfg(target_arch = "wasm32")]
 pub use socket::{SocketTransport, Wake};
 pub use transport::{Disconnected, Loopback, Reopen, SendError, Transport};
+#[cfg(not(target_arch = "wasm32"))]
+pub use workspace::WorkspaceFeed;

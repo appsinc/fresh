@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 # Wired as code lands: crdt, doc, mcp, platform
 apiauth.workspace = true
 authz.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 getrandom.workspace = true
 crdt.workspace = true
@@ -56,6 +57,20 @@ path = "tests/live.rs"
 test = false
 
 [[test]]
+name = "feed"
+path = "tests/feed.rs"
+test = false
+
+[[test]]
 name = "transports"
 path = "tests/transports.rs"
+test = false
+
+# `test = false` keeps it out of `cargo test --workspace`, which has no
+# `wrangler dev` behind it. Without this the suite passed on a laptop that
+# happened to have `just dev-up` running and failed in CI's container, which
+# is the whole of `AGENTS.md`'s "green on your machine is not green".
+[[test]]
+name = "manage"
+path = "tests/manage.rs"
 test = false

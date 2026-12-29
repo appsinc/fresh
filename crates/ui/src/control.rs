@@ -12,6 +12,15 @@ use rune::{El, TextStyle, col, el, row, text};
 
 use crate::tokens::{Color, Palette, fixed, leading, radius, space, text as size, weight};
 
+/// The smallest type in the ramp, for initials inside a 22px avatar.
+///
+/// Without it they used `label_style` at 11px, and `PD` overflowed its 22px
+/// circle — two avatars side by side read as one smear of letters.
+#[must_use]
+pub fn micro_style() -> TextStyle {
+    TextStyle::new(size::MICRO, f32::from(weight::SEMIBOLD)).lh(leading::MICRO)
+}
+
 /// Our type scale, not Rune's. The token work exists so that every glyph on
 /// screen traces back to the Paper export — using `rune::tok::type_` here would
 /// quietly reintroduce a second scale.
@@ -25,6 +34,16 @@ pub fn body_style() -> TextStyle {
     TextStyle::new(size::BODY, f32::from(weight::REGULAR)).lh(leading::UI)
 }
 
+/// For a thing the person is meant to copy verbatim: a URL, a command, a
+/// token. Monospace because a proportional font makes `l` and `1` the same
+/// shape, and somebody is going to read this one character at a time.
+#[must_use]
+pub fn mono_style() -> TextStyle {
+    TextStyle::new(size::LABEL, f32::from(weight::REGULAR))
+        .lh(leading::UI)
+        .mono()
+}
+
 #[must_use]
 pub fn ui_style() -> TextStyle {
     TextStyle::new(size::UI, f32::from(weight::MEDIUM)).lh(leading::UI)
@@ -33,6 +52,22 @@ pub fn ui_style() -> TextStyle {
 #[must_use]
 pub fn title_style() -> TextStyle {
     TextStyle::new(size::TITLE, f32::from(weight::SEMIBOLD)).lh(leading::TITLE)
+}
+
+/// What names the page you are on.
+///
+/// **A size up from a section title, and tighter.** At 20px the heading sat
+/// in the same register as the cards under it and the screen had no entry
+/// point; the reference tools all open with a large, quiet word. Tracking
+/// comes in because large type set at default spacing reads loose.
+#[must_use]
+pub fn page_style() -> TextStyle {
+    // **Medium, not semibold.** At this size semibold reads as a shout; the
+    // tools we are measuring against all set their page title in a regular
+    // or medium weight and let the size do the work.
+    TextStyle::new(size::DISPLAY, f32::from(weight::MEDIUM))
+        .lh(leading::DISPLAY)
+        .tracking(-0.02)
 }
 
 /// Bridge a token colour into Rune's.
@@ -59,16 +94,52 @@ pub enum Emphasis {
     Secondary,
     /// Present but quiet — toolbar and menu actions.
     Ghost,
+    /// Destructive. The one action a person should not take by accident.
+    ///
+    /// Filled rather than outlined, because the thing that makes a delete
+    /// safe is being unmistakable at a glance — and `reject` against
+    /// `on_accent` is the only pair in the palette that cannot be read as
+    /// ordinary furniture.
+    Danger,
 }
 
 /// A button. `key` is required because Rune needs stable identity across frames
 /// for motion and accessibility to work.
 #[must_use]
 pub fn button(key: &str, label: &str, emphasis: Emphasis, p: Palette) -> El {
+    build(key, label, None, emphasis, p)
+}
+
+/// [`button`] with an icon before its label.
+///
+/// A second function rather than an `Option<&Icon>` on [`button`]: the dozens
+/// of plain buttons in the product would all have to pass `None`, and an
+/// argument that is almost always absent is an argument nobody reads.
+#[must_use]
+pub fn button_icon(
+    key: &str,
+    label: &str,
+    icon: &'static rune::Icon,
+    emphasis: Emphasis,
+    p: Palette,
+) -> El {
+    build(key, label, Some(icon), emphasis, p)
+}
+
+fn build(
+    key: &str,
+    label: &str,
+    icon: Option<&'static rune::Icon>,
+    emphasis: Emphasis,
+    p: Palette,
+) -> El {
     let (fill, fg, border) = match emphasis {
         Emphasis::Primary => (c(p.accent), c(p.on_accent), None),
         Emphasis::Secondary => (c(p.panel), c(p.text), Some(c(p.line_strong))),
         Emphasis::Ghost => (clear(), c(p.text_dim), None),
+        // White rather than `on_accent`: `on_accent` is the dark green the
+        // accent is read against, and it disappears on crimson.
+        Emphasis::Danger => (c(p.reject), rune::Color::srgba_u8(255, 255, 255, 255), None),
     };
 
     let mut b = row()
@@ -78,10 +149,16 @@ pub fn button(key: &str, label: &str, emphasis: Emphasis, p: Palette) -> El {
         .focusable(true)
         .center()
         .h(28.0)
-        .px(space::S5)
+        // A touch tighter with an icon: the glyph's own sidebearing reads as
+        // padding, so the same number looks wider on an icon button.
+        .px(if icon.is_some() { space::S4 } else { space::S5 })
+        .gap(space::S3)
         .radius(radius::CONTROL)
-        .fill(fill)
-        .child(text(label).font(body_style()).color(fg));
+        .fill(fill);
+    if let Some(glyph) = icon {
+        b = b.child(rune::icon(glyph, 13.0).color(fg));
+    }
+    b = b.child(text(label).font(body_style()).color(fg));
 
     if let Some(stroke) = border {
         b = b.border(1.0, stroke);
@@ -89,21 +166,102 @@ pub fn button(key: &str, label: &str, emphasis: Emphasis, p: Palette) -> El {
     b
 }
 
-/// A text field. `value` empty means the placeholder shows — the caller decides
-/// which, because only the caller knows whether the field is really empty.
+/// How long a copy confirmation stays up.
+///
+/// Long enough to read without looking for it, short enough that the button
+/// is back to saying what it does before you want it again. A confirmation
+/// that lingers becomes a label.
+pub const COPIED_FOR: f64 = 1.8;
+
+/// The button on anything copyable, in one of its two states.
+///
+/// **It changes rather than announcing.** A toast in the corner makes you
+/// look away from the thing you just clicked to find out whether the click
+/// worked; the answer belongs on the control. The check is `accept` because
+/// that is the palette's word for "this went well", and it comes from the
+/// icon registry like every other glyph (`AGENTS.md`).
 #[must_use]
-pub fn field(key: &str, value: &str, placeholder: &str, focused: bool, p: Palette) -> El {
-    let showing_placeholder = value.is_empty();
-    let shown = if showing_placeholder {
-        placeholder
+pub fn copy_button(key: &str, copied: bool, p: Palette) -> El {
+    let (label, tone) = if copied {
+        ("Copied", p.accept)
     } else {
-        value
+        ("Copy", p.text_dim)
     };
-    let fg = if showing_placeholder {
-        p.text_faint
-    } else {
-        p.text
-    };
+    let mut b = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .center()
+        .h(28.0)
+        .gap(space::S3)
+        .px(space::S4)
+        .radius(radius::CONTROL)
+        .fill(clear());
+    if copied {
+        b = b.child(rune::icon(&crate::icon::CONFIRM, 14.0).color(c(tone)));
+    }
+    b.child(text(label.to_owned()).font(body_style()).color(c(tone)))
+}
+
+/// The bare text input, styled. **The caller binds it** with `.on_edit(..)`
+/// and `.on_submit(..)`, then wraps it in [`field_shell`].
+///
+/// # Two functions, because one of them was a silent bug
+///
+/// The first version returned the bordered well with the input *inside* it, so
+/// the caller's `.on_edit(..)` landed on the wrapper — a plain row with no
+/// input spec, where that builder does nothing at all. No error, no warning:
+/// the dialog drew a field, focused it, and dropped every keystroke. Handing
+/// the input back directly makes the binding land on the only element that
+/// can hold it.
+#[must_use]
+pub fn input(edit: &rune::TextEdit, placeholder: &str, p: Palette) -> El {
+    rune::text_input(edit, body_style())
+        .key("input")
+        .focusable(true)
+        .single_line()
+        .grow(1.0)
+        .color(c(p.text))
+        .caret_color(c(p.accent))
+        .placeholder(placeholder.to_owned(), c(p.text_faint))
+}
+
+/// The well an [`input`] sits in: fill, hairline, and the ring that says where
+/// typing goes.
+///
+/// Focus used to be a one-pixel colour change on the border, which on a dark
+/// panel is almost invisible. A focused field now carries a ring *outside* its
+/// border, the way every platform draws one.
+#[must_use]
+pub fn field_shell(key: &str, p: Palette, input: El) -> El {
+    row()
+        .key(key)
+        .center_y()
+        .h(32.0)
+        .px(space::S4)
+        .grow(1.0)
+        .radius(radius::CONTROL)
+        .fill(c(p.well))
+        .border(1.0, c(p.line_strong))
+        .focus_ring_for("input", 2.0, 1.0, c(p.accent))
+        .focus_ring_radius(radius::CONTROL + 1.0)
+        .child(input)
+}
+
+/// A field as a **picture** of one, for the gallery screens that document the
+/// design system.
+///
+/// Those screens are renders of what a control looks like in each state, not
+/// working controls — F-2 shows an empty field beside a focused one, and
+/// neither is attached to anything. Keeping them separate is what lets
+/// [`field`] be a real input without the gallery needing ten `TextEdit`s it
+/// would never read.
+#[must_use]
+pub fn field_static(key: &str, value: &str, placeholder: &str, focused: bool, p: Palette) -> El {
+    let empty = value.is_empty();
+    let shown = if empty { placeholder } else { value };
+    let fg = if empty { p.text_faint } else { p.text };
     let stroke = if focused { p.accent } else { p.line_strong };
 
     row()

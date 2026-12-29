@@ -87,6 +87,13 @@ impl Call {
         Self::new(host, "DELETE", path)
     }
 
+    /// Renaming is a `PATCH`, and until the dashboard needed one the harness
+    /// could not make the request at all — which is part of why ten routes
+    /// reached production untested.
+    pub(crate) fn patch(host: &'static str, path: impl Into<String>) -> Self {
+        Self::new(host, "PATCH", path)
+    }
+
     fn new(host: &'static str, method: &'static str, path: impl Into<String>) -> Self {
         Self {
             host,
@@ -238,6 +245,29 @@ pub(crate) fn token_for(cookie: &str) -> String {
 }
 
 /// A value unique within one test run, for addresses and names.
+/// A valid resource id, different on every run.
+///
+/// **Not a constant.** These tests write to a database that outlives them, so
+/// a hardcoded id passes once and then collides with its own leftovers — which
+/// is exactly how the three idempotency tests went green here and red in CI.
+/// The shape has to be real, because the route ignores anything that is not
+/// one of our ids and mints its own instead.
+pub(crate) fn fresh_id(prefix: &str) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    // Crockford base32, as `crates/ids` emits: 26 characters after the prefix.
+    const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos() as u128
+        + u128::from(COUNTER.fetch_add(1, Ordering::Relaxed));
+    let body: String = (0..26)
+        .map(|i| ALPHABET[((n >> (i * 5)) & 0x1f) as usize] as char)
+        .collect();
+    format!("{prefix}_{body}")
+}
+
 pub(crate) fn unique() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};

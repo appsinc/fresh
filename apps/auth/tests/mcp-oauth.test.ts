@@ -684,12 +684,30 @@ describe("the sign-in screen", () => {
       // reads it back to resume `authorize`. Without it the callback creates a
       // session and stops, leaving the agent waiting on a code that never
       // comes — a failure a 303 to the right host looks perfectly fine in.
-      const { rows } = await db.pool.query<{ value: string }>(
-        `SELECT value FROM verification ORDER BY "createdAt" DESC LIMIT 1`,
-      );
-      expect(rows[0]?.value, "the state record must carry the request").toContain(
-        `client_id=${client.client_id}`,
-      );
+      // **The redirect is the easy half.** What has to be true as well is that
+      // the authorization request rides across the provider round trip, so the
+      // callback can resume `authorize` and hand the agent its code. Without
+      // it the callback creates a session and stops, leaving the agent waiting
+      // on a code that never comes — a failure a 303 to the right host looks
+      // perfectly fine in.
+      //
+      // It rides on `callbackURL`. It used to ride in the state's
+      // `serverContext`, put there by the provider plugin's `before` hook —
+      // until core's `/sign-in/social` began validating its body against a
+      // schema that does not know `oauth_query` and stripping the field, so
+      // the hook stopped matching and nothing errored.
+      const { rows } = await db.pool.query<{ value: string }>(`SELECT value FROM verification`);
+      // Matched on *this* client: both providers run against one schema, so
+      // taking the first resume URL finds whichever test ran before.
+      const resumed = rows
+        .map((row) => JSON.parse(row.value) as { callbackURL?: string })
+        .map((state) => state.callbackURL ?? "")
+        .filter((url) => url.includes("/agent/resume"))
+        .map((url) => new URL(url).searchParams.get("oauth_query") ?? "")
+        .find((query) => new URLSearchParams(query).get("client_id") === client.client_id);
+
+      expect(resumed, "no state record came back to /agent/resume for this client").toBeTruthy();
+      expect(resumed, "and it must still be signed").toContain("sig=");
     });
   }
 
@@ -915,6 +933,48 @@ describe("the requests this Worker makes to better-auth", () => {
  * tightening would break sign-in for every user on every launch, and nothing
  * else here would notice.
  */
+describe("coming back from a provider", () => {
+  /** The signed query the sign-in page carries, for a fresh client. */
+  async function signedFor(clientId: string): Promise<string> {
+    const authorized = await fetchWorker(new Request(authorizeUrl(clientId)));
+    const url = new URL(authorized.headers.get("location")!, AUTH_URL);
+    const page = await fetchWorker(
+      new Request(`${AUTH_URL}/agent/sign-in${url.search}`, { headers: { accept: "text/html" } }),
+    );
+    expect(page.status).toBe(200);
+    return hiddenQuery(await page.text());
+  }
+
+  it("resumes the authorization request it was given", async () => {
+    const { body: client } = await register({ client_name: "Resume harness" });
+    const query = await signedFor(client.client_id!);
+
+    const resumed = await fetchWorker(
+      new Request(`${AUTH_URL}/agent/resume?oauth_query=${encodeURIComponent(query)}`),
+    );
+    expect(resumed.status).toBe(302);
+
+    const target = new URL(resumed.headers.get("location")!);
+    expect(target.pathname).toBe("/api/auth/oauth2/authorize");
+    expect(target.searchParams.get("client_id")).toBe(client.client_id);
+  });
+
+  it("refuses a request that Fresh did not sign", async () => {
+    // Otherwise this is an open redirect into `authorize` with whatever
+    // parameters somebody put in a link.
+    const forged = new URLSearchParams({
+      response_type: "code",
+      client_id: "whatever",
+      redirect_uri: "https://evil.test/callback",
+    });
+    const refused = await fetchWorker(
+      new Request(`${AUTH_URL}/agent/resume?oauth_query=${encodeURIComponent(forged.toString())}`),
+    );
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    expect(refused.headers.get("location")).toBeNull();
+  });
+});
+
 describe("a native client that binds a different port than it registered", () => {
   it("authorizes and exchanges on the port it actually bound", async () => {
     const email = await account("ephemeral-port@example.test");

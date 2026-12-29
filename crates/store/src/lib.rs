@@ -15,15 +15,24 @@
 mod comment;
 mod file;
 mod folder;
+mod page;
 mod share;
+mod sql;
 
 pub use comment::{Comment, create_comment, list_comments, resolve_comment};
 pub use file::{
-    File, Owner, create_file, delete_file, get_file, list_files, move_file, rename_file,
-    restore_file,
+    File, Owner, create_file, delete_file, get_file, get_file_including_deleted,
+    list_deleted_files, list_files, move_file, rename_file, restore_file, search_files,
+    start_workspace,
 };
-pub use folder::{Folder, create_folder, folder_belongs_to, list_folders};
-pub use share::{ShareLink, create_share_link, resolve_share_link, revoke_share_link};
+pub use folder::{
+    Folder, create_folder, delete_folder, folder_belongs_to, get_folder, list_folders,
+    rename_folder,
+};
+pub use page::{FilePage, Paged, page_files};
+pub use share::{
+    ShareLink, create_share_link, resolve_share_link, resolve_share_target, revoke_share_link,
+};
 
 /// Anything that can go wrong talking to the database, plus the two product
 /// outcomes that are not errors in Postgres's eyes but are in ours.
@@ -35,6 +44,11 @@ pub enum StoreError {
     NotFound,
     /// The move or the write would place a row somewhere its owner forbids.
     Forbidden,
+    /// An argument the caller supplied cannot be read — today only a page
+    /// cursor. **Refused rather than ignored**: a cursor silently treated as
+    /// "start again" sends a caller round the same first page forever, which
+    /// presents as a working loop rather than as an error.
+    Invalid(&'static str),
     Database(tokio_postgres::Error),
 }
 
@@ -49,6 +63,7 @@ impl core::fmt::Display for StoreError {
         match self {
             Self::NotFound => write!(f, "not found"),
             Self::Forbidden => write!(f, "not allowed"),
+            Self::Invalid(what) => write!(f, "`{what}` cannot be read"),
             Self::Database(e) => write!(f, "database: {e}"),
         }
     }

@@ -212,11 +212,23 @@ fn workspace() -> crate::api::Workspace {
         me: crate::api::Me {
             name: Some("Puru Dahal".to_owned()),
             workspace: Some("Puru's workspace".to_owned()),
+            plan: Some("Free".to_owned()),
+            email: Some("puru@dahal.me".to_owned()),
+            workspace_id: Some("org_1".to_owned()),
         },
-        projects: vec![crate::api::Project {
-            id: "fold_1".to_owned(),
-            name: "Drafts".to_owned(),
-        }],
+        // Two, not one: with a single project a file's menu can only ever
+        // offer *Move out*, and a capture of it would be evidence that the
+        // *Move to* branch draws when it has never been drawn.
+        projects: vec![
+            crate::api::Project {
+                id: "fold_1".to_owned(),
+                name: "Drafts".to_owned(),
+            },
+            crate::api::Project {
+                id: "fold_2".to_owned(),
+                name: "Checkout flow".to_owned(),
+            },
+        ],
         files: ["Inventive quartz", "Unique zenith", "Optimistic castle"]
             .iter()
             .enumerate()
@@ -224,17 +236,42 @@ fn workspace() -> crate::api::Workspace {
                 id: format!("file_{i}"),
                 name: (*name).to_owned(),
                 project: Some("fold_1".to_owned()),
+                // Fixed, never `now()`: a capture whose text changes with the
+                // clock is a capture that can never be diffed.
+                updated_at: 1_798_000_000 - (i as u64 * 7_200),
             })
             .collect(),
     }
 }
 
-/// D-06, from a workspace: the destination sign-in does *not* land on (D-086).
+/// D-06, from a workspace. **Where sign-in lands** (D-087).
 pub(crate) fn scene_home(s: &mut State) {
     s.signin = false;
-    s.workspace = workspace();
+    // Through `snapshot`, not straight at `workspace`: that field is derived
+    // from the fold now (D-093), and anything that refolds would wipe a scene
+    // that had written it directly.
+    s.snapshot(workspace());
     s.file = s.workspace.files.first().cloned();
     s.place = crate::Place::Dashboard;
+    // Fixed, so `Edited` reads the same in every capture forever.
+    s.now = 1_798_010_000;
+    // `Shared with` draws the workspace's members on every row.
+    s.members = vec![
+        crate::team::Member {
+            id: "usr_fixture_1".to_owned(),
+            name: "Puru Dahal".to_owned(),
+            email: "puru@dahal.me".to_owned(),
+            role: "owner".to_owned(),
+            role_label: "Owner".to_owned(),
+        },
+        crate::team::Member {
+            id: "usr_fixture_2".to_owned(),
+            name: "Maya Krishnan".to_owned(),
+            email: "maya@dahal.me".to_owned(),
+            role: "admin".to_owned(),
+            role_label: "Can edit".to_owned(),
+        },
+    ];
 }
 
 /// The same screen for an account whose project has nothing in it.
@@ -244,13 +281,141 @@ pub(crate) fn scene_home_empty(s: &mut State) {
     s.file = None;
 }
 
+/// **D-06a** — the workspace switcher, open, with somewhere else to go.
+pub(crate) fn scene_switcher(s: &mut State) {
+    scene_home(s);
+    s.memberships = vec![
+        crate::auth::Membership {
+            id: "org_1".to_owned(),
+            name: "Puru's workspace".to_owned(),
+            role: "owner".to_owned(),
+        },
+        crate::auth::Membership {
+            id: "org_2".to_owned(),
+            name: "Payments team".to_owned(),
+            role: "member".to_owned(),
+        },
+    ];
+    s.menu = Some(crate::manage::Menu::Workspace);
+}
+
+/// **D-06b** — one file chosen, with what can be done to it.
+pub(crate) fn scene_selection(s: &mut State) {
+    scene_home(s);
+    s.workspace.projects.push(crate::api::Project {
+        id: "fold_2".to_owned(),
+        name: "Product".to_owned(),
+    });
+    s.selection = s.workspace.files.first().map(|f| f.id.clone());
+}
+
+/// **D-07** — the same files as a table.
+pub(crate) fn scene_list(s: &mut State) {
+    scene_home(s);
+    s.list = true;
+}
+
+/// **D-12** — the trash, with the retention banner and a way back.
+pub(crate) fn scene_archive(s: &mut State) {
+    scene_home(s);
+    s.shelf = crate::manage::Shelf::Archive;
+    s.archive = vec![crate::api::FileRow {
+        id: "file_9".to_owned(),
+        name: "Old pricing page".to_owned(),
+        project: None,
+        updated_at: 1_797_000_000,
+    }];
+}
+
+/// **D-10** — a search, and what it matched.
+pub(crate) fn scene_search(s: &mut State) {
+    scene_home(s);
+    let found = s.workspace.files.first().cloned().into_iter().collect();
+    s.found = Some(("quartz".to_owned(), found));
+}
+
+/// **D-61** — the account, reached from the rail.
+pub(crate) fn scene_settings(s: &mut State) {
+    scene_home(s);
+    s.place = crate::Place::Settings;
+}
+
+/// **D-14** — members and seats, reached from the rail's invite card.
+pub(crate) fn scene_invite(s: &mut State) {
+    scene_home(s);
+    s.place = crate::Place::Invite;
+}
+
+/// The table ordered by name instead of by time.
+pub(crate) fn scene_sorted(s: &mut State) {
+    scene_list(s);
+    s.sort_by(crate::manage::Sort::Name);
+}
+
+/// The rail's account menu, open.
+pub(crate) fn scene_account(s: &mut State) {
+    scene_home(s);
+    s.menu = Some(crate::manage::Menu::Account);
+}
+
+/// A file's context menu, where a right-click on the first card opens it.
+///
+/// The point is the card's own, so the capture shows the menu where a person
+/// would actually have put it rather than floating in the corner.
+pub(crate) fn scene_menu_file(s: &mut State) {
+    scene_home(s);
+    let id = s.workspace.files[0].id.clone();
+    s.open_context(crate::manage::Menu::File(
+        id,
+        crate::manage::At::Point([420.0, 300.0, 0.0, 0.0]),
+    ));
+}
+
+/// A project's menu, from the rail.
+pub(crate) fn scene_menu_project(s: &mut State) {
+    scene_home(s);
+    let id = s.workspace.projects[0].id.clone();
+    s.open_context(crate::manage::Menu::Project(
+        id,
+        crate::manage::At::Point([120.0, 300.0, 0.0, 0.0]),
+    ));
+}
+
+/// The menu the empty space behind the files opens.
+pub(crate) fn scene_menu_background(s: &mut State) {
+    scene_home(s);
+    s.open_context(crate::manage::Menu::Background(crate::manage::At::Point([
+        700.0, 480.0, 0.0, 0.0,
+    ])));
+}
+
+/// The trash's one-item menu.
+pub(crate) fn scene_menu_archived(s: &mut State) {
+    scene_archive(s);
+    let id = s.archive[0].id.clone();
+    s.open_context(crate::manage::Menu::Archived(
+        id,
+        crate::manage::At::Point([520.0, 300.0, 0.0, 0.0]),
+    ));
+}
+
+/// Naming a project, in the modal every name is typed into.
+pub(crate) fn scene_naming(s: &mut State) {
+    scene_home(s);
+    s.ask(crate::manage::Prompt::NewProject);
+    s.prompt_field.text = "Marketing".to_owned();
+}
+
 /// The editor on a named file — where sign-in actually lands.
 ///
 /// The name is the server's (D-086), so the tab says which document this is
 /// rather than the fixture's `Checkout flow` on every capture.
 pub(crate) fn scene_file(s: &mut State) {
     scene_live(s);
-    s.workspace = workspace();
+    // Through `snapshot`, not straight at `workspace`: that field is derived
+    // from the fold now (D-093), and anything that refolds would wipe a scene
+    // that had written it directly.
+    s.snapshot(workspace());
     s.file = s.workspace.files.first().cloned();
 }
 
@@ -304,6 +469,9 @@ macro_rules! scenes {
                 (|s: &mut State| {
                     s.splash_on = false;
                     s.signin = false;
+                    // A capture must never read the keychain. See the light
+                    // arm below and `shell_tests::the_extra_scenes_select_their_mode`.
+                    s.auth_auto = false;
                     s.screen = $i;
                     s.theme = crate::theme::Theme::Dark;
                 }) as fn(&mut State),
@@ -313,6 +481,14 @@ macro_rules! scenes {
                 (|s: &mut State| {
                     s.splash_on = false;
                     s.signin = false;
+                    // **`--scene` runs the bare, unsigned `target/debug/desktop`,
+                    // and launching it called `resume`, which reads the refresh
+                    // token out of the keychain.** An unsigned binary is re-signed
+                    // ad hoc on every build, so macOS can never match a stored ACL
+                    // and "Always Allow" does not stick: taking the goldens asked
+                    // for the login password 128 times. Only the splash and
+                    // sign-in scenes ever cleared this; the other 128 did not.
+                    s.auth_auto = false;
                     s.screen = $i;
                     s.theme = crate::theme::Theme::Light;
                 }) as fn(&mut State),
@@ -438,6 +614,20 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "live-file" => scene_file,
     "home" => scene_home,
     "home-empty" => scene_home_empty,
+    "home-switcher" => scene_switcher,
+    "home-selection" => scene_selection,
+    "home-list" => scene_list,
+    "home-archive" => scene_archive,
+    "home-search" => scene_search,
+    "home-naming" => scene_naming,
+    "home-settings" => scene_settings,
+    "home-invite" => scene_invite,
+    "home-account" => scene_account,
+    "home-sorted" => scene_sorted,
+    "home-menu-file" => scene_menu_file,
+    "home-menu-project" => scene_menu_project,
+    "home-menu-bg" => scene_menu_background,
+    "home-menu-archived" => scene_menu_archived,
 ];
 
 /// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
@@ -447,4 +637,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 40;
+pub(crate) const EXTRA_SCENES: usize = 68;

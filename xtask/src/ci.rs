@@ -225,12 +225,55 @@ fn orphaned_suites(ci: &str, justfile: &str) -> Vec<String> {
     out
 }
 
+/// Integration suites `just test-live` does not name.
+///
+/// `cargo test --test <name>` is an allow-list. A new file in
+/// `apps/api/tests/` therefore runs **nowhere**, and the run still prints `ok`
+/// — just with fewer tests in it. Splitting `live.rs` dropped eight tests that
+/// way, and the only tell was the count, which nothing was checking.
+fn unnamed_integration_suites(root: &Path, justfile: &str) -> Vec<String> {
+    let manifest = std::fs::read_to_string(root.join("apps/api/Cargo.toml")).unwrap_or_default();
+    let dir = root.join("apps/api/tests");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return vec![format!("{} is unreadable", dir.display())];
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let Some(name) = path.file_stem().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !justfile.contains(&format!("--test {name}")) {
+            out.push(format!(
+                "apps/api/tests/{name}.rs is never run — `just test-live` names its \
+                 suites with `--test`, so add `--test {name}` or the file is dead"
+            ));
+        }
+        // And the other direction. These suites need `wrangler dev`, which
+        // `just test` has no business starting, so each needs `test = false`
+        // to stay out of `cargo test --workspace`. Without it the suite passes
+        // on a laptop that happens to have `just dev-up` running and fails in
+        // CI's container — which is how `manage.rs` reached Linux broken.
+        if !manifest.contains(&format!("name = \"{name}\"")) {
+            out.push(format!(
+                "apps/api/tests/{name}.rs has no [[test]] entry with `test = false` \
+                 in apps/api/Cargo.toml, so `just test` runs it without a live stack"
+            ));
+        }
+    }
+    out
+}
+
 pub(crate) fn check_no_orphaned_suites(root: &Path) -> Result<(), Vec<String>> {
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
         .map_err(|e| vec![format!("ci.yml: {e}")])?;
     let justfile = std::fs::read_to_string(root.join("justfile"))
         .map_err(|e| vec![format!("justfile: {e}")])?;
-    let problems = orphaned_suites(&ci, &justfile);
+    let mut problems = orphaned_suites(&ci, &justfile);
+    problems.extend(unnamed_integration_suites(root, &justfile));
     if problems.is_empty() {
         Ok(())
     } else {

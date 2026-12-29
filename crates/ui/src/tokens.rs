@@ -53,6 +53,7 @@ pub struct Palette {
     pub panel: Color,
     pub raised: Color,
     pub reject: Color,
+    pub shadow: Color,
     pub text: Color,
     pub text_dim: Color,
     pub text_faint: Color,
@@ -73,6 +74,7 @@ impl Palette {
         panel: Color::rgba(28, 28, 31, 255),
         raised: Color::rgba(46, 46, 51, 255),
         reject: Color::rgba(194, 14, 77, 255),
+        shadow: Color::rgba(0, 0, 0, 102),
         text: Color::rgba(236, 237, 238, 255),
         text_dim: Color::rgba(161, 161, 170, 255),
         text_faint: Color::rgba(113, 113, 122, 255),
@@ -92,6 +94,7 @@ impl Palette {
         panel: Color::rgba(250, 250, 250, 255),
         raised: Color::rgba(255, 255, 255, 255),
         reject: Color::rgba(163, 9, 61, 255),
+        shadow: Color::rgba(17, 24, 28, 36),
         text: Color::rgba(17, 24, 28, 255),
         text_dim: Color::rgba(82, 82, 91, 255),
         text_faint: Color::rgba(142, 142, 150, 255),
@@ -172,6 +175,7 @@ pub mod radius {
 pub mod container {
     pub const INSPECTOR: f32 = 264.0;
     pub const RAIL: f32 = 240.0;
+    pub const RAIL_DOCK: f32 = 210.0;
     pub const TOOLRAIL: f32 = 48.0;
     pub const TOPBAR: f32 = 48.0;
 }

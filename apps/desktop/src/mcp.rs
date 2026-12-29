@@ -66,10 +66,43 @@ struct Shared {
     inbox: Vec<Op>,
 }
 
+/// What one request needs loaded, from its own text.
+///
+/// A malformed body plans nothing, and `handle_text` below answers it with
+/// the parse error it deserves — parsing twice is cheaper than threading a
+/// half-parsed request through two layers.
+fn requested(request: &str) -> mcp::workspace::Load {
+    let Ok(body) = serde_json::from_str::<serde_json::Value>(request) else {
+        return mcp::workspace::Load::default();
+    };
+    if body.get("method").and_then(serde_json::Value::as_str) != Some("tools/call") {
+        return mcp::workspace::Load::default();
+    }
+    let params = body.get("params");
+    let Some(name) = params
+        .and_then(|p| p.get("name"))
+        .and_then(serde_json::Value::as_str)
+    else {
+        return mcp::workspace::Load::default();
+    };
+    let args = params
+        .and_then(|p| p.get("arguments"))
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    mcp::workspace::plan(name, &args)
+}
+
 /// A handle to the local document, cloneable across transports and threads.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LocalDoc {
     shared: Arc<Mutex<Shared>>,
+    /// The workspace half of the surface (D-094).
+    ///
+    /// On the same handle because an agent sees **one** server: a transport
+    /// that had to be given two would be a transport that could be given one,
+    /// and the file tools would quietly be missing over stdio but present
+    /// over HTTP.
+    workspace: crate::mcp_workspace::LocalWorkspace,
 }
 
 impl LocalDoc {
@@ -125,9 +158,18 @@ impl LocalDoc {
     /// second request interleaving between replay and stage would build its
     /// document from a log that is about to change underneath it.
     pub(crate) fn handle(&self, request: &str) -> Option<String> {
+        // Taken before the document lock, and never while holding it: the UI
+        // thread publishes into the workspace and drains the document, so
+        // taking the two in different orders on different threads is the
+        // deadlock this ordering rules out.
+        // **The transport decides what to load, from the call alone.** Same
+        // function the Worker runs (`mcp::workspace::plan`), so neither side
+        // keeps its own idea of which rows a tool needs.
+        let want = requested(request);
+        let view = self.workspace.view(&want);
         let mut shared = self.lock();
 
-        let mut server = Server::new(LogHost::replay(&shared.ops, AGENT_ACTOR));
+        let mut server = Server::with_workspace(LogHost::replay(&shared.ops, AGENT_ACTOR), view);
         let reply = server.handle_text(request);
 
         let staged = server.host_mut().take_pending();
@@ -135,7 +177,31 @@ impl LocalDoc {
             shared.ops.extend_from_slice(&staged);
             shared.inbox.extend_from_slice(&staged);
         }
+        drop(shared);
+        let (_, view) = server.into_parts();
+        self.workspace.commit(view);
         reply
+    }
+
+    /// Publish what the dashboard is showing, so the agent reads it.
+    ///
+    /// Called from the UI thread after every refold. See
+    /// `mcp_workspace::LocalWorkspace::publish`.
+    pub(crate) fn publish(
+        &self,
+        memberships: &[crate::auth::Membership],
+        plan: Option<&str>,
+        current: Option<&str>,
+        workspace: &crate::api::Workspace,
+        archive: &[crate::api::FileRow],
+    ) {
+        self.workspace
+            .publish(memberships, plan, current, workspace, archive);
+    }
+
+    /// Workspace commands the agent staged, taken once by the UI thread.
+    pub(crate) fn commands(&self) -> Vec<mcp::workspace::Command> {
+        self.workspace.drain()
     }
 
     /// How many ops the log holds. For tests and diagnostics.
@@ -351,19 +417,32 @@ fn serve_connection(mut stream: TcpStream, doc: &LocalDoc) -> std::io::Result<()
 /// HTTP failing to bind is **not** fatal — a second editor already holds the
 /// port, and the right outcome is one working editor without MCP rather than no
 /// editor at all.
-pub(crate) fn serve(doc: &LocalDoc) {
-    match bind(PORT) {
+pub(crate) fn serve(doc: &LocalDoc) -> bool {
+    let http = match bind(PORT) {
         Ok(listener) => {
             let doc = doc.clone();
             std::thread::spawn(move || serve_http(&listener, &doc));
+            true
         }
-        Err(e) => eprintln!("local MCP: port {PORT} is unavailable ({e}); HTTP transport is off"),
-    }
+        Err(e) => {
+            eprintln!("local MCP: port {PORT} is unavailable ({e}); HTTP transport is off");
+            false
+        }
+    };
 
     if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         let doc = doc.clone();
         std::thread::spawn(move || serve_stdio(&doc));
     }
+    // **Returned rather than logged only.** The Agent page says whether an
+    // agent on this Mac can reach us, and a page that read the intent rather
+    // than the outcome would claim a connection that does not exist.
+    http
+}
+
+/// Where a harness on this Mac points, when the HTTP transport is up.
+pub(crate) fn local_url() -> String {
+    format!("http://127.0.0.1:{PORT}")
 }
 
 #[cfg(test)]
