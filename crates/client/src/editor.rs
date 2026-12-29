@@ -129,9 +129,28 @@ impl Editor {
             // Keep our lamport ahead of anything we have seen, so our next edit
             // sorts after it rather than mysteriously losing to it.
             self.clock = self.clock.max(op.stamp().lamport);
+            // **And our counter ahead of any id we already minted.** A session
+            // that reopens a document it wrote earlier starts its counter at
+            // one, so the ids it is about to mint are the ids already in the
+            // document -- and an `InsertNode` carrying an existing id does not
+            // fail, it replaces. That destroyed a real file: the page a
+            // migration created took the first frame's id, and with it the
+            // frame's tag, name, class and the theme variables on it.
+            self.observe(op.node());
             self.document.apply(op);
         }
         self.prune_selection();
+    }
+
+    /// Push the id counter past `node` when it is one of ours.
+    ///
+    /// Only ours: another actor occupies the low bits of every id it can
+    /// produce, so its counter can never collide with this one's, and jumping
+    /// for it would waste the range for nothing.
+    fn observe(&mut self, node: NodeId) {
+        if node & 0xFFFF_FFFF == u64::from(self.actor) {
+            self.next = self.next.max((node >> 32) + 1);
+        }
     }
 
     /// Run a command.
@@ -611,3 +630,7 @@ fn rewrite(ops: &[Op], remap: &[(NodeId, NodeId)]) -> Vec<Op> {
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "editor_id_tests.rs"]
+mod editor_id_tests;
