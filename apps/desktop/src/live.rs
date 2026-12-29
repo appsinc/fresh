@@ -72,6 +72,28 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
             s.edits += 1;
             Some(Handled::Commit)
         }
+        // Zoom, on the keys every editor uses. There is no wheel handler to
+        // hang this on: Rune's scroll is a scroll container's, and the canvas
+        // is one element owning a custom draw.
+        Key::Text(c) if c == "+" || c == "=" => {
+            let (w, h) = s.canvas_slot;
+            s.zoom_at(1.0, w / 2.0, h / 2.0);
+            Some(Handled::Commit)
+        }
+        Key::Text(c) if c == "-" || c == "_" => {
+            let (w, h) = s.canvas_slot;
+            s.zoom_at(-1.0, w / 2.0, h / 2.0);
+            Some(Handled::Commit)
+        }
+        // `0` is 100% and `1` fits the page, which is what every editor binds.
+        Key::Text(c) if c == "0" => {
+            s.zoom_reset();
+            Some(Handled::Commit)
+        }
+        Key::Text(c) if c == "1" => {
+            s.zoom_to_fit();
+            Some(Handled::Commit)
+        }
         // Swap the instance to the document's other component. Two components
         // in the seed, so this is a toggle; picking from a list is D-26's.
         Key::Text(c) if c.eq_ignore_ascii_case("s") => {
@@ -230,6 +252,8 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             s.file.as_ref().map_or("Untitled", |f| f.name.as_str()),
             &status(s, p, &size, breakpoint),
             crate::tools::dock(s.tool, p),
+            s.rail_open,
+            s.view.zoom,
         ))
 }
 

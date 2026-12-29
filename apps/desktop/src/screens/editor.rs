@@ -55,7 +55,7 @@ pub(super) fn left_rail(p: Palette, editor: &Editor, file: &str) -> El {
     rail(
         p,
         vec![
-            rail_header("file", file, p),
+            rail_header("file", file, p).on_press(|st: &mut crate::State| st.toggle_rail()),
             // The three panels the rail can show. Design is the only one built;
             // the other two are D-26 and D-27 and are not pretended to work.
             rail_tabs(
@@ -271,6 +271,7 @@ pub(super) fn node_selected(p: Palette) -> El {
                     &crate::document::seeded(),
                     NO_FOCUS,
                     doc::Active::light(),
+                    1.0,
                 )),
         )
         .child(status_bar(p, "Saved 3 min ago"))
@@ -344,6 +345,7 @@ pub(super) fn with_panels(
                 &crate::document::seeded(),
                 NO_FOCUS,
                 doc::Active::light(),
+                1.0,
             )
         }));
 
@@ -480,7 +482,20 @@ pub(super) fn live_canvas(p: Palette, dock: El, empty: bool) -> El {
                     st.canvas_slot = (e.w, e.h);
                     tx.live_only();
                 })
-                .on_press(|st: &mut crate::State| st.press_canvas()),
+                .on_press(|st: &mut crate::State| st.press_canvas())
+                // **Drag with the hand pans.** Until this the hand was a tool
+                // you could pick that moved nothing, which is worse than one
+                // that is visibly unavailable.
+                .on_drag(
+                    |st: &mut crate::State, d: &mut rune::Drag, tx: &mut rune::Tx| {
+                        if st.tool == crate::tools::Tool::Hand {
+                            st.pan_by(d.dx, d.dy);
+                            // The view is `Live` state the compositor reads, so a
+                            // pan does not rebuild the element tree.
+                            tx.live_only();
+                        }
+                    },
+                ),
         )
         // **In the column, not floating over it.** D-16 draws the dock over
         // the canvas; Rune's overlay anchors to a side of a keyed element,
@@ -519,6 +534,8 @@ pub(crate) fn live(
     file: &str,
     status: &ui::chrome::Status<'_>,
     dock: El,
+    rail: bool,
+    zoom: f32,
 ) -> El {
     col()
         .key("live")
@@ -549,10 +566,14 @@ pub(crate) fn live(
                 .key("body")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(p, editor, file))
+                .children(if rail {
+                    vec![left_rail(p, editor, file)]
+                } else {
+                    vec![]
+                })
                 .child(live_canvas(p, dock, tree::rows(editor).is_empty()))
                 .child(super::inspector_panel::live_inspector(
-                    p, editor, field, active,
+                    p, editor, field, active, zoom,
                 )),
         )
         .child(ui::chrome::status_bar(p, status))

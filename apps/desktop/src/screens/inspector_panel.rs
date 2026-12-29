@@ -21,6 +21,7 @@ use ui::control::{Emphasis, body_style, button, ui_style};
 use ui::tokens::{Palette, space};
 
 use super::editor::kind_icon;
+use crate::inspector::Field;
 
 /// The inspector, reading the editor's selection.
 ///
@@ -28,9 +29,15 @@ use super::editor::kind_icon;
 /// cannot be wrong in an interesting way and this one was: the fixture printed
 /// `"Button · Primary"` while the tree beside it highlighted `Order summary`.
 /// Reading the selection makes that disagreement unrepresentable.
-pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize, active: doc::Active) -> El {
+pub(super) fn live_inspector(
+    p: Palette,
+    editor: &Editor,
+    field: usize,
+    active: doc::Active,
+    zoom: f32,
+) -> El {
     let Some(node) = editor.selection().key() else {
-        return page_inspector(p, editor, active);
+        return page_inspector(p, editor, active, zoom);
     };
     let name = editor
         .document()
@@ -62,7 +69,7 @@ pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize, active: 
     };
 
     let mut sections = vec![
-        inspector_top(p),
+        inspector_top(p, zoom),
         node_header(p, &name, node_kind),
         align_row(p),
         prop_header("pos-h", "Position", None, p),
@@ -71,7 +78,12 @@ pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize, active: 
         prop_header(
             "al-h",
             "Auto layout",
-            Some(ui::control::icon_cell("al-add", &ui::icon::ADD, false, p)),
+            Some(ui::chrome::unbuilt(ui::control::icon_cell(
+                "al-add",
+                &ui::icon::ADD,
+                false,
+                p,
+            ))),
             p,
         ),
         auto_layout_group(p, editor, node, active, field, offset),
@@ -103,9 +115,9 @@ pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize, active: 
 /// then shows the *page's* own properties, because with nothing selected the
 /// page is what you are looking at. A panel that went blank would make the
 /// most common state in the editor the one that tells you least.
-fn page_inspector(p: Palette, editor: &Editor, active: doc::Active) -> El {
+fn page_inspector(p: Palette, editor: &Editor, active: doc::Active, zoom: f32) -> El {
     let mut sections = vec![
-        inspector_top(p),
+        inspector_top(p, zoom),
         col()
             .key("none")
             .w_full()
@@ -130,13 +142,32 @@ fn page_inspector(p: Palette, editor: &Editor, active: doc::Active) -> El {
     inspector(p, sections)
 }
 
+/// A variant field that cycles its axis when you press it.
+fn variant_field(axis: &str, field: &ui::control::NumField<'_>, p: Palette) -> El {
+    let axis = axis.to_owned();
+    ui::control::num_field("v", field, p)
+        .on_press(move |st: &mut crate::State| st.step_variant(&axis, true))
+}
+
+/// A layout field that changes the document when you press it.
+///
+/// **One notch forward, which is what `]` does to the same field.** A click
+/// and a keystroke go through `State::step_layout`, so the two cannot come to
+/// mean different things. It is not a text box yet: typing a number into one
+/// is its own piece of work, and a field that took a click and did nothing is
+/// what this replaces.
+fn stepper(key: &str, field: &ui::control::NumField<'_>, which: Field, p: Palette) -> El {
+    ui::control::num_field(key, field, p)
+        .on_press(move |st: &mut crate::State| st.step_layout(which, true))
+}
+
 /// A 1px rule between property groups.
 fn inspector_rule(key: &str, p: Palette) -> El {
     el().key(key).w_full().h(1.0).fill(c(p.line))
 }
 
-/// The inspector's top bar: who else is here, the zoom, Share, and the link.
-fn inspector_top(p: Palette) -> El {
+/// The inspector's top bar: the zoom, Share, and the link.
+fn inspector_top(p: Palette, zoom: f32) -> El {
     row()
         .key("ins-top")
         .w_full()
@@ -150,17 +181,31 @@ fn inspector_top(p: Palette) -> El {
                 .center_y()
                 .gap(3.0)
                 .grow(1.0)
-                // **100% because the canvas is at 100%.** The viewport has no
-                // zoom control yet (D-23), so this reports the one scale the
-                // canvas draws at rather than offering a figure to change.
+                // **The real zoom, and a control.** It read a hardcoded 100%
+                // while the canvas was at whatever the last fit left it at,
+                // which is a readout that lies. Pressing it returns to 100%,
+                // which is what the figure itself promises.
                 .child(
-                    text("100%")
+                    text(format!("{}%", (zoom * 100.0).round() as i32))
                         .font(ui::control::mono_label_style())
                         .color(c(p.text_dim)),
-                ),
+                )
+                .child(rune::icon(&ui::icon::CHEVRON, 9.0).color(c(p.text_faint)))
+                .on_press(|st: &mut crate::State| st.zoom_reset()),
         )
-        .child(button("share", "Share", Emphasis::Primary, p))
-        .child(ui::control::icon_cell("link", &ui::icon::LINK, false, p))
+        // D-51's share modal and its link are their own screen.
+        .child(ui::chrome::unbuilt(button(
+            "share",
+            "Share",
+            Emphasis::Primary,
+            p,
+        )))
+        .child(ui::chrome::unbuilt(ui::control::icon_cell(
+            "link",
+            &ui::icon::LINK,
+            false,
+            p,
+        )))
 }
 
 /// The selected node's name, with its kind's glyph.
@@ -189,29 +234,38 @@ fn node_header(p: Palette, name: &str, kind: Kind) -> El {
                 .color(c(p.text))
                 .grow(1.0),
         )
-        .child(rune::icon(&ui::icon::RESET, 14.0).color(c(p.text_faint)))
+        .child(ui::chrome::unbuilt(
+            rune::icon(&ui::icon::RESET, 14.0).color(c(p.text_faint)),
+        ))
 }
 
 /// Align and distribute, as D-16 draws them: six cells, a gap, then two more.
 fn align_row(p: Palette) -> El {
     use ui::control::icon_cell;
-    row()
-        .key("align")
-        .w_full()
-        .h(32.0)
-        .center_y()
-        .gap(space::S1)
-        .px(space::S4)
-        .child(icon_cell("a-l", &ui::icon::ALIGN_LEFT, false, p))
-        .child(icon_cell("a-c", &ui::icon::ALIGN_CENTER, false, p))
-        .child(icon_cell("a-r", &ui::icon::ALIGN_RIGHT, false, p))
-        .child(el().key("a-sp").w(space::S3).h(1.0))
-        .child(icon_cell("a-t", &ui::icon::ALIGN_TOP, false, p))
-        .child(icon_cell("a-m", &ui::icon::ALIGN_MIDDLE, false, p))
-        .child(icon_cell("a-b", &ui::icon::ALIGN_BOTTOM, false, p))
-        .child(row().key("a-grow").grow(1.0))
-        .child(icon_cell("a-d", &ui::icon::DISTRIBUTE_V, false, p))
-        .child(icon_cell("a-more", &ui::icon::MORE, false, p))
+    // **Every cell here is drawn and unwired.** Aligning a node inside an auto
+    // layout parent means changing the parent's `items-*` and `justify-*`,
+    // which is a different edit per cell and is its own todo. Dimmed, because
+    // six controls that take a click and do nothing is the defect this pass
+    // exists to remove.
+    ui::chrome::unbuilt(
+        row()
+            .key("align")
+            .w_full()
+            .h(32.0)
+            .center_y()
+            .gap(space::S1)
+            .px(space::S4)
+            .child(icon_cell("a-l", &ui::icon::ALIGN_LEFT, false, p))
+            .child(icon_cell("a-c", &ui::icon::ALIGN_CENTER, false, p))
+            .child(icon_cell("a-r", &ui::icon::ALIGN_RIGHT, false, p))
+            .child(el().key("a-sp").w(space::S3).h(1.0))
+            .child(icon_cell("a-t", &ui::icon::ALIGN_TOP, false, p))
+            .child(icon_cell("a-m", &ui::icon::ALIGN_MIDDLE, false, p))
+            .child(icon_cell("a-b", &ui::icon::ALIGN_BOTTOM, false, p))
+            .child(row().key("a-grow").grow(1.0))
+            .child(icon_cell("a-d", &ui::icon::DISTRIBUTE_V, false, p))
+            .child(icon_cell("a-more", &ui::icon::MORE, false, p)),
+    )
 }
 
 /// X and Y, then rotation and the two flips.
@@ -254,7 +308,7 @@ fn position_group(p: Palette, x: &str, y: &str) -> El {
                 .w_full()
                 .center_y()
                 .gap(space::S3)
-                .child(num_field(
+                .child(ui::chrome::unbuilt(num_field(
                     "f-rot",
                     &NumField {
                         lead: Lead::Glyph(&ui::icon::ANGLE),
@@ -262,15 +316,15 @@ fn position_group(p: Palette, x: &str, y: &str) -> El {
                         ..NumField::default()
                     },
                     p,
-                ))
-                .child(
+                )))
+                .child(ui::chrome::unbuilt(
                     row()
                         .key("flips")
                         .center_y()
                         .gap(space::S1)
                         .child(icon_cell("flip-h", &ui::icon::FLIP_H, false, p))
                         .child(icon_cell("flip-v", &ui::icon::FLIP_V, false, p)),
-                ),
+                )),
         ],
     )
 }
@@ -391,7 +445,7 @@ fn auto_layout_group(
                 .key("al-dir")
                 .w_full()
                 .gap(space::S3)
-                .child(num_field(
+                .child(stepper(
                     "f-dir",
                     &NumField {
                         lead: Lead::Glyph(&ui::icon::AUTO_LAYOUT),
@@ -400,9 +454,10 @@ fn auto_layout_group(
                         focused: focused(0),
                         ..NumField::default()
                     },
+                    Field::Direction,
                     p,
                 ))
-                .child(num_field(
+                .child(stepper(
                     "f-align",
                     &NumField {
                         value: &get("Align"),
@@ -410,13 +465,14 @@ fn auto_layout_group(
                         focused: focused(3),
                         ..NumField::default()
                     },
+                    Field::Align,
                     p,
                 )),
             row()
                 .key("al-space")
                 .w_full()
                 .gap(space::S3)
-                .child(num_field(
+                .child(stepper(
                     "f-gap",
                     &NumField {
                         lead: Lead::Glyph(&ui::icon::GAP),
@@ -424,9 +480,10 @@ fn auto_layout_group(
                         focused: focused(1),
                         ..NumField::default()
                     },
+                    Field::Gap,
                     p,
                 ))
-                .child(num_field(
+                .child(stepper(
                     "f-pad",
                     &NumField {
                         lead: Lead::Glyph(&ui::icon::PADDING),
@@ -434,6 +491,7 @@ fn auto_layout_group(
                         focused: focused(2),
                         ..NumField::default()
                     },
+                    Field::Padding,
                     p,
                 )),
             row()
@@ -445,7 +503,7 @@ fn auto_layout_group(
                 // requested, and the design system's own letter prefix is the
                 // right stand-in in the meantime. Substituting a similar icon
                 // is the thing the icon rule exists to stop.
-                .child(num_field(
+                .child(stepper(
                     "f-w",
                     &NumField {
                         lead: Lead::Letter("W"),
@@ -454,9 +512,10 @@ fn auto_layout_group(
                         focused: focused(4),
                         ..NumField::default()
                     },
+                    Field::Width,
                     p,
                 ))
-                .child(num_field(
+                .child(stepper(
                     "f-h",
                     &NumField {
                         lead: Lead::Letter("H"),
@@ -465,6 +524,7 @@ fn auto_layout_group(
                         focused: focused(5),
                         ..NumField::default()
                     },
+                    Field::Height,
                     p,
                 )),
         ],
@@ -514,8 +574,8 @@ fn variants_panel(p: Palette, editor: &Editor, field: usize) -> El {
                         .color(c(p.text_dim))
                         .w(VARIANT_LABEL),
                 )
-                .child(num_field(
-                    "v",
+                .child(variant_field(
+                    &axis.name,
                     &NumField {
                         value: &axis.selected,
                         dropdown: true,
@@ -575,6 +635,8 @@ fn theme_swatches(p: Palette, editor: &Editor, active: doc::Active) -> El {
         .into_iter()
         .enumerate()
     {
+        // The bare token, without the `--color-` the row prints.
+        let token = name.strip_prefix("--color-").unwrap_or(&name).to_owned();
         // `srgb_u8` rather than a float constructor, because it names the
         // colour space, and the document's values are sRGB hex (D-065). The
         // round-trip through f32 is exact for anything that came from a byte.
@@ -598,7 +660,11 @@ fn theme_swatches(p: Palette, editor: &Editor, active: doc::Active) -> El {
                         ))
                         .border(1.0, c(p.line)),
                 )
-                .child(text(&name).font(body_style()).color(c(p.text_dim))),
+                .child(text(&name).font(body_style()).color(c(p.text_dim)))
+                // Pressing a swatch cycles that variable's value. A picker is
+                // D-31's screen; a swatch that opened nothing was one of the
+                // controls that looked live and was not.
+                .on_press(move |st: &mut crate::State| st.cycle_token(&token)),
         );
     }
     list

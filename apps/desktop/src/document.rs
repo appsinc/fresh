@@ -505,6 +505,26 @@ pub(crate) fn brand_token(theme: &Theme, active: Active) -> Option<(Namespace, S
 /// A short ring of real brand colours rather than a random walk, so the key is
 /// repeatable and a capture of it is reproducible.
 #[must_use]
+/// The next value for any colour variable, for clicking its swatch.
+///
+/// **A ring rather than a picker.** A real colour picker is its own screen
+/// (D-31) and a swatch that opened nothing was one of the controls that looked
+/// live and was not. Cycling is a small, honest edit: it changes the document,
+/// it undoes, and an agent sees the same op.
+#[must_use]
+pub(crate) fn next_value(theme: &Theme, token: &str, active: Active) -> String {
+    const RING: &[&str] = &[
+        "#2563EB", "#DC2626", "#16A34A", "#9333EA", "#18181B", "#FFFFFF", "#A1A1AA", "#E4E4E7",
+    ];
+    let current = theme.get(Namespace::Color, token).unwrap_or_default();
+    let at = RING
+        .iter()
+        .position(|v| v.eq_ignore_ascii_case(current))
+        .unwrap_or(0);
+    let _ = active;
+    RING[(at + 1) % RING.len()].to_string()
+}
+
 pub(crate) fn next_brand(theme: &Theme, active: Active) -> String {
     const RING: &[&str] = &["#2563EB", "#DC2626", "#16A34A", "#9333EA"];
     const RING_DARK: &[&str] = &["#3B82F6", "#EF4444", "#22C55E", "#A855F7"];

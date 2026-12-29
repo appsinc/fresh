@@ -302,3 +302,161 @@ fn the_text_tool_makes_a_text_layer_with_something_in_it() {
         "a text layer with no content lays out at zero height",
     );
 }
+
+/// Every inspector field that reads a layout value can change it.
+///
+/// **The defect this guards is a panel that renders and does nothing.** The
+/// whole inspector was a read-only view of real values: it looked like six
+/// controls and was six labels, and clicking any of them did nothing at all.
+/// This drives each field the way a press does and asserts the document moved.
+#[test]
+fn every_layout_field_changes_the_document_when_pressed() {
+    use crate::inspector::Field;
+
+    for field in Field::ALL {
+        let mut s = State::default();
+        crate::scenes::scene_live(&mut s);
+        // A frame, so there is an auto layout to change.
+        let node = client::tree::rows(&s.doc.editor)
+            .into_iter()
+            .find(|r| r.kind == client::tree::Kind::Frame && r.depth > 0)
+            .expect("a frame in the seed");
+        s.doc.editor.selection_mut().select(node.node);
+
+        let before = s
+            .doc
+            .editor
+            .document()
+            .get(node.node, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned();
+        s.step_layout(*field, true);
+        let after = s
+            .doc
+            .editor
+            .document()
+            .get(node.node, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned();
+
+        assert_ne!(
+            before, after,
+            "pressing {field:?} left the class string untouched",
+        );
+    }
+}
+
+/// Pressing a theme swatch changes that variable, not another one.
+#[test]
+fn a_theme_swatch_changes_its_own_token() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let theme = crate::document::theme(&s.doc.editor);
+    let token = theme
+        .names(doc::theme::Namespace::Color)
+        .first()
+        .map(|n| (*n).to_owned())
+        .expect("the seed has colour tokens");
+    let others: Vec<(String, String)> = theme
+        .tokens()
+        .iter()
+        // Colours only: `tokens()` spans every namespace, and comparing a
+        // spacing token against a colour one is how this test first failed.
+        .filter(|(ns, name, _)| *ns == doc::theme::Namespace::Color && *name != token)
+        .map(|(_, name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect();
+    let before = theme
+        .get(doc::theme::Namespace::Color, &token)
+        .unwrap_or_default()
+        .to_owned();
+
+    s.cycle_token(&token);
+
+    let after_theme = crate::document::theme(&s.doc.editor);
+    assert_ne!(
+        before,
+        after_theme
+            .get(doc::theme::Namespace::Color, &token)
+            .unwrap_or_default(),
+        "the swatch changed its own token",
+    );
+    for (name, was) in others {
+        assert_eq!(
+            after_theme.get(doc::theme::Namespace::Color, &name),
+            Some(was.as_str()),
+            "{name} should not have moved",
+        );
+    }
+}
+
+/// The rail's control hides the rail.
+#[test]
+fn the_rail_header_control_collapses_the_rail() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    assert!(s.rail_open, "the rail starts open");
+    s.toggle_rail();
+    assert!(!s.rail_open, "and the header's control closes it");
+}
+
+/// Panning moves the view by the drag, in canvas units.
+#[test]
+fn a_hand_drag_pans_by_the_distance_dragged() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    s.view.zoom = 1.0;
+    s.view.pan = [0.0, 0.0];
+    s.pan_by(10.0, -20.0);
+    assert_eq!(s.view.pan, [-10.0, 20.0], "the artwork follows the finger");
+
+    // **At half zoom a point of travel is two canvas units.** Panning by the
+    // raw delta makes the artwork lag the pointer by half.
+    s.view.zoom = 0.5;
+    s.view.pan = [0.0, 0.0];
+    s.pan_by(10.0, 0.0);
+    assert_eq!(s.view.pan[0], -20.0);
+}
+
+/// Zooming keeps whatever is under the pointer under the pointer.
+///
+/// **The property that makes a viewport aimable.** Zooming about the centre
+/// instead moves what you were looking at out from under your own cursor.
+#[test]
+fn zooming_holds_the_point_under_the_pointer() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    s.view.zoom = 1.0;
+    s.view.pan = [100.0, 50.0];
+
+    let (px, py) = (300.0_f32, 200.0_f32);
+    let before = (
+        s.view.pan[0] + px / s.view.zoom,
+        s.view.pan[1] + py / s.view.zoom,
+    );
+    for ticks in [3.0, -7.0, 1.0] {
+        s.zoom_at(ticks, px, py);
+        let after = (
+            s.view.pan[0] + px / s.view.zoom,
+            s.view.pan[1] + py / s.view.zoom,
+        );
+        assert!(
+            (after.0 - before.0).abs() < 0.01 && (after.1 - before.1).abs() < 0.01,
+            "after {ticks} ticks the point moved from {before:?} to {after:?}",
+        );
+    }
+}
+
+/// Zoom to fit puts the whole page in the slot.
+#[test]
+fn zoom_to_fit_puts_everything_in_the_slot() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    s.canvas_slot = (936.0, 834.0);
+    s.view.zoom = 8.0;
+    s.zoom_to_fit();
+    assert!(
+        s.view.zoom <= 1.0 && s.view.zoom > 0.0,
+        "fitting zooms out, never in past 100%; got {}",
+        s.view.zoom,
+    );
+}

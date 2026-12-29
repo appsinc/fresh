@@ -472,7 +472,25 @@ pub fn rail_header(key: &str, name: &str, p: Palette) -> El {
                 .color(c(p.text))
                 .grow(1.0),
         )
-        .child(rune::icon(&crate::icon::TOGGLE_ONE_PANEL, 15.0).color(c(p.text_faint)))
+        .child(
+            row()
+                .key("collapse")
+                .center()
+                .size(24.0, 24.0)
+                .radius(radius::CONTROL)
+                .child(rune::icon(&crate::icon::TOGGLE_ONE_PANEL, 15.0).color(c(p.text_faint))),
+        )
+}
+
+/// A control that is drawn because the artboard draws it and does not work yet.
+///
+/// **Dimmed, at `--opacity-disabled`.** The alternative is a control that
+/// takes a click and does nothing, which is indistinguishable from a broken
+/// one; a person has no way to tell "not built" from "just failed". Wrapping
+/// them is also a list: what is wrapped here is exactly what is left to wire.
+#[must_use]
+pub fn unbuilt(el: El) -> El {
+    el.opacity(crate::tokens::opacity::DISABLED)
 }
 
 /// The rail's segmented control: Design, Components, Theme.

@@ -308,6 +308,9 @@ struct State {
     view: canvas::View,
     /// Which canvas tool is in force.
     tool: crate::tools::Tool,
+    /// Whether the left rail is showing. The header's control hides it, which
+    /// is what that control has always promised and until now did not do.
+    rail_open: bool,
     /// The canvas slot's size in points, for fitting a frame to the view.
     ///
     /// Seeded with the slot a 1440 x 900 window gives, and corrected by the
@@ -406,6 +409,7 @@ impl Default for State {
             canvas: false,
             view: canvas::View::default(),
             tool: crate::tools::Tool::default(),
+            rail_open: true,
             canvas_slot: (936.0, 834.0),
             pointer: None,
         }

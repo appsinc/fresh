@@ -210,3 +210,162 @@ impl State {
         }
     }
 }
+
+impl State {
+    /// Move one inspector field by one notch.
+    ///
+    /// **The same path the `[` and `]` keys take**, lifted out of the key
+    /// handler so a click and a keystroke cannot mean different things. On a
+    /// number this is a step; on an enumeration it is the next member. Both
+    /// are "the control moved one notch", which is what both inputs mean.
+    pub(crate) fn step_layout(&mut self, field: crate::inspector::Field, forward: bool) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let Some(change) = field.step(&self.doc.editor, node, forward, &theme) else {
+            return;
+        };
+        let command = client::layout::change(&self.doc.editor, node, change, &theme);
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+        // Clicking a field is also how you choose it, so the keyboard carries
+        // on from wherever the pointer left off.
+        self.focus_layout(field);
+    }
+
+    /// Put the inspector's keyboard focus on a field.
+    fn focus_layout(&mut self, field: crate::inspector::Field) {
+        let rows = crate::inspector::focus_rows(&self.doc.editor);
+        if let Some(at) = rows
+            .iter()
+            .position(|f| matches!(f, crate::inspector::Focus::Layout(f) if *f == field))
+        {
+            self.field = at;
+        }
+    }
+
+    /// Move one variant axis of the selected instance by one notch.
+    pub(crate) fn step_variant(&mut self, axis: &str, forward: bool) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let library = client::component::library(&self.doc.editor);
+        let Some(tree) = client::component::component_of(&self.doc.editor, node, &library) else {
+            return;
+        };
+        let Some(found) = client::component::axes(&self.doc.editor, node, tree)
+            .into_iter()
+            .find(|a| a.name == axis)
+        else {
+            return;
+        };
+        let next = crate::inspector::cycle_value(&found.values, &found.selected, forward);
+        let Some(command) =
+            client::component::set_variant(&self.doc.editor, node, &library, axis, &next)
+        else {
+            return;
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
+    /// Cycle one of the document's colour variables to its next value.
+    ///
+    /// The same edit the `V` key makes, but on the token you clicked rather
+    /// than on whichever one the document calls its brand.
+    pub(crate) fn cycle_token(&mut self, token: &str) {
+        let theme = crate::document::theme(&self.doc.editor);
+        let next = crate::document::next_value(&theme, token, self.active());
+        let Some(command) =
+            client::theme::set(&self.doc.editor, doc::theme::Namespace::Color, token, &next)
+        else {
+            return;
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
+    /// Show or hide the left rail.
+    pub(crate) const fn toggle_rail(&mut self) {
+        self.rail_open = !self.rail_open;
+    }
+}
+
+impl State {
+    /// Move the view by a drag, in slot points.
+    ///
+    /// **Divided by the zoom**, because `pan` is in canvas units: at 50% a
+    /// hundred points of finger travel is two hundred canvas units, and
+    /// panning by the raw delta makes the artwork lag the pointer by half.
+    pub(crate) fn pan_by(&mut self, dx: f32, dy: f32) {
+        self.view.pan[0] -= dx / self.view.zoom;
+        self.view.pan[1] -= dy / self.view.zoom;
+    }
+
+    /// Zoom about a point in the slot, so what is under the pointer stays put.
+    ///
+    /// **About the pointer, not the centre.** Zooming about the centre moves
+    /// whatever you were looking at off under your own cursor, which is the
+    /// difference between a viewport you can aim and one you have to chase.
+    pub(crate) fn zoom_at(&mut self, ticks: f32, x: f32, y: f32) {
+        const MIN: f32 = 0.02;
+        const MAX: f32 = 64.0;
+        // The canvas point currently under the pointer.
+        let before = (
+            self.view.pan[0] + x / self.view.zoom,
+            self.view.pan[1] + y / self.view.zoom,
+        );
+        // A multiplicative step, so each tick feels the same at every scale.
+        let next = (self.view.zoom * 1.1_f32.powf(ticks)).clamp(MIN, MAX);
+        self.view.zoom = next;
+        // Put that same point back under the pointer.
+        self.view.pan = [before.0 - x / next, before.1 - y / next];
+    }
+
+    /// Fit everything on the page in the view.
+    pub(crate) fn zoom_to_fit(&mut self) {
+        let Some(page) = crate::document::page(&self.doc.editor) else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        let rects = client::layout::solve_with(
+            &self.doc.editor,
+            page,
+            client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
+            self.active(),
+            &library,
+            &theme,
+        );
+        let Some(first) = rects.first() else { return };
+        let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x, first.y);
+        for r in &rects {
+            x0 = x0.min(r.x);
+            y0 = y0.min(r.y);
+            x1 = x1.max(r.x + r.w);
+            y1 = y1.max(r.y + r.h);
+        }
+        let (w, h) = (x1 - x0, y1 - y0);
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        self.fit_to(w, h);
+    }
+
+    /// Zoom to 100%, keeping the slot's centre where it is.
+    pub(crate) fn zoom_reset(&mut self) {
+        let (sw, sh) = self.canvas_slot;
+        self.zoom_at(
+            (1.0_f32 / self.view.zoom).ln() / 1.1_f32.ln(),
+            sw / 2.0,
+            sh / 2.0,
+        );
+    }
+}
