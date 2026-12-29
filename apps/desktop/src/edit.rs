@@ -49,13 +49,12 @@ impl State {
         // before the theme exists came out `000000` at 0% -- an invisible
         // rectangle you can select and cannot see. The first frame brings the
         // document's defaults with it.
-        if client::theme::of(&self.doc.editor).tokens().is_empty() {
-            if let Ok(applied) = self
+        if client::theme::of(&self.doc.editor).tokens().is_empty()
+            && let Ok(applied) = self
                 .doc
                 .run(client::theme::create(crate::document::NEW_FILE_TOKENS))
-            {
-                self.agent.record(&applied.ops);
-            }
+        {
+            self.agent.record(&applied.ops);
         }
         let parent = crate::document::page(&self.doc.editor).unwrap_or(client::ROOT);
         let props = vec![

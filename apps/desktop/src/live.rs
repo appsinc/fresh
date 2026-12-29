@@ -244,20 +244,20 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
         .w_full()
         .h_full()
         .fill(c(p.canvas))
-        .child(screens::editor::live(
+        .child(screens::editor::live(screens::editor::Live {
             p,
-            &s.doc.editor,
-            s.field,
-            s.active(),
-            s.file.as_ref().map_or("Untitled", |f| f.name.as_str()),
-            &status(s, p, &size, breakpoint),
-            crate::tools::dock(s.tool, p),
-            s.rail_open,
-            s.view.zoom,
-            s.visible_rows(),
-            &s.collapsed,
-            &s.folded,
-        ))
+            editor: &s.doc.editor,
+            field: s.field,
+            active: s.active(),
+            file: s.file.as_ref().map_or("Untitled", |f| f.name.as_str()),
+            status: &status(s, p, &size, breakpoint),
+            dock: crate::tools::dock(s.tool, p),
+            rail: s.rail_open,
+            zoom: s.view.zoom,
+            rows: s.visible_rows(),
+            collapsed: &s.collapsed,
+            folded: &s.folded,
+        }))
 }
 
 #[cfg(test)]

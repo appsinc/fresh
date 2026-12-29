@@ -23,6 +23,7 @@ publish = false
 # (docs/specs/0006-rune.md). Their rust-toolchain pins 1.99.1; we build on 1.100.0.
 canvas = { path = "crates/canvas" }
 sync = { path = "crates/sync" }
+typeset = { path = "crates/typeset" }
 ui = { path = "crates/ui" }
 # `tooling` is **not** a default feature, and without it every tooling flag is
 # inert: `--snap`, `--scene`, `--trace`, `--script` and `--window-script` are all
@@ -48,6 +49,10 @@ bytemuck = { version = "1", features = ["derive"] }
 # a frame without `flex` still has to lay its children out, and with the feature
 # off `Display::Block` still *compiles* while the solver becomes a no-op — a
 # silently wrong layout rather than a build error.
+# Text measurement, for `crates/typeset`. Rune-free at the pinned rev: it needs
+# only rune-alloc, rune-unicode and rune-deflate, so it compiles to every target
+# the portable crates claim.
+rune-font = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
 rune-layout = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", default-features = false, features = ["block-layout"] }
 # Still unused, joining when they do:
 #   rune-justify / rune-motion

@@ -7,6 +7,23 @@
 
 use super::*;
 
+/// A state holding an empty document, which is what a new file is.
+///
+/// **The state every real file opens in**, and the one nothing was tested
+/// against: every other fixture here starts from a seeded document that
+/// already has a page, which is how six defects reached a person's hands
+/// through a green suite.
+fn empty_file() -> State {
+    State {
+        doc: client::Live::new(
+            client::Editor::new(1),
+            sync::NativeSocket::offline(),
+            "offline",
+        ),
+        ..State::default()
+    }
+}
+
 /// Clicking the canvas selects what is under the pointer.
 ///
 /// **The whole point of a canvas.** Until this, the only way to change the
@@ -165,13 +182,7 @@ fn a_selection_draws_eight_handles_on_its_corners_and_edges() {
 /// always there, so an empty document inserts into it.
 #[test]
 fn a_tool_can_create_the_first_node_in_an_empty_document() {
-    let mut s = State::default();
-    // An empty document, like a file the server has just created.
-    s.doc = client::Live::new(
-        client::Editor::new(1),
-        sync::NativeSocket::offline(),
-        "offline",
-    );
+    let mut s = empty_file();
     assert!(
         client::tree::rows(&s.doc.editor).is_empty(),
         "the document starts with nothing in it",
@@ -195,12 +206,7 @@ fn a_tool_can_create_the_first_node_in_an_empty_document() {
 #[test]
 fn the_first_frame_lands_at_the_size_its_button_names() {
     for (label, w, h) in crate::screens::editor::FIRST_FRAMES {
-        let mut s = State::default();
-        s.doc = client::Live::new(
-            client::Editor::new(1),
-            sync::NativeSocket::offline(),
-            "offline",
-        );
+        let mut s = empty_file();
         s.insert_frame(*w, *h);
 
         let node = s
@@ -233,12 +239,7 @@ fn the_first_frame_lands_at_the_size_its_button_names() {
 /// screen.
 #[test]
 fn the_first_frame_is_visible_and_fits_the_slot() {
-    let mut s = State::default();
-    s.doc = client::Live::new(
-        client::Editor::new(1),
-        sync::NativeSocket::offline(),
-        "offline",
-    );
+    let mut s = empty_file();
     s.canvas_slot = (936.0, 834.0);
     s.insert_frame(1440.0, 900.0);
 
@@ -275,12 +276,7 @@ fn the_first_frame_is_visible_and_fits_the_slot() {
 /// text, which `tools.rs` explains.
 #[test]
 fn the_text_tool_makes_a_text_layer_with_something_in_it() {
-    let mut s = State::default();
-    s.doc = client::Live::new(
-        client::Editor::new(1),
-        sync::NativeSocket::offline(),
-        "offline",
-    );
+    let mut s = empty_file();
     s.insert_frame(1440.0, 900.0);
     // Text is not an available tool yet (there is no text rendering), so the
     // insert is driven directly: what is under test is the node it builds, so

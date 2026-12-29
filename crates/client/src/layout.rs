@@ -129,6 +129,17 @@ pub fn solve_with(
         return Vec::new();
     }
 
+    // The text each node is, resolved once, parallel to `nodes`. Built before
+    // the store because `sync_node` needs to know which nodes are measured
+    // leaves, and the measure callback cannot reach the document.
+    let runs: Vec<Option<TextRun>> = nodes
+        .iter()
+        .map(|flat| {
+            let classes = classes_with(editor, flat.node, active, library, theme);
+            text_run(editor, flat.node, &classes)
+        })
+        .collect();
+
     let mut store = LayoutStore::new();
     store.begin_commit();
 
@@ -156,11 +167,17 @@ pub fn solve_with(
         if index == 0 {
             anchor_root(&mut node_style, &nodes[0].layout, space);
         }
+        // **A measure key marks this node as a measured leaf.** Without it the
+        // store never calls the measure callback and a text node lays out at
+        // zero whatever the callback would have said.
+        let measure = runs[index]
+            .is_some()
+            .then(|| u64::try_from(index).unwrap_or(u64::MAX));
         let (slot, was_dirty) = store.sync_node(
             nodes[index].node,
             u32::try_from(index).unwrap_or(u32::MAX),
             node_style,
-            None,
+            measure,
             false,
             mark,
             children_dirty,
@@ -173,7 +190,16 @@ pub fn solve_with(
     let Some(root_slot) = slots[0] else {
         return Vec::new();
     };
-    store.compute_layout(root_slot, space.available(), measure_leaf);
+    store.compute_layout(root_slot, space.available(), |input, context, st| {
+        let run = context.and_then(|at| runs.get(at)).and_then(Option::as_ref);
+        rune_layout::compute_leaf_layout(input, st, |_, _| {
+            run.and_then(|run| typeset::measure(&run.text, run.face, run.size))
+                .map_or(Size::ZERO, |e| Size {
+                    width: e.width,
+                    height: e.height,
+                })
+        })
+    });
 
     let mut out: Vec<Rect> = Vec::with_capacity(nodes.len());
     for (index, node) in nodes.iter().enumerate() {
@@ -222,15 +248,78 @@ fn anchor_root(style: &mut LayoutStyle, layout: &Layout, space: Space) {
     }
 }
 
-/// A text leaf measures zero.
+/// What a `#text` node needs measuring with.
 ///
-/// Real text measurement is `0010-roadmap.md` item 6 and needs a font stack. A
-/// leaf that measures zero is *visibly* wrong rather than subtly wrong, which is
-/// the right failure while it is missing — a guessed width would put a number on
-/// the canvas that nothing produced.
-fn measure_leaf(input: LayoutInput, _context: Option<usize>, st: &LayoutStyle) -> LayoutOutput {
-    rune_layout::compute_leaf_layout(input, st, |_, _| Size::ZERO)
+/// Carried beside the flattened nodes rather than looked up inside the measure
+/// callback, because the callback runs under the layout store and cannot reach
+/// the document.
+#[derive(Debug, Clone)]
+struct TextRun {
+    text: String,
+    face: typeset::Face,
+    size: f32,
 }
+
+/// The text a node is, if it is a text node at all.
+///
+/// **The size and face come from the class string**, like everything else
+/// about a node's layout: `text-sm` and `font-medium` are what the document
+/// says, so measuring with anything else would lay out one way here and
+/// another way in a browser, which is the gap this product exists to close.
+fn text_run(editor: &Editor, node: NodeId, classes: &doc::class::ClassList) -> Option<TextRun> {
+    if editor.document().get(node, crate::tree::TAG)? != doc::jsx::node::TEXT_TAG {
+        return None;
+    }
+    let text = editor
+        .document()
+        .get(node, doc::jsx::node::key::TEXT)
+        .unwrap_or_default()
+        .to_owned();
+    let mut size = DEFAULT_TEXT_SIZE;
+    let mut weight = 400u16;
+    let mut mono = false;
+    for class in classes.accepted() {
+        if let Some(step) = class.utility.strip_prefix("text-") {
+            if let Some(found) = text_size(step) {
+                size = found;
+            }
+        } else if let Some(step) = class.utility.strip_prefix("font-") {
+            match step {
+                "medium" => weight = 500,
+                "semibold" | "bold" => weight = 600,
+                "mono" => mono = true,
+                _ => {}
+            }
+        }
+    }
+    Some(TextRun {
+        text,
+        face: if mono {
+            typeset::Face::Mono
+        } else {
+            typeset::Face::from_weight(weight)
+        },
+        size,
+    })
+}
+
+/// Tailwind's type scale, as the subset fixes it.
+fn text_size(step: &str) -> Option<f32> {
+    Some(match step {
+        "xs" => 12.0,
+        "sm" => 14.0,
+        "base" => 16.0,
+        "lg" => 18.0,
+        "xl" => 20.0,
+        "2xl" => 24.0,
+        "3xl" => 30.0,
+        "4xl" => 36.0,
+        _ => return None,
+    })
+}
+
+/// What a text node is set at when its class string says nothing.
+const DEFAULT_TEXT_SIZE: f32 = 16.0;
 
 /// One node, flattened with its parent's index and its resolved layout.
 struct Flat {

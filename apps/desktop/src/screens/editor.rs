@@ -575,20 +575,41 @@ pub(super) fn live_canvas(p: Palette, dock: El, empty: bool) -> El {
 /// fixture's: the tab is how a person knows which of their files they are
 /// looking at, and `Checkout flow` on every one of them is the version of this
 /// screen that cannot be used.
-pub(crate) fn live(
-    p: Palette,
-    editor: &Editor,
-    field: usize,
-    active: doc::Active,
-    file: &str,
-    status: &ui::chrome::Status<'_>,
-    dock: El,
-    rail: bool,
-    zoom: f32,
-    rows: Vec<client::tree::Row>,
-    collapsed: &std::collections::HashSet<crdt::NodeId>,
-    folded: &std::collections::HashSet<crate::Section>,
-) -> El {
+/// Everything the live editor draws from, in one place.
+///
+/// **A struct because twelve positional arguments is not a signature.** Six of
+/// these are references and three are booleans; a call site that transposed
+/// two would compile and render something plausible.
+pub(crate) struct Live<'a> {
+    pub p: Palette,
+    pub editor: &'a Editor,
+    pub field: usize,
+    pub active: doc::Active,
+    pub file: &'a str,
+    pub status: &'a ui::chrome::Status<'a>,
+    pub dock: El,
+    pub rail: bool,
+    pub zoom: f32,
+    pub rows: Vec<client::tree::Row>,
+    pub collapsed: &'a std::collections::HashSet<crdt::NodeId>,
+    pub folded: &'a std::collections::HashSet<crate::Section>,
+}
+
+pub(crate) fn live(v: Live<'_>) -> El {
+    let Live {
+        p,
+        editor,
+        field,
+        active,
+        file,
+        status,
+        dock,
+        rail,
+        zoom,
+        rows,
+        collapsed,
+        folded,
+    } = v;
     col()
         .key("live")
         .w_full()
