@@ -211,3 +211,95 @@ fn an_unpaintable_colour_is_transparent_rather_than_guessed() {
         paint::NONE
     );
 }
+
+/// Renaming a token follows every class that references it.
+///
+/// The first version moved only the theme entry, and the panel proved it in
+/// one try: renaming `page` left a frame filled with `bg-page`, a name the
+/// theme no longer defined, and the fill vanished.
+#[test]
+fn renaming_a_token_rewrites_its_usages() {
+    let mut editor = seeded();
+    let node = add(&mut editor, ROOT, "bg-page hover:bg-page text-ink");
+    let other = add(&mut editor, ROOT, "bg-brand");
+
+    for command in
+        theme::rename(&editor, Namespace::Color, "page", "canvas").expect("rename commands")
+    {
+        editor.run(command).expect("rename");
+    }
+
+    assert_eq!(
+        editor.document().get(node, CLASS),
+        Some("bg-canvas hover:bg-canvas text-ink"),
+        "every reference follows, variants included",
+    );
+    assert_eq!(
+        editor.document().get(other, CLASS),
+        Some("bg-brand"),
+        "a class on another token does not move",
+    );
+    let after = theme::of(&editor);
+    assert_eq!(after.get(Namespace::Color, "canvas"), Some("#FFFFFF"));
+    assert!(after.get(Namespace::Color, "page").is_none());
+}
+
+/// A token whose name is a suffix of another's must not capture it.
+///
+/// `bg-page` ends with `-age`, and a suffix match would rewrite it when the
+/// `age` token renames. The reference check resolves the utility through the
+/// stem table instead, so only a whole token after a real stem counts.
+#[test]
+fn renaming_a_token_is_not_a_suffix_match() {
+    let mut editor = Editor::new(1);
+    editor
+        .run(theme::create(&[
+            (Namespace::Color, "page", "#FFFFFF"),
+            (Namespace::Color, "age", "#FF0000"),
+        ]))
+        .expect("a theme");
+    let node = add(&mut editor, ROOT, "bg-page");
+
+    for command in
+        theme::rename(&editor, Namespace::Color, "age", "years").expect("rename commands")
+    {
+        editor.run(command).expect("rename");
+    }
+
+    assert_eq!(
+        editor.document().get(node, CLASS),
+        Some("bg-page"),
+        "bg-page references page, not age",
+    );
+}
+
+/// A component's `cva()` source follows a rename too.
+///
+/// The seed's Button reaches `brand` only through its table; a rename that
+/// skipped sources would leave every instance resolving a dead token.
+#[test]
+fn renaming_a_token_rewrites_component_sources() {
+    let mut editor = seeded();
+    editor
+        .run(client::component::declare(
+            "Button",
+            "<button className=\"bg-brand text-page\">Go</button>",
+        ))
+        .expect("a component");
+
+    for command in
+        theme::rename(&editor, Namespace::Color, "brand", "accent").expect("rename commands")
+    {
+        editor.run(command).expect("rename");
+    }
+
+    let source = client::component::source_of(&editor, ROOT, "Button");
+    assert!(
+        source.contains("bg-accent") && !source.contains("bg-brand"),
+        "the source follows: {source}",
+    );
+    assert!(
+        source.contains("text-page"),
+        "other tokens in the source stay: {source}",
+    );
+}

@@ -201,3 +201,79 @@ fn remove_token_makes_a_variable_gone() {
         assert_eq!(error["reason"], json!("badParameter"), "{name}");
     }
 }
+
+/// `rename_token` moves the variable **and every reference to it**.
+///
+/// The name is the reference in this format, so a rename that only moved the
+/// theme entry would strand each class on a name the theme no longer defines.
+/// The client's rename follows usages; parity (D-020) means this tool is the
+/// same operation.
+#[test]
+fn rename_token_moves_the_variable_and_its_users() {
+    for (name, host) in hosts() {
+        let mut server = Server::new(host);
+        let theme = call(
+            &mut server,
+            "create_frame",
+            json!({
+                "parent": 0,
+                "properties": { "tag": "#theme", "--color-page": "#FFFFFF" },
+            }),
+        )["node"]
+            .clone();
+        let frame = call(
+            &mut server,
+            "create_frame",
+            json!({ "parent": 0, "properties": { "class": "bg-page hover:bg-page" } }),
+        )["node"]
+            .clone();
+
+        let result = call(
+            &mut server,
+            "rename_token",
+            json!({ "token": "page", "to": "canvas" }),
+        );
+        assert_eq!(
+            result["references"],
+            json!(1),
+            "{name}: one property followed: {result}",
+        );
+
+        let node = call(&mut server, "get_node", json!({ "node": theme }));
+        assert_eq!(
+            node["properties"]["--color-canvas"],
+            json!("#FFFFFF"),
+            "{name}: the value moved: {node}",
+        );
+        // Removal is a set to "" (D-035), which `get_tokens` reads as absent.
+        let tokens = call(&mut server, "get_tokens", json!({}));
+        let colors = tokens["tokens"]["color"].as_array().cloned().unwrap();
+        assert!(
+            colors.contains(&json!("canvas")) && !colors.contains(&json!("page")),
+            "{name}: the listing shows only the new name: {tokens}",
+        );
+        let user = call(&mut server, "get_node", json!({ "node": frame }));
+        assert_eq!(
+            user["properties"]["class"],
+            json!("bg-canvas hover:bg-canvas"),
+            "{name}: the class followed, variants included: {user}",
+        );
+    }
+}
+
+/// A rename of a token the theme does not have is refused by name.
+#[test]
+fn rename_token_refuses_a_variable_it_does_not_have() {
+    let mut server = Server::new(MemoryHost::new(1));
+    call(
+        &mut server,
+        "create_frame",
+        json!({ "parent": 0, "properties": { "tag": "#theme" } }),
+    );
+    let error = call_err(
+        &mut server,
+        "rename_token",
+        json!({ "token": "ghost", "to": "anything" }),
+    );
+    assert_eq!(error["reason"], json!("badParameter"));
+}

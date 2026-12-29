@@ -140,13 +140,15 @@ impl State {
     /// is the tail of another's (`brand` in `on-brand`), which is the price
     /// of not parsing every class list on every frame.
     #[must_use]
-    pub(crate) fn token_usages(&self, token: &str) -> usize {
-        let suffix = format!("-{token}");
+    pub(crate) fn token_usages(&self, ns: Namespace, token: &str) -> usize {
+        // Through the stem table, the same check `client::theme::rename`
+        // rewrites by: a suffix match would count `bg-page` as a use of an
+        // `age` token, and whatever this counts is what a rename moves.
         let references = |class: &str| {
             class.split_whitespace().any(|part| {
                 part.rsplit(':')
                     .next()
-                    .is_some_and(|utility| utility.ends_with(suffix.as_str()))
+                    .is_some_and(|utility| doc::theme::refers(utility, ns, token))
             })
         };
         self.doc

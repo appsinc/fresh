@@ -120,12 +120,15 @@ fn usages_count_references_through_variants() {
             value: "bg-brand dark:bg-brand-dark".to_owned(),
         })
         .expect("a class");
-    assert!(s.token_usages("brand") >= 1);
+    assert!(s.token_usages(Namespace::Color, "brand") >= 1);
     assert!(
-        s.token_usages("brand-dark") >= 1,
+        s.token_usages(Namespace::Color, "brand-dark") >= 1,
         "the dark: variant counts"
     );
-    assert_eq!(s.token_usages("nothing-references-this"), 0);
+    assert_eq!(
+        s.token_usages(Namespace::Color, "nothing-references-this"),
+        0
+    );
 }
 
 /// An open editor owns the keyboard, like every field in this app.

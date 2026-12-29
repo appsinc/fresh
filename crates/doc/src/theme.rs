@@ -288,6 +288,96 @@ fn strip_comments(line: &str) -> String {
     out
 }
 
+/// Whether a class body (variants already stripped) references `(ns, token)`.
+///
+/// Resolved through the stem table, never by suffix: `bg-page` ends with
+/// `-age`, and a suffix match would hand one token's users to another.
+#[must_use]
+pub fn refers(body: &str, ns: Namespace, token: &str) -> bool {
+    use crate::family::{Match, ValueSpec, lookup};
+    match lookup(body) {
+        Some(Match::Stem { stem, value, .. }) if value == token => match stem.value {
+            ValueSpec::Length { ns: owner, .. } | ValueSpec::Color { ns: owner, .. } => owner == ns,
+            // `text-` and `font-` are each several families wearing one stem;
+            // the theme decides which, so a rename in any of them counts.
+            ValueSpec::TextStem => matches!(ns, Namespace::Text | Namespace::Color),
+            ValueSpec::FontStem => matches!(ns, Namespace::Font | Namespace::FontWeight),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// One class part (`hover:bg-page`) with its token renamed, or `None` when it
+/// does not reference the token.
+fn follow_part(part: &str, ns: Namespace, from: &str, to: &str) -> Option<String> {
+    let (variants, body) = part
+        .rsplit_once(':')
+        .map_or(("", part), |(head, tail)| (head, tail));
+    if !refers(body, ns, from) {
+        return None;
+    }
+    let mut out = String::new();
+    if !variants.is_empty() {
+        out.push_str(variants);
+        out.push(':');
+    }
+    out.push_str(&body[..body.len() - from.len()]);
+    out.push_str(to);
+    Some(out)
+}
+
+/// A class string with every reference to the token renamed.
+#[must_use]
+pub fn follow_class(class: &str, ns: Namespace, from: &str, to: &str) -> String {
+    let parts: Vec<String> = class
+        .split_whitespace()
+        .map(|part| follow_part(part, ns, from, to).unwrap_or_else(|| part.to_string()))
+        .collect();
+    parts.join(" ")
+}
+
+/// Free text (a component's JSX source) with every class-shaped word that
+/// references the token renamed, everything else byte-identical.
+///
+/// A word is a maximal run of class characters, which is how a utility sits
+/// inside a quoted `className` or a `cva()` table. A word that does not
+/// resolve through the stem table to this token passes through untouched, so
+/// tags, identifiers and prose stay what they were.
+#[must_use]
+pub fn follow_words(text: &str, ns: Namespace, from: &str, to: &str) -> String {
+    let classy = |c: char| {
+        c.is_ascii_alphanumeric()
+            || matches!(
+                c,
+                '-' | ':' | '_' | '.' | '/' | '[' | ']' | '%' | '#' | '(' | ')'
+            )
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut word = String::new();
+    for c in text.chars() {
+        if classy(c) {
+            word.push(c);
+            continue;
+        }
+        if !word.is_empty() {
+            match follow_part(&word, ns, from, to) {
+                Some(moved) => out.push_str(&moved),
+                None => out.push_str(&word),
+            }
+            word.clear();
+        }
+        out.push(c);
+    }
+    if !word.is_empty() {
+        match follow_part(&word, ns, from, to) {
+            Some(moved) => out.push_str(&moved),
+            None => out.push_str(&word),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +386,41 @@ mod tests {
     // with nothing and reports zero tests, which exits 0 and proves nothing.
     #[cfg(target_arch = "wasm32")]
     use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    /// A reference resolves through the stem table, never by suffix.
+    #[test]
+    fn refers_is_not_a_suffix_match() {
+        assert!(refers("bg-page", Namespace::Color, "page"));
+        assert!(!refers("bg-page", Namespace::Color, "age"));
+        assert!(refers("p-4", Namespace::Spacing, "4"));
+        assert!(!refers("p-4", Namespace::Color, "4"));
+        assert!(refers("text-xl", Namespace::Text, "xl"));
+        assert!(!refers("rounded", Namespace::Color, "rounded"));
+    }
+
+    /// A class follows a rename with its variants intact; prose does not.
+    #[test]
+    fn a_rename_follows_classes_and_only_classes() {
+        assert_eq!(
+            follow_class(
+                "bg-page hover:bg-page text-ink",
+                Namespace::Color,
+                "page",
+                "canvas"
+            ),
+            "bg-canvas hover:bg-canvas text-ink",
+        );
+        assert_eq!(
+            follow_words(
+                "<div className=\"bg-page\">the page</div>",
+                Namespace::Color,
+                "page",
+                "canvas",
+            ),
+            "<div className=\"bg-canvas\">the page</div>",
+            "the word page in prose is not a class and stays",
+        );
+    }
 
     const CSS: &str = r#"
 /* header comment, outside the block */

@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 /// is the one that wrecks a file.
 #[must_use]
 pub fn all() -> Vec<Tool> {
-    vec![
+    let mut out = vec![
         Tool {
             name: "get_document",
             mutates: false,
@@ -259,29 +259,6 @@ pub fn all() -> Vec<Tool> {
             }),
         },
         Tool {
-            name: "set_token",
-            mutates: true,
-            scope: Scope::Document,
-            description: "Set one of the document's design variables. Style with these \
-                          names rather than raw values: a fill naming a literal colour \
-                          cannot follow a theme change.",
-            input_schema: json!({
-                "type": "object",
-                "properties": {
-                    "namespace": {
-                        "type": "string",
-                        "enum": ["color", "spacing", "radius", "font", "text"],
-                        "default": "color",
-                    },
-                    "token": { "type": "string" },
-                    "value": { "type": "string" },
-                    "dryRun": { "type": "boolean", "default": false },
-                },
-                "required": ["token", "value"],
-                "additionalProperties": false,
-            }),
-        },
-        Tool {
             name: "search_nodes",
             mutates: false,
             scope: Scope::Document,
@@ -301,28 +278,6 @@ pub fn all() -> Vec<Tool> {
                     },
                 },
                 "required": ["query"],
-                "additionalProperties": false,
-            }),
-        },
-        Tool {
-            name: "remove_token",
-            mutates: true,
-            scope: Scope::Document,
-            description: "Remove one of the document's design variables. Layers that \
-                          referenced it keep the reference and paint transparent, which \
-                          is visible; nothing is silently rewritten.",
-            input_schema: json!({
-                "type": "object",
-                "properties": {
-                    "namespace": {
-                        "type": "string",
-                        "enum": ["color", "spacing", "radius", "font", "text"],
-                        "default": "color",
-                    },
-                    "token": { "type": "string" },
-                    "dryRun": { "type": "boolean", "default": false },
-                },
-                "required": ["token"],
                 "additionalProperties": false,
             }),
         },
@@ -369,7 +324,9 @@ pub fn all() -> Vec<Tool> {
                 "additionalProperties": false,
             }),
         },
-    ]
+    ];
+    out.extend(super::theme::tools());
+    out
 }
 
 /// Run a tool by name.
@@ -395,6 +352,7 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         "group_nodes" => super::structure::group_nodes(host, args),
         "set_token" => super::theme::set_token(host, args),
         "remove_token" => super::theme::remove_token(host, args),
+        "rename_token" => super::theme::rename_token(host, args),
         "move_node" => move_node(host, args),
         "remove_node" => remove_node(host, args),
         // Unknown here is not unknown everywhere — `super::call` tries the

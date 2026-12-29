@@ -46,7 +46,7 @@ pub(crate) fn body(s: &crate::State, p: Palette) -> Vec<El> {
             }
             let opened = token.clone();
             list = list.child(
-                token_row(&token, &value, s.token_usages(&token), ns, p)
+                token_row(&token, &value, s.token_usages(ns, &token), ns, p)
                     .on_press(move |st: &mut crate::State| st.open_token(ns, &opened)),
             );
         }
@@ -129,7 +129,7 @@ fn token_row(token: &str, value: &str, usages: usize, ns: Namespace, p: Palette)
 
 /// The open variable, as the artboard's editor card.
 fn editor_card(s: &crate::State, ns: Namespace, token: &str, value: &str, p: Palette) -> El {
-    let usages = s.token_usages(token);
+    let usages = s.token_usages(ns, token);
     col()
         .key(format!("edit-{token}"))
         .w_full()
