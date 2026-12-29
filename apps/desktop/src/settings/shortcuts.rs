@@ -56,7 +56,13 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
         return None;
     }
 
-    let mut body = col().key("sc-body").w_full().gap(space::S7);
+    // **Two columns, because one did not fit.** The editor's half doubled the
+    // list, and a single column ran past the bottom of the window: what it
+    // clipped was precisely the editor keys this sheet had just gained. A
+    // reference is scanned rather than read, so the fix is to put it all on
+    // screen at once rather than to make somebody scroll for the half they
+    // came for.
+    let mut dashboard = col().key("sc-left").grow(1.0).gap(space::S7);
     for (title, actions) in GROUPS {
         let mut group = col().key(title).w_full().gap(space::S1).child(
             text(title.to_owned())
@@ -67,14 +73,20 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
         for action in actions {
             group = group.child(line(*action, p));
         }
-        body = body.child(group);
+        dashboard = dashboard.child(group);
     }
+
+    // Escape is the one key with no `Action`: it is handled directly in
+    // `manage::keys` because what it closes depends on what is open, and a
+    // table entry could not say that. It is still listed, because a person
+    // looking for "how do I get out of this" looks here.
+    dashboard = dashboard.child(pair("sc-close", "Close a dialog", "esc", p).mt(space::S6));
 
     // **The editor's own, from the table that binds them.** `keys::Edit`
     // carries both the chord and the label, so this list cannot drift from
     // what the keyboard actually does -- which is the whole reason the
     // dashboard's half is a table too.
-    let mut editing = col().key("sc-editor").w_full().gap(space::S1).child(
+    let mut editing = col().key("sc-right").grow(1.0).gap(space::S1).child(
         text("In the editor".to_owned())
             .font(label_style())
             .color(c(p.text_faint))
@@ -84,22 +96,28 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
         editing = editing.child(pair(edit.label(), edit.label(), edit.chord(), p));
     }
     // The tools, which are bare letters rather than chords.
+    let mut tools = col().key("sc-tools").w_full().gap(space::S1).child(
+        text("Tools".to_owned())
+            .font(label_style())
+            .color(c(p.text_faint))
+            .mb(space::S2)
+            .mt(space::S6),
+    );
     for tool in crate::tools::Tool::BAR.iter().flatten() {
         if let Some(key) = tool.shortcut() {
-            editing = editing.child(pair(tool.label(), tool.label(), key, p));
+            tools = tools.child(pair(tool.label(), tool.label(), key, p));
         }
     }
-    body = body.child(editing);
-
-    // Escape is the one key with no `Action`: it is handled directly in
-    // `manage::keys` because what it closes depends on what is open, and a
-    // table entry could not say that. It is still listed, because a person
-    // looking for "how do I get out of this" looks here.
-    body = body.child(pair("sc-close", "Close a dialog", "esc", p).mt(space::S6));
+    let body = row()
+        .key("sc-body")
+        .w_full()
+        .gap(space::S8)
+        .child(dashboard)
+        .child(editing.child(tools));
 
     let panel = col()
         .key("shortcuts")
-        .w(520.0)
+        .w(720.0)
         .radius(radius::MODAL)
         .fill(c(p.raised))
         .border(1.0, c(p.line_strong))

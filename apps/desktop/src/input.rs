@@ -168,86 +168,8 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
         s.edits += 1;
     }
 
-    // **Chords, before anything that only sees a `Key`.** `navigate` takes a
-    // key and not a `KeyEvent` on purpose — `Tx` needs a live runtime, so the
-    // tested seam is the key alone — which means a modifier combination has to
-    // be read here. The rail advertises `⌘F`; this is what makes that true
-    // rather than a label.
-    if s.api.is_some() && !s.signin {
-        if k.is_command('o') && k.mods.shift {
-            home::toggle(s);
-            return true;
-        }
-        // **The dashboard's table, before anything that only sees a `Key`.**
-        // `navigate` takes a bare key on purpose — `Tx` needs a live runtime,
-        // so the tested seam is the key alone — which means every chord has to
-        // be resolved here. `keys::binding` is that table, and the menus print
-        // from the same one, so a shortcut cannot disagree with the menu item
-        // that advertises it.
-        if matches!(s.place, Place::Dashboard | Place::Settings | Place::Invite)
-            && s.prompt.is_none()
-            && let Some(action) = keys::binding(k)
-        {
-            // An action needing a selection with nothing selected is not ours
-            // to swallow: it falls through so the gallery still sees the key.
-            if !action.needs_selection() || s.selection.is_some() {
-                return matches!(manage::run(s, action), Handled::Commit);
-            }
-        }
-    }
-
-    // **A rename in place owns Enter and Escape**, for the same reason the
-    // picker below does: a name being typed is the most specific thing on
-    // screen, and a key it does not claim would reach a tool letter and
-    // change the tool under the person's hands.
-    if s.renaming.is_some() {
-        match &k.key {
-            Key::Enter => {
-                s.commit_rename();
-                return true;
-            }
-            Key::Escape => {
-                s.cancel_rename();
-                return true;
-            }
-            _ => {}
-        }
-    }
-
-    // **The picker owns Enter and Escape while it is open**, before anything
-    // else reads them: a hex being typed into a field is the most specific
-    // thing on screen, and a key it does not claim would fall through to a
-    // tool letter and change the tool under the person's hands.
-    if s.picker.is_some() {
-        match &k.key {
-            Key::Enter => {
-                s.commit_hex();
-                return true;
-            }
-            Key::Escape => {
-                s.close_picker();
-                return true;
-            }
-            _ => {}
-        }
-    }
-
-    // **The editor's own chords, from the same table the cheat sheet prints.**
-    // Resolved here for the reason the dashboard's are: `navigate` takes a
-    // bare key on purpose, so anything with a modifier has to be read where
-    // the `KeyEvent` still exists.
-    if s.live && s.prompt.is_none() && s.picker.is_none() && s.renaming.is_none() {
-        if let Some(edit) = keys::editing(k) {
-            run_edit(s, edit);
-            return true;
-        }
-        // A bare letter picks a tool. After the chords, so `⌘V` is paste and
-        // not the select tool, which is the one pair that would otherwise
-        // collide.
-        if let Some(tool) = keys::tool(k) {
-            s.choose_tool(tool);
-            return true;
-        }
+    if let Some(handled) = chords(s, k) {
+        return handled;
     }
 
     match navigate(s, &k.key) {
@@ -264,4 +186,113 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
         // arrives in the same breath has to commit rather than stay live-only.
         Handled::LiveOnly => true,
     }
+}
+
+/// Every chord, in the order they are tried. `Some` when one of them took it.
+///
+/// **Separated from [`on_key`] because it needs no `Tx`**, and the order these
+/// are tried in is the part that is easy to get wrong *and* the part worth a
+/// test: a sheet that only opens on one of the product's two surfaces, a tool
+/// letter stealing a keystroke from a field. A `Tx` needs a live runtime, so
+/// anything that needed one could not be driven from a test at all.
+pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
+    // **Chords, before anything that only sees a `Key`.** `navigate` takes a
+    // key and not a `KeyEvent` on purpose — `Tx` needs a live runtime, so the
+    // tested seam is the key alone — which means a modifier combination has to
+    // be read here. The rail advertises `⌘F`; this is what makes that true
+    // rather than a label.
+    if s.api.is_some() && !s.signin {
+        if k.is_command('o') && k.mods.shift {
+            home::toggle(s);
+            return Some(true);
+        }
+        // **`⌘/` from anywhere**, which is what the dialog's own doc comment
+        // promises and what a key for "I do not know the keys" has to mean.
+        // Outside the dashboard's table below, because that table is only
+        // consulted on the dashboard and this is the one binding that cannot
+        // be: in the editor it did nothing at all.
+        if k.is_command('/') && s.prompt.is_none() && s.picker.is_none() && s.renaming.is_none() {
+            s.shortcuts_open = !s.shortcuts_open;
+            return Some(true);
+        }
+        // **The dashboard's table, before anything that only sees a `Key`.**
+        // `navigate` takes a bare key on purpose — `Tx` needs a live runtime,
+        // so the tested seam is the key alone — which means every chord has to
+        // be resolved here. `keys::binding` is that table, and the menus print
+        // from the same one, so a shortcut cannot disagree with the menu item
+        // that advertises it.
+        if matches!(s.place, Place::Dashboard | Place::Settings | Place::Invite)
+            && s.prompt.is_none()
+            && let Some(action) = keys::binding(k)
+        {
+            // An action needing a selection with nothing selected is not ours
+            // to swallow: it falls through so the gallery still sees the key.
+            if !action.needs_selection() || s.selection.is_some() {
+                return Some(matches!(manage::run(s, action), Handled::Commit));
+            }
+        }
+    }
+
+    // **A rename in place owns Enter and Escape**, for the same reason the
+    // picker below does: a name being typed is the most specific thing on
+    // screen, and a key it does not claim would reach a tool letter and
+    // change the tool under the person's hands.
+    // Escape closes the shortcuts sheet wherever it was opened from. The
+    // dashboard's own handler does this too, and only reaches it there.
+    if s.shortcuts_open && matches!(k.key, Key::Escape) {
+        s.shortcuts_open = false;
+        return Some(true);
+    }
+
+    if s.renaming.is_some() {
+        match &k.key {
+            Key::Enter => {
+                s.commit_rename();
+                return Some(true);
+            }
+            Key::Escape => {
+                s.cancel_rename();
+                return Some(true);
+            }
+            _ => {}
+        }
+    }
+
+    // **The picker owns Enter and Escape while it is open**, before anything
+    // else reads them: a hex being typed into a field is the most specific
+    // thing on screen, and a key it does not claim would fall through to a
+    // tool letter and change the tool under the person's hands.
+    if s.picker.is_some() {
+        match &k.key {
+            Key::Enter => {
+                s.commit_hex();
+                return Some(true);
+            }
+            Key::Escape => {
+                s.close_picker();
+                return Some(true);
+            }
+            _ => {}
+        }
+    }
+
+    // **The editor's own chords, from the same table the cheat sheet prints.**
+    // Resolved here for the reason the dashboard's are: `navigate` takes a
+    // bare key on purpose, so anything with a modifier has to be read where
+    // the `KeyEvent` still exists.
+    if s.live && s.prompt.is_none() && s.picker.is_none() && s.renaming.is_none() {
+        if let Some(edit) = keys::editing(k) {
+            run_edit(s, edit);
+            return Some(true);
+        }
+        // A bare letter picks a tool. After the chords, so `⌘V` is paste and
+        // not the select tool, which is the one pair that would otherwise
+        // collide.
+        if let Some(tool) = keys::tool(k) {
+            s.choose_tool(tool);
+            return Some(true);
+        }
+    }
+
+    None
 }

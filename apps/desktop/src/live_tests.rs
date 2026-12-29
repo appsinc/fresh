@@ -628,3 +628,60 @@ fn the_variant_scene_changes_the_variant_and_keeps_the_override() {
         "and the swap actually swapped"
     );
 }
+
+/// `⌘/` opens the shortcuts sheet in the editor, not only on the dashboard.
+///
+/// **The key for "I do not know the keys" has to work where the keys are.**
+/// It was resolved inside the dashboard's own table, which `on_key` consults
+/// only on the dashboard, so in the editor the one binding a lost person
+/// reaches for did nothing at all.
+#[test]
+fn the_shortcuts_sheet_opens_from_the_editor() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    // Signed in, because the chord table is only consulted for a session
+    // that has one. Pointed at nothing: no request is made here.
+    s.api = Some(crate::api::Api::at("http://127.0.0.1:0", "token"));
+    s.signin = false;
+
+    let slash = rune::KeyEvent {
+        key: rune::Key::Command('/'),
+        mods: rune::Mods {
+            cmd: true,
+            ..rune::Mods::default()
+        },
+    };
+    assert!(crate::input::chords(&mut s, &slash) == Some(true));
+    assert!(s.shortcuts_open, "the sheet opened from the editor");
+
+    // And Escape closes it, wherever it was opened from.
+    let escape = rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    };
+    assert!(crate::input::chords(&mut s, &escape) == Some(true));
+    assert!(!s.shortcuts_open, "and Escape puts it away");
+}
+
+/// The sheet lists every editor chord, because it renders the table rather
+/// than a copy of it.
+#[test]
+fn the_sheet_lists_what_is_really_bound() {
+    for edit in crate::keys::Edit::ALL {
+        assert!(!edit.chord().is_empty(), "{edit:?} prints no key");
+        assert!(!edit.label().is_empty(), "{edit:?} has no label");
+    }
+    // Every tool key the dock advertises is one `keys::tool` answers.
+    for tool in crate::tools::Tool::BAR.iter().flatten() {
+        let Some(key) = tool.shortcut() else { continue };
+        let press = rune::KeyEvent {
+            key: rune::Key::Text(key.to_lowercase()),
+            mods: rune::Mods::default(),
+        };
+        assert_eq!(
+            crate::keys::tool(&press),
+            Some(*tool),
+            "the sheet prints `{key}` for {tool:?} and the handler must answer it",
+        );
+    }
+}

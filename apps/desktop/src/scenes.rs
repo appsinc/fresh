@@ -64,6 +64,17 @@ fn scene_dragging(s: &mut State) {
     s.drag_by(target.0 - press.0, target.1 - press.1);
 }
 
+/// Scene setup: the shortcuts sheet, over the editor.
+///
+/// **The editor's half of it is the half that was unreachable.** `⌘/` was
+/// resolved inside the dashboard's own table, which the key handler consults
+/// only on the dashboard, so the one binding somebody reaches for when they
+/// are lost did nothing where the keys actually are.
+fn scene_shortcuts(s: &mut State) {
+    scene_live(s);
+    s.shortcuts_open = true;
+}
+
 /// Scene setup: a layer being renamed in place, in the rail and the header.
 ///
 /// Driven through `rename_visible`, which is what a double-click on a row
@@ -711,6 +722,7 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "live-dragging" => scene_dragging,
     "live-snapping" => scene_snapping,
     "live-renaming" => scene_renaming,
+    "live-shortcuts" => scene_shortcuts,
     "live-mode" => scene_mode,
     "live-variable" => scene_variable,
     "live-overridden" => scene_overridden,
@@ -742,4 +754,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 74;
+pub(crate) const EXTRA_SCENES: usize = 76;

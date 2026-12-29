@@ -28,6 +28,14 @@ pub(crate) fn items() -> Vec<MenuItem<State>> {
             .menu("File")
             .id("file.close")
             .key_equivalent(accel("mod+w")),
+        MenuItem::new("Keyboard shortcuts", |s: &mut State, _: &mut Tx| {
+            s.shortcuts_open = true
+        })
+        // macOS's own menu for exactly this, and the one place a person looks
+        // for "how does this app work".
+        .menu("Help")
+        .id("help.shortcuts")
+        .key_equivalent(accel("mod+slash")),
     ];
 
     // The editor's own commands, from the table the cheat sheet prints.

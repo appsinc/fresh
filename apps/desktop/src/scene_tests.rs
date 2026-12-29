@@ -34,7 +34,7 @@ fn every_scene_renders_something_different() {
             "signin={} auth={:?} canvas={} live={} place={:?} screen={} dark={:?} shelf={:?} \
              list={} menu={:?} prompt={:?} typed={} selection={:?} \
              found={:?} archive={} members={} file={:?} splash={}/{:?} mode={} \
-             projects={} files={} edits={} field={} selected={:?} sort={:?}/{} scene={}",
+             projects={} files={} edits={} field={} selected={:?} sort={:?}/{} scene={} sheet={} renaming={:?}",
             s.signin,
             // The splash's status line reads this, so two poses that are
             // otherwise identical still differ on screen.
@@ -74,6 +74,9 @@ fn every_scene_renders_something_different() {
             // scene that differs only mid-gesture differs here and nowhere
             // else in this signature.
             s.scene_generation(),
+            // Overlays the view draws over whatever is behind them.
+            s.shortcuts_open,
+            s.renaming,
         );
 
         if let Some(other) = seen.insert(signature.clone(), key) {

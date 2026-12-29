@@ -195,6 +195,16 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             folded: &s.folded,
             renaming: s.renaming.map(|node| (node, &s.rename_field)),
         }))
+        // **Over the editor, the way it goes over the dashboard.** `⌘/` is
+        // meant to answer "what was that key" at any moment; a reference that
+        // only one of the product's two surfaces can show is one half of the
+        // app's keyboard left undocumented.
+        .children(
+            crate::settings::shortcuts::view(s, p)
+                .map(|overlay| overlay.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+                .into_iter()
+                .collect::<Vec<_>>(),
+        )
 }
 
 #[cfg(test)]
