@@ -35,6 +35,7 @@ mod signin;
 mod splash;
 mod team;
 mod theme;
+mod tools;
 
 pub(crate) use input::{navigate, on_key};
 
@@ -303,6 +304,8 @@ struct State {
     /// through `f.rt.state`. That is also what makes a pan a `Tx::live_only`
     /// change — it moves state the *canvas* reads, not state the view reads.
     view: canvas::View,
+    /// Which canvas tool is in force.
+    tool: crate::tools::Tool,
     /// Where the pointer is inside the canvas slot, in layout points.
     ///
     /// Written by a handler that marks itself `live_only`, so tracking the
@@ -394,6 +397,7 @@ impl Default for State {
             edits: 0,
             canvas: false,
             view: canvas::View::default(),
+            tool: crate::tools::Tool::default(),
             pointer: None,
         }
     }
@@ -409,6 +413,79 @@ impl State {
     /// no move before it (a synthetic one in a test) selects nothing rather
     /// than selecting whatever was last hovered, which is why the field is
     /// cleared when the pointer leaves.
+    /// Choose a tool. Refuses the ones that do not work yet.
+    ///
+    /// Refusing in one place rather than at each call site is what keeps the
+    /// toolbar, the keyboard and any future command palette agreeing about
+    /// which tools are real.
+    pub(crate) fn choose_tool(&mut self, tool: crate::tools::Tool) {
+        if tool.available() {
+            self.tool = tool;
+        }
+    }
+
+    /// What a press on the canvas does, which is whatever the tool says.
+    pub(crate) fn press_canvas(&mut self) {
+        if self.tool.inserts() {
+            self.insert_here();
+        } else {
+            self.select_at_pointer();
+        }
+    }
+
+    /// Insert the current tool's node, and select it.
+    ///
+    /// **Into the selection when it can hold children, otherwise beside it.**
+    /// A new frame dropped at the page root whenever anything was selected
+    /// would be technically correct and useless: the thing you had selected is
+    /// almost always the thing you meant to add to.
+    fn insert_here(&mut self) {
+        let Some((name, tag, class)) = self.tool.seed() else {
+            return;
+        };
+        let Some(page) = crate::document::page(&self.doc.editor) else {
+            return;
+        };
+        let parent = self
+            .doc
+            .editor
+            .selection()
+            .key()
+            .filter(|node| {
+                // A text layer takes no children, so inserting into one would
+                // make a tree the subset cannot serialise.
+                client::tree::Kind::from_tag(
+                    self.doc
+                        .editor
+                        .document()
+                        .get(*node, client::tree::TAG)
+                        .unwrap_or_default(),
+                ) == client::tree::Kind::Frame
+            })
+            .unwrap_or(page);
+        let props = vec![
+            (client::tree::NAME.to_string(), name.to_string()),
+            (client::tree::TAG.to_string(), tag.to_string()),
+            (client::layout::CLASS.to_string(), class.to_string()),
+        ];
+        if let Ok(applied) = self.doc.run(client::Command::Insert {
+            parent,
+            place: client::Place::Last,
+            props,
+        }) {
+            if let Some(node) = applied.ops.iter().find_map(|op| match op {
+                crdt::Op::InsertNode { node, .. } => Some(*node),
+                _ => None,
+            }) {
+                self.doc.editor.selection_mut().select(node);
+                self.field = 0;
+            }
+            // Back to Select, like every editor: a tool that stayed armed
+            // would put a second frame inside the first on the next click.
+            self.tool = crate::tools::Tool::Select;
+        }
+    }
+
     pub(crate) fn select_at_pointer(&mut self) {
         let Some((x, y)) = self.pointer else { return };
         // Element-local points to canvas space: undo the zoom, then the pan.

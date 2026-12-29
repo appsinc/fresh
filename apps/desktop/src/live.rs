@@ -229,6 +229,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             s.active(),
             s.file.as_ref().map_or("Untitled", |f| f.name.as_str()),
             &status(s, p, &size, breakpoint),
+            crate::tools::dock(s.tool, p),
         ))
 }
 

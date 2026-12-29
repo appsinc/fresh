@@ -515,41 +515,82 @@ pub fn rail_tabs(key: &str, tabs: &[(&str, bool)], p: Palette) -> El {
     strip
 }
 
-/// The floating tool dock. One row of icon buttons over the canvas.
-#[must_use]
-pub fn toolbar(p: Palette, active: usize) -> El {
-    let tools: [(&str, &rune::Icon); 6] = [
-        ("t-select", &crate::icon::SELECT),
-        ("t-pan", &crate::icon::PAN),
-        ("t-frame", &crate::icon::FRAME),
-        ("t-rect", &crate::icon::SQUARE),
-        ("t-text", &crate::icon::TYPE),
-        ("t-ellipse", &crate::icon::CIRCLE),
-    ];
+/// One cell of the floating toolbar.
+#[derive(Debug, Clone, Copy)]
+pub struct ToolCell {
+    pub icon: &'static rune::Icon,
+    /// Draw a caret, for a tool that has more than one shape behind it.
+    pub caret: bool,
+    /// This is the tool in force.
+    pub active: bool,
+    /// The tool exists in the design and does not work yet.
+    ///
+    /// **Drawn at `--opacity-disabled` rather than omitted.** Leaving it out
+    /// would make the toolbar disagree with the artboard; drawing it at full
+    /// strength would make it a control that swallows a click and does
+    /// nothing. The dimmed state is the third option, and it is the one the
+    /// design system already has a token for.
+    pub available: bool,
+}
 
-    let mut dock = row()
+/// D-16's floating toolbar.
+///
+/// The dock's own shadow is drawn by Rune, and the two dividers are elements
+/// rather than gaps because the artboard gives them a colour.
+#[must_use]
+pub fn tool_cell(key: &str, cell: &ToolCell, p: Palette) -> El {
+    let fg = if cell.active { p.on_accent } else { p.text_dim };
+    let fg = if cell.available {
+        fg
+    } else {
+        crate::control::fade(fg, crate::tokens::opacity::DISABLED)
+    };
+    let mut t = row()
+        .key(key)
+        .center_y()
+        .gap(1.0)
+        .h(32.0)
+        .pl(space::S4)
+        .pr(if cell.caret { space::S2 } else { space::S4 })
+        .radius(radius::CARD)
+        .fill(if cell.active { c(p.accent) } else { clear() })
+        .child(rune::icon(cell.icon, 18.0).color(c(fg)));
+    if cell.caret {
+        t = t.child(rune::icon(&crate::icon::CHEVRON, 8.0).color(c(crate::control::fade(fg, 0.6))));
+    }
+    t
+}
+
+/// A divider inside the dock. The artboard gives it a colour, so it is an
+/// element rather than a gap.
+#[must_use]
+pub fn tool_divider(key: &str, p: Palette) -> El {
+    el().key(key)
+        .size(1.0, 20.0)
+        .mx(space::S2)
+        .fill(c(p.line_strong))
+}
+
+/// The dock the cells sit in, from D-16's `FloatingToolbar`.
+///
+/// Takes built cells so each one's handler lives at the call site, with the
+/// state it needs -- the same shape as [`tab`] and [`tab_bar`].
+#[must_use]
+pub fn toolbar(p: Palette, cells: Vec<El>) -> El {
+    row()
         .key("toolbar")
         .center_y()
-        .gap(space::S2)
-        .h(40.0)
+        .gap(space::S1)
+        .h(44.0)
         .px(space::S3)
-        .radius(radius::PILL)
+        .radius(radius::MODAL)
         .fill(c(p.raised))
-        .border(1.0, c(p.line_strong));
-
-    for (i, (key, glyph)) in tools.into_iter().enumerate() {
-        let on = i == active;
-        dock = dock.child(
-            row()
-                .key(key)
-                .center()
-                .size(30.0, 30.0)
-                .radius(radius::CONTROL)
-                .fill(if on { c(p.accent) } else { clear() })
-                .child(rune::icon(glyph, 16.0).color(c(if on { p.on_accent } else { p.text_dim }))),
-        );
-    }
-    dock
+        .border(1.0, c(p.line_strong))
+        // `0 8px 24px` at 45% black, from the artboard. Without it the dock
+        // sits flat on the canvas and stops reading as floating over it, which
+        // is the one thing its whole shape is for.
+        .shadow(8.0, 24.0, c(p.shadow))
+        .children(cells)
 }
 
 /// The ink the user's artwork is drawn in.

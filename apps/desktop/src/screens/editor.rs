@@ -7,7 +7,7 @@ use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::{
     TabKind, artwork_frame, field_row, inspector, rail, rail_header, rail_tabs, section_header,
-    section_row, tab, tab_bar, toolbar,
+    section_row, tab, tab_bar,
 };
 use ui::control::{Emphasis, Layer, LayerKind, body_style, button, layer_row, page_row, ui_style};
 use ui::tokens::{Palette, space};
@@ -220,7 +220,7 @@ pub(super) fn canvas(p: Palette, selected: bool) -> El {
                 .w_full()
                 .grow(1.0)
                 .center()
-                .child(toolbar(p, 0)),
+                .child(crate::tools::dock(crate::tools::Tool::Select, p)),
         )
 }
 
@@ -377,7 +377,10 @@ pub(super) fn with_panels(
 /// real document, laid out by `rune-layout` and rasterised by `crates/canvas` —
 /// so when the inspector changes a gap, what moves on screen is the thing the
 /// file describes rather than a picture of it.
-pub(super) fn live_canvas(p: Palette) -> El {
+/// How far the toolbar dock floats above the canvas region's foot.
+const DOCK_FOOT: f32 = 28.0;
+
+pub(super) fn live_canvas(p: Palette, dock: El) -> El {
     col()
         .key("canvas")
         .grow(1.0)
@@ -395,7 +398,28 @@ pub(super) fn live_canvas(p: Palette) -> El {
                     st.pointer = Some((e.x, e.y));
                     tx.live_only();
                 })
-                .on_press(|st: &mut crate::State| st.select_at_pointer()),
+                .on_press(|st: &mut crate::State| st.press_canvas()),
+        )
+        // **In the column, not floating over it.** D-16 draws the dock over
+        // the canvas; Rune's overlay anchors to a side of a keyed element,
+        // which would put it outside. In the column it lands at exactly the
+        // artboard's y, because the artboard leaves the same strip clear, and
+        // the only real difference is that the slot is 50 points shorter --
+        // which culling notices and a person does not. It moves to an overlay
+        // when panning can take artwork under it.
+        .child(
+            row()
+                .key("dock")
+                .w_full()
+                .center_y()
+                // 28 from the canvas region's foot, which is what the artboard
+                // gives the dock. It is a literal rather than a scale step
+                // because the artboard's is: 28 sits between `S8` and `S9`,
+                // and rounding to either moves the dock visibly.
+                .pb(DOCK_FOOT)
+                .child(row().key("dl").grow(1.0))
+                .child(dock)
+                .child(row().key("dr").grow(1.0)),
         )
 }
 
@@ -412,6 +436,7 @@ pub(crate) fn live(
     active: doc::Active,
     file: &str,
     status: &ui::chrome::Status<'_>,
+    dock: El,
 ) -> El {
     col()
         .key("live")
@@ -443,7 +468,7 @@ pub(crate) fn live(
                 .w_full()
                 .grow(1.0)
                 .child(left_rail(p, editor, file))
-                .child(live_canvas(p))
+                .child(live_canvas(p, dock))
                 .child(super::inspector_panel::live_inspector(
                     p, editor, field, active,
                 )),
