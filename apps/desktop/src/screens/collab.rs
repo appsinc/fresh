@@ -9,7 +9,8 @@ use ui::control::{
 };
 use ui::tokens::{Color, Palette, radius, space};
 
-use super::editor::{canvas, left_rail, status_bar};
+use super::editor::{canvas, status_bar};
+use super::rail::left_rail;
 use super::shell::{editor_with, modal};
 
 /// The presence palette (batch 6). Literal on purpose: a collaborator's colour

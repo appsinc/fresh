@@ -10,7 +10,8 @@ use ui::chrome::{TabKind, tab, tab_bar};
 use ui::control::title_style;
 use ui::tokens::{Palette, radius, space};
 
-use super::editor::{canvas, left_rail, right_inspector, status_bar};
+use super::editor::{canvas, right_inspector, status_bar};
+use super::rail::left_rail;
 
 /// The editor, with an overlay laid over it and a status line of its own.
 pub(super) fn editor_with(p: Palette, key: &'static str, overlay: Option<El>, status: &str) -> El {

@@ -9,6 +9,10 @@
 
 use rune::{El, col, el, row, text};
 
+// Artwork chrome lives in its own file at the 800-line cap; re-exported here
+// so every caller keeps one import for "the panel furniture".
+pub use crate::artwork::{artwork_frame, artwork_ink, artwork_plate};
+
 use crate::control::{body_style, status_style, ui_style};
 use crate::tokens::{Palette, container, radius, space};
 use crate::{c, clear};
@@ -556,6 +560,23 @@ pub fn unbuilt(el: El) -> El {
 /// first time a fourth tab appeared.
 #[must_use]
 pub fn rail_tabs(key: &str, tabs: &[(&str, bool)], p: Palette) -> El {
+    rail_tab_strip(
+        key,
+        tabs.iter()
+            .map(|(label, on)| rail_tab(label, *on, p))
+            .collect(),
+        p,
+    )
+}
+
+/// The strip a set of [`rail_tab`] cells sits in.
+///
+/// **Split from [`rail_tabs`] so a caller can attach handlers.** `crates/ui`
+/// cannot know what pressing a tab does, and the version that took labels
+/// alone could only ever draw tabs that did nothing -- which is what the
+/// Components and Theme tabs were.
+#[must_use]
+pub fn rail_tab_strip(key: &str, cells: Vec<El>, p: Palette) -> El {
     let mut strip = row()
         .key(key)
         .w_full()
@@ -567,26 +588,30 @@ pub fn rail_tabs(key: &str, tabs: &[(&str, bool)], p: Palette) -> El {
         .my(space::S3)
         .radius(radius::CONTROL)
         .fill(c(p.well));
-    for (label, on) in tabs {
-        strip = strip.child(
-            row()
-                .key(*label)
-                .center()
-                .grow(1.0)
-                .h(22.0)
-                // 3px, not `radius::CONTROL`: the cell sits inside a 4px
-                // radius with 2px of padding, and matching the parent's radius
-                // leaves a visible sliver of well at each corner.
-                .radius(3.0)
-                .fill(if *on { c(p.raised) } else { clear() })
-                .child(
-                    text((*label).to_owned())
-                        .font(crate::control::tab_label_style())
-                        .color(c(if *on { p.text } else { p.text_faint })),
-                ),
-        );
+    for cell in cells {
+        strip = strip.child(cell);
     }
     strip
+}
+
+/// One tab of the rail's strip.
+#[must_use]
+pub fn rail_tab(label: &str, on: bool, p: Palette) -> El {
+    row()
+        .key(label)
+        .center()
+        .grow(1.0)
+        .h(22.0)
+        // 3px, not `radius::CONTROL`: the cell sits inside a 4px radius with
+        // 2px of padding, and matching the parent's radius leaves a visible
+        // sliver of well at each corner.
+        .radius(3.0)
+        .fill(if on { c(p.raised) } else { clear() })
+        .child(
+            text(label.to_owned())
+                .font(crate::control::tab_label_style())
+                .color(c(if on { p.text } else { p.text_faint })),
+        )
 }
 
 /// One cell of the floating toolbar.
@@ -670,82 +695,6 @@ pub fn toolbar(p: Palette, cells: Vec<El>) -> El {
 /// The ink the user's artwork is drawn in.
 ///
 /// Literal, not a token: artwork does not follow the app theme (D-022). What
-/// the designer drew stays as they drew it when the editor flips.
-#[must_use]
-pub fn artwork_ink() -> rune::Color {
-    rune::Color::srgba_u8(0x16, 0x16, 0x18, 255)
-}
-
-/// A plate of artwork ink carrying the hairline that keeps it visible.
-///
-/// [`artwork_ink`] is `#161618`, which on the dark canvas is within a shade of
-/// the ground — an unbordered plate has no edge there, and the page reads as
-/// loose bars floating on nothing. D-64 and D-65 shipped exactly that until
-/// they were looked at in both themes. The fill is literal because artwork
-/// does not flip; the *edge* comes from the palette because it is chrome.
-///
-/// Size it at the call site; it is a `col`, so children stack.
-#[must_use]
-pub fn artwork_plate(key: &str, p: Palette) -> El {
-    col()
-        .key(key)
-        .radius(radius::CARD)
-        .fill(artwork_ink())
-        .border(1.0, c(p.line_strong))
-}
-
-/// A frame drawn on the canvas — the user's artwork.
-///
-/// **Artwork does not follow the app theme.** What the designer drew stays as
-/// they drew it when the editor switches between light and dark, so these fills
-/// are deliberately literal and do not come from the palette.
-///
-/// The *edge* is the exception, and it is not decoration. The artwork ink is
-/// `#161618`, which on the dark canvas is all but the canvas colour — without a
-/// hairline the frame has no boundary and the user's page reads as loose bars
-/// floating on nothing. The edge is chrome, so it comes from the palette and
-/// flips with the theme; everything inside it does not.
-#[must_use]
-pub fn artwork_frame(key: &str, label: &str, w: f32, h: f32, p: Palette, selected: bool) -> El {
-    let ink = |r: u8, g: u8, b: u8| rune::Color::srgba_u8(r, g, b, 255);
-
-    let mut card = artwork_plate("art", p)
-        .w(w)
-        .h(h)
-        .gap(space::S5)
-        .padding(space::S7);
-
-    for (bar_w, bar_h, shade) in [
-        (w * 0.45, 14.0, (0x2E, 0x2E, 0x33)),
-        (w * 0.70, 8.0, (0x23, 0x23, 0x27)),
-        (w * 0.60, 8.0, (0x23, 0x23, 0x27)),
-    ] {
-        card = card.child(
-            el().key("bar")
-                .size(bar_w, bar_h)
-                .radius(3.0)
-                .fill(ink(shade.0, shade.1, shade.2)),
-        );
-    }
-    card = card.child(
-        el().key("cta")
-            .size(w * 0.5, 28.0)
-            .radius(radius::CONTROL)
-            .fill(ink(0x1C, 0x3A, 0x66)),
-    );
-
-    let mut wrap = col()
-        .key(key)
-        .gap(space::S2)
-        .child(text(label).font(body_style()).color(c(p.text_faint)))
-        .child(card);
-
-    if selected {
-        wrap = wrap.border(1.0, c(crate::tokens::fixed::SELECT));
-    }
-    wrap
-}
-
 /// One `Label  value` pair in the inspector. Figma's vocabulary, never
 /// Tailwind's (D-022) — a designer reads `16`, not `p-4`.
 #[must_use]

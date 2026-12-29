@@ -61,11 +61,11 @@ impl State {
 
     /// The pages list the rail draws.
     #[must_use]
-    pub(crate) fn page_rows(&self) -> Vec<crate::screens::editor::PageRow> {
+    pub(crate) fn page_rows(&self) -> Vec<crate::screens::rail::PageRow> {
         let active = self.active_page();
         client::page::all(&self.doc.editor)
             .into_iter()
-            .map(|node| crate::screens::editor::PageRow {
+            .map(|node| crate::screens::rail::PageRow {
                 node,
                 name: client::page::name_of(&self.doc.editor, node),
                 active: Some(node) == active,

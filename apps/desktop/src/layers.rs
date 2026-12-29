@@ -339,3 +339,156 @@ impl State {
         self.rename_field.text.clear();
     }
 }
+
+impl State {
+    /// Make a component out of the selection, and leave an instance in its
+    /// place.
+    ///
+    /// Named after the layer, because that is the name the designer already
+    /// chose for the thing: asking for a second one at the moment of creation
+    /// is a dialog in front of a decision nobody has changed their mind about.
+    /// It is renamed like any other name afterwards.
+    pub(crate) fn make_component(&mut self) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let name = self
+            .doc
+            .editor
+            .document()
+            .get(node, client::tree::NAME)
+            .unwrap_or("Component")
+            .to_owned();
+        // A name already taken gets a number, rather than a refusal the person
+        // has to resolve before they can carry on.
+        let mut candidate = name.clone();
+        let taken = client::component::names(&self.doc.editor);
+        let mut suffix = 2;
+        while taken.contains(&candidate) {
+            candidate = format!("{name} {suffix}");
+            suffix += 1;
+        }
+        let Some(commands) = client::component::create(&self.doc.editor, node, &candidate) else {
+            return;
+        };
+        for command in commands {
+            if let Ok(applied) = self.doc.run(command) {
+                self.agent.record(&applied.ops);
+            }
+        }
+        self.edits += 1;
+    }
+
+    /// Place an instance of a component in the page being shown.
+    pub(crate) fn place_component(&mut self, name: &str) {
+        let parent = self
+            .doc
+            .editor
+            .selection()
+            .key()
+            .filter(|node| self.can_hold_children(*node))
+            .or_else(|| self.active_page())
+            .unwrap_or(client::ROOT);
+        if let Ok(applied) = self.doc.run(client::component::place(parent, name)) {
+            self.agent.record(&applied.ops);
+            if let Some(node) = applied.ops.iter().find_map(|op| match op {
+                crdt::Op::InsertNode { node, .. } => Some(*node),
+                _ => None,
+            }) {
+                self.doc.editor.selection_mut().select(node);
+            }
+            self.edits += 1;
+        }
+    }
+
+    /// Break the selection's link to its component.
+    ///
+    /// **Two passes, because an id does not exist until its insert runs.** The
+    /// first rebuilds the component's top level under the instance's node; the
+    /// second walks what that made and fills each one in.
+    pub(crate) fn detach_selection(&mut self) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let library = client::component::library(&self.doc.editor);
+        let Some(tree) = client::component::component_of(&self.doc.editor, node, &library) else {
+            return;
+        };
+        let source = tree.root.clone();
+        let Some(commands) = client::component::detach(&self.doc.editor, node, &library) else {
+            return;
+        };
+        drop(library);
+
+        let mut made: Vec<(crdt::NodeId, doc::jsx::Node)> = Vec::new();
+        let mut index = 0;
+        for command in commands {
+            let insert = matches!(command, client::Command::Insert { .. });
+            let Ok(applied) = self.doc.run(command) else {
+                continue;
+            };
+            self.agent.record(&applied.ops);
+            if insert
+                && let Some(child) = applied.ops.iter().find_map(|op| match op {
+                    crdt::Op::InsertNode { node, .. } => Some(*node),
+                    _ => None,
+                })
+            {
+                if let Some(from) = source.children().get(index) {
+                    made.push((child, from.clone()));
+                }
+                index += 1;
+            }
+        }
+        // Breadth first through what is left, so a child's parent always
+        // exists by the time its own insert runs.
+        while let Some((parent, from)) = made.pop() {
+            let mut at = 0;
+            for command in client::component::detach_children(parent, &from) {
+                if let Ok(applied) = self.doc.run(command) {
+                    self.agent.record(&applied.ops);
+                    if let Some(child) = applied.ops.iter().find_map(|op| match op {
+                        crdt::Op::InsertNode { node, .. } => Some(*node),
+                        _ => None,
+                    }) && let Some(next) = from.children().get(at)
+                    {
+                        made.push((child, next.clone()));
+                    }
+                    at += 1;
+                }
+            }
+        }
+        self.edits += 1;
+    }
+}
+
+impl State {
+    /// The library's cards: every component the document declares, filtered by
+    /// what the search field holds.
+    ///
+    /// **Parsed here rather than in the view**, because a card draws a
+    /// thumbnail from the tree and the view runs every frame.
+    #[must_use]
+    pub(crate) fn component_cards(&self) -> Vec<crate::screens::rail::Component> {
+        let needle = self.component_filter.text.trim().to_lowercase();
+        let library = client::component::library(&self.doc.editor);
+        let nodes = self.doc.editor.document().nodes();
+        client::component::names(&self.doc.editor)
+            .into_iter()
+            .filter(|name| needle.is_empty() || name.to_lowercase().contains(&needle))
+            .map(|name| {
+                let uses = nodes
+                    .iter()
+                    .filter(|node| {
+                        self.doc.editor.document().get(**node, client::tree::TAG) == Some(&name)
+                    })
+                    .count();
+                crate::screens::rail::Component {
+                    tree: library.get(&name).cloned(),
+                    name,
+                    uses,
+                }
+            })
+            .collect()
+    }
+}

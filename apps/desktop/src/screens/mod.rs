@@ -15,6 +15,7 @@ use ui::tokens::Palette;
 pub(crate) mod auth;
 pub(crate) mod collab;
 pub(crate) mod commands;
+pub(crate) mod component_preview;
 pub(crate) mod dashboard;
 pub(crate) mod dashboard_more;
 pub(crate) mod editor;
@@ -22,6 +23,7 @@ pub(crate) mod editor_depth;
 pub(crate) mod foundations;
 pub(crate) mod inspector_panel;
 pub(crate) mod public;
+pub(crate) mod rail;
 pub(crate) mod settings_screens;
 pub(crate) mod shell;
 

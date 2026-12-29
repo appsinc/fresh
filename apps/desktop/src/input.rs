@@ -128,6 +128,8 @@ pub(crate) fn run_edit(s: &mut State, edit: keys::Edit) {
         // **In the rail, where the name is drawn**, not in a dialog over the
         // canvas: a rename that happened somewhere else left the person
         // checking afterwards that it had landed on the right layer.
+        Edit::MakeComponent => s.make_component(),
+        Edit::Detach => s.detach_selection(),
         Edit::Rename => {
             if let Some(node) = s.doc.editor.selection().key() {
                 s.begin_rename(node);

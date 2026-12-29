@@ -27,6 +27,7 @@ mod keys;
 mod layers;
 mod listing;
 mod live;
+mod live_scenes;
 mod manage;
 mod mcp;
 mod mcp_workspace;
@@ -46,6 +47,18 @@ mod splash;
 mod team;
 mod theme;
 mod tools;
+
+/// Which of the rail's three panels is showing.
+///
+/// D-16 draws three tabs. Design and Components are real; Theme is D-27 and
+/// is still dimmed, because a tab that opens an empty panel is worse than one
+/// that says it is not built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum RailTab {
+    #[default]
+    Design,
+    Components,
+}
 
 /// A foldable section of the rail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -336,6 +349,10 @@ struct State {
     clipboard: Vec<layers::Clipped>,
     /// What the pointer is doing, between press and release.
     drag: Option<edit::Drag>,
+    /// Which of the rail's three panels is showing.
+    rail_tab: RailTab,
+    /// What the components library's search field holds.
+    component_filter: rune::TextEdit,
     /// Which page the rail and the canvas are showing (D-100).
     ///
     /// An id rather than an index: a collaborator reordering the pages must
@@ -478,6 +495,8 @@ impl Default for State {
             picker: None,
             drag_start: (0.0, 0.0),
             guides: (None, None),
+            rail_tab: RailTab::Design,
+            component_filter: rune::TextEdit::default(),
             page: None,
             renaming: None,
             rename_field: rune::TextEdit::default(),

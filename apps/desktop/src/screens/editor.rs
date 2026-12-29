@@ -3,13 +3,10 @@
 
 use client::Editor;
 use client::tree::{self, Kind};
-use rune::{El, col, el, row, text};
+use rune::{El, col, row, text};
 use ui::c;
-use ui::chrome::{
-    TabKind, artwork_frame, field_row, inspector, rail, rail_header, rail_tabs, section_header,
-    section_row, tab, tab_bar,
-};
-use ui::control::{Emphasis, Layer, LayerKind, body_style, button, page_row, ui_style};
+use ui::chrome::{TabKind, artwork_frame, field_row, inspector, section_header, tab, tab_bar};
+use ui::control::{Emphasis, LayerKind, body_style, button, ui_style};
 use ui::tokens::{Palette, radius, space};
 
 use super::inspector_panel::NO_FOCUS;
@@ -18,178 +15,12 @@ use super::inspector_panel::NO_FOCUS;
 ///
 /// Two enums because `client` depends on `ui` and the arrow cannot point back.
 /// One `match` is a cheap price for an acyclic graph.
-const fn layer_kind(kind: Kind) -> LayerKind {
+pub(super) const fn layer_kind(kind: Kind) -> LayerKind {
     match kind {
         Kind::Frame => LayerKind::Frame,
         Kind::Text => LayerKind::Text,
         Kind::Instance => LayerKind::Instance,
     }
-}
-
-pub(super) fn left_rail(
-    p: Palette,
-    rows: &[client::tree::Row],
-    collapsed: &std::collections::HashSet<crdt::NodeId>,
-    folded: &std::collections::HashSet<crate::Section>,
-    file: &str,
-) -> El {
-    left_rail_renaming(p, rows, collapsed, folded, file, None, &[])
-}
-
-/// One row of the pages list.
-///
-/// A name and an id rather than a node, because `crates/ui` draws it and the
-/// rail that builds it is the only thing that should be reading a document.
-pub(crate) struct PageRow {
-    pub node: crdt::NodeId,
-    pub name: String,
-    pub active: bool,
-}
-
-/// [`left_rail`], with one row's name being edited in place.
-pub(super) fn left_rail_renaming(
-    p: Palette,
-    rows: &[client::tree::Row],
-    collapsed: &std::collections::HashSet<crdt::NodeId>,
-    folded: &std::collections::HashSet<crate::Section>,
-    file: &str,
-    renaming: Option<(crdt::NodeId, &rune::TextEdit)>,
-    pages: &[PageRow],
-) -> El {
-    let mut layers = col().key("layers").w_full().px(space::S2);
-    for (i, row) in rows.iter().enumerate() {
-        // Only an expandable row gets a fold control; a leaf keeps the spacer
-        // that holds its glyph in the same lane as its siblings'.
-        let node = row.expandable.then_some(row.node);
-        // The row being renamed draws a field where its name is, and nothing
-        // else about it changes: the indent, the glyph lane and the height
-        // stay put, so the row does not jump under the pointer that started
-        // the edit.
-        let field = renaming
-            .filter(|(target, _)| *target == row.node)
-            .map(|(_, edit)| {
-                ui::control::field_shell(
-                    "rename",
-                    p,
-                    ui::control::input(edit, "Name", p)
-                        .on_edit(|st: &mut crate::State| &mut st.rename_field)
-                        .on_submit(|st: &mut crate::State, _| st.commit_rename()),
-                )
-                .h(20.0)
-            });
-        let editing = field.is_some();
-        layers = layers.child(
-            ui::control::layer_row_named(
-                &format!("l{i}"),
-                &Layer {
-                    label: row.label.as_str(),
-                    depth: row.depth,
-                    kind: layer_kind(row.kind),
-                    selected: row.selected,
-                    // Every tree is fully walked, so an expandable row is an
-                    // open one. Collapsing is D-24's, and a triangle that
-                    // pointed right while its children were plainly listed
-                    // under it would be a control lying about its own state.
-                    open: row.expandable.then(|| !collapsed.contains(&row.node)),
-                    count: None,
-                },
-                node.map(|node| {
-                    ui::chrome::fold_control(!collapsed.contains(&node), p)
-                        .on_press(move |st: &mut crate::State| st.toggle_layer(node))
-                }),
-                field,
-                p,
-            )
-            // The layers panel is a way to select, not only a way to look.
-            // This is the one interaction the shell itself implies.
-            // The row selects; its triangle folds. Two controls in one row,
-            // which is why the triangle carries its own handler rather than
-            // the row deciding from where the press landed.
-            //
-            // A press while this row is being renamed would steal the keyboard
-            // back from the field it just opened.
-            .on_press(move |st: &mut crate::State| {
-                if !editing {
-                    st.select_visible(i);
-                }
-            })
-            // **Double-click renames**, which is where every tree in every
-            // editor puts it.
-            .on_double_press(move |st: &mut crate::State| st.rename_visible(i)),
-        );
-    }
-
-    rail(
-        p,
-        vec![
-            rail_header("file", file, p).on_press(|st: &mut crate::State| st.toggle_rail()),
-            // The three panels the rail can show. Design is the only one built;
-            // the other two are D-26 and D-27 and are not pretended to work.
-            // Components is D-26 and Theme is D-27; neither panel exists, so
-            // the two tabs are drawn because the artboard draws them and
-            // dimmed because pressing them would show nothing.
-            row()
-                .key("rail-tabs-row")
-                .w_full()
-                .child(rail_tabs("rail-tabs", &[("Design", true)], p).w(76.0))
-                .child(ui::chrome::unbuilt(
-                    rail_tabs(
-                        "rail-tabs-off",
-                        &[("Components", false), ("Theme", false)],
-                        p,
-                    )
-                    .grow(1.0),
-                )),
-            section_row(
-                "pages-h",
-                "Pages",
-                Some(&ui::icon::PAGE),
-                Some(!folded.contains(&crate::Section::Pages)),
-                // **The only way to make one.** A section header with an `+`
-                // is where every tool with pages puts it, and the alternative
-                // was a list you could look at and not add to.
-                Some(
-                    ui::control::icon_cell("pg-add", &ui::icon::ADD, false, p)
-                        .on_press(|st: &mut crate::State| st.new_page()),
-                ),
-                p,
-            )
-            .on_press(|st: &mut crate::State| st.toggle_section(crate::Section::Pages)),
-            // **The document's pages** (D-100), one row each. A page is a
-            // node under the root, so this list is the document rather than a
-            // picture of one: the row that is lit is the page the layer tree
-            // below it is showing.
-            if folded.contains(&crate::Section::Pages) {
-                col().key("pages")
-            } else {
-                let mut list = col().key("pages").w_full().px(space::S2);
-                for (index, page) in pages.iter().enumerate() {
-                    let node = page.node;
-                    list = list.child(
-                        page_row(&format!("pg{index}"), &page.name, page.active, p)
-                            .on_press(move |st: &mut crate::State| st.choose_page(node))
-                            .on_double_press(move |st: &mut crate::State| st.begin_rename(node)),
-                    );
-                }
-                list
-            },
-            el().key("rule").w_full().h(1.0).fill(c(p.line)),
-            section_row(
-                "layers-h",
-                "Layers",
-                Some(&ui::icon::LAYERS),
-                Some(!folded.contains(&crate::Section::Layers)),
-                None,
-                p,
-            )
-            .on_press(|st: &mut crate::State| st.toggle_section(crate::Section::Layers)),
-            if folded.contains(&crate::Section::Layers) {
-                col().key("layers-folded")
-            } else {
-                layers
-            },
-        ],
-    )
 }
 
 /// The glyph for a node kind, shared by the rail and the inspector header.
@@ -361,7 +192,7 @@ pub(super) fn node_selected(p: Palette) -> El {
                 .key("body")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(
+                .child(super::rail::left_rail(
                     p,
                     &client::tree::rows(&crate::document::seeded()),
                     &std::collections::HashSet::new(),
@@ -396,7 +227,7 @@ pub(super) fn nothing_selected(p: Palette) -> El {
                 .key("body")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(
+                .child(super::rail::left_rail(
                     p,
                     &client::tree::rows(&crate::document::seeded_unselected()),
                     &std::collections::HashSet::new(),
@@ -440,7 +271,7 @@ pub(super) fn with_panels(
         .w_full()
         .grow(1.0)
         .child(rail_override.unwrap_or_else(|| {
-            left_rail(
+            super::rail::left_rail(
                 p,
                 &client::tree::rows(&crate::document::seeded()),
                 &std::collections::HashSet::new(),
@@ -678,7 +509,15 @@ pub(crate) struct Live<'a> {
     /// The layer being renamed in place, and the field holding the new name.
     pub renaming: Option<(crdt::NodeId, &'a rune::TextEdit)>,
     /// The document's pages, and which one is being shown.
-    pub pages: Vec<PageRow>,
+    pub pages: Vec<super::rail::PageRow>,
+    /// Which of the rail's panels is showing.
+    pub rail_tab: crate::RailTab,
+    /// The document's components, for the library cards.
+    pub components: Vec<super::rail::Component>,
+    /// What the library's search field holds.
+    pub search: &'a rune::TextEdit,
+    /// The document's theme, which the thumbnails resolve colours against.
+    pub document_theme: doc::theme::Theme,
 }
 
 pub(crate) fn live(v: Live<'_>) -> El {
@@ -697,6 +536,10 @@ pub(crate) fn live(v: Live<'_>) -> El {
         folded,
         renaming,
         pages,
+        rail_tab,
+        components,
+        search,
+        document_theme,
     } = v;
     col()
         .key("live")
@@ -738,9 +581,19 @@ pub(crate) fn live(v: Live<'_>) -> El {
                 .w_full()
                 .grow(1.0)
                 .children(if rail {
-                    vec![left_rail_renaming(
-                        p, &rows, collapsed, folded, file, renaming, &pages,
-                    )]
+                    vec![super::rail::left_rail_renaming(&super::rail::Rail {
+                        p,
+                        rows: &rows,
+                        collapsed,
+                        folded,
+                        file,
+                        renaming,
+                        pages: &pages,
+                        tab: rail_tab,
+                        components: &components,
+                        search,
+                        document_theme: &document_theme,
+                    })]
                 } else {
                     vec![]
                 })

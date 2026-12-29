@@ -263,6 +263,8 @@ pub(crate) enum Edit {
     Ungroup,
     Rename,
     Delete,
+    MakeComponent,
+    Detach,
     Undo,
     Redo,
     ZoomIn,
@@ -284,6 +286,8 @@ impl Edit {
         Self::Group,
         Self::Ungroup,
         Self::Rename,
+        Self::MakeComponent,
+        Self::Detach,
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ZoomActual,
@@ -300,6 +304,8 @@ impl Edit {
             Self::Group => "⌘G",
             Self::Ungroup => "⇧⌘G",
             Self::Rename => "⌘R",
+            Self::MakeComponent => "⌘K",
+            Self::Detach => "⌥⌘B",
             Self::Delete => "⌫",
             Self::Undo => "⌘Z",
             Self::Redo => "⇧⌘Z",
@@ -330,6 +336,8 @@ impl Edit {
             Self::Group => "mod+g",
             Self::Ungroup => "mod+shift+g",
             Self::Rename => "mod+r",
+            Self::MakeComponent => "mod+k",
+            Self::Detach => "mod+alt+b",
             Self::Undo => "mod+z",
             Self::Redo => "mod+shift+z",
             Self::ZoomIn => "mod+equal",
@@ -357,7 +365,13 @@ impl Edit {
             // Figma's arrangement, and the reason it exists: these act on
             // what is selected in the *document*, which is not what Edit
             // means on this platform.
-            Self::Duplicate | Self::Delete | Self::Group | Self::Ungroup | Self::Rename => "Object",
+            Self::Duplicate
+            | Self::Delete
+            | Self::Group
+            | Self::Ungroup
+            | Self::Rename
+            | Self::MakeComponent
+            | Self::Detach => "Object",
             Self::Undo | Self::Redo | Self::Copy | Self::Paste => return None,
         })
     }
@@ -371,6 +385,8 @@ impl Edit {
             Self::Group => "Group selection",
             Self::Ungroup => "Ungroup",
             Self::Rename => "Rename layer",
+            Self::MakeComponent => "Make component",
+            Self::Detach => "Detach instance",
             Self::Delete => "Delete",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
@@ -407,6 +423,12 @@ pub(crate) fn editing(k: &KeyEvent) -> Option<Edit> {
     }
     if k.is_command('r') {
         return Some(Edit::Rename);
+    }
+    if k.is_command('k') {
+        return Some(Edit::MakeComponent);
+    }
+    if k.is_command('b') && k.mods.alt {
+        return Some(Edit::Detach);
     }
     if k.is_command('0') {
         return Some(Edit::ZoomActual);

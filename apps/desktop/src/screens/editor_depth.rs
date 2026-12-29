@@ -9,7 +9,8 @@ use ui::control::{
 use ui::tokens::{Palette, radius, space};
 use ui::{c, clear};
 
-use super::editor::{left_rail, with_panels};
+use super::editor::with_panels;
+use super::rail::left_rail;
 
 fn rows(items: &[(&'static str, &'static str)], p: Palette) -> Vec<El> {
     items

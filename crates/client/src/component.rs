@@ -250,3 +250,165 @@ pub fn swap(editor: &Editor, node: NodeId, component: &str) -> Option<Command> {
         value: component.to_string(),
     })
 }
+
+/// Turn a subtree into a component's source.
+///
+/// **The printer's tree, built from the document's.** A component is stored as
+/// JSX text (`prop:source`), because that is what the file serialises to and
+/// what a developer reads; building the printer's tree here rather than
+/// writing JSX by hand is what keeps the two from disagreeing about quoting,
+/// attribute order or how a text node prints.
+#[must_use]
+pub fn source_of(editor: &Editor, node: NodeId, name: &str) -> String {
+    doc::jsx::print_frame(&Tree {
+        name: name.to_string(),
+        props: doc::jsx::Props::default(),
+        cva: BTreeMap::new(),
+        root: node_of(editor, node),
+    })
+}
+
+/// One node of the document, as a node of the printer's tree.
+fn node_of(editor: &Editor, node: NodeId) -> doc::jsx::Node {
+    let mut out = doc::jsx::Node::default();
+    for (key, value) in editor.document().properties(node) {
+        // The name is the *layer's*, and a component's name is its own. Keeping
+        // it would print a `prop:name` attribute into the source, which the
+        // subset does not carry.
+        if key == NAME {
+            continue;
+        }
+        out.set(&key, &value);
+    }
+    for child in editor.children(node) {
+        out.push(node_of(editor, child));
+    }
+    out
+}
+
+/// The commands that make a component out of `node` and leave an instance of
+/// it in its place.
+///
+/// **Two commands, in order**: the declaration, then the swap of the subtree
+/// for an instance. Returned rather than run, like everything else here.
+///
+/// `None` when the name is already taken: two components with one name is a
+/// document where an instance cannot say which it means.
+#[must_use]
+pub fn create(editor: &Editor, node: NodeId, name: &str) -> Option<Vec<Command>> {
+    let taken = nodes(editor)
+        .into_iter()
+        .any(|existing| editor.document().get(existing, NAME) == Some(name));
+    if taken || name.is_empty() {
+        return None;
+    }
+    let source = source_of(editor, node, name);
+    let mut out = vec![declare(name, &source)];
+    // **The children go.** An instance renders the component's tree; leaving
+    // the originals under it would draw the card twice -- once from the
+    // document and once from the definition -- and the layer rail would list
+    // the inside of a component, which is the one thing an instance is for
+    // not doing.
+    let children = editor.children(node);
+    if !children.is_empty() {
+        out.push(Command::Remove { nodes: children });
+    }
+    // The node itself becomes the instance: same id, same place, same parent,
+    // so anything referring to it follows.
+    out.push(Command::Set {
+        node,
+        key: crate::tree::TAG.to_string(),
+        value: name.to_string(),
+    });
+    Some(out)
+}
+
+/// The command that places an instance of `name` under `parent`.
+#[must_use]
+pub fn place(parent: NodeId, name: &str) -> Command {
+    Command::Insert {
+        parent,
+        place: Place::Last,
+        props: vec![
+            (crate::tree::TAG.to_string(), name.to_string()),
+            (NAME.to_string(), name.to_string()),
+        ],
+    }
+}
+
+/// Every component's name, for a library panel and for a swap menu.
+#[must_use]
+pub fn names(editor: &Editor) -> Vec<String> {
+    nodes(editor)
+        .into_iter()
+        .filter_map(|node| editor.document().get(node, NAME).map(ToString::to_string))
+        .collect()
+}
+
+/// The commands that turn an instance back into the layers it draws.
+///
+/// **The inverse of [`create`], and the escape hatch D-26 needs.** A designer
+/// who wants one card to differ in a way no variant covers should be able to
+/// break the link rather than add an axis nobody else will use.
+///
+/// `None` when the node is not an instance of anything in the library.
+#[must_use]
+pub fn detach(editor: &Editor, node: NodeId, library: &Library) -> Option<Vec<Command>> {
+    let tree = component_of(editor, node, library)?;
+    // The instance's own node becomes the component's root, keeping its id so
+    // its place among its siblings and anything referring to it survive. Its
+    // children are rebuilt from the definition.
+    let mut out = vec![Command::Set {
+        node,
+        key: TAG.to_string(),
+        value: tree
+            .root
+            .props()
+            .find(|(key, _)| *key == TAG)
+            .map_or("div", |(_, value)| value)
+            .to_string(),
+    }];
+    for (key, value) in tree.root.props() {
+        if key == TAG {
+            continue;
+        }
+        out.push(Command::Set {
+            node,
+            key: key.to_string(),
+            value: value.to_string(),
+        });
+    }
+    out.extend(inserts_under(node, tree.root.children()));
+    Some(out)
+}
+
+/// `Insert` commands rebuilding `children` under `parent`, depth first.
+///
+/// **Depth first, parents before children**, because an insert names its
+/// parent by id and a child's parent does not exist until its own insert has
+/// run. The caller runs them in order and resolves each new id as it goes,
+/// which is why this returns the shape it does rather than a tree.
+fn inserts_under(parent: NodeId, children: &[doc::jsx::Node]) -> Vec<Command> {
+    children
+        .iter()
+        .map(|child| Command::Insert {
+            parent,
+            place: Place::Last,
+            props: child
+                .props()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+        })
+        .collect()
+}
+
+/// The children of the node a detached instance's `n`th insert created.
+///
+/// **Detaching is two passes for the reason the page migration is**: an id
+/// does not exist until its insert runs, so a nested child cannot be named
+/// until its parent's command has been applied. The caller runs the commands
+/// [`detach`] returned, then calls this for each node it made.
+#[must_use]
+pub fn detach_children(node: NodeId, source: &doc::jsx::Node) -> Vec<Command> {
+    inserts_under(node, source.children())
+}

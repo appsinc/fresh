@@ -197,6 +197,10 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             folded: &s.folded,
             renaming: s.renaming.map(|node| (node, &s.rename_field)),
             pages: s.page_rows(),
+            rail_tab: s.rail_tab,
+            components: s.component_cards(),
+            search: &s.component_filter,
+            document_theme: crate::document::theme(&s.doc.editor),
         }))
         // **Over the editor, the way it goes over the dashboard.** `⌘/` is
         // meant to answer "what was that key" at any moment; a reference that
@@ -261,6 +265,10 @@ mod page_tests;
 #[cfg(test)]
 #[path = "align_tests.rs"]
 mod align_tests;
+
+#[cfg(test)]
+#[path = "component_tests.rs"]
+mod component_tests;
 
 #[cfg(test)]
 #[path = "layer_tests.rs"]

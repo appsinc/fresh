@@ -19,158 +19,12 @@ pub(crate) fn scene_live(s: &mut State) {
     s.live = true;
 }
 
-/// Scene setup: a node mid-drag, with the line that says where it will land.
+/// Scene setup: the selected instance, with an override on it.
 ///
-/// **Driven through the same three calls the canvas handlers make**, not by
-/// writing a drag into the state: a scene that set `Drag::Move` itself would
-/// photograph the line without proving the gesture produces it. The press
-/// point and the pointer are the real ones, in slot points.
-fn scene_dragging(s: &mut State) {
-    scene_live(s);
-    s.view.zoom = 1.0;
-    s.view.pan = [0.0, 0.0];
-    s.canvas_slot = (936.0, 850.0);
-
-    // The button the seed selects, and the top edge of the panel above it.
-    let Some(node) = s.doc.editor.selection().key() else {
-        return;
-    };
-    let Some(page) = s.active_page() else {
-        return;
-    };
-    let rects = crate::document_scene::rects(&s.doc.editor, page, s.active());
-    let Some(from) = rects.iter().find(|r| r.node == node).copied() else {
-        return;
-    };
-    let inset = crate::document_scene::INSET;
-    let press = (from.x + inset + from.w / 2.0, from.y + inset + from.h / 2.0);
-    // The sibling above it, aimed at its top edge so the drop is "before".
-    let Some(above) = s
-        .doc
-        .editor
-        .document()
-        .placement(node)
-        .map(|(parent, _)| parent)
-        .map(|parent| s.doc.editor.children(parent))
-        .and_then(|siblings| {
-            let at = siblings.iter().position(|child| *child == node)?;
-            siblings.get(at.checked_sub(1)?).copied()
-        })
-        .and_then(|sibling| rects.iter().find(|r| r.node == sibling).copied())
-    else {
-        return;
-    };
-    let target = (above.x + inset + above.w / 2.0, above.y + inset + 6.0);
-
-    s.pointer = Some(press);
-    s.begin_drag(press.0, press.1);
-    s.drag_by(target.0 - press.0, target.1 - press.1);
-}
-
-/// Scene setup: a document with two pages, showing the second.
-///
-/// **D-25's list, with a document behind it.** It was one dimmed row for as
-/// long as the editor existed, because the model had no page in it (D-100).
-fn scene_pages(s: &mut State) {
-    scene_live(s);
-    if let Some(first) = s.active_page() {
-        let _ = s
-            .doc
-            .run(client::page::rename(first, "Desktop"))
-            .map(|applied| s.agent.record(&applied.ops));
-    }
-    s.new_page();
-    s.insert_frame(390.0, 844.0);
-    if let Some(page) = s.active_page() {
-        let _ = s
-            .doc
-            .run(client::page::rename(page, "Mobile"))
-            .map(|applied| s.agent.record(&applied.ops));
-    }
-}
-
-/// Scene setup: the shortcuts sheet, over the editor.
-///
-/// **The editor's half of it is the half that was unreachable.** `⌘/` was
-/// resolved inside the dashboard's own table, which the key handler consults
-/// only on the dashboard, so the one binding somebody reaches for when they
-/// are lost did nothing where the keys actually are.
-fn scene_shortcuts(s: &mut State) {
-    scene_live(s);
-    s.shortcuts_open = true;
-}
-
-/// Scene setup: a layer being renamed in place, in the rail and the header.
-///
-/// Driven through `rename_visible`, which is what a double-click on a row
-/// calls: a scene that set `renaming` itself would photograph the field
-/// without proving a double-click opens it.
-fn scene_renaming(s: &mut State) {
-    scene_live(s);
-    s.rename_visible(2);
-}
-
-/// Scene setup: a resize that has caught a sibling's edge, with its guide.
-///
-/// Driven through `begin_drag` and `drag_by`, like the drag scene: the snap
-/// has to be the one the gesture produces, not one written into the state.
-fn scene_snapping(s: &mut State) {
-    scene_live(s);
-    s.view.zoom = 1.0;
-    s.view.pan = [0.0, 0.0];
-    s.canvas_slot = (936.0, 850.0);
-
-    // A node sharing a left edge with a wider sibling, which is the pair a
-    // width snap needs: its right edge has somewhere to land. Picked by shape
-    // rather than by name, because the seed is a real document and a name
-    // would break the moment it changed.
-    let Some(page) = s.active_page() else {
-        return;
-    };
-    let rects = crate::document_scene::rects(&s.doc.editor, page, s.active());
-    let Some((node, gap)) = rects.iter().find_map(|rect| {
-        let (parent, _) = s.doc.editor.document().placement(rect.node)?;
-        let widest = s
-            .doc
-            .editor
-            .children(parent)
-            .into_iter()
-            .filter(|child| *child != rect.node)
-            .filter_map(|child| rects.iter().find(|r| r.node == child))
-            .filter(|other| (other.x - rect.x).abs() < 1.0)
-            .map(|other| other.w)
-            .fold(0.0_f32, f32::max);
-        (widest > rect.w + 8.0).then_some((rect.node, widest - rect.w))
-    }) else {
-        return;
-    };
-
-    s.doc.editor.selection_mut().select(node);
-    let Some(rect) = s.selection_rect() else {
-        return;
-    };
-    // Stop four points short of the sibling's edge, so the snap closes the gap.
-    s.begin_drag(rect.0 + rect.2, rect.1 + rect.3 / 2.0);
-    s.drag_by(gap - 4.0, 0.0);
-}
-
-/// Scene setup: the live editor after an edit that reflows the page.
-///
-/// Drives [`crate::navigate`] with the same keys a person would press rather
-/// than writing the result into the state directly — a scene that set the class
-/// itself would capture a picture of the document and prove nothing about the
-/// command path it exists to show.
-///
-/// It selects the **page** and widens its gap, because that is an edit whose
-/// effect is a reflow: every child below moves. Padding on the button the seed
-/// opens with is a real edit and a boring screenshot — the button has no
-/// children to push around.
-/// Tab until the focus is on the row `want` picks out.
-///
-/// Counting keypresses was wrong twice before this existed: the focus order
-/// depends on how many variant axes the selected component declares, so a
-/// scene that pressed Tab five times silently moved to a different control the
-/// moment a component gained an axis. Naming the row is the only version that
+/// The override is applied **first** so the captures that follow show it
+/// surviving rather than merely existing. Driven through `navigate` with the
+/// keys a person would press — a scene that wrote the props itself would be a
+/// picture of a document and no evidence about the path that produces it.
 /// stays true.
 fn tab_to(s: &mut State, want: &Focus) -> bool {
     let rows = focus_rows(&s.doc.editor);
@@ -186,12 +40,6 @@ fn tab_to(s: &mut State, want: &Focus) -> bool {
     false
 }
 
-/// Scene setup: the selected instance, with an override on it.
-///
-/// The override is applied **first** so the captures that follow show it
-/// surviving rather than merely existing. Driven through `navigate` with the
-/// keys a person would press — a scene that wrote the props itself would be a
-/// picture of a document and no evidence about the path that produces it.
 pub(crate) fn scene_overridden(s: &mut State) {
     scene_live(s);
     // **Height, not padding.** Padding on a button with no children is a real,
@@ -241,6 +89,17 @@ pub(crate) fn scene_variable(s: &mut State) {
     }
 }
 
+/// Scene setup: the live editor after an edit that reflows the page.
+///
+/// Drives [`crate::navigate`] with the same keys a person would press rather
+/// than writing the result into the state directly: a scene that set the class
+/// itself would capture a picture of the document and prove nothing about the
+/// command path it exists to show.
+///
+/// It selects the **page** and widens its gap, because that is an edit whose
+/// effect is a reflow: every child below moves. Padding on the button the seed
+/// opens with is a real edit and a boring screenshot, since the button has no
+/// children to push around.
 pub(crate) fn scene_edited(s: &mut State) {
     scene_live(s);
     // Up to the top of the tree. It clamps, so overshooting is safe and the
@@ -747,11 +606,12 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "signin-failed" => scene_signin_failed,
     "live" => scene_live,
     "live-edited" => scene_edited,
-    "live-dragging" => scene_dragging,
-    "live-snapping" => scene_snapping,
-    "live-renaming" => scene_renaming,
-    "live-shortcuts" => scene_shortcuts,
-    "live-pages" => scene_pages,
+    "live-dragging" => crate::live_scenes::scene_dragging,
+    "live-snapping" => crate::live_scenes::scene_snapping,
+    "live-renaming" => crate::live_scenes::scene_renaming,
+    "live-shortcuts" => crate::live_scenes::scene_shortcuts,
+    "live-pages" => crate::live_scenes::scene_pages,
+    "live-components" => crate::live_scenes::scene_components,
     "live-mode" => scene_mode,
     "live-variable" => scene_variable,
     "live-overridden" => scene_overridden,
@@ -783,4 +643,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 78;
+pub(crate) const EXTRA_SCENES: usize = 80;
