@@ -133,6 +133,19 @@ pub(super) fn live_inspector_full(
         // here; none of the three is in the document format yet, and three
         // headers with nothing under them would be furniture. The theme is
         // real, it is what the fills above resolve against, and `V` cycles it.
+        prop_header(
+            "st-h",
+            "Stroke",
+            stroke_header_control(p, editor, node, active),
+            p,
+        ),
+        stroke_group(p, editor, node, active),
+        inspector_rule("r-st", p),
+        // **Effects stays a header** (D-31's other half): the format carries
+        // shadow tokens, but this renderer has no blur — a control that wrote
+        // an invisible shadow would be worse than one that says not yet.
+        ui::chrome::unbuilt(prop_header("fx-h", "Effects", None, p)),
+        inspector_rule("r-fx", p),
         prop_header("th-h", "Theme", None, p),
         theme_swatches(p, editor, active),
         inspector_rule("r-th", p),
@@ -198,6 +211,99 @@ fn page_inspector(p: Palette, editor: &Editor, active: doc::Active, zoom: f32) -
 fn stepper(key: &str, field: &ui::control::NumField<'_>, which: Field, p: Palette) -> El {
     ui::control::num_field(key, field, p)
         .on_press(move |st: &mut crate::State| st.step_layout(which, true))
+}
+
+/// The `+` on the Stroke header when there is none, which is how a stroke
+/// starts: D-31's artboard puts creation on the header, like Fill's.
+fn stroke_header_control(
+    p: Palette,
+    editor: &Editor,
+    node: crdt::NodeId,
+    active: doc::Active,
+) -> Option<El> {
+    let theme = crate::document::theme(editor);
+    let library = client::component::library(editor);
+    if client::paint::stroke_with(editor, node, active, &library, &theme).is_some() {
+        return None;
+    }
+    Some(
+        ui::control::icon_cell("st-add", &ui::icon::ADD, false, p).on_press(
+            |st: &mut crate::State| {
+                // `line` is what every seeded theme calls its hairline; the
+                // first colour the theme has otherwise. A stroke with no
+                // colour would be currentColor, which on a filled frame is
+                // usually invisible ink-on-ink.
+                let theme = crate::document::theme(&st.doc.editor);
+                let token = theme
+                    .get(doc::theme::Namespace::Color, "line")
+                    .map(|_| "line".to_owned())
+                    .or_else(|| {
+                        theme
+                            .names(doc::theme::Namespace::Color)
+                            .first()
+                            .map(|name| (*name).to_owned())
+                    });
+                if let Some(token) = token {
+                    st.set_stroke_token(&token);
+                }
+            },
+        ),
+    )
+}
+
+/// The stroke's own row: swatch, value, token, and the way to remove it.
+fn stroke_group(p: Palette, editor: &Editor, node: crdt::NodeId, active: doc::Active) -> El {
+    let theme = crate::document::theme(editor);
+    let library = client::component::library(editor);
+    let Some((colour, _)) = client::paint::stroke_with(editor, node, active, &library, &theme)
+    else {
+        return col().key("st-none");
+    };
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let (r, g, b) = (byte(colour[0]), byte(colour[1]), byte(colour[2]));
+    let token = {
+        let classes = client::layout::classes_with(editor, node, active, &library, &theme);
+        classes
+            .accepted()
+            .iter()
+            .filter_map(|class| class.utility.strip_prefix("border-"))
+            .filter(|t| theme.get(doc::theme::Namespace::Color, t).is_some())
+            .next_back()
+            .map(ToOwned::to_owned)
+    };
+    ui::chrome::prop_group(
+        "stroke",
+        vec![
+            row()
+                .key("stroke-row")
+                .w_full()
+                .center_y()
+                .gap(space::S3)
+                .child(
+                    el().key("sw")
+                        .size(16.0, 16.0)
+                        .radius(3.0)
+                        .fill(rune::Color::srgba_u8(r, g, b, 255))
+                        .border(1.0, c(p.line)),
+                )
+                .child(
+                    text(token.map_or_else(
+                        || format!("{r:02X}{g:02X}{b:02X}"),
+                        |t| format!("{r:02X}{g:02X}{b:02X}  {t}"),
+                    ))
+                    .font(ui::control::mono_label_style())
+                    .color(c(p.text))
+                    .grow(1.0),
+                )
+                .child(
+                    ui::control::icon_cell("st-del", &ui::icon::REMOVE, false, p)
+                        .on_press(|st: &mut crate::State| st.remove_stroke()),
+                )
+                .on_press(|st: &mut crate::State| {
+                    st.open_picker(crate::picker::Target::Stroke);
+                }),
+        ],
+    )
 }
 
 /// D-34's Export row: scale, format, and the button that writes the file.

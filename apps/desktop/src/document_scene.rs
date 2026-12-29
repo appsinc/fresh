@@ -284,6 +284,10 @@ pub(crate) fn scene(
         // does not flip with the app theme; the edge is the editor's and does,
         // exactly like the selection ring beside it.
         let edge = rect.node == page && !selected;
+        // The node's own stroke (D-31). The selection ring and the page's
+        // chrome edge outrank it, because both are the editor speaking; the
+        // stroke is the document's.
+        let stroke = client::paint::stroke_with(editor, rect.node, active, &library, &theme);
         scene.push(Node {
             rect: [rect.x + INSET, rect.y + INSET, rect.w, rect.h],
             radius: 4.0,
@@ -295,12 +299,14 @@ pub(crate) fn scene(
             } else if edge {
                 1.0
             } else {
-                0.0
+                stroke.map_or(0.0, |(_, width)| width)
             },
             border: if selected {
                 SELECTION_RING
-            } else {
+            } else if edge {
                 chrome_line
+            } else {
+                stroke.map_or(chrome_line, |(colour, _)| colour)
             },
             glyph: None,
         });

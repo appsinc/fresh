@@ -126,3 +126,41 @@ pub fn text_colour(
         .or_else(|| theme.get(Namespace::Color, "ink").and_then(rgba))
         .unwrap_or([0.1, 0.1, 0.11, 1.0])
 }
+
+/// A node's stroke: `(colour, width)` from its border classes, or nothing.
+///
+/// **What the subset carries today**: the bare `border` (one pixel) and a
+/// `border-{token}` colour. Width steps (`border-2`) are not in the stem
+/// table yet, so this reads what can actually be written. A border with no
+/// colour takes the resolved text colour, which is CSS's own `currentColor`
+/// default rather than an invention of ours.
+#[must_use]
+pub fn stroke_with(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> Option<(Rgba, f32)> {
+    let classes = crate::layout::classes_with(editor, node, active, library, theme);
+    let mut present = false;
+    let mut colour: Option<Rgba> = None;
+    for class in classes.accepted() {
+        if class.utility == "border" {
+            present = true;
+        } else if let Some(token) = class.utility.strip_prefix("border-") {
+            // The side and style variants (`border-t`, `border-dashed`) are
+            // in the subset but not in this renderer yet; a colour is the
+            // half the inspector writes.
+            if let Some(found) = theme.get(Namespace::Color, token).and_then(rgba) {
+                present = true;
+                colour = Some(found);
+            }
+        }
+    }
+    if !present {
+        return None;
+    }
+    let colour = colour.unwrap_or_else(|| text_colour(editor, node, active, library, theme));
+    Some((colour, 1.0))
+}

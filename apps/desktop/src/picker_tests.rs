@@ -194,3 +194,106 @@ fn a_bad_hex_is_refused() {
     assert_eq!(crate::picker::normalise_hex("#12345"), None);
     assert_eq!(crate::picker::normalise_hex(""), None);
 }
+
+/// A stroke is created from the header, named like a fill, and removable.
+///
+/// **D-31's stroke half.** `border` plus `border-{token}` is what the subset
+/// carries, the canvas draws it, and the exported JSX says the same thing.
+#[test]
+fn a_stroke_is_added_pointed_at_a_variable_and_removed() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let node = s.doc.editor.selection().key().expect("a selection");
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    assert!(
+        client::paint::stroke_with(&s.doc.editor, node, s.active(), &library, &theme).is_none(),
+        "the seed's selection starts unstroked",
+    );
+
+    s.set_stroke_token("line");
+    let class = s
+        .doc
+        .editor
+        .document()
+        .get(node, client::layout::CLASS)
+        .unwrap_or_default();
+    assert!(
+        class.contains("border") && class.contains("border-line"),
+        "{class}"
+    );
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    let (colour, width) =
+        client::paint::stroke_with(&s.doc.editor, node, s.active(), &library, &theme)
+            .expect("the canvas now draws it");
+    assert_eq!(width, 1.0);
+    assert!(colour[3] > 0.0, "a real colour, not transparent");
+
+    // Re-pointing replaces the colour and keeps the border.
+    s.set_stroke_token("brand");
+    let class = s
+        .doc
+        .editor
+        .document()
+        .get(node, client::layout::CLASS)
+        .unwrap_or_default();
+    assert!(
+        class.contains("border-brand") && !class.contains("border-line"),
+        "{class}"
+    );
+
+    s.remove_stroke();
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    assert!(
+        client::paint::stroke_with(&s.doc.editor, node, s.active(), &library, &theme).is_none(),
+    );
+}
+
+/// The scene carries the stroke, under the ring's priority.
+#[test]
+fn the_canvas_draws_the_stroke_until_the_ring_outranks_it() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let node = s.doc.editor.selection().key().expect("a selection");
+    s.set_stroke_token("brand");
+
+    let page = s.active_page().expect("a page");
+    let mut atlas = typeset::atlas::Atlas::new();
+    let scene = crate::document_scene::scene(
+        &s.doc.editor,
+        page,
+        s.active(),
+        [0.5; 4],
+        &mut atlas,
+        crate::document_scene::Overlay::default(),
+    );
+    let rects = crate::document_scene::rects(&s.doc.editor, page, s.active());
+    let own = rects.iter().find(|r| r.node == node).expect("laid out");
+    let inset = crate::document_scene::INSET;
+    let drawn = scene
+        .nodes()
+        .iter()
+        .find(|n| n.rect[0] == own.x + inset && n.rect[1] == own.y + inset)
+        .expect("the node is in the scene");
+    assert_eq!(drawn.border_width, 2.0, "selected: the ring wins");
+
+    s.doc.editor.selection_mut().clear();
+    let scene = crate::document_scene::scene(
+        &s.doc.editor,
+        page,
+        s.active(),
+        [0.5; 4],
+        &mut atlas,
+        crate::document_scene::Overlay::default(),
+    );
+    let drawn = scene
+        .nodes()
+        .iter()
+        .find(|n| n.rect[0] == own.x + inset && n.rect[1] == own.y + inset)
+        .expect("still in the scene");
+    assert_eq!(drawn.border_width, 1.0, "unselected: the stroke draws");
+    let brand = client::paint::rgba("#2563EB").expect("brand");
+    assert_eq!(drawn.border, brand, "in the colour the variable names");
+}

@@ -29,6 +29,8 @@ pub(crate) const RECENTS: usize = 8;
 pub(crate) enum Target {
     /// The selected node's fill.
     Fill,
+    /// The selected node's stroke colour (D-31).
+    Stroke,
     /// One of the document's own colour variables.
     Token(String),
 }
@@ -98,6 +100,7 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
                 .child(
                     text(match &target {
                         Target::Fill => "Fill".to_owned(),
+                        Target::Stroke => "Stroke".to_owned(),
                         Target::Token(name) => name.clone(),
                     })
                     .font(body_style())
@@ -134,7 +137,15 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
 
     Some(
         panel
-            .anchored("fill-row", rune::Side::Bottom, rune::Align::Start, 4.0)
+            .anchored(
+                match &target {
+                    Target::Stroke => "stroke-row",
+                    _ => "fill-row",
+                },
+                rune::Side::Bottom,
+                rune::Align::Start,
+                4.0,
+            )
             .modal(true, |st: &mut State| st.close_picker())
             .on_escape(|st: &mut State, _| st.close_picker()),
     )
@@ -196,6 +207,10 @@ impl State {
         let theme = crate::document::theme(&self.doc.editor);
         let current = match &target {
             Target::Fill => self.fill_hex(),
+            Target::Stroke => self
+                .stroke_token()
+                .and_then(|token| theme.get(doc::theme::Namespace::Color, &token))
+                .map(|value| value.trim_start_matches('#').to_owned()),
             Target::Token(name) => theme
                 .get(doc::theme::Namespace::Color, name)
                 .map(ToOwned::to_owned),
@@ -247,6 +262,7 @@ impl State {
     pub(crate) fn pick_token(&mut self, token: &str) {
         match self.picker.clone() {
             Some(Target::Fill) => self.set_fill_token(token),
+            Some(Target::Stroke) => self.set_stroke_token(token),
             // Picking a token *for* a token is choosing which one to edit.
             Some(Target::Token(_)) => self.picker = Some(Target::Token(token.to_owned())),
             None => {}
@@ -307,6 +323,7 @@ impl State {
         let token = match self.picker.clone() {
             Some(Target::Token(name)) => Some(name),
             Some(Target::Fill) => self.fill_token(),
+            Some(Target::Stroke) => self.stroke_token(),
             None => None,
         };
         if let Some(token) = token {
@@ -321,6 +338,69 @@ impl State {
         self.recent_colours.retain(|c| c != value);
         self.recent_colours.insert(0, value.to_owned());
         self.recent_colours.truncate(RECENTS);
+    }
+
+    /// Point the selection's stroke at a variable: `border` plus the colour.
+    pub(crate) fn set_stroke_token(&mut self, token: &str) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let utility = format!("border-{token}");
+        let value = client::layout::rewrite(&self.doc.editor, node, &["border", &utility], &theme);
+        let command = client::Command::Set {
+            node,
+            key: client::layout::CLASS.to_string(),
+            value,
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
+    /// Which variable the selection's stroke names, if any.
+    pub(crate) fn stroke_token(&self) -> Option<String> {
+        let node = self.doc.editor.selection().key()?;
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        client::layout::classes_with(&self.doc.editor, node, self.active(), &library, &theme)
+            .accepted()
+            .iter()
+            .filter_map(|class| class.utility.strip_prefix("border-"))
+            .filter(|token| theme.get(doc::theme::Namespace::Color, token).is_some())
+            .next_back()
+            .map(ToOwned::to_owned)
+    }
+
+    /// Take the stroke off entirely.
+    pub(crate) fn remove_stroke(&mut self) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let current = self
+            .doc
+            .editor
+            .document()
+            .get(node, client::layout::CLASS)
+            .unwrap_or_default();
+        let value = current
+            .split_whitespace()
+            .filter(|part| *part != "border" && !part.starts_with("border-"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if value == current {
+            return;
+        }
+        let command = client::Command::Set {
+            node,
+            key: client::layout::CLASS.to_string(),
+            value,
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
     }
 
     /// Which variable the selection's fill names, if any.

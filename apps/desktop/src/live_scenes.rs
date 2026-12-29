@@ -229,3 +229,12 @@ pub(crate) fn scene_hidden(s: &mut State) {
         s.toggle_hidden(node);
     }
 }
+
+/// Scene setup: a stroked node, unselected so the stroke itself shows.
+pub(crate) fn scene_stroke(s: &mut State) {
+    scene_live(s);
+    // Ink on the brand-filled button: a brand stroke on a brand fill is a
+    // correct pose nobody can see.
+    s.set_stroke_token("ink");
+    s.doc.editor.selection_mut().clear();
+}
