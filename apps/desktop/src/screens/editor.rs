@@ -518,6 +518,8 @@ pub(crate) struct Live<'a> {
     pub search: &'a rune::TextEdit,
     /// The document's theme, which the thumbnails resolve colours against.
     pub document_theme: doc::theme::Theme,
+    /// The Theme panel's rows, prebuilt (D-27). Empty on the other tabs.
+    pub theme_body: Vec<El>,
 }
 
 pub(crate) fn live(v: Live<'_>) -> El {
@@ -540,6 +542,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         components,
         search,
         document_theme,
+        theme_body,
     } = v;
     col()
         .key("live")
@@ -581,19 +584,22 @@ pub(crate) fn live(v: Live<'_>) -> El {
                 .w_full()
                 .grow(1.0)
                 .children(if rail {
-                    vec![super::rail::left_rail_renaming(&super::rail::Rail {
-                        p,
-                        rows: &rows,
-                        collapsed,
-                        folded,
-                        file,
-                        renaming,
-                        pages: &pages,
-                        tab: rail_tab,
-                        components: &components,
-                        search,
-                        document_theme: &document_theme,
-                    })]
+                    vec![super::rail::left_rail_with(
+                        &super::rail::Rail {
+                            p,
+                            rows: &rows,
+                            collapsed,
+                            folded,
+                            file,
+                            renaming,
+                            pages: &pages,
+                            tab: rail_tab,
+                            components: &components,
+                            search,
+                            document_theme: &document_theme,
+                        },
+                        theme_body,
+                    )]
                 } else {
                     vec![]
                 })

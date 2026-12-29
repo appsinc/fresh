@@ -46,6 +46,7 @@ mod signin;
 mod splash;
 mod team;
 mod theme;
+mod theme_panel;
 mod tools;
 
 /// Which of the rail's three panels is showing.
@@ -58,6 +59,7 @@ pub(crate) enum RailTab {
     #[default]
     Design,
     Components,
+    Theme,
 }
 
 /// A foldable section of the rail.
@@ -353,6 +355,11 @@ struct State {
     rail_tab: RailTab,
     /// What the components library's search field holds.
     component_filter: rune::TextEdit,
+    /// Which theme variable's editor is open (D-27).
+    token_open: Option<(doc::theme::Namespace, String)>,
+    /// The open variable's name and value fields.
+    token_name: rune::TextEdit,
+    token_value: rune::TextEdit,
     /// Which page the rail and the canvas are showing (D-100).
     ///
     /// An id rather than an index: a collaborator reordering the pages must
@@ -497,6 +504,9 @@ impl Default for State {
             guides: (None, None),
             rail_tab: RailTab::Design,
             component_filter: rune::TextEdit::default(),
+            token_open: None,
+            token_name: rune::TextEdit::default(),
+            token_value: rune::TextEdit::default(),
             page: None,
             renaming: None,
             rename_field: rune::TextEdit::default(),

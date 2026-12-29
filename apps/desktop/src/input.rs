@@ -36,7 +36,7 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
     // belongs to the field, and the branches below would otherwise read `d`
     // as "go to the dashboard" and `t` as "flip the theme" while somebody is
     // typing into it.
-    if s.picker.is_some() || s.renaming.is_some() {
+    if s.picker.is_some() || s.renaming.is_some() || s.token_open.is_some() {
         return Handled::No;
     }
 
@@ -260,6 +260,21 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
         }
     }
 
+    // A theme variable being edited is the same mode again (D-27).
+    if s.token_open.is_some() {
+        match &k.key {
+            Key::Enter => {
+                s.commit_token();
+                return Some(true);
+            }
+            Key::Escape => {
+                s.cancel_token();
+                return Some(true);
+            }
+            _ => {}
+        }
+    }
+
     // **The picker owns Enter and Escape while it is open**, before anything
     // else reads them: a hex being typed into a field is the most specific
     // thing on screen, and a key it does not claim would fall through to a
@@ -282,7 +297,12 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
     // Resolved here for the reason the dashboard's are: `navigate` takes a
     // bare key on purpose, so anything with a modifier has to be read where
     // the `KeyEvent` still exists.
-    if s.live && s.prompt.is_none() && s.picker.is_none() && s.renaming.is_none() {
+    if s.live
+        && s.prompt.is_none()
+        && s.picker.is_none()
+        && s.renaming.is_none()
+        && s.token_open.is_none()
+    {
         if let Some(edit) = keys::editing(k) {
             run_edit(s, edit);
             return Some(true);

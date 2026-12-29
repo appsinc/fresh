@@ -201,6 +201,11 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             components: s.component_cards(),
             search: &s.component_filter,
             document_theme: crate::document::theme(&s.doc.editor),
+            theme_body: if s.rail_tab == crate::RailTab::Theme {
+                screens::theme_panel::body(s, p)
+            } else {
+                Vec::new()
+            },
         }))
         // **Over the editor, the way it goes over the dashboard.** `⌘/` is
         // meant to answer "what was that key" at any moment; a reference that
@@ -269,6 +274,10 @@ mod align_tests;
 #[cfg(test)]
 #[path = "component_tests.rs"]
 mod component_tests;
+
+#[cfg(test)]
+#[path = "theme_panel_tests.rs"]
+mod theme_panel_tests;
 
 #[cfg(test)]
 #[path = "layer_tests.rs"]

@@ -81,6 +81,15 @@ pub(crate) struct PageRow {
 
 /// [`left_rail`], with one row's name being edited in place.
 pub(super) fn left_rail_renaming(v: &Rail<'_>) -> El {
+    left_rail_with(v, Vec::new())
+}
+
+/// [`left_rail_renaming`], with the Theme panel's rows already built.
+///
+/// Built by the caller because the panel reads half the `State` — the theme,
+/// the mode, the open token, two fields, usage counts — and the rail only
+/// holds what it draws. An empty list is the Design and Components tabs' case.
+pub(super) fn left_rail_with(v: &Rail<'_>, theme_body: Vec<El>) -> El {
     let Rail {
         p,
         rows,
@@ -174,7 +183,11 @@ pub(super) fn left_rail_renaming(v: &Rail<'_>) -> El {
                             .on_press(|st: &mut crate::State| {
                                 st.rail_tab = crate::RailTab::Components;
                             }),
-                        ui::chrome::unbuilt(ui::chrome::rail_tab("Theme", false, p)),
+                        ui::chrome::rail_tab("Theme", tab == crate::RailTab::Theme, p).on_press(
+                            |st: &mut crate::State| {
+                                st.rail_tab = crate::RailTab::Theme;
+                            },
+                        ),
                     ],
                     p,
                 )
@@ -182,7 +195,9 @@ pub(super) fn left_rail_renaming(v: &Rail<'_>) -> El {
             ),
         ],
     )
-    .children(if tab == crate::RailTab::Components {
+    .children(if tab == crate::RailTab::Theme {
+        theme_body
+    } else if tab == crate::RailTab::Components {
         vec![
             // **D-26's library, as the artboard draws it**: a search field,
             // a section header carrying the count, and a wrapping grid of

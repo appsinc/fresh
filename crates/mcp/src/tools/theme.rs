@@ -145,3 +145,59 @@ fn document_theme(doc: &crdt::Document) -> Option<doc::Theme> {
         props.iter().map(|(k, v)| (k.as_str(), v.as_str())),
     ))
 }
+
+/// Remove a design variable: a set to the empty string, which
+/// `doc::Theme::declare` reads as absent. The CRDT's four ops carry no
+/// property removal (D-035), so "set to nothing" and "gone" are one state,
+/// and the removal merges by stamp like any other write.
+pub(super) fn remove_token<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolError> {
+    let token = args
+        .get("token")
+        .and_then(Value::as_str)
+        .ok_or(ToolError::BadParameter {
+            parameter: "token",
+            expected: "a variable name",
+            got: "nothing".to_owned(),
+        })?;
+    let namespace = args
+        .get("namespace")
+        .and_then(Value::as_str)
+        .unwrap_or("color");
+    let Some(ns) = namespace_of(namespace) else {
+        return Err(ToolError::BadParameter {
+            parameter: "namespace",
+            expected: "one of color, spacing, radius, font, text",
+            got: namespace.to_owned(),
+        });
+    };
+    let Some(node) = theme_node(host.document()) else {
+        return Err(ToolError::BadParameter {
+            parameter: "token",
+            expected: "a document with a theme",
+            got: "no theme node".to_owned(),
+        });
+    };
+    let key = doc::Theme::property(ns, token);
+    let from = host.document().get(node, &key).map(ToOwned::to_owned);
+    if from.as_deref().is_none_or(str::is_empty) {
+        return Err(ToolError::BadParameter {
+            parameter: "token",
+            expected: "a variable the theme has",
+            got: token.to_owned(),
+        });
+    }
+    let mut diff = Diff::new();
+    diff.push(Change::SetProperty {
+        node,
+        key: key.clone(),
+        from,
+        to: String::new(),
+    });
+    let ops = vec![Op::SetProperty {
+        node,
+        key,
+        value: String::new(),
+        stamp: stamp(host),
+    }];
+    finish(host, ops, diff, args, json!({ "token": token }))
+}

@@ -174,3 +174,30 @@ fn move_node_puts_a_node_before_a_sibling() {
         assert_eq!(error["reason"], json!("badParameter"), "{name}");
     }
 }
+
+/// `remove_token` makes a variable gone, and `get_tokens` agrees.
+#[test]
+fn remove_token_makes_a_variable_gone() {
+    for (name, host) in hosts() {
+        let mut server = Server::new(host);
+        call(
+            &mut server,
+            "create_frame",
+            json!({
+                "parent": 0,
+                "properties": { "tag": "#theme", "--color-brand": "#2563EB" },
+            }),
+        );
+
+        call(&mut server, "remove_token", json!({ "token": "brand" }));
+        let tokens = call(&mut server, "get_tokens", json!({}));
+        assert!(
+            !tokens.to_string().contains("brand"),
+            "{name}: gone from the listing: {tokens}",
+        );
+
+        // Removing it again is refused by name, not silently absorbed.
+        let error = call_err(&mut server, "remove_token", json!({ "token": "brand" }));
+        assert_eq!(error["reason"], json!("badParameter"), "{name}");
+    }
+}

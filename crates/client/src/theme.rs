@@ -99,3 +99,47 @@ pub fn set(editor: &Editor, ns: Namespace, token: &str, value: &str) -> Option<C
 pub fn to_css(editor: &Editor) -> String {
     of(editor).to_css()
 }
+
+/// The command that removes one variable.
+///
+/// **A `Set` to the empty string.** The CRDT's four ops carry no property
+/// removal (D-035), and `doc::Theme::declare` already skips an empty value,
+/// so "set to nothing" and "absent" are one state. That also makes removal
+/// merge like any other write: two designers deleting and recolouring the
+/// same token resolve by stamp rather than by op type.
+#[must_use]
+pub fn remove(editor: &Editor, ns: Namespace, token: &str) -> Option<Command> {
+    Some(Command::Set {
+        node: node(editor)?,
+        key: Theme::property(ns, token),
+        value: String::new(),
+    })
+}
+
+/// The commands that rename a variable, keeping its value.
+///
+/// Two writes: the new name gets the value, the old name goes. **The classes
+/// that referenced the old name are deliberately not rewritten** — a rename
+/// that silently edited every layer would be a mass edit nobody asked for,
+/// and the broken references are visible (the fill goes transparent), which
+/// is the honest state. Renaming the *usages* is a different, bigger command.
+#[must_use]
+pub fn rename(editor: &Editor, ns: Namespace, from: &str, to: &str) -> Option<Vec<Command>> {
+    let node = node(editor)?;
+    let value = of(editor).get(ns, from)?.to_string();
+    if to.is_empty() || to == from {
+        return None;
+    }
+    Some(vec![
+        Command::Set {
+            node,
+            key: Theme::property(ns, to),
+            value,
+        },
+        Command::Set {
+            node,
+            key: Theme::property(ns, from),
+            value: String::new(),
+        },
+    ])
+}

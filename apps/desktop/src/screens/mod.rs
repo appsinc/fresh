@@ -26,6 +26,7 @@ pub(crate) mod public;
 pub(crate) mod rail;
 pub(crate) mod settings_screens;
 pub(crate) mod shell;
+pub(crate) mod theme_panel;
 
 /// One designed screen: its scene key, its caption, and how to draw it.
 ///

@@ -169,3 +169,14 @@ pub(crate) fn scene_dragging(s: &mut State) {
     s.begin_drag(press.0, press.1);
     s.drag_by(target.0 - press.0, target.1 - press.1);
 }
+
+/// Scene setup: the Theme panel, with a variable's editor open.
+///
+/// **D-27, with a document behind it**: the sections are the theme node's own
+/// namespaces, the counts are real references, and the open card is the same
+/// editor Enter commits.
+pub(crate) fn scene_theme(s: &mut State) {
+    scene_live(s);
+    s.rail_tab = crate::RailTab::Theme;
+    s.open_token(doc::theme::Namespace::Color, "brand");
+}
