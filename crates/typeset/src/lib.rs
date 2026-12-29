@@ -14,6 +14,8 @@
 //! The three weights are the three the design system defines, and the mono
 //! face is the one the artboards set for code and measurements.
 
+pub mod raster;
+
 use rune_font::FontRef;
 
 /// Inter, at the weights `--font-weight-*` names.
@@ -48,7 +50,7 @@ impl Face {
         }
     }
 
-    const fn bytes(self) -> &'static [u8] {
+    pub(crate) const fn bytes(self) -> &'static [u8] {
         match self {
             Self::Regular => INTER_REGULAR,
             Self::Medium => INTER_MEDIUM,
