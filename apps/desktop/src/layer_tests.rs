@@ -283,3 +283,119 @@ fn the_clipboard_survives_being_pasted() {
         "and the second landed the same amount, so copying once is enough",
     );
 }
+
+/// Every chord the cheat sheet prints is a chord the editor answers.
+///
+/// **The reason both read one table.** A shortcut that disagrees with the
+/// reference advertising it is worse than one nobody knows about, and the
+/// dashboard's half already works this way.
+#[test]
+fn every_advertised_editor_chord_is_bound() {
+    use crate::keys::Edit;
+    use rune::{Key, KeyEvent, Mods};
+
+    let press = |key: Key, mods: Mods| KeyEvent { key, mods };
+    // **Rune delivers a chord as `Key::Command`, a distinct variant**, not as
+    // text with a modifier held. Building it the other way is what this test
+    // got wrong first, and it is also why `keys::tool` can never match a
+    // chord: it requires `Key::Text`.
+    let cmd = |c: char, shift: bool| {
+        press(
+            Key::Command(c),
+            Mods {
+                cmd: true,
+                shift,
+                ..Mods::default()
+            },
+        )
+    };
+
+    // Each chord the sheet prints, pressed, must resolve to the edit it names.
+    let cases: Vec<(Edit, KeyEvent)> = vec![
+        (Edit::Undo, cmd('z', false)),
+        (Edit::Redo, cmd('z', true)),
+        (Edit::Copy, cmd('c', false)),
+        (Edit::Paste, cmd('v', false)),
+        (Edit::Duplicate, cmd('d', false)),
+        (Edit::Group, cmd('g', false)),
+        (Edit::Ungroup, cmd('g', true)),
+        (Edit::Rename, cmd('r', false)),
+        (Edit::ZoomActual, cmd('0', false)),
+        (Edit::ZoomOut, cmd('-', false)),
+        (Edit::ToggleRail, cmd('\\', false)),
+        (Edit::Delete, press(Key::Backspace, Mods::default())),
+    ];
+    for (edit, event) in cases {
+        assert_eq!(
+            crate::keys::editing(&event),
+            Some(edit),
+            "{} is advertised as {}",
+            edit.label(),
+            edit.chord(),
+        );
+    }
+
+    // And every entry in the table has a chord and a label, so none can be
+    // listed blank.
+    for edit in Edit::ALL {
+        assert!(!edit.chord().is_empty(), "{edit:?} has a chord");
+        assert!(!edit.label().is_empty(), "{edit:?} has a label");
+    }
+}
+
+/// The tool letters pick tools, and a chord on the same letter does not.
+///
+/// **The one pair that would otherwise collide**: `V` is the select tool and
+/// `⌘V` is paste, so the chord table has to be read first.
+#[test]
+fn a_bare_letter_picks_a_tool_and_a_chord_does_not() {
+    use rune::{Key, KeyEvent, Mods};
+
+    let bare = |c: char| KeyEvent {
+        key: Key::Text(c.to_string()),
+        mods: Mods::default(),
+    };
+    assert_eq!(
+        crate::keys::tool(&bare('v')),
+        Some(crate::tools::Tool::Select)
+    );
+    assert_eq!(
+        crate::keys::tool(&bare('h')),
+        Some(crate::tools::Tool::Hand)
+    );
+    assert_eq!(
+        crate::keys::tool(&bare('f')),
+        Some(crate::tools::Tool::Frame)
+    );
+    assert_eq!(
+        crate::keys::tool(&bare('t')),
+        Some(crate::tools::Tool::Text)
+    );
+
+    let with_cmd = KeyEvent {
+        key: Key::Command('v'),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    };
+    assert_eq!(
+        crate::keys::tool(&with_cmd),
+        None,
+        "a chord is never a tool, or paste would pick the select tool",
+    );
+    assert_eq!(
+        crate::keys::editing(&with_cmd),
+        Some(crate::keys::Edit::Paste)
+    );
+
+    // Every tool the toolbar offers as available advertises a key.
+    for tool in crate::tools::Tool::BAR.iter().flatten() {
+        if tool.available() {
+            assert!(
+                tool.shortcut().is_some(),
+                "{tool:?} is offered and has no key",
+            );
+        }
+    }
+}

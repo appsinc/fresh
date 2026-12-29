@@ -107,6 +107,44 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
 }
 
 /// Nothing in the gallery takes focus, so every key arrives here.
+/// Carry out one editor chord.
+fn run_edit(s: &mut State, edit: keys::Edit) {
+    use keys::Edit;
+    match edit {
+        Edit::Copy => s.copy_selection(),
+        Edit::Paste => s.paste(),
+        Edit::Duplicate => s.duplicate_selection(),
+        Edit::Group => s.group_selection(),
+        Edit::Ungroup => s.ungroup_selection(),
+        Edit::Rename => {
+            let name = s
+                .doc
+                .editor
+                .selection()
+                .key()
+                .and_then(|node| s.doc.editor.document().get(node, client::tree::NAME))
+                .unwrap_or_default()
+                .to_owned();
+            s.ask(manage::Prompt::RenameLayer(name));
+        }
+        Edit::Delete => s.delete_selection(),
+        Edit::Undo => s.undo(),
+        Edit::Redo => s.redo(),
+        Edit::ZoomIn | Edit::ZoomOut => {
+            let (w, h) = s.canvas_slot;
+            let ticks = if matches!(edit, Edit::ZoomIn) {
+                1.0
+            } else {
+                -1.0
+            };
+            s.zoom_at(ticks, w / 2.0, h / 2.0);
+        }
+        Edit::ZoomActual => s.zoom_reset(),
+        Edit::ZoomFit => s.zoom_to_fit(),
+        Edit::ToggleRail => s.toggle_rail(),
+    }
+}
+
 pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
     // Whatever an agent did since the last key, applied before this one is.
     //
@@ -149,6 +187,24 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
             if !action.needs_selection() || s.selection.is_some() {
                 return matches!(manage::run(s, action), Handled::Commit);
             }
+        }
+    }
+
+    // **The editor's own chords, from the same table the cheat sheet prints.**
+    // Resolved here for the reason the dashboard's are: `navigate` takes a
+    // bare key on purpose, so anything with a modifier has to be read where
+    // the `KeyEvent` still exists.
+    if s.live && s.prompt.is_none() {
+        if let Some(edit) = keys::editing(k) {
+            run_edit(s, edit);
+            return true;
+        }
+        // A bare letter picks a tool. After the chords, so `⌘V` is paste and
+        // not the select tool, which is the one pair that would otherwise
+        // collide.
+        if let Some(tool) = keys::tool(k) {
+            s.choose_tool(tool);
+            return true;
         }
     }
 

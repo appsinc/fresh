@@ -720,3 +720,50 @@ impl State {
 }
 
 impl State {}
+
+impl State {
+    /// Step back one edit.
+    ///
+    /// **Undo is ops too.** A tombstone cannot be lifted (D-035), so undo
+    /// re-creates; an agent that did not see those ops would read a document
+    /// the designer has already moved past.
+    pub(crate) fn undo(&mut self) {
+        if let Some(applied) = self.doc.undo() {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
+    /// Step forward again.
+    pub(crate) fn redo(&mut self) {
+        if let Some(applied) = self.doc.redo() {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+}
+
+impl State {
+    /// Turn a plain frame into an auto-layout one.
+    ///
+    /// **The Auto layout section's own `+`.** This used to be the `a` key, a
+    /// shim standing in for a control that was drawn and dimmed; the control
+    /// is the right home for it, and `a` went back to being a letter.
+    /// `0010-roadmap.md` calls this the most-used command in Figma's
+    /// equivalent, so it is not a minor one to lose.
+    pub(crate) fn add_auto_layout(&mut self) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        // Silent when the frame already is one, so it cannot push a no-op onto
+        // the undo stack.
+        let Some(command) = client::layout::to_auto_layout(&self.doc.editor, node, &theme) else {
+            return;
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+}

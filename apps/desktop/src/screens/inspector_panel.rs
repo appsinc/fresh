@@ -78,12 +78,10 @@ pub(super) fn live_inspector(
         prop_header(
             "al-h",
             "Auto layout",
-            Some(ui::chrome::unbuilt(ui::control::icon_cell(
-                "al-add",
-                &ui::icon::ADD,
-                false,
-                p,
-            ))),
+            Some(
+                ui::control::icon_cell("al-add", &ui::icon::ADD, false, p)
+                    .on_press(|st: &mut crate::State| st.add_auto_layout()),
+            ),
             p,
         ),
         auto_layout_group(p, editor, node, active, field, offset),

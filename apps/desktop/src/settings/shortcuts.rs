@@ -70,6 +70,27 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
         body = body.child(group);
     }
 
+    // **The editor's own, from the table that binds them.** `keys::Edit`
+    // carries both the chord and the label, so this list cannot drift from
+    // what the keyboard actually does -- which is the whole reason the
+    // dashboard's half is a table too.
+    let mut editing = col().key("sc-editor").w_full().gap(space::S1).child(
+        text("In the editor".to_owned())
+            .font(label_style())
+            .color(c(p.text_faint))
+            .mb(space::S2),
+    );
+    for edit in crate::keys::Edit::ALL {
+        editing = editing.child(pair(edit.label(), edit.label(), edit.chord(), p));
+    }
+    // The tools, which are bare letters rather than chords.
+    for tool in crate::tools::Tool::BAR.iter().flatten() {
+        if let Some(key) = tool.shortcut() {
+            editing = editing.child(pair(tool.label(), tool.label(), key, p));
+        }
+    }
+    body = body.child(editing);
+
     // Escape is the one key with no `Action`: it is handled directly in
     // `manage::keys` because what it closes depends on what is open, and a
     // table entry could not say that. It is still listed, because a person

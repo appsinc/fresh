@@ -46,6 +46,33 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
         // Previous and next value for the focused field. On a number that is a
         // step; on an enumeration it is the next member. Both are "the control
         // moved one notch", which is what the key means.
+        // Swap the instance to the document's other component. Two components
+        // in the seed, so this is a toggle; picking from a list is D-26's.
+        //
+        // **Still a bare letter**, because `s` is not a tool's. Only `v`, `h`,
+        // `f` and `t` were taken back, and only those four.
+        Key::Text(c) if c.eq_ignore_ascii_case("s") => {
+            let node = s.doc.editor.selection().key()?;
+            let library = client::component::library(&s.doc.editor);
+            let current = client::component::component_of(&s.doc.editor, node, &library)?;
+            let other = crate::document::COMPONENTS
+                .iter()
+                .map(|(name, _)| *name)
+                .find(|name| *name != current.name)?;
+            let command = client::component::swap(&s.doc.editor, node, other)?;
+            let applied = s.doc.run(command).ok()?;
+            s.agent.record(&applied.ops);
+            s.edits += 1;
+            Some(Handled::Commit)
+        }
+        // The **document's** mode, not the editor's theme. `t` used to flip
+        // the chrome and is the text tool now; `m` flips the artwork. They
+        // look like the same control and are the one pair that must never be
+        // wired together (`0013-design-conventions.md`).
+        Key::Text(c) if c.eq_ignore_ascii_case("m") => {
+            s.mode_dark = !s.mode_dark;
+            Some(Handled::Commit)
+        }
         Key::Text(c) if c == "[" || c == "]" => {
             let node = s.doc.editor.selection().key()?;
             let theme = crate::document::theme(&s.doc.editor);
@@ -68,132 +95,6 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
                 }
             };
             let applied = s.doc.run(command).ok()?;
-            s.agent.record(&applied.ops);
-            s.edits += 1;
-            Some(Handled::Commit)
-        }
-        // Copy and paste. `c` and `v` without a modifier for the same reason
-        // the rest are bare letters, and `v` is free here because the tool
-        // shortcuts are D-60's.
-        Key::Text(c) if c.eq_ignore_ascii_case("c") => {
-            s.copy_selection();
-            Some(Handled::Commit)
-        }
-        Key::Text(c) if c.eq_ignore_ascii_case("v") => {
-            s.paste();
-            Some(Handled::Commit)
-        }
-        // Group and ungroup. `g` and `u`, for the reason the other letters
-        // here are letters: `navigate` takes a key and not a `KeyEvent`.
-        Key::Text(c) if c.eq_ignore_ascii_case("g") => {
-            s.group_selection();
-            Some(Handled::Commit)
-        }
-        Key::Text(c) if c.eq_ignore_ascii_case("u") => {
-            s.ungroup_selection();
-            Some(Handled::Commit)
-        }
-        // Delete, which every tool binds to both of these.
-        Key::Backspace | Key::Delete => {
-            s.delete_selection();
-            Some(Handled::Commit)
-        }
-        // Duplicate. `d` rather than a chord for the same reason `z` is undo
-        // here: `navigate` takes a key and not a `KeyEvent`, deliberately, so
-        // the tested seam is the key alone.
-        Key::Text(c) if c.eq_ignore_ascii_case("d") => {
-            s.duplicate_selection();
-            Some(Handled::Commit)
-        }
-        // Rename, which opens the same prompt the dashboard renames with.
-        Key::Text(c) if c.eq_ignore_ascii_case("r") => {
-            let name = s
-                .doc
-                .editor
-                .selection()
-                .key()
-                .and_then(|node| s.doc.editor.document().get(node, client::tree::NAME))
-                .unwrap_or_default()
-                .to_owned();
-            s.ask(crate::manage::Prompt::RenameLayer(name));
-            Some(Handled::Commit)
-        }
-        // Zoom, on the keys every editor uses. There is no wheel handler to
-        // hang this on: Rune's scroll is a scroll container's, and the canvas
-        // is one element owning a custom draw.
-        Key::Text(c) if c == "+" || c == "=" => {
-            let (w, h) = s.canvas_slot;
-            s.zoom_at(1.0, w / 2.0, h / 2.0);
-            Some(Handled::Commit)
-        }
-        Key::Text(c) if c == "-" || c == "_" => {
-            let (w, h) = s.canvas_slot;
-            s.zoom_at(-1.0, w / 2.0, h / 2.0);
-            Some(Handled::Commit)
-        }
-        // `0` is 100% and `1` fits the page, which is what every editor binds.
-        Key::Text(c) if c == "0" => {
-            s.zoom_reset();
-            Some(Handled::Commit)
-        }
-        Key::Text(c) if c == "1" => {
-            s.zoom_to_fit();
-            Some(Handled::Commit)
-        }
-        // Swap the instance to the document's other component. Two components
-        // in the seed, so this is a toggle; picking from a list is D-26's.
-        Key::Text(c) if c.eq_ignore_ascii_case("s") => {
-            let node = s.doc.editor.selection().key()?;
-            let library = client::component::library(&s.doc.editor);
-            let current = client::component::component_of(&s.doc.editor, node, &library)?;
-            let other = crate::document::COMPONENTS
-                .iter()
-                .map(|(name, _)| *name)
-                .find(|name| *name != current.name)?;
-            let command = client::component::swap(&s.doc.editor, node, other)?;
-            let applied = s.doc.run(command).ok()?;
-            s.agent.record(&applied.ops);
-            s.edits += 1;
-            Some(Handled::Commit)
-        }
-        // The **document's** mode, not the editor's theme. `t` flips the
-        // chrome and stays the gallery's; `m` flips the artwork. They look
-        // like the same control and are the one pair that must never be
-        // wired together (`0013-design-conventions.md`).
-        Key::Text(c) if c.eq_ignore_ascii_case("m") => {
-            s.mode_dark = !s.mode_dark;
-            Some(Handled::Commit)
-        }
-        // Convert to auto layout — `0010-roadmap.md` calls it the most-used
-        // command in Figma's equivalent. Silent when the frame already is one,
-        // so it cannot push a no-op onto the undo stack.
-        Key::Text(c) if c.eq_ignore_ascii_case("a") => {
-            let node = s.doc.editor.selection().key()?;
-            let command = client::layout::to_auto_layout(
-                &s.doc.editor,
-                node,
-                &crate::document::theme(&s.doc.editor),
-            )?;
-            let applied = s.doc.run(command).ok()?;
-            s.agent.record(&applied.ops);
-            s.edits += 1;
-            Some(Handled::Commit)
-        }
-        // `z` and `y` rather than `z` and shift-`z`: `navigate` takes a key
-        // and not a `KeyEvent`, deliberately — `Tx` needs a live runtime, so
-        // the tested seam is the key alone. Threading modifiers through it to
-        // save one letter would cost the tests.
-        Key::Text(c) if c.eq_ignore_ascii_case("z") => {
-            // Undo is ops too — a tombstone cannot be lifted (D-035), so undo
-            // re-creates. An agent that did not see them would read a document
-            // the designer has already moved past.
-            let applied = s.doc.undo()?;
-            s.agent.record(&applied.ops);
-            s.edits += 1;
-            Some(Handled::Commit)
-        }
-        Key::Text(c) if c.eq_ignore_ascii_case("y") => {
-            let applied = s.doc.redo()?;
             s.agent.record(&applied.ops);
             s.edits += 1;
             Some(Handled::Commit)

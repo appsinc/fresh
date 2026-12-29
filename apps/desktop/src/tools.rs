@@ -123,6 +123,35 @@ impl Tool {
         }
     }
 
+    /// The bare letter that picks this tool, for the cheat sheet.
+    ///
+    /// **One table, read by the handler and the sheet**, so a tool key cannot
+    /// be advertised as something it does not do.
+    pub(crate) const fn shortcut(self) -> Option<&'static str> {
+        match self {
+            Self::Select => Some("V"),
+            Self::Hand => Some("H"),
+            Self::Frame => Some("F"),
+            Self::Text => Some("T"),
+            _ => None,
+        }
+    }
+
+    /// What the cheat sheet calls this tool.
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Select => "Select tool",
+            Self::Hand => "Hand tool",
+            Self::Frame => "Frame tool",
+            Self::Shape => "Shape tool",
+            Self::Pen => "Pen tool",
+            Self::Text => "Text tool",
+            Self::Image => "Image tool",
+            Self::Component => "Component tool",
+            Self::Comment => "Comment tool",
+        }
+    }
+
     /// This tool's cell, for [`ui::chrome::toolbar`].
     pub(crate) const fn cell(self, active: bool) -> ToolCell {
         let (icon, caret) = self.glyph();

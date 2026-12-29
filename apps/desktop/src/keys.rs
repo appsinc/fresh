@@ -248,3 +248,156 @@ mod tests {
         assert_eq!(binding(&chord('q', false)), None);
     }
 }
+
+/// What a chord does in the editor.
+///
+/// **A table, so the cheat sheet and the handler read the same thing.** The
+/// dashboard already works this way, and for the same reason: a shortcut that
+/// disagrees with the menu advertising it is worse than one nobody knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Edit {
+    Copy,
+    Paste,
+    Duplicate,
+    Group,
+    Ungroup,
+    Rename,
+    Delete,
+    Undo,
+    Redo,
+    ZoomIn,
+    ZoomOut,
+    ZoomActual,
+    ZoomFit,
+    ToggleRail,
+}
+
+impl Edit {
+    /// Every editor chord, in the order the cheat sheet lists them.
+    pub(crate) const ALL: &'static [Self] = &[
+        Self::Undo,
+        Self::Redo,
+        Self::Copy,
+        Self::Paste,
+        Self::Duplicate,
+        Self::Delete,
+        Self::Group,
+        Self::Ungroup,
+        Self::Rename,
+        Self::ZoomIn,
+        Self::ZoomOut,
+        Self::ZoomActual,
+        Self::ZoomFit,
+        Self::ToggleRail,
+    ];
+
+    /// How the cheat sheet prints it.
+    pub(crate) const fn chord(self) -> &'static str {
+        match self {
+            Self::Copy => "⌘C",
+            Self::Paste => "⌘V",
+            Self::Duplicate => "⌘D",
+            Self::Group => "⌘G",
+            Self::Ungroup => "⇧⌘G",
+            Self::Rename => "⌘R",
+            Self::Delete => "⌫",
+            Self::Undo => "⌘Z",
+            Self::Redo => "⇧⌘Z",
+            Self::ZoomIn => "⌘+",
+            Self::ZoomOut => "⌘-",
+            Self::ZoomActual => "⌘0",
+            Self::ZoomFit => "⇧1",
+            Self::ToggleRail => "⌘\\",
+        }
+    }
+
+    /// What the cheat sheet calls it.
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Copy => "Copy",
+            Self::Paste => "Paste",
+            Self::Duplicate => "Duplicate",
+            Self::Group => "Group selection",
+            Self::Ungroup => "Ungroup",
+            Self::Rename => "Rename layer",
+            Self::Delete => "Delete",
+            Self::Undo => "Undo",
+            Self::Redo => "Redo",
+            Self::ZoomIn => "Zoom in",
+            Self::ZoomOut => "Zoom out",
+            Self::ZoomActual => "Zoom to 100%",
+            Self::ZoomFit => "Zoom to fit",
+            Self::ToggleRail => "Show or hide the rail",
+        }
+    }
+}
+
+/// Which editor chord a key event is, if any.
+pub(crate) fn editing(k: &KeyEvent) -> Option<Edit> {
+    // Shift first, where two chords differ only by it.
+    if k.is_command('z') {
+        return Some(if k.mods.shift { Edit::Redo } else { Edit::Undo });
+    }
+    if k.is_command('g') {
+        return Some(if k.mods.shift {
+            Edit::Ungroup
+        } else {
+            Edit::Group
+        });
+    }
+    if k.is_command('c') {
+        return Some(Edit::Copy);
+    }
+    if k.is_command('v') {
+        return Some(Edit::Paste);
+    }
+    if k.is_command('d') {
+        return Some(Edit::Duplicate);
+    }
+    if k.is_command('r') {
+        return Some(Edit::Rename);
+    }
+    if k.is_command('0') {
+        return Some(Edit::ZoomActual);
+    }
+    if k.is_command('=') || k.is_command('+') {
+        return Some(Edit::ZoomIn);
+    }
+    if k.is_command('-') {
+        return Some(Edit::ZoomOut);
+    }
+    if k.is_command('\\') {
+        return Some(Edit::ToggleRail);
+    }
+    // Delete, which every tool binds to both of these and neither takes a
+    // modifier.
+    if matches!(k.key, Key::Backspace | Key::Delete) && !k.mods.cmd {
+        return Some(Edit::Delete);
+    }
+    // **Shift-1 rather than a command chord**, because every tool binds fit to
+    // it and a designer's hands already know where it is.
+    if k.mods.shift && matches!(&k.key, Key::Text(c) if c == "!" || c == "1") {
+        return Some(Edit::ZoomFit);
+    }
+    None
+}
+
+/// Which tool a bare letter picks, if any.
+///
+/// **The letters are the tools' now.** Each was bound to a keyboard shim
+/// standing in for a control that did not exist; every one of those controls
+/// exists, so the letters go back to meaning what they mean in every other
+/// design tool.
+pub(crate) fn tool(k: &KeyEvent) -> Option<crate::tools::Tool> {
+    if k.mods.cmd || k.mods.ctrl || k.mods.alt {
+        return None;
+    }
+    let Key::Text(c) = &k.key else { return None };
+    Some(match c.to_ascii_lowercase().as_str() {
+        "v" => crate::tools::Tool::Select,
+        "h" => crate::tools::Tool::Hand,
+        "f" => crate::tools::Tool::Frame,
+        "t" => crate::tools::Tool::Text,
+        _ => return None,
+    })
+}
