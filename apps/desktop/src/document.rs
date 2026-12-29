@@ -421,11 +421,10 @@ pub(crate) fn hit(editor: &Editor, active: Active, x: f32, y: f32) -> Option<Nod
         &theme,
     )
     .into_iter()
-    .filter(|rect| {
+    .rfind(|rect| {
         let (left, top) = (rect.x + INSET, rect.y + INSET);
         x >= left && x <= left + rect.w && y >= top && y <= top + rect.h
     })
-    .next_back()
     .map(|rect| rect.node)
 }
 
