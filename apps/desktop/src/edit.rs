@@ -212,26 +212,6 @@ impl State {
         }
     }
 
-    /// Move one variant axis of the selected instance by one notch.
-    pub(crate) fn step_variant(&mut self, axis: &str, forward: bool) {
-        let Some(node) = self.doc.editor.selection().key() else {
-            return;
-        };
-        let library = client::component::library(&self.doc.editor);
-        let Some(tree) = client::component::component_of(&self.doc.editor, node, &library) else {
-            return;
-        };
-        let Some(found) = client::component::axes(&self.doc.editor, node, tree)
-            .into_iter()
-            .find(|a| a.name == axis)
-        else {
-            return;
-        };
-        let next = crate::inspector::cycle_value(&found.values, &found.selected, forward);
-        drop(library);
-        self.set_variant(axis, &next);
-    }
-
     /// Select a variant value on the selected instance, by name.
     ///
     /// The write behind both paths: the dropdown picks it directly, `[` and

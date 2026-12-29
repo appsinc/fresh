@@ -295,5 +295,9 @@ mod search_tests;
 mod typography_tests;
 
 #[cfg(test)]
+#[path = "instance_tests.rs"]
+mod instance_tests;
+
+#[cfg(test)]
 #[path = "layer_tests.rs"]
 mod layer_tests;
