@@ -60,10 +60,18 @@ pub(crate) const PORT: u16 = 7341;
 /// `ops` is the whole history; `inbox` is what the UI thread has not yet seen.
 /// Separating them is what keeps the UI's copy authoritative for rendering while
 /// leaving this side able to answer a read with no round trip to the UI thread.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Shared {
     ops: Vec<Op>,
     inbox: Vec<Op>,
+    /// Wakes the UI's event loop when a write lands.
+    ///
+    /// **Without this an agent's edit waited for a keystroke.** The app
+    /// sleeps when idle, the frame poll is where the inbox drains, and a
+    /// drain nobody wakes is a drain that never runs: a `set_token` over MCP
+    /// changed the document and the window kept showing the old colour until
+    /// somebody touched the keyboard.
+    waker: Option<rune::Waker>,
 }
 
 /// What one request needs loaded, from its own text.
@@ -93,7 +101,7 @@ fn requested(request: &str) -> mcp::workspace::Load {
 }
 
 /// A handle to the local document, cloneable across transports and threads.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct LocalDoc {
     shared: Arc<Mutex<Shared>>,
     /// The workspace half of the surface (D-094).
@@ -105,11 +113,26 @@ pub(crate) struct LocalDoc {
     workspace: crate::mcp_workspace::LocalWorkspace,
 }
 
+impl core::fmt::Debug for LocalDoc {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let shared = self.lock();
+        f.debug_struct("LocalDoc")
+            .field("ops", &shared.ops.len())
+            .field("inbox", &shared.inbox.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl LocalDoc {
     /// Seed the log with the document the app opened with.
     ///
     /// The ops rather than the `Document`: a tool's write has to compose with
     /// what is already there, and a log is the only form both mounts agree on.
+    /// Give the mount the handle that wakes the UI when a write lands.
+    pub(crate) fn set_waker(&self, waker: rune::Waker) {
+        self.lock().waker = Some(waker);
+    }
+
     pub(crate) fn seed(&self, ops: &[Op]) {
         let mut shared = self.lock();
         shared.ops.extend_from_slice(ops);
@@ -176,6 +199,9 @@ impl LocalDoc {
         if !staged.is_empty() {
             shared.ops.extend_from_slice(&staged);
             shared.inbox.extend_from_slice(&staged);
+            if let Some(waker) = &shared.waker {
+                waker();
+            }
         }
         drop(shared);
         let (_, view) = server.into_parts();

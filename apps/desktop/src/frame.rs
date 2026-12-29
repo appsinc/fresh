@@ -18,6 +18,9 @@ use crate::{State, auth, manage, mcp_workspace, session, signin, spawn, splash};
 /// Somebody who signed in yesterday should find the app already signed in.
 pub(crate) fn setup(s: &mut State, waker: rune::Waker) {
     s.waker = Some(waker.clone());
+    // The MCP mount wakes the loop when an agent writes, or the edit would
+    // sit in the inbox until the next keystroke.
+    s.agent.set_waker(waker.clone());
     if !s.auth_auto {
         return;
     }
@@ -74,7 +77,17 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // The document, every frame: a message that arrived on the socket thread
     // is only in the document once this runs, and a reconnect only happens
     // because a tick noticed the socket had gone.
-    let mut changed = searched || s.doc.tick(now) > 0;
+    // **An agent's edit lands now, not on the next keystroke.** The drain
+    // lived in the key handler with a comment saying this shell had no frame
+    // hook; this is the frame hook. The key handler keeps its own drain for
+    // the op that arrives in the same instant as a key.
+    let agent_ops = s.agent.drain();
+    if !agent_ops.is_empty() {
+        s.doc.incorporate(&agent_ops);
+        s.edits += 1;
+        s.migrate_pages();
+    }
+    let mut changed = !agent_ops.is_empty() || searched || s.doc.tick(now) > 0;
     if changed {
         // A collaborator's op is an edit to the same document an agent reads
         // over local MCP, so the mount hears about it too (D-020).

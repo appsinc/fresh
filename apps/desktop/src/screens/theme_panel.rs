@@ -233,6 +233,23 @@ fn names_for(theme: &doc::theme::Theme, ns: Namespace, dark: bool) -> Vec<String
         .filter(|name| ns != Namespace::Color || name.ends_with("-dark") == dark)
         .map(ToOwned::to_owned)
         .collect();
+    // A size scale reads smallest to largest, and the *values* carry that
+    // order: alphabetical gave `2xl, 3xl, 4xl, base, lg, sm, xl, xs`.
+    if matches!(ns, Namespace::Text | Namespace::Breakpoint) {
+        names.sort_by(|a, b| {
+            let px = |name: &str| {
+                theme
+                    .get(ns, name)
+                    .and_then(|v| v.trim().strip_suffix("px"))
+                    .and_then(|v| v.trim().parse::<f32>().ok())
+                    .unwrap_or(f32::MAX)
+            };
+            px(a)
+                .partial_cmp(&px(b))
+                .unwrap_or(core::cmp::Ordering::Equal)
+        });
+        return names;
+    }
     // Numbers in order, then words: `2` before `10`, which a string sort gets
     // wrong, and `sm, md, lg` left to their declared order... which `names`
     // does not carry, so words sort alphabetically. The spacing scale is the
