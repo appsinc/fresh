@@ -6,10 +6,10 @@ use client::tree::{self, Kind};
 use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::{
-    TabKind, artwork_frame, field_row, focusable_row, inspector, rail, section_header, tab,
-    tab_bar, toolbar,
+    TabKind, artwork_frame, field_row, focusable_row, inspector, rail, rail_header, rail_tabs,
+    section_header, section_row, tab, tab_bar, toolbar,
 };
-use ui::control::{Emphasis, LayerKind, body_style, button, layer_row, tree_row, ui_style};
+use ui::control::{Emphasis, Layer, LayerKind, body_style, button, layer_row, page_row, ui_style};
 use ui::tokens::{Palette, space};
 
 /// `client`'s kind, as the one `ui` draws.
@@ -25,41 +25,69 @@ const fn layer_kind(kind: Kind) -> LayerKind {
 }
 
 pub(super) fn left_rail(p: Palette, editor: &Editor, file: &str) -> El {
-    let mut layers = col().key("layers").w_full().gap(1.0).px(space::S3);
+    let mut layers = col().key("layers").w_full().px(space::S2);
     for (i, row) in tree::rows(editor).into_iter().enumerate() {
-        layers = layers.child(layer_row(
-            &format!("l{i}"),
-            &row.label,
-            row.depth,
-            layer_kind(row.kind),
-            row.selected,
-            p,
-        ));
+        layers = layers.child(
+            layer_row(
+                &format!("l{i}"),
+                &Layer {
+                    label: &row.label,
+                    depth: row.depth,
+                    kind: layer_kind(row.kind),
+                    selected: row.selected,
+                    // Every tree is fully walked, so an expandable row is an
+                    // open one. Collapsing is D-24's, and a triangle that
+                    // pointed right while its children were plainly listed
+                    // under it would be a control lying about its own state.
+                    open: row.expandable.then_some(true),
+                    count: None,
+                },
+                p,
+            )
+            // The layers panel is a way to select, not only a way to look.
+            // This is the one interaction the shell itself implies.
+            .on_press(move |st: &mut crate::State| st.select_nth(i)),
+        );
     }
 
     rail(
         p,
         vec![
-            row()
-                .key("file")
-                .w_full()
-                .h(32.0)
-                .center_y()
-                .px(space::S5)
-                // The file's own name, from the server. The tab above says it
-                // too, and a rail that disagreed with the tab would be the
-                // same defect this panel's doc comment below already records.
-                .child(text(file.to_owned()).font(ui_style()).color(c(p.text))),
-            section_header("pages-h", "PAGES", p),
+            rail_header("file", file, p),
+            // The three panels the rail can show. Design is the only one built;
+            // the other two are D-26 and D-27 and are not pretended to work.
+            rail_tabs(
+                "rail-tabs",
+                &[("Design", true), ("Components", false), ("Theme", false)],
+                p,
+            ),
+            section_row(
+                "pages-h",
+                "Pages",
+                Some(&ui::icon::PAGE),
+                Some(true),
+                None,
+                p,
+            ),
+            // **One page, because the document has one.** D-16's artboard
+            // lists Desktop, Mobile and Components, which is a file with three
+            // of them; ours has a single page and says so. Pages as a real
+            // level of the tree are D-25, and three invented rows here would
+            // be two controls that select nothing.
             col()
                 .key("pages")
                 .w_full()
-                .px(space::S3)
-                .child(tree_row("pg0", "Desktop", 0, true, p))
-                .child(tree_row("pg1", "Mobile", 0, false, p))
-                .child(tree_row("pg2", "Components", 0, false, p)),
+                .px(space::S2)
+                .child(page_row("pg0", file, true, p)),
             el().key("rule").w_full().h(1.0).fill(c(p.line)),
-            section_header("layers-h", "LAYERS", p),
+            section_row(
+                "layers-h",
+                "Layers",
+                Some(&ui::icon::LAYERS),
+                Some(true),
+                None,
+                p,
+            ),
             layers,
         ],
     )

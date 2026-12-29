@@ -31,6 +31,7 @@ INSTANCE:component-instance:editor
 TEXT_LAYER:text-layer:editor
 PAGE:page-portrait:editor
 GROUP:group:editor
+LAYERS:layers:files
 MASK:boolean-subtract:editor
 COMMENT:message-circle:communication
 GRIP:grip-vertical:interface
@@ -78,6 +79,7 @@ GRID:grid:generic
 LIST:list:generic
 CHEVRON:chevron-down:generic
 CHEVRON_UP:chevron-up:arrows
+CHEVRON_RIGHT:chevron-right:arrows
 SWITCH:chevrons-up-down:arrows
 LOGOUT:log-out:generic
 LEARN:book-open:files

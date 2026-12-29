@@ -9,7 +9,7 @@
 
 use rune::{El, col, el, row, text};
 
-use crate::control::{body_style, label_style, status_style, ui_style};
+use crate::control::{body_style, status_style, ui_style};
 use crate::tokens::{Palette, container, radius, space};
 use crate::{c, clear};
 
@@ -354,13 +354,115 @@ pub fn inspector(p: Palette, sections: Vec<El>) -> El {
 /// vocabulary F-5 sets for panel chrome.
 #[must_use]
 pub fn section_header(key: &str, title: &str, p: Palette) -> El {
+    section_row(key, title, None, None, None, p)
+}
+
+/// A section header with everything D-16 gives one: a disclosure chevron, a
+/// glyph that names the section, and a control at the end.
+///
+/// `open` of `None` draws no chevron, which is how the dashboard's headers are
+/// drawn; `Some` draws one pointing down or right. The `end` slot is where the
+/// add control goes, and it is a whole element rather than a flag so the
+/// handler for it lives at the call site with the state it needs.
+#[must_use]
+pub fn section_row(
+    key: &str,
+    title: &str,
+    icon: Option<&'static rune::Icon>,
+    open: Option<bool>,
+    end: Option<El>,
+    p: Palette,
+) -> El {
+    let mut r = row().key(key).w_full().h(28.0).center_y().gap(space::S3);
+    // No chevron means no 10px box either: the dashboard's headers start at
+    // the panel's own padding, and reserving space for a control that is never
+    // drawn would indent them against their own artboard.
+    r = match open {
+        Some(true) => r
+            .pl(SECTION_PAD)
+            .child(rune::icon(&crate::icon::CHEVRON, 10.0).color(c(p.text_faint))),
+        Some(false) => r
+            .pl(SECTION_PAD)
+            .child(rune::icon(&crate::icon::CHEVRON_RIGHT, 10.0).color(c(p.text_faint))),
+        None => r.pl(space::S5),
+    };
+    if let Some(icon) = icon {
+        r = r.child(rune::icon(icon, 14.0).color(c(p.text_faint)));
+    }
+    r = r.pr(space::S3).child(
+        text(title.to_uppercase())
+            .font(crate::control::caps_style())
+            .color(c(p.text_dim))
+            .grow(1.0),
+    );
+    match end {
+        Some(end) => r.child(end),
+        None => r,
+    }
+}
+
+/// The section header's left padding when it carries a chevron.
+const SECTION_PAD: f32 = 10.0;
+
+/// The rail's file header: the file's name, and the control that hides the
+/// rail.
+#[must_use]
+pub fn rail_header(key: &str, name: &str, p: Palette) -> El {
     row()
         .key(key)
         .w_full()
-        .h(28.0)
+        .h(32.0)
         .center_y()
-        .px(space::S5)
-        .child(text(title).font(label_style()).color(c(p.text_faint)))
+        .gap(space::S4)
+        .pl(space::S5)
+        .pr(space::S4)
+        .child(
+            text(name.to_owned())
+                .font(ui_style())
+                .color(c(p.text))
+                .grow(1.0),
+        )
+        .child(rune::icon(&crate::icon::TOGGLE_ONE_PANEL, 15.0).color(c(p.text_faint)))
+}
+
+/// The rail's segmented control: Design, Components, Theme.
+///
+/// Takes the labels so the caller owns the order and the handlers, and because
+/// a segmented control that hardcoded three strings would need rewriting the
+/// first time a fourth tab appeared.
+#[must_use]
+pub fn rail_tabs(key: &str, tabs: &[(&str, bool)], p: Palette) -> El {
+    let mut strip = row()
+        .key(key)
+        .w_full()
+        .center_y()
+        .gap(space::S1)
+        .px(space::S1)
+        .py(space::S1)
+        .mx(space::S3)
+        .my(space::S3)
+        .radius(radius::CONTROL)
+        .fill(c(p.well));
+    for (label, on) in tabs {
+        strip = strip.child(
+            row()
+                .key(*label)
+                .center()
+                .grow(1.0)
+                .h(22.0)
+                // 3px, not `radius::CONTROL`: the cell sits inside a 4px
+                // radius with 2px of padding, and matching the parent's radius
+                // leaves a visible sliver of well at each corner.
+                .radius(3.0)
+                .fill(if *on { c(p.raised) } else { clear() })
+                .child(
+                    text((*label).to_owned())
+                        .font(crate::control::tab_label_style())
+                        .color(c(if *on { p.text } else { p.text_faint })),
+                ),
+        );
+    }
+    strip
 }
 
 /// The floating tool dock. One row of icon buttons over the canvas.

@@ -109,6 +109,12 @@ pub static GROUP: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M2.25 4.75 L2.25 3.25 C2.25 2.698 2.698 2.25 3.25 2.25 L4.75 2.25"/>    <path d="M11.25 2.25 L12.75 2.25 C13.302 2.25 13.75 2.698 13.75 3.25 L13.75 4.75"/>    <path d="M13.75 11.25 L13.75 12.75 C13.75 13.302 13.302 13.75 12.75 13.75 L11.25 13.75"/>    <path d="M4.75 13.75 L3.25 13.75 C2.698 13.75 2.25 13.302 2.25 12.75 L2.25 11.25"/>    <path d="M7.25 8.75 L5.55 8.75 C5.108 8.75 4.75 8.392 4.75 7.95 L4.75 5.55 C4.75 5.108 5.108 4.75 5.55 4.75 L7.95 4.75 C8.392 4.75 8.75 5.108 8.75 5.55 L8.75 7.25"/>    <rect x="7.25" y="7.25" width="4" height="4" rx="0.8"/>  </g></svg>"##,
 );
 
+/// `files/layers`
+pub static LAYERS: Icon = Icon::svg(
+    "layers",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M8.381 2.206 L12.701 4.547 C13.26 4.849 13.26 5.651 12.701 5.953 L8.381 8.294 C8.143 8.422 7.857 8.422 7.619 8.294 L3.299 5.953 C2.74 5.651 2.74 4.849 3.299 4.547 L7.619 2.206 C7.857 2.078 8.143 2.078 8.381 2.206 Z"/>    <path d="M2 8 L8 11.25 L14 8"/>    <path d="M2 10.75 L8 14 L14 10.75"/>  </g></svg>"##,
+);
+
 /// `editor/boolean-subtract`
 pub static MASK: Icon = Icon::svg(
     "boolean-subtract",
@@ -391,6 +397,12 @@ pub static CHEVRON_UP: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g transform="rotate(-90 8 8)">    <path d="M5.875 3.75 L10.125 8 L5.875 12.25"/>  </g></svg>"##,
 );
 
+/// `arrows/chevron-right`
+pub static CHEVRON_RIGHT: Icon = Icon::svg(
+    "chevron-right",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M5.875 3.75 L10.125 8 L5.875 12.25"/>  </g></svg>"##,
+);
+
 /// `arrows/chevrons-up-down`
 pub static SWITCH: Icon = Icon::svg(
     "chevrons-up-down",
@@ -427,6 +439,7 @@ pub static ALL: &[&Icon] = &[
     &TEXT_LAYER,
     &PAGE,
     &GROUP,
+    &LAYERS,
     &MASK,
     &COMMENT,
     &GRIP,
@@ -474,6 +487,7 @@ pub static ALL: &[&Icon] = &[
     &LIST,
     &CHEVRON,
     &CHEVRON_UP,
+    &CHEVRON_RIGHT,
     &SWITCH,
     &LOGOUT,
     &LEARN,

@@ -10,7 +10,9 @@
 
 use rune::{El, TextStyle, col, el, row, text};
 
-use crate::tokens::{Color, Palette, fixed, leading, radius, space, text as size, weight};
+use crate::tokens::{
+    Color, Palette, fixed, leading, radius, space, text as size, tracking, weight,
+};
 
 /// The smallest type in the ramp, for initials inside a 22px avatar.
 ///
@@ -41,6 +43,27 @@ pub fn body_style() -> TextStyle {
 pub fn mono_style() -> TextStyle {
     TextStyle::new(size::LABEL, f32::from(weight::REGULAR))
         .lh(leading::UI)
+        .mono()
+}
+
+/// A tab's own label: 10px medium.
+///
+/// Medium where [`body_style`] is regular, because a tab label carries the
+/// weight of a destination rather than of a sentence, and because at 10px the
+/// unselected tabs in a segmented control vanish without it.
+#[must_use]
+pub fn tab_label_style() -> TextStyle {
+    TextStyle::new(size::BODY, f32::from(weight::MEDIUM)).lh(leading::LABEL)
+}
+
+/// An instance's repeat count, as the artboard writes it: `×3`.
+///
+/// Monospace and regular, a step below [`chip_style`]: the count qualifies the
+/// name beside it rather than competing with it.
+#[must_use]
+pub fn micro_mono_style() -> TextStyle {
+    TextStyle::new(size::MICRO, f32::from(weight::REGULAR))
+        .lh(leading::MICRO)
         .mono()
 }
 
@@ -75,6 +98,19 @@ pub fn mono_label_style() -> TextStyle {
 #[must_use]
 pub fn status_style() -> TextStyle {
     TextStyle::new(size::LABEL, f32::from(weight::REGULAR)).lh(leading::LABEL)
+}
+
+/// A section header: 9px, medium, uppercase, open tracking.
+///
+/// The tracking is what makes uppercase readable at this size. Without it the
+/// letters of "COMPONENTS" run together into one block, which is why the
+/// artboard sets `--tracking-caps` on every one of these and why dropping it
+/// is not a detail.
+#[must_use]
+pub fn caps_style() -> TextStyle {
+    TextStyle::new(size::LABEL, f32::from(weight::MEDIUM))
+        .lh(leading::LABEL)
+        .tracking(tracking::CAPS)
 }
 
 #[must_use]
@@ -397,37 +433,70 @@ pub enum LayerKind {
 /// giving them a kind they do not have would be noise.
 #[must_use]
 pub fn tree_row(key: &str, label: &str, depth: u8, selected: bool, p: Palette) -> El {
-    layer_row(key, label, depth, LayerKind::Frame, selected, p)
+    layer_row(
+        key,
+        &Layer {
+            label,
+            depth,
+            selected,
+            ..Layer::default()
+        },
+        p,
+    )
 }
 
 /// One row in the layer tree, drawn as what it is.
 #[must_use]
-pub fn layer_row(
-    key: &str,
-    label: &str,
-    depth: u8,
-    kind: LayerKind,
-    selected: bool,
-    p: Palette,
-) -> El {
-    // An instance keeps the accent colour whether or not it is selected, so the
-    // one row you are looking at is not the one row that stops telling you what
-    // it is.
-    //
-    // **Since D-090 the accent is ink, so this is no longer a hue difference.**
-    // An instance now reads as full-strength text where a frame is `text_dim`,
-    // and the `INSTANCE` diamond carries the rest. That is weaker than a colour
-    // and it is deliberate: the alternative was a second reserved hue, and the
-    // one we had — purple — belongs to the agent and nothing else (D-021).
-    let fg = match (kind, selected) {
+/// One row of the layers tree, from D-16's `LayerTree`.
+///
+/// A struct rather than seven positional arguments: `depth` and the two
+/// booleans beside it are the kind of parameter list where a transposition
+/// compiles and the render still looks like a tree.
+#[derive(Debug, Default)]
+pub struct Layer<'a> {
+    pub label: &'a str,
+    pub depth: u8,
+    pub kind: LayerKind,
+    pub selected: bool,
+    /// Whether the disclosure triangle points down, or `None` for a layer with
+    /// no children. **`None` still reserves the triangle's width**, because a
+    /// tree whose childless rows sit 9px to the left of their siblings reads
+    /// as a broken indent rather than as a leaf.
+    pub open: Option<bool>,
+    /// What an instance repeats, as the artboard writes it: `×3`.
+    pub count: Option<&'a str>,
+}
+
+#[must_use]
+pub fn layer_row(key: &str, layer: &Layer<'_>, p: Palette) -> El {
+    // An instance keeps its colour whether or not it is selected, so the one
+    // row you are looking at is not the one row that stops telling you what it
+    // is. **Since D-090 the accent is ink, so this is no longer a hue
+    // difference**: an instance reads as full-strength text where a frame is
+    // `text_dim`, and the diamond glyph carries the rest. That is weaker than a
+    // colour and it is deliberate, because the one reserved hue we had belongs
+    // to the agent and nothing else (D-021).
+    let fg = match (layer.kind, layer.selected) {
+        // The artboard writes `--color-accent-bright` here and `--color-accent`
+        // on the glyph. In the dark palette those are #FFFFFF and #ECEDEE, a
+        // difference of seven units that nobody can see, and in the light
+        // palette there is no `-bright` token at all. So both take the accent:
+        // inventing a light counterpart for an invisible distinction would put
+        // a colour in the palette that no artboard asked for.
         (LayerKind::Instance, _) => p.accent,
         (_, true) => p.text,
         (_, false) => p.text_dim,
     };
-    // `well`, not `raised`: in the light palette `raised` is #FFFFFF, the same as
-    // `bg`, so a selected row would be invisible. Caught by rendering both themes.
-    let fill = if selected { c(p.well) } else { clear() };
-    let icon = match kind {
+    // The glyph is a step dimmer than the label it sits beside, which is what
+    // stops a column of icons from competing with the names.
+    let glyph = match layer.kind {
+        LayerKind::Instance => p.accent,
+        _ => p.text_faint,
+    };
+    // `well`, not `raised`: in the light palette `raised` is #FFFFFF, the same
+    // as `bg`, so a selected row would be invisible. Caught by rendering both.
+    let fill = if layer.selected { c(p.well) } else { clear() };
+    let icon = match layer.kind {
         LayerKind::Frame => &crate::icon::FRAME,
         // `TYPE`, the serif T, not `TEXT_LAYER`, which is a stacked-layers
         // glyph. The artboard draws a T and the two are easy to confuse by
@@ -436,7 +505,52 @@ pub fn layer_row(
         LayerKind::Instance => &crate::icon::INSTANCE,
     };
 
-    row()
+    let disclosure = match layer.open {
+        Some(true) => rune::icon(&crate::icon::CHEVRON, DISCLOSURE).color(c(p.text_faint)),
+        Some(false) => rune::icon(&crate::icon::CHEVRON_RIGHT, DISCLOSURE).color(c(p.text_faint)),
+        None => el().key("leaf").size(DISCLOSURE, 1.0),
+    };
+
+    let mut r = row()
+        .key(key)
+        .role("treeitem")
+        .label(layer.label)
+        .focusable(true)
+        .center_y()
+        .w_full()
+        .h(24.0)
+        .gap(space::S3)
+        // The indent is padding, not a spacer element, so the row's fill still
+        // runs the full width of the panel when it is selected. A spacer put
+        // the highlight's left edge under the deepest child's glyph.
+        .pl(LAYER_PAD + f32::from(layer.depth) * LAYER_INDENT)
+        .pr(space::S4)
+        .radius(radius::CONTROL)
+        .fill(fill)
+        .child(disclosure)
+        .child(rune::icon(icon, GLYPH).color(c(glyph)))
+        .child(text(layer.label).font(body_style()).color(c(fg)).grow(1.0));
+    if let Some(count) = layer.count {
+        r = r.child(text(count).font(micro_mono_style()).color(c(p.text_faint)));
+    }
+    r
+}
+
+/// The disclosure triangle's box, the layer glyph's box, and the tree's indent
+/// step: the artboard's numbers.
+const DISCLOSURE: f32 = 9.0;
+const GLYPH: f32 = 12.0;
+const LAYER_PAD: f32 = 6.0;
+const LAYER_INDENT: f32 = 12.0;
+
+/// One row of the pages list, from D-16's `PagesList`.
+///
+/// The tick is the whole point of the row: a page list with only a highlight
+/// tells you which row is hovered, not which page you are on, and those are
+/// different questions the moment the pointer moves.
+#[must_use]
+pub fn page_row(key: &str, label: &str, active: bool, p: Palette) -> El {
+    let mut r = row()
         .key(key)
         .role("treeitem")
         .label(label)
@@ -444,10 +558,24 @@ pub fn layer_row(
         .center_y()
         .w_full()
         .h(24.0)
-        .gap(space::S3)
+        .gap(7.0)
+        .pl(9.0)
+        .pr(space::S4)
         .radius(radius::CONTROL)
-        .fill(fill)
-        .child(el().key("indent").size(f32::from(depth) * 12.0, 1.0))
-        .child(rune::icon(icon, size::UI).color(c(fg)))
-        .child(text(label).font(body_style()).color(c(fg)))
+        .fill(if active { c(p.well) } else { clear() })
+        .child(rune::icon(&crate::icon::PAGE, GLYPH).color(c(if active {
+            p.text_dim
+        } else {
+            p.text_faint
+        })))
+        .child(
+            text(label)
+                .font(body_style())
+                .color(c(if active { p.text } else { p.text_dim }))
+                .grow(1.0),
+        );
+    if active {
+        r = r.child(rune::icon(&crate::icon::CONFIRM, 10.0).color(c(p.accent)));
+    }
+    r
 }
