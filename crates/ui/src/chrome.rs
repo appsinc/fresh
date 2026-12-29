@@ -342,12 +342,62 @@ pub fn rail_docked(p: Palette, sections: Vec<El>, foot: Vec<El>) -> El {
 /// The right inspector. 264pt, from `container::INSPECTOR`.
 #[must_use]
 pub fn inspector(p: Palette, sections: Vec<El>) -> El {
-    col()
+    row()
         .key("inspector")
         .w(container::INSPECTOR)
         .h_full()
-        .fill(c(p.panel))
-        .children(sections)
+        // The edge is a sibling element, not a border: `El::border` draws all
+        // four sides, and the panel's right edge is the window's.
+        .child(el().key("ins-edge").w(1.0).h_full().fill(c(p.line)))
+        .child(
+            col()
+                .key("ins-body")
+                .grow(1.0)
+                .h_full()
+                .fill(c(p.panel))
+                .children(sections),
+        )
+}
+
+/// A property group's heading, from D-16's inspector.
+///
+/// **Not [`section_header`].** The rail's headings are 9px uppercase and
+/// tracked; these are 10px title case at full brightness, 26 high rather than
+/// 28. They look like the same component and are not, and drawing one with the
+/// other is the kind of difference that reads as "the panel feels off" without
+/// anyone being able to point at it.
+#[must_use]
+pub fn prop_header(key: &str, title: &str, end: Option<El>, p: Palette) -> El {
+    let r = row()
+        .key(key)
+        .w_full()
+        .h(26.0)
+        .center_y()
+        .pl(SECTION_PAD)
+        .pr(space::S3)
+        .child(
+            text(title.to_owned())
+                .font(crate::control::tab_label_style())
+                .color(c(p.text))
+                .grow(1.0),
+        );
+    match end {
+        Some(end) => r.child(end),
+        None => r,
+    }
+}
+
+/// The column a property group's fields sit in: 10 either side, 10 under, 6
+/// between.
+#[must_use]
+pub fn prop_group(key: &str, rows: Vec<El>) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .px(SECTION_PAD)
+        .pb(SECTION_PAD)
+        .gap(space::S3)
+        .children(rows)
 }
 
 /// A collapsible heading inside a panel. Uppercase, tracked, faint — the

@@ -148,6 +148,20 @@ pub fn c(v: Color) -> rune::Color {
     rune::Color::srgba_u8(v.r, v.g, v.b, v.a)
 }
 
+/// The same colour at a fraction of its alpha.
+///
+/// **It multiplies the colour's own alpha rather than replacing it**, which is
+/// what `color-mix` does in the Paper export. Replacing it makes
+/// `--color-line` (already 8% white) jump to 40% the moment anything is
+/// disabled, so a disabled row drew a *stronger* rule than an enabled one.
+#[must_use]
+pub fn fade(v: Color, by: f32) -> Color {
+    Color {
+        a: (f32::from(v.a) * by).round().clamp(0.0, 255.0) as u8,
+        ..v
+    }
+}
+
 /// Fully transparent — a ghost button's fill, and an unselected tree row.
 #[must_use]
 pub fn clear() -> rune::Color {
@@ -542,6 +556,118 @@ const DISCLOSURE: f32 = 9.0;
 const GLYPH: f32 = 12.0;
 const LAYER_PAD: f32 = 6.0;
 const LAYER_INDENT: f32 = 12.0;
+
+/// What a numeric field shows to the left of its value.
+///
+/// A letter or a glyph, never both: the artboard's `NumField` ignores `lead`
+/// when `leadIcon` is set, and a field carrying `W` *and* a width mark says the
+/// same thing twice in a 24px box.
+#[derive(Debug, Clone, Copy)]
+pub enum Lead {
+    /// A short prefix letter, Figma style: `X`, `Y`, `W`, `H`.
+    Letter(&'static str),
+    /// A glyph that names the measurement.
+    Glyph(&'static rune::Icon),
+    /// Nothing: the value fills the field.
+    None,
+}
+
+/// A numeric field, from D-16's `NumField`. The inspector's workhorse.
+///
+/// **`Mixed` is a state, not a string.** A multi-selection whose nodes disagree
+/// shows the word in `text_faint` rather than a value, and making that a
+/// variant rather than a caller-supplied `"Mixed"` is what stops one panel
+/// rendering it in the value colour while another greys it.
+#[derive(Debug)]
+pub struct NumField<'a> {
+    pub lead: Lead,
+    pub value: &'a str,
+    /// The nodes disagree. Shows "Mixed", dimmed, whatever `value` says.
+    pub mixed: bool,
+    /// Not editable here: a position inside an auto-layout parent is the
+    /// parent's to decide, so the field reports it rather than taking it.
+    pub disabled: bool,
+    /// Draw a trailing caret, for a field that is really a select.
+    pub dropdown: bool,
+    /// A fixed width, or `None` to fill the space available.
+    pub width: Option<f32>,
+    /// The keyboard is on this field. Drawn as a ring rather than a fill, so a
+    /// focused field and a selected row stay distinguishable.
+    pub focused: bool,
+}
+
+impl Default for NumField<'_> {
+    fn default() -> Self {
+        Self {
+            lead: Lead::None,
+            value: "",
+            mixed: false,
+            disabled: false,
+            dropdown: false,
+            width: None,
+            focused: false,
+        }
+    }
+}
+
+#[must_use]
+pub fn num_field(key: &str, field: &NumField<'_>, p: Palette) -> El {
+    let dim = |color: Color| {
+        if field.disabled {
+            fade(color, crate::tokens::opacity::DISABLED)
+        } else {
+            color
+        }
+    };
+    let mut f = row()
+        .key(key)
+        .center_y()
+        .gap(5.0)
+        .h(24.0)
+        .pl(space::S3)
+        .pr(if field.dropdown { space::S2 } else { space::S3 })
+        .radius(radius::CONTROL)
+        .fill(c(dim(p.well)));
+    if field.focused {
+        f = f.border(1.0, c(p.accent));
+    }
+    f = match field.lead {
+        Lead::Letter(letter) => {
+            f.child(text(letter).font(body_style()).color(c(dim(p.text_faint))))
+        }
+        Lead::Glyph(icon) => f.child(rune::icon(icon, 11.0).color(c(dim(p.text_faint)))),
+        Lead::None => f,
+    };
+    f = f.child(
+        text(if field.mixed { "Mixed" } else { field.value })
+            .font(body_style())
+            .color(c(dim(if field.mixed { p.text_faint } else { p.text })))
+            .grow(1.0),
+    );
+    if field.dropdown {
+        f = f.child(rune::icon(&crate::icon::CHEVRON, 8.0).color(c(dim(p.text_faint))));
+    }
+    match field.width {
+        Some(w) => f.w(w),
+        None => f.grow(1.0),
+    }
+}
+
+/// A 24px square that holds one 13px glyph: the inspector's icon button.
+///
+/// Everything in the align row, the flip pair and the section-header add
+/// controls is one of these, which is why it is a function rather than six
+/// copies of the same four builder calls.
+#[must_use]
+pub fn icon_cell(key: &str, icon: &'static rune::Icon, on: bool, p: Palette) -> El {
+    row()
+        .key(key)
+        .center()
+        .size(24.0, 24.0)
+        .radius(radius::CONTROL)
+        .fill(if on { c(p.well) } else { clear() })
+        .child(rune::icon(icon, 13.0).color(c(if on { p.text } else { p.text_dim })))
+}
 
 /// One row of the pages list, from D-16's `PagesList`.
 ///

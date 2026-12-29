@@ -6,7 +6,7 @@ use client::tree::{self, Kind};
 use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::{
-    TabKind, artwork_frame, field_row, focusable_row, inspector, rail, rail_header, rail_tabs,
+    TabKind, artwork_frame, field_row, inspector, prop_header, rail, rail_header, rail_tabs,
     section_header, section_row, tab, tab_bar, toolbar,
 };
 use ui::control::{Emphasis, Layer, LayerKind, body_style, button, layer_row, page_row, ui_style};
@@ -108,7 +108,6 @@ pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize, active: 
         .get(node, tree::NAME)
         .unwrap_or("Layer")
         .to_string();
-
     let node_kind = Kind::from_tag(
         editor
             .document()
@@ -116,85 +115,396 @@ pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize, active: 
             .unwrap_or_default(),
     );
 
-    let mut fields = col().key("fields").w_full().gap(space::S2).px(space::S5);
-    for (key, label, value) in crate::document::inspector_fields(editor, node) {
-        fields = fields.child(field_row(key, label, &value, p));
-    }
-
-    // D-29's AUTO LAYOUT panel, read from the node's class string. The focused
-    // row is the one `[` and `]` move, and both come from `live::Field::ALL`,
-    // so the drawn row and the edited row cannot drift.
-    let mut layout = col().key("al").w_full().gap(space::S2).px(space::S5);
-    // The layout rows sit after the variant rows in one focus order, so their
-    // offset is however many variant rows this selection has. Both panels read
-    // `live::focus_rows`, which is what keeps the drawn row and the edited row
-    // the same row rather than two lists that agree by luck.
+    // One focus order across the whole panel, so `Tab` walks the inspector
+    // rather than one section of it, and the row that draws focused is the row
+    // `[` and `]` move. Two lists that agreed by luck is how a drawn row and an
+    // edited row drift apart, which they did here once already.
     let offset = crate::inspector::focus_rows(editor)
         .iter()
         .filter(|f| matches!(f, crate::inspector::Focus::Variant(_)))
         .count();
-    for (index, (label, value)) in crate::document::layout_fields(editor, node, active)
-        .into_iter()
-        .enumerate()
-    {
-        layout = layout.child(focusable_row(
-            LAYOUT_KEYS[index.min(LAYOUT_KEYS.len() - 1)],
-            label,
-            &value,
-            index + offset == field,
-            p,
-        ));
-    }
 
-    inspector(
-        p,
+    let props: Vec<(&str, &str, String)> = crate::document::inspector_fields(editor, node);
+    let value_of = |label: &str| {
+        props
+            .iter()
+            .find(|(_, l, _)| *l == label)
+            .map_or_else(|| crate::document::EMPTY.to_owned(), |(_, _, v)| v.clone())
+    };
+
+    let mut sections = vec![
+        inspector_top(p),
+        node_header(p, &name, node_kind),
+        align_row(p),
+        prop_header("pos-h", "Position", None, p),
+        position_group(p, &value_of("X"), &value_of("Y")),
+        inspector_rule("r-pos", p),
+        prop_header(
+            "al-h",
+            "Auto layout",
+            Some(ui::control::icon_cell("al-add", &ui::icon::ADD, false, p)),
+            p,
+        ),
+        auto_layout_group(p, editor, node, active, field, offset),
+        inspector_rule("r-al", p),
+        prop_header("ap-h", "Appearance", None, p),
+        appearance_group(p, &value_of("Opacity"), &value_of("Radius")),
+        inspector_rule("r-ap", p),
+        prop_header("fill-h", "Fill", None, p),
+        fill_group(p, editor, node, active),
+        inspector_rule("r-fill", p),
+        // **Ours, not D-16's.** The artboard puts Stroke, Effects and Export
+        // here; none of the three is in the document format yet, and three
+        // headers with nothing under them would be furniture. The theme is
+        // real, it is what the fills above resolve against, and `V` cycles it.
+        prop_header("th-h", "Theme", None, p),
+        theme_swatches(p, editor, active),
+    ];
+    // Variants belong to an instance and nothing else, so the section is absent
+    // rather than empty when the selection is a frame.
+    if node_kind == Kind::Instance {
+        sections.insert(3, variants_panel(p, editor, field));
+    }
+    inspector(p, sections)
+}
+
+/// A 1px rule between property groups.
+fn inspector_rule(key: &str, p: Palette) -> El {
+    el().key(key).w_full().h(1.0).fill(c(p.line))
+}
+
+/// The inspector's top bar: who else is here, the zoom, Share, and the link.
+fn inspector_top(p: Palette) -> El {
+    row()
+        .key("ins-top")
+        .w_full()
+        .h(40.0)
+        .center_y()
+        .gap(space::S4)
+        .px(space::S5)
+        .child(
+            row()
+                .key("zoom")
+                .center_y()
+                .gap(3.0)
+                .grow(1.0)
+                // **100% because the canvas is at 100%.** The viewport has no
+                // zoom control yet (D-23), so this reports the one scale the
+                // canvas draws at rather than offering a figure to change.
+                .child(
+                    text("100%")
+                        .font(ui::control::mono_label_style())
+                        .color(c(p.text_dim)),
+                ),
+        )
+        .child(button("share", "Share", Emphasis::Primary, p))
+        .child(ui::control::icon_cell("link", &ui::icon::LINK, false, p))
+}
+
+/// The selected node's name, with its kind's glyph.
+fn node_header(p: Palette, name: &str, kind: Kind) -> El {
+    row()
+        .key("node")
+        .w_full()
+        .h(32.0)
+        .center_y()
+        .gap(space::S3)
+        .pl(space::S5)
+        .pr(space::S3)
+        // The node's own kind, not a hardcoded diamond. The layer rail stopped
+        // guessing this once; an inspector header that still called every frame
+        // an instance is the same defect one panel along.
+        .child(
+            rune::icon(kind_icon(kind), 13.0).color(c(if kind == Kind::Instance {
+                p.accent
+            } else {
+                p.text_dim
+            })),
+        )
+        .child(
+            text(name.to_owned())
+                .font(ui_style())
+                .color(c(p.text))
+                .grow(1.0),
+        )
+        .child(rune::icon(&ui::icon::RESET, 14.0).color(c(p.text_faint)))
+}
+
+/// Align and distribute, as D-16 draws them: six cells, a gap, then two more.
+fn align_row(p: Palette) -> El {
+    use ui::control::icon_cell;
+    row()
+        .key("align")
+        .w_full()
+        .h(32.0)
+        .center_y()
+        .gap(space::S1)
+        .px(space::S4)
+        .child(icon_cell("a-l", &ui::icon::ALIGN_LEFT, false, p))
+        .child(icon_cell("a-c", &ui::icon::ALIGN_CENTER, false, p))
+        .child(icon_cell("a-r", &ui::icon::ALIGN_RIGHT, false, p))
+        .child(el().key("a-sp").w(space::S3).h(1.0))
+        .child(icon_cell("a-t", &ui::icon::ALIGN_TOP, false, p))
+        .child(icon_cell("a-m", &ui::icon::ALIGN_MIDDLE, false, p))
+        .child(icon_cell("a-b", &ui::icon::ALIGN_BOTTOM, false, p))
+        .child(row().key("a-grow").grow(1.0))
+        .child(icon_cell("a-d", &ui::icon::DISTRIBUTE_V, false, p))
+        .child(icon_cell("a-more", &ui::icon::MORE, false, p))
+}
+
+/// X and Y, then rotation and the two flips.
+///
+/// **X and Y are disabled, and that is the document being honest.** Every frame
+/// in the subset is auto layout (D-033), so a child's position is its parent's
+/// to decide; a field that accepted a number here would be a control whose
+/// value the next layout pass silently discards.
+fn position_group(p: Palette, x: &str, y: &str) -> El {
+    use ui::control::{Lead, NumField, icon_cell, num_field};
+    ui::chrome::prop_group(
+        "pos",
         vec![
             row()
-                .key("ins-top")
+                .key("xy")
                 .w_full()
-                .h(40.0)
-                .center_y()
-                .gap(space::S4)
-                .px(space::S5)
-                .child(text("100%").font(body_style()).color(c(p.text_dim)))
-                .child(button("share", "Share", Emphasis::Primary, p)),
+                .gap(space::S3)
+                .child(num_field(
+                    "f-x",
+                    &NumField {
+                        lead: Lead::Letter("X"),
+                        value: x,
+                        disabled: true,
+                        ..NumField::default()
+                    },
+                    p,
+                ))
+                .child(num_field(
+                    "f-y",
+                    &NumField {
+                        lead: Lead::Letter("Y"),
+                        value: y,
+                        disabled: true,
+                        ..NumField::default()
+                    },
+                    p,
+                )),
             row()
-                .key("node")
+                .key("rot")
                 .w_full()
-                .h(32.0)
                 .center_y()
                 .gap(space::S3)
-                .px(space::S5)
-                // The node's own kind, not a hardcoded diamond. The layer rail
-                // stopped guessing this in #26; an inspector header that still
-                // called every frame an instance is the same defect one panel
-                // along.
-                .child(rune::icon(kind_icon(node_kind), 14.0).color(c(
-                    if node_kind == Kind::Instance {
-                        p.accent
-                    } else {
-                        p.text_dim
+                .child(num_field(
+                    "f-rot",
+                    &NumField {
+                        lead: Lead::Glyph(&ui::icon::ANGLE),
+                        value: "0\u{00B0}",
+                        ..NumField::default()
                     },
-                )))
-                .child(text(&name).font(ui_style()).color(c(p.text))),
+                    p,
+                ))
+                .child(
+                    row()
+                        .key("flips")
+                        .center_y()
+                        .gap(space::S1)
+                        .child(icon_cell("flip-h", &ui::icon::FLIP_H, false, p))
+                        .child(icon_cell("flip-v", &ui::icon::FLIP_V, false, p)),
+                ),
+        ],
+    )
+}
+
+/// Opacity and corner radius.
+fn appearance_group(p: Palette, opacity: &str, radius: &str) -> El {
+    use ui::control::{Lead, NumField, num_field};
+    ui::chrome::prop_group(
+        "ap",
+        vec![
             row()
-                .key("align")
+                .key("ap-row")
                 .w_full()
-                .h(32.0)
+                .gap(space::S3)
+                .child(num_field(
+                    "f-op",
+                    &NumField {
+                        lead: Lead::Glyph(&ui::icon::OPACITY),
+                        value: opacity,
+                        ..NumField::default()
+                    },
+                    p,
+                ))
+                .child(num_field(
+                    "f-rad",
+                    &NumField {
+                        lead: Lead::Glyph(&ui::icon::RADIUS),
+                        value: radius,
+                        ..NumField::default()
+                    },
+                    p,
+                )),
+        ],
+    )
+}
+
+/// The node's resolved fill: a swatch, its hex, and its alpha.
+///
+/// Resolved through the component library and the document's theme, which is
+/// the same path the canvas takes — so the swatch and the rectangle on screen
+/// cannot disagree.
+fn fill_group(p: Palette, editor: &Editor, node: crdt::NodeId, active: doc::Active) -> El {
+    let library = client::component::library(editor);
+    let theme = crate::document::theme(editor);
+    let rgba = client::paint::fill_with(editor, node, active, &library, &theme);
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let (r, g, b) = (byte(rgba[0]), byte(rgba[1]), byte(rgba[2]));
+    ui::chrome::prop_group(
+        "fill",
+        vec![
+            row()
+                .key("fill-row")
+                .w_full()
                 .center_y()
-                .gap(space::S4)
-                .px(space::S5)
-                .child(rune::icon(&ui::icon::ALIGN_LEFT, 16.0).color(c(p.text_dim)))
-                .child(rune::icon(&ui::icon::ALIGN_CENTER, 16.0).color(c(p.text_dim)))
-                .child(rune::icon(&ui::icon::ALIGN_RIGHT, 16.0).color(c(p.text_dim)))
-                .child(rune::icon(&ui::icon::DISTRIBUTE_H, 16.0).color(c(p.text_dim))),
-            variants_panel(p, editor, field),
-            section_header("al-h", "AUTO LAYOUT", p),
-            layout,
-            section_header("th-h", "THEME", p),
-            theme_swatches(p, editor, active),
-            section_header("pos-h", "POSITION", p),
-            fields,
+                .gap(space::S3)
+                .child(
+                    el().key("sw")
+                        .size(16.0, 16.0)
+                        .radius(3.0)
+                        .fill(rune::Color::srgba_u8(r, g, b, 255))
+                        .border(1.0, c(p.line)),
+                )
+                .child(
+                    text(format!("{r:02X}{g:02X}{b:02X}"))
+                        .font(ui::control::mono_label_style())
+                        .color(c(p.text))
+                        .grow(1.0),
+                )
+                .child(
+                    text(format!("{}%", (rgba[3] * 100.0).round() as i32))
+                        .font(ui::control::mono_label_style())
+                        .color(c(p.text_dim)),
+                ),
+        ],
+    )
+}
+
+/// Direction, gap, padding, alignment and sizing, read from the class string.
+///
+/// Every value here is the node's real layout (0034), so the panel cannot
+/// disagree with the canvas: both read the same class string.
+fn auto_layout_group(
+    p: Palette,
+    editor: &Editor,
+    node: crdt::NodeId,
+    active: doc::Active,
+    field: usize,
+    offset: usize,
+) -> El {
+    use ui::control::{Lead, NumField, num_field};
+    let rows = crate::document::layout_fields(editor, node, active);
+    let get = |label: &str| {
+        rows.iter()
+            .find(|(l, _)| *l == label)
+            .map_or_else(String::new, |(_, v)| v.clone())
+    };
+    // A frame that is not auto layout has no direction or gap, and showing
+    // zeroes would invent values it does not have.
+    if rows.len() == 1 {
+        return ui::chrome::prop_group(
+            "al",
+            vec![num_field(
+                "f-none",
+                &NumField {
+                    value: "None",
+                    disabled: true,
+                    ..NumField::default()
+                },
+                p,
+            )],
+        );
+    }
+    let focused = |index: usize| index + offset == field;
+    ui::chrome::prop_group(
+        "al",
+        vec![
+            row()
+                .key("al-dir")
+                .w_full()
+                .gap(space::S3)
+                .child(num_field(
+                    "f-dir",
+                    &NumField {
+                        lead: Lead::Glyph(&ui::icon::AUTO_LAYOUT),
+                        value: &get("Direction"),
+                        dropdown: true,
+                        focused: focused(0),
+                        ..NumField::default()
+                    },
+                    p,
+                ))
+                .child(num_field(
+                    "f-align",
+                    &NumField {
+                        value: &get("Align"),
+                        dropdown: true,
+                        focused: focused(3),
+                        ..NumField::default()
+                    },
+                    p,
+                )),
+            row()
+                .key("al-space")
+                .w_full()
+                .gap(space::S3)
+                .child(num_field(
+                    "f-gap",
+                    &NumField {
+                        lead: Lead::Glyph(&ui::icon::GAP),
+                        value: &get("Gap"),
+                        focused: focused(1),
+                        ..NumField::default()
+                    },
+                    p,
+                ))
+                .child(num_field(
+                    "f-pad",
+                    &NumField {
+                        lead: Lead::Glyph(&ui::icon::PADDING),
+                        value: &get("Padding"),
+                        focused: focused(2),
+                        ..NumField::default()
+                    },
+                    p,
+                )),
+            row()
+                .key("al-size")
+                .w_full()
+                .gap(space::S3)
+                // `W` and `H` as letters, not glyphs. The artboard draws a
+                // width mark and a height mark; IconMCP has neither, both are
+                // requested, and the design system's own letter prefix is the
+                // right stand-in in the meantime. Substituting a similar icon
+                // is the thing the icon rule exists to stop.
+                .child(num_field(
+                    "f-w",
+                    &NumField {
+                        lead: Lead::Letter("W"),
+                        value: &get("Width"),
+                        dropdown: true,
+                        focused: focused(4),
+                        ..NumField::default()
+                    },
+                    p,
+                ))
+                .child(num_field(
+                    "f-h",
+                    &NumField {
+                        lead: Lead::Letter("H"),
+                        value: &get("Height"),
+                        dropdown: true,
+                        focused: focused(5),
+                        ..NumField::default()
+                    },
+                    p,
+                )),
         ],
     )
 }
@@ -218,6 +528,7 @@ const fn kind_icon(kind: Kind) -> &'static rune::Icon {
 /// Nothing at all for a node that is not an instance — an empty INSTANCE header
 /// over a frame would be a panel describing something that is not there.
 fn variants_panel(p: Palette, editor: &Editor, field: usize) -> El {
+    use ui::control::{NumField, num_field};
     let library = client::component::library(editor);
     let Some(node) = editor.selection().key() else {
         return col().key("no-inst");
@@ -227,23 +538,49 @@ fn variants_panel(p: Palette, editor: &Editor, field: usize) -> El {
     };
     let axes = client::component::axes(editor, node, tree);
 
-    let mut list = col().key("vr").w_full().gap(space::S2).px(space::S5);
+    // **One header style per panel.** These were `section_header`, which is
+    // the rail's 9px uppercase heading, sitting directly above `prop_header`'s
+    // 10px title case — two vocabularies in one 264px column, which reads as a
+    // panel assembled from two different products.
+    let mut list = col()
+        .key("vr")
+        .w_full()
+        .px(space::S5)
+        .pb(space::S5)
+        .gap(space::S3);
     for (index, axis) in axes.iter().enumerate() {
-        list = list.child(focusable_row(
-            VARIANT_KEYS[index.min(VARIANT_KEYS.len() - 1)],
-            &axis.name,
-            &axis.selected,
-            // Variants come first in the one focus order `Tab` walks, so the
-            // index is the same number the key handler reads.
-            index == field,
-            p,
-        ));
+        list = list.child(
+            row()
+                .key(VARIANT_KEYS[index.min(VARIANT_KEYS.len() - 1)])
+                .w_full()
+                .center_y()
+                .gap(space::S3)
+                .child(
+                    text(axis.name.clone())
+                        .font(body_style())
+                        .color(c(p.text_dim))
+                        .w(VARIANT_LABEL),
+                )
+                .child(num_field(
+                    "v",
+                    &NumField {
+                        value: &axis.selected,
+                        dropdown: true,
+                        // Variants come first in the one focus order `Tab`
+                        // walks, so the index is the number the key handler
+                        // reads.
+                        focused: index == field,
+                        ..NumField::default()
+                    },
+                    p,
+                )),
+        );
     }
 
     col()
         .key("inst")
         .w_full()
-        .child(section_header("inst-h", "INSTANCE", p))
+        .child(prop_header("inst-h", "Component", None, p))
         .child(
             row()
                 .key("inst-name")
@@ -252,12 +589,19 @@ fn variants_panel(p: Palette, editor: &Editor, field: usize) -> El {
                 .center_y()
                 .gap(space::S3)
                 .px(space::S5)
-                .child(rune::icon(&ui::icon::INSTANCE, 14.0).color(c(p.accent)))
-                .child(text(&tree.name).font(ui_style()).color(c(p.text))),
+                .child(rune::icon(&ui::icon::INSTANCE, 13.0).color(c(p.accent)))
+                .child(text(tree.name.clone()).font(ui_style()).color(c(p.text))),
         )
-        .child(section_header("vr-h", "VARIANTS", p))
+        .child(prop_header("vr-h", "Variants", None, p))
         .child(list)
 }
+
+/// How wide a variant's name column is.
+///
+/// Fixed, so every value field in the column starts at the same x. Letting the
+/// label size itself put `variant` and `size` on two different lanes, which is
+/// the vertical-alignment defect the design guide calls out by name.
+const VARIANT_LABEL: f32 = 54.0;
 
 /// Element keys for the variant rows.
 const VARIANT_KEYS: &[&str] = &["vr0", "vr1", "vr2", "vr3"];
@@ -318,7 +662,6 @@ const SWATCH_KEYS: &[&str] = &[
 /// Rune wants a `&'static str` key per element and the labels come from the
 /// document, so this is a parallel table — short enough to read against
 /// `live::Field::ALL` at a glance, which is the only way two tables stay honest.
-const LAYOUT_KEYS: &[&str] = &["al-dir", "al-gap", "al-pad", "al-align", "al-w", "al-h"];
 
 /// What the 63 static screens pass for focus.
 ///

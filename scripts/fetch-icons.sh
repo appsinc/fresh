@@ -31,6 +31,15 @@ INSTANCE:component-instance:editor
 TEXT_LAYER:text-layer:editor
 PAGE:page-portrait:editor
 GROUP:group:editor
+GAP:spacing-gap:interface
+PADDING:padding:interface
+RADIUS:corner-radius:editor
+ANGLE:rotation-angle:arrows
+OPACITY:opacity:editor
+FLIP_H:flip-horizontal:editor
+FLIP_V:flip-vertical:editor
+HAND:hand-open:people
+AUTO_LAYOUT:auto-layout:interface
 LAYERS:layers:files
 MASK:boolean-subtract:editor
 COMMENT:message-circle:communication
