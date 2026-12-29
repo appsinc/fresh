@@ -1,0 +1,105 @@
+//! What is selected, and how a press changes it.
+//!
+//! Split from `edit.rs` at the 800-line cap. The seam is real: everything here
+//! answers *what is chosen*, and nothing here changes the document. A press
+//! that inserts goes through `edit.rs`, because inserting is an edit that
+//! happens to select afterwards.
+
+use crate::State;
+
+impl State {
+    /// folded.
+    /// folded.
+    /// Select the nth *visible* layer row.
+    ///
+    /// **Visible, not absolute.** The rail draws folded subtrees away, so the
+    /// index a row carries is its position in what is on screen; selecting by
+    /// the full tree's index picks a different node the moment anything is
+    /// folded.
+    pub(crate) fn select_visible(&mut self, index: usize) {
+        if let Some(row) = self.visible_rows().get(index) {
+            self.doc.editor.selection_mut().select(row.node);
+            self.field = 0;
+        }
+    }
+
+    pub(crate) fn select_at_pointer(&mut self) {
+        let Some((x, y)) = self.pointer else { return };
+        // Element-local points to canvas space: undo the zoom, then the pan.
+        let canvas_x = x / self.view.zoom + self.view.pan[0];
+        let canvas_y = y / self.view.zoom + self.view.pan[1];
+        match crate::document_scene::hit(&self.doc.editor, self.active(), canvas_x, canvas_y) {
+            Some(node) => {
+                self.doc.editor.selection_mut().select(node);
+                self.field = 0;
+            }
+            // Clicking the empty canvas clears the selection, which is what
+            // every editor does and what makes D-15 reachable by mouse.
+            None => self.doc.editor.selection_mut().clear(),
+        }
+    }
+
+    /// one node from a selection without starting over.
+    /// one node from a selection without starting over.
+    /// Add or remove the node under the pointer, for a shift-click.
+    ///
+    /// **Toggle, not add.** Shift-clicking something already chosen takes it
+    /// back out, which is how every tool behaves and is the only way to drop
+    /// one node from a selection without starting over.
+    pub(crate) fn toggle_at_pointer(&mut self) {
+        let Some((x, y)) = self.pointer else { return };
+        let (cx, cy) = self.to_canvas(x, y);
+        if let Some(node) = crate::document_scene::hit(&self.doc.editor, self.active(), cx, cy) {
+            self.doc.editor.selection_mut().toggle(node);
+            self.field = 0;
+        }
+    }
+
+    /// rows without starting outside the frame that holds them.
+    /// rows without starting outside the frame that holds them.
+    /// Select everything a marquee touches.
+    ///
+    /// **Intersecting, not containing.** Figma's default, and the useful one:
+    /// requiring a node to be wholly inside means you cannot sweep a column of
+    /// rows without starting outside the frame that holds them.
+    pub(crate) fn select_in(&mut self, a: (f32, f32), b: (f32, f32)) {
+        let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
+        let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
+        let Some(page) = crate::document::page(&self.doc.editor) else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        let inset = crate::document_scene::INSET;
+        let caught: Vec<crdt::NodeId> = client::layout::solve_with(
+            &self.doc.editor,
+            page,
+            client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
+            self.active(),
+            &library,
+            &theme,
+        )
+        .into_iter()
+        // The page itself is the ground everything sits on; a marquee that
+        // caught it would select the whole document on every sweep.
+        .filter(|r| r.node != page)
+        .filter(|r| {
+            let (left, top) = (r.x + inset, r.y + inset);
+            left < x1 && left + r.w > x0 && top < y1 && top + r.h > y0
+        })
+        .map(|r| r.node)
+        .collect();
+        self.doc.editor.selection_mut().set(caught);
+        self.field = 0;
+    }
+
+    /// What a press on the canvas does, which is whatever the tool says.
+    /// What a press on the canvas does, which is whatever the tool says.
+    pub(crate) fn press_canvas(&mut self) {
+        if self.tool.inserts() {
+            self.insert_here();
+        } else {
+            self.select_at_pointer();
+        }
+    }
+}

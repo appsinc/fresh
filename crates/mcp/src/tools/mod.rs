@@ -153,17 +153,17 @@ mod tests {
     /// is the plan rather than only the score.
     #[test]
     fn every_editor_action_has_a_tool() {
-        const ACTIONS: [(&str, &str); 7] = [
+        const ACTIONS: [(&str, &str); 8] = [
             ("read the document", "get_document"),
             ("inspect a node", "get_node"),
             ("read the theme", "get_tokens"),
             ("change any property", "set_properties"),
             ("draw a frame", "create_frame"),
             ("write some text", "create_text"),
+            ("resize a node", "resize_node"),
             ("delete a layer", "remove_node"),
         ];
         // Not yet, and each is a line in `0013-editor-production.md`:
-        //   resize a node        -> resize_node       (1.2)
         //   duplicate a layer    -> duplicate_node    (1.3)
         //   group a selection    -> group_nodes       (1.3)
         //   set a theme variable -> set_token         (2)

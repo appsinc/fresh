@@ -121,6 +121,25 @@ pub fn all() -> Vec<Tool> {
             }),
         },
         Tool {
+            name: "resize_node",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Set a node's width or height in pixels. Writes the arbitrary \
+                          length the class string carries, which is what the canvas and \
+                          the exported JSX both read. Omit one to leave that axis alone.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "node": { "type": "integer" },
+                    "width": { "type": "number", "minimum": 1 },
+                    "height": { "type": "number", "minimum": 1 },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["node"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
             name: "move_node",
             mutates: true,
             scope: Scope::Document,
@@ -168,6 +187,7 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         "set_properties" => set_properties(host, args),
         "create_frame" => create_frame(host, args),
         "create_text" => create_text(host, args),
+        "resize_node" => resize_node(host, args),
         "move_node" => move_node(host, args),
         "remove_node" => remove_node(host, args),
         // Unknown here is not unknown everywhere — `super::call` tries the
@@ -287,6 +307,51 @@ fn set_properties<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, Too
     }
 
     finish(host, ops, diff, args, json!({ "node": node }))
+}
+
+/// Set a node's width or height.
+///
+/// **The class string, not a separate property.** A node's size *is* its
+/// class (0034): writing a width anywhere else would be a size the serialised
+/// JSX does not carry, so the design and the code it exports would disagree
+/// about how wide the thing is.
+fn resize_node<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolError> {
+    let node = node_arg(args, "node")?;
+    live(host.document(), node)?;
+
+    let axis = |name: &'static str| -> Option<f64> { args.get(name).and_then(Value::as_f64) };
+    let (width, height) = (axis("width"), axis("height"));
+    if width.is_none() && height.is_none() {
+        return Err(ToolError::BadParameter {
+            parameter: "width",
+            expected: "a width, a height, or both",
+            got: "neither".to_owned(),
+        });
+    }
+
+    let current = host.document().get(node, "class").unwrap_or_default();
+    let mut kept: Vec<String> = current
+        .split_whitespace()
+        .filter(|c| {
+            let sized = |p: &str| c.starts_with(p) && c.ends_with("px]");
+            !(width.is_some() && sized("w-[") || height.is_some() && sized("h-["))
+        })
+        .map(ToOwned::to_owned)
+        .collect();
+    if let Some(w) = width {
+        kept.push(format!("w-[{}px]", w.round() as i64));
+    }
+    if let Some(h) = height {
+        kept.push(format!("h-[{}px]", h.round() as i64));
+    }
+
+    let mut forwarded = args.clone();
+    if let Some(object) = forwarded.as_object_mut() {
+        object.remove("width");
+        object.remove("height");
+        object.insert("properties".to_owned(), json!({ "class": kept.join(" ") }));
+    }
+    set_properties(host, &forwarded)
 }
 
 /// Create a text layer.

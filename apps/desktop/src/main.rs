@@ -31,6 +31,7 @@ mod optimistic;
 mod rail;
 mod scenes;
 mod screens;
+mod select;
 mod session;
 mod settings;
 mod signin;
@@ -442,6 +443,21 @@ impl Default for State {
 }
 
 impl State {
+    /// The marquee's rectangle in canvas space, while one is being swept.
+    fn marquee(&self) -> Option<(f32, f32, f32, f32)> {
+        let edit::Drag::Marquee { from } = self.drag? else {
+            return None;
+        };
+        let (px, py) = self.pointer?;
+        let to = self.to_canvas(px, py);
+        Some((
+            from.0.min(to.0),
+            from.1.min(to.1),
+            (to.0 - from.0).abs(),
+            (to.1 - from.1).abs(),
+        ))
+    }
+
     pub(crate) const fn active(&self) -> doc::Active {
         doc::Active {
             dark: self.mode_dark,
@@ -489,9 +505,31 @@ impl canvas_host::HasView for State {
 
     fn scene_generation(&self) -> u64 {
         if self.live {
-            // The mode is part of what is drawn, so it has to move the counter
-            // or a mode switch would present the previous mode's instances.
-            1 + self.edits * 2 + u64::from(self.mode_dark)
+            // **Everything the scene draws has to move this.** It counted
+            // edits alone, so selecting a node changed nothing on the canvas:
+            // the ring and the handles appeared only when an edit happened to
+            // rebuild for another reason, which made selection look like a
+            // control that did nothing.
+            //
+            // The mode is here for the same reason -- a mode switch would
+            // otherwise present the previous mode's instances -- and so is the
+            // marquee, which is drawn into the scene and changes every frame
+            // of a sweep.
+            let mut generation = 1 + self.edits * 2 + u64::from(self.mode_dark);
+            for node in self.doc.editor.selection().nodes() {
+                generation = generation
+                    .rotate_left(7)
+                    .wrapping_add(*node)
+                    .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            }
+            if let Some((x, y, w, h)) = self.marquee() {
+                for value in [x, y, w, h] {
+                    generation = generation
+                        .rotate_left(5)
+                        .wrapping_add(u64::from(value.to_bits()));
+                }
+            }
+            generation
         } else {
             0
         }
@@ -513,6 +551,7 @@ impl canvas_host::HasView for State {
                     1.0,
                 ],
                 &mut self.atlas.borrow_mut(),
+                self.marquee(),
             )
         } else {
             canvas_host::demo_scene()

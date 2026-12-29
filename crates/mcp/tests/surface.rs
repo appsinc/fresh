@@ -583,3 +583,45 @@ fn create_text_makes_a_drawable_text_node() {
         );
     }
 }
+
+/// `resize_node` writes the size into the class string.
+///
+/// **Where the size actually lives.** A node's size is its class (0034), so
+/// writing a width anywhere else would be a size the serialised JSX does not
+/// carry, and the design would disagree with the code it exports.
+#[test]
+fn resize_node_writes_the_class_the_canvas_reads() {
+    for (name, host) in hosts() {
+        let mut server = Server::new(host);
+        let node = call(
+            &mut server,
+            "create_frame",
+            json!({ "parent": 0, "properties": { "class": "flex flex-col w-[100px] h-[50px]" } }),
+        )["node"]
+            .as_u64()
+            .expect("an id");
+
+        call(
+            &mut server,
+            "resize_node",
+            json!({ "node": node, "width": 320 }),
+        );
+        let class = call(&mut server, "get_node", json!({ "node": node }))["properties"]["class"]
+            .as_str()
+            .expect("a class")
+            .to_owned();
+        assert!(class.contains("w-[320px]"), "{name}: width set: {class}");
+        assert!(
+            class.contains("h-[50px]"),
+            "{name}: the other axis is untouched: {class}",
+        );
+        assert!(
+            class.contains("flex") && class.contains("flex-col"),
+            "{name}: and the layout survives: {class}",
+        );
+        assert!(
+            !class.contains("w-[100px]"),
+            "{name}: the old width is gone, not merely shadowed: {class}",
+        );
+    }
+}

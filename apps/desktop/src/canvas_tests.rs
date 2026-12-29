@@ -128,8 +128,13 @@ fn a_selection_draws_eight_handles_on_its_corners_and_edges() {
         solved.h,
     );
     let mut atlas = typeset::atlas::Atlas::new();
-    let scene =
-        crate::document_scene::scene(&s.doc.editor, active, [0.0, 0.0, 0.0, 0.0], &mut atlas);
+    let scene = crate::document_scene::scene(
+        &s.doc.editor,
+        active,
+        [0.0, 0.0, 0.0, 0.0],
+        &mut atlas,
+        None,
+    );
 
     let handles: Vec<[f32; 4]> = scene
         .nodes()
@@ -601,7 +606,7 @@ fn a_text_node_becomes_glyph_quads_inside_its_box() {
         .expect("an insert makes a node");
 
     let mut atlas = typeset::atlas::Atlas::new();
-    let scene = crate::document_scene::scene(&s.doc.editor, s.active(), [0.0; 4], &mut atlas);
+    let scene = crate::document_scene::scene(&s.doc.editor, s.active(), [0.0; 4], &mut atlas, None);
 
     let glyphs: Vec<&canvas::Node> = scene.nodes().iter().filter(|n| n.glyph.is_some()).collect();
     assert_eq!(glyphs.len(), 2, "one quad per inked character of \"Hi\"");
@@ -640,5 +645,57 @@ fn a_text_node_becomes_glyph_quads_inside_its_box() {
     assert!(
         (glyphs[0].rect[0] - glyphs[1].rect[0]).abs() > 1.0,
         "the pen advanced between characters",
+    );
+}
+
+/// Changing the selection redraws the canvas.
+///
+/// **The bug this guards made selection look inert.** `scene_generation`
+/// counted edits alone, so clicking a node changed the rail and the inspector
+/// and left the canvas showing no ring and no handles: they appeared only when
+/// an edit happened to rebuild for another reason.
+#[test]
+fn selecting_a_node_moves_the_scene_generation() {
+    use crate::canvas_host::HasView;
+
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let rows = client::tree::rows(&s.doc.editor);
+    let (a, b) = (rows[0].node, rows[1].node);
+
+    s.doc.editor.selection_mut().select(a);
+    let first = s.scene_generation();
+    s.doc.editor.selection_mut().select(b);
+    let second = s.scene_generation();
+    assert_ne!(first, second, "a different node is a different scene");
+
+    s.doc.editor.selection_mut().add(a);
+    let third = s.scene_generation();
+    assert_ne!(second, third, "and so is a larger selection");
+
+    s.doc.editor.selection_mut().clear();
+    let empty = s.scene_generation();
+    assert_ne!(third, empty, "and so is none at all");
+}
+
+/// Sweeping a marquee redraws it.
+#[test]
+fn a_marquee_moves_the_scene_generation_as_it_sweeps() {
+    use crate::canvas_host::HasView;
+
+    let mut s = crate::live::fixture::empty_file();
+    s.live = true;
+    s.insert_frame(1440.0, 900.0);
+    s.view.zoom = 1.0;
+    s.view.pan = [0.0, 0.0];
+
+    s.begin_drag(-500.0, -500.0);
+    s.pointer = Some((10.0, 10.0));
+    let first = s.scene_generation();
+    s.pointer = Some((200.0, 200.0));
+    let second = s.scene_generation();
+    assert_ne!(
+        first, second,
+        "the rectangle changes every frame of a sweep, so the scene must too",
     );
 }

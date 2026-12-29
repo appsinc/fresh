@@ -29,15 +29,6 @@ impl State {
         }
     }
 
-    /// What a press on the canvas does, which is whatever the tool says.
-    pub(crate) fn press_canvas(&mut self) {
-        if self.tool.inserts() {
-            self.insert_here();
-        } else {
-            self.select_at_pointer();
-        }
-    }
-
     /// Create the first frame, at one of D-21's sizes.
     ///
     /// A size rather than a drag, because the empty state is reached before
@@ -173,22 +164,6 @@ impl State {
             // Back to Select, like every editor: a tool that stayed armed
             // would put a second frame inside the first on the next click.
             self.tool = crate::tools::Tool::Select;
-        }
-    }
-
-    pub(crate) fn select_at_pointer(&mut self) {
-        let Some((x, y)) = self.pointer else { return };
-        // Element-local points to canvas space: undo the zoom, then the pan.
-        let canvas_x = x / self.view.zoom + self.view.pan[0];
-        let canvas_y = y / self.view.zoom + self.view.pan[1];
-        match crate::document_scene::hit(&self.doc.editor, self.active(), canvas_x, canvas_y) {
-            Some(node) => {
-                self.doc.editor.selection_mut().select(node);
-                self.field = 0;
-            }
-            // Clicking the empty canvas clears the selection, which is what
-            // every editor does and what makes D-15 reachable by mouse.
-            None => self.doc.editor.selection_mut().clear(),
         }
     }
 }
@@ -361,19 +336,6 @@ impl State {
 }
 
 impl State {
-    /// Select the nth *visible* layer row.
-    ///
-    /// **Visible, not absolute.** The rail draws folded subtrees away, so the
-    /// index a row carries is its position in what is on screen; selecting by
-    /// the full tree's index picks a different node the moment anything is
-    /// folded.
-    pub(crate) fn select_visible(&mut self, index: usize) {
-        if let Some(row) = self.visible_rows().get(index) {
-            self.doc.editor.selection_mut().select(row.node);
-            self.field = 0;
-        }
-    }
-
     /// Close the open file and go back to the dashboard.
     ///
     /// **The tab's own close control.** It was drawn from the artboard and
@@ -535,16 +497,25 @@ impl State {
                 from: self.view.pan,
             })
         } else {
-            self.selection_rect().and_then(|rect| {
-                let (cx, cy) = self.to_canvas(start_x, start_y);
-                // **The reach is a screen distance, so divide by the zoom.**
-                // In canvas units a handle shrinks as you zoom out: at 58% the
-                // target was four points across, which is smaller than anyone
-                // hits on the first try.
-                let reach = crate::document_scene::HANDLE / self.view.zoom.max(0.01);
+            let (cx, cy) = self.to_canvas(start_x, start_y);
+            // **The reach is a screen distance, so divide by the zoom.** In
+            // canvas units a handle shrinks as you zoom out: at 58% the target
+            // was four points across, which is smaller than anyone hits on the
+            // first try.
+            let reach = crate::document_scene::HANDLE / self.view.zoom.max(0.01);
+            let grip = self.selection_rect().and_then(|rect| {
                 crate::document_scene::grip_at(cx, cy, rect, reach)
                     .map(|grip| Drag::Resize { grip, rect })
+            });
+            // A handle resizes; anything else over a node moves it. The order
+            // matters: a handle sits on its node's edge, so testing the node
+            // first would mean the handles could never be grabbed.
+            grip.or_else(|| {
+                crate::document_scene::hit(&self.doc.editor, self.active(), cx, cy)
+                    .map(|node| Drag::Move { node })
             })
+            // Nothing under the press: sweep a marquee from it.
+            .or(Some(Drag::Marquee { from: (cx, cy) }))
         };
     }
 
@@ -568,6 +539,20 @@ impl State {
         match self.drag {
             Some(Drag::Pan { from }) => {
                 self.view.pan = [from[0] - dx / self.view.zoom, from[1] - dy / self.view.zoom];
+            }
+            Some(Drag::Marquee { from }) => {
+                let Some((px, py)) = self.pointer else { return };
+                let to = self.to_canvas(px, py);
+                self.select_in(from, to);
+            }
+            Some(Drag::Move { node }) => {
+                // Moving follows the pointer rather than the delta: where it
+                // lands is what matters, and the totals make this idempotent
+                // for free.
+                let Some((px, py)) = self.pointer else { return };
+                let (cx, cy) = self.to_canvas(px, py);
+                self.doc.editor.selection_mut().select(node);
+                self.move_selection_to(cx, cy);
             }
             Some(Drag::Resize { grip, rect }) => {
                 // The deltas arrive in slot points; the document is in canvas
@@ -639,6 +624,11 @@ const MIN_SIDE: f32 = 8.0;
 /// What a drag on the canvas is doing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Drag {
+    /// Reordering or reparenting a node, which is what moving is inside an
+    /// auto-layout parent (D-033).
+    Move { node: crdt::NodeId },
+    /// Sweeping a selection rectangle from a point on empty canvas.
+    Marquee { from: (f32, f32) },
     Pan {
         /// The view's pan when the drag began, for the same reason `Resize`
         /// keeps its rectangle: the deltas are totals.
@@ -650,4 +640,81 @@ pub(crate) enum Drag {
         /// rectangle rather than compounding rounding.
         rect: (f32, f32, f32, f32),
     },
+}
+
+impl State {
+    /// Move the selection to wherever the pointer has dragged it.
+    ///
+    /// **Inside an auto-layout parent there is no free position**, so moving a
+    /// node *is* reordering it, or reparenting it into the frame under the
+    /// pointer. D-033 makes every frame auto layout, so a drag that wrote x
+    /// and y would be a drag whose result the next layout pass discards.
+    pub(crate) fn move_selection_to(&mut self, x: f32, y: f32) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let Some(target) =
+            crate::document_scene::hit_excluding(&self.doc.editor, self.active(), x, y, node)
+        else {
+            return;
+        };
+
+        // The frame the pointer is over, or the one holding whatever it is
+        // over: a node is dropped *into* a frame and *beside* anything else.
+        let (parent, place) = if self.can_hold_children(target) {
+            (target, client::Place::Last)
+        } else {
+            let Some(parent) = self.parent_of(target) else {
+                return;
+            };
+            (parent, client::Place::Before(target))
+        };
+        if parent == node || self.is_ancestor(node, parent) {
+            // Dropping a frame into itself or its own child would make a
+            // cycle; the command refuses it, but refusing here keeps the
+            // undo stack clean of a step that did nothing.
+            return;
+        }
+
+        let command = client::Command::Move {
+            node,
+            parent,
+            place,
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
+    /// Whether a node takes children.
+    fn can_hold_children(&self, node: crdt::NodeId) -> bool {
+        client::tree::Kind::from_tag(
+            self.doc
+                .editor
+                .document()
+                .get(node, client::tree::TAG)
+                .unwrap_or_default(),
+        ) == client::tree::Kind::Frame
+    }
+
+    /// The node whose child this is.
+    fn parent_of(&self, node: crdt::NodeId) -> Option<crdt::NodeId> {
+        client::tree::rows(&self.doc.editor)
+            .iter()
+            .map(|row| row.node)
+            .chain(core::iter::once(client::ROOT))
+            .find(|candidate| self.doc.editor.children(*candidate).contains(&node))
+    }
+
+    /// Whether `ancestor` is above `node` in the tree.
+    fn is_ancestor(&self, ancestor: crdt::NodeId, mut node: crdt::NodeId) -> bool {
+        while let Some(parent) = self.parent_of(node) {
+            if parent == ancestor {
+                return true;
+            }
+            node = parent;
+        }
+        false
+    }
 }

@@ -35,6 +35,32 @@ pub(crate) const INSET: f32 = 48.0;
 /// page contains everything.
 #[must_use]
 pub(crate) fn hit(editor: &Editor, active: Active, x: f32, y: f32) -> Option<NodeId> {
+    hit_excluding_inner(editor, active, x, y, None)
+}
+
+/// [`hit`], ignoring one node and everything inside it.
+///
+/// **For a drag, which must not drop a node onto itself.** Without the
+/// exclusion the node being dragged is always the topmost thing under the
+/// pointer, so every drag finds itself and nothing ever moves.
+#[must_use]
+pub(crate) fn hit_excluding(
+    editor: &Editor,
+    active: Active,
+    x: f32,
+    y: f32,
+    skip: NodeId,
+) -> Option<NodeId> {
+    hit_excluding_inner(editor, active, x, y, Some(skip))
+}
+
+fn hit_excluding_inner(
+    editor: &Editor,
+    active: Active,
+    x: f32,
+    y: f32,
+    skip: Option<NodeId>,
+) -> Option<NodeId> {
     let page = page(editor)?;
     let theme = theme(editor);
     let library = client::component::library(editor);
@@ -48,6 +74,9 @@ pub(crate) fn hit(editor: &Editor, active: Active, x: f32, y: f32) -> Option<Nod
     )
     .into_iter()
     .rfind(|rect| {
+        if skip == Some(rect.node) {
+            return false;
+        }
         let (left, top) = (rect.x + INSET, rect.y + INSET);
         x >= left && x <= left + rect.w && y >= top && y <= top + rect.h
     })
@@ -114,6 +143,7 @@ pub(crate) fn scene(
     active: Active,
     chrome_line: [f32; 4],
     atlas: &mut typeset::atlas::Atlas,
+    marquee: Option<(f32, f32, f32, f32)>,
 ) -> Scene {
     let theme = theme(editor);
     let mut scene = Scene::new();
@@ -122,6 +152,7 @@ pub(crate) fn scene(
     };
 
     let library = client::component::library(editor);
+    let single = editor.selection().len() == 1;
     for rect in client::layout::solve_with(
         editor,
         page,
@@ -169,9 +200,30 @@ pub(crate) fn scene(
                 client::paint::text_colour(editor, rect.node, active, &library, &theme),
             );
         }
-        if selected {
+        // **Handles on one selection only.** Eight grips around each of five
+        // nodes is forty squares and no way to tell which belongs to what; a
+        // multi-selection shows its ring and nothing to grab, which is also
+        // the truth, since resizing several at once is not built.
+        if selected && single {
             handles(&mut scene, rect.x + INSET, rect.y + INSET, rect.w, rect.h);
         }
+    }
+    if let Some((x, y, w, h)) = marquee {
+        scene.push(Node {
+            rect: [x, y, w, h],
+            radius: 0.0,
+            // A wash rather than a fill: the marquee has to be visible over
+            // artwork without hiding what it is about to catch.
+            fill: [
+                SELECTION_RING[0],
+                SELECTION_RING[1],
+                SELECTION_RING[2],
+                0.12,
+            ],
+            border_width: 1.0,
+            border: SELECTION_RING,
+            glyph: None,
+        });
     }
     scene
 }

@@ -532,6 +532,11 @@ pub(super) fn live_canvas(p: Palette, dock: El, empty: bool) -> El {
                     tx.live_only();
                 })
                 .on_press(|st: &mut crate::State| st.press_canvas())
+                // Shift adds to the selection rather than replacing it, which
+                // is the one chord every tool binds the same way.
+                .on_press_with(rune::Mods::SHIFT, |st: &mut crate::State| {
+                    st.toggle_at_pointer();
+                })
                 // **Drag with the hand pans.** Until this the hand was a tool
                 // you could pick that moved nothing, which is worse than one
                 // that is visibly unavailable.
