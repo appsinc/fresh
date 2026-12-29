@@ -535,14 +535,30 @@ pub(super) fn live_canvas(p: Palette, dock: El, empty: bool) -> El {
                 // **Drag with the hand pans.** Until this the hand was a tool
                 // you could pick that moved nothing, which is worse than one
                 // that is visibly unavailable.
+                // **What a drag means is decided at the press**, not per
+                // move: deciding each step lets a drag change its mind because
+                // the pointer wandered off the handle it started on, which is
+                // the classic way a resize turns into a pan.
                 .on_drag(
                     |st: &mut crate::State, d: &mut rune::Drag, tx: &mut rune::Tx| {
-                        if st.tool == crate::tools::Tool::Hand {
-                            st.pan_by(d.dx, d.dy);
-                            // The view is `Live` state the compositor reads, so a
-                            // pan does not rebuild the element tree.
+                        // Decided on the first event of the drag, from the
+                        // press point the event itself carries.
+                        if st.drag.is_none() {
+                            st.begin_drag(d.start_x, d.start_y);
+                        }
+                        st.drag_by(d.dx, d.dy);
+                        // A pan is `Live` state the compositor reads, so it
+                        // does not rebuild the tree. A resize edits the
+                        // document, which the inspector and the rail both
+                        // read, so it must.
+                        if matches!(st.drag, Some(crate::edit::Drag::Pan { .. })) {
                             tx.live_only();
                         }
+                    },
+                )
+                .on_drag_end(
+                    |st: &mut crate::State, _out: rune::DragOutcome, _tx: &mut rune::Tx| {
+                        st.end_drag();
                     },
                 ),
         )

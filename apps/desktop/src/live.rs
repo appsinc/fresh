@@ -264,6 +264,33 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
 #[path = "live_tests.rs"]
 mod live_tests;
 
+/// Fixtures the test modules below share.
+#[cfg(test)]
+pub(crate) mod fixture {
+    use crate::State;
+
+    /// A state holding an empty document, which is what a new file is.
+    ///
+    /// **The state every real file opens in**, and the one nothing was tested
+    /// against: every other fixture here starts from a seeded document that
+    /// already has a page, which is how six defects reached a person's hands
+    /// through a green suite.
+    pub(crate) fn empty_file() -> State {
+        State {
+            doc: client::Live::new(
+                client::Editor::new(1),
+                sync::NativeSocket::offline(),
+                "offline",
+            ),
+            ..State::default()
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "canvas_tests.rs"]
 mod canvas_tests;
+
+#[cfg(test)]
+#[path = "drag_tests.rs"]
+mod drag_tests;

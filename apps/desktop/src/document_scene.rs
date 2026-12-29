@@ -224,7 +224,7 @@ fn glyphs(
 ///
 /// Small enough to sit on the ring rather than swallow it, big enough to be a
 /// pointer target. Figma's is 7 at 100%; this matches it.
-const HANDLE: f32 = 7.0;
+pub(crate) const HANDLE: f32 = 7.0;
 
 /// The eight handles around a selection.
 ///
@@ -233,19 +233,57 @@ const HANDLE: f32 = 7.0;
 /// corner reads as something you can take hold of, which is the whole point of
 /// drawing it. They are scene nodes rather than chrome because they have to
 /// move with the artwork at the artwork's zoom.
+/// Which handle, as the two axes it moves.
+///
+/// **Named by what it does, not by where it is.** A `BottomRight` tells you
+/// nothing about whether dragging it changes width, height or both; `(+1, +1)`
+/// is the arithmetic the resize actually needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Grip {
+    /// -1 moves the left edge, +1 the right, 0 neither.
+    pub x: i8,
+    /// -1 moves the top edge, +1 the bottom, 0 neither.
+    pub y: i8,
+}
+
+/// The eight handles' centres, as offsets within the selection's box.
+///
+/// **One list, read by both the drawing and the hit test.** Two lists is how a
+/// handle ends up drawn somewhere you cannot grab it, which looks like the
+/// pointer missing rather than like two tables disagreeing.
+fn grips(w: f32, h: f32) -> [(Grip, f32, f32); 8] {
+    let (midx, midy) = (w / 2.0, h / 2.0);
+    [
+        (Grip { x: -1, y: -1 }, 0.0, 0.0),
+        (Grip { x: 0, y: -1 }, midx, 0.0),
+        (Grip { x: 1, y: -1 }, w, 0.0),
+        (Grip { x: 1, y: 0 }, w, midy),
+        (Grip { x: 1, y: 1 }, w, h),
+        (Grip { x: 0, y: 1 }, midx, h),
+        (Grip { x: -1, y: 1 }, 0.0, h),
+        (Grip { x: -1, y: 0 }, 0.0, midy),
+    ]
+}
+
+/// Which handle is under a point, if any.
+///
+/// **A larger target than the handle is drawn**, because a 7-point square is
+/// smaller than most people can hit on the first try and a resize that needs
+/// two attempts reads as a broken grab.
+#[must_use]
+pub(crate) fn grip_at(x: f32, y: f32, rect: (f32, f32, f32, f32), reach: f32) -> Option<Grip> {
+    grips(rect.2, rect.3)
+        .into_iter()
+        .find(|(_, gx, gy)| {
+            (x - (rect.0 + gx)).abs() <= reach && (y - (rect.1 + gy)).abs() <= reach
+        })
+        .map(|(grip, _, _)| grip)
+}
+
 fn handles(scene: &mut Scene, x: f32, y: f32, w: f32, h: f32) {
     let half = HANDLE / 2.0;
-    let (midx, midy) = (x + w / 2.0, y + h / 2.0);
-    for (cx, cy) in [
-        (x, y),
-        (midx, y),
-        (x + w, y),
-        (x + w, midy),
-        (x + w, y + h),
-        (midx, y + h),
-        (x, y + h),
-        (x, midy),
-    ] {
+    for (_, gx, gy) in grips(w, h) {
+        let (cx, cy) = (x + gx, y + gy);
         scene.push(Node {
             rect: [cx - half, cy - half, HANDLE, HANDLE],
             // Barely rounded: a square handle on a rounded ring looks like a

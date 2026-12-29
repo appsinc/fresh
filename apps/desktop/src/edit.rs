@@ -281,16 +281,6 @@ impl State {
 }
 
 impl State {
-    /// Move the view by a drag, in slot points.
-    ///
-    /// **Divided by the zoom**, because `pan` is in canvas units: at 50% a
-    /// hundred points of finger travel is two hundred canvas units, and
-    /// panning by the raw delta makes the artwork lag the pointer by half.
-    pub(crate) fn pan_by(&mut self, dx: f32, dy: f32) {
-        self.view.pan[0] -= dx / self.view.zoom;
-        self.view.pan[1] -= dy / self.view.zoom;
-    }
-
     /// Zoom about a point in the slot, so what is under the pointer stays put.
     ///
     /// **About the pointer, not the centre.** Zooming about the centre moves
@@ -503,4 +493,161 @@ impl State {
             self.edits += 1;
         }
     }
+}
+
+impl State {
+    /// The selected node's box in canvas space, if there is one.
+    pub(crate) fn selection_rect(&self) -> Option<(f32, f32, f32, f32)> {
+        let node = self.doc.editor.selection().key()?;
+        let page = crate::document::page(&self.doc.editor)?;
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        let inset = crate::document_scene::INSET;
+        client::layout::solve_with(
+            &self.doc.editor,
+            page,
+            client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
+            self.active(),
+            &library,
+            &theme,
+        )
+        .into_iter()
+        .find(|r| r.node == node)
+        .map(|r| (r.x + inset, r.y + inset, r.w, r.h))
+    }
+
+    /// Start a drag: decide whether it resizes, pans, or does nothing.
+    ///
+    /// **Decided once, at the press.** Deciding per move would let a drag
+    /// change its mind halfway because the pointer wandered off the handle it
+    /// started on, which is the classic way a resize turns into a pan.
+    /// Decide what a drag is, from the point it started at.
+    ///
+    /// **The press point comes from the drag event, not from the last pointer
+    /// move.** `on_drag_start` carries no coordinates, so deciding there meant
+    /// reading whatever `self.pointer` happened to hold: a press that arrives
+    /// without a move over the element first -- which is every synthetic drag
+    /// and some real ones -- decided against a stale position and silently
+    /// refused to resize. The real app did nothing while the tests passed.
+    pub(crate) fn begin_drag(&mut self, start_x: f32, start_y: f32) {
+        self.drag = if self.tool == crate::tools::Tool::Hand {
+            Some(Drag::Pan {
+                from: self.view.pan,
+            })
+        } else {
+            self.selection_rect().and_then(|rect| {
+                let (cx, cy) = self.to_canvas(start_x, start_y);
+                // **The reach is a screen distance, so divide by the zoom.**
+                // In canvas units a handle shrinks as you zoom out: at 58% the
+                // target was four points across, which is smaller than anyone
+                // hits on the first try.
+                let reach = crate::document_scene::HANDLE / self.view.zoom.max(0.01);
+                crate::document_scene::grip_at(cx, cy, rect, reach)
+                    .map(|grip| Drag::Resize { grip, rect })
+            })
+        };
+    }
+
+    /// A point in the canvas slot, in canvas space.
+    pub(crate) fn to_canvas(&self, x: f32, y: f32) -> (f32, f32) {
+        (
+            x / self.view.zoom + self.view.pan[0],
+            y / self.view.zoom + self.view.pan[1],
+        )
+    }
+
+    /// Carry a drag forward.
+    ///
+    /// **`dx` is travel since the press, not since the last event.** Rune says
+    /// so and it matters: applying it as an increment compounds, and a drag of
+    /// 160 points resized a frame from 1440 to 369 because four move events
+    /// each applied a growing total to an already-changed box. Everything here
+    /// measures from what was true at the press, so every event is idempotent
+    /// and the last one alone would give the same answer.
+    pub(crate) fn drag_by(&mut self, dx: f32, dy: f32) {
+        match self.drag {
+            Some(Drag::Pan { from }) => {
+                self.view.pan = [from[0] - dx / self.view.zoom, from[1] - dy / self.view.zoom];
+            }
+            Some(Drag::Resize { grip, rect }) => {
+                // The deltas arrive in slot points; the document is in canvas
+                // units, so a drag at 50% zoom moves the edge twice as far as
+                // the finger.
+                let (dx, dy) = (dx / self.view.zoom, dy / self.view.zoom);
+                let w = f32::from(grip.x).mul_add(dx, rect.2).max(MIN_SIDE);
+                let h = f32::from(grip.y).mul_add(dy, rect.3).max(MIN_SIDE);
+                self.resize_selection((grip.x != 0).then_some(w), (grip.y != 0).then_some(h));
+            }
+            None => {}
+        }
+    }
+
+    /// Finish a drag.
+    pub(crate) const fn end_drag(&mut self) {
+        self.drag = None;
+    }
+
+    /// Set the selection's width and height, in the class string that is its
+    /// layout.
+    ///
+    /// **Arbitrary lengths, which the subset accepts** because a static one is
+    /// a deterministic lookup (D-022). Writing a pixel value anywhere else
+    /// would be a size the serialised JSX does not carry.
+    pub(crate) fn resize_selection(&mut self, w: Option<f32>, h: Option<f32>) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let current = self
+            .doc
+            .editor
+            .document()
+            .get(node, client::layout::CLASS)
+            .unwrap_or_default();
+        let mut kept: Vec<String> = current
+            .split_whitespace()
+            .filter(|c| {
+                let sized = |p: &str| c.starts_with(p) && c.ends_with("px]");
+                !(w.is_some() && sized("w-[") || h.is_some() && sized("h-["))
+            })
+            .map(ToOwned::to_owned)
+            .collect();
+        if let Some(w) = w {
+            kept.push(format!("w-[{}px]", w.round() as i64));
+        }
+        if let Some(h) = h {
+            kept.push(format!("h-[{}px]", h.round() as i64));
+        }
+        let command = client::Command::Set {
+            node,
+            key: client::layout::CLASS.to_string(),
+            value: kept.join(" "),
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+}
+
+/// The smallest a node can be dragged to.
+///
+/// **Not zero.** A node dragged to nothing cannot be grabbed again, so the
+/// only way back is undo, and a person who has already let go of the mouse
+/// does not know that yet.
+const MIN_SIDE: f32 = 8.0;
+
+/// What a drag on the canvas is doing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Drag {
+    Pan {
+        /// The view's pan when the drag began, for the same reason `Resize`
+        /// keeps its rectangle: the deltas are totals.
+        from: [f32; 2],
+    },
+    Resize {
+        grip: crate::document_scene::Grip,
+        /// The box when the drag began, so each step measures from a fresh
+        /// rectangle rather than compounding rounding.
+        rect: (f32, f32, f32, f32),
+    },
 }

@@ -6,23 +6,7 @@
 //! green suite had not.
 
 use super::*;
-
-/// A state holding an empty document, which is what a new file is.
-///
-/// **The state every real file opens in**, and the one nothing was tested
-/// against: every other fixture here starts from a seeded document that
-/// already has a page, which is how six defects reached a person's hands
-/// through a green suite.
-fn empty_file() -> State {
-    State {
-        doc: client::Live::new(
-            client::Editor::new(1),
-            sync::NativeSocket::offline(),
-            "offline",
-        ),
-        ..State::default()
-    }
-}
+pub(super) use crate::live::fixture::empty_file;
 
 /// Clicking the canvas selects what is under the pointer.
 ///
@@ -395,24 +379,6 @@ fn the_rail_header_control_collapses_the_rail() {
     assert!(s.rail_open, "the rail starts open");
     s.toggle_rail();
     assert!(!s.rail_open, "and the header's control closes it");
-}
-
-/// Panning moves the view by the drag, in canvas units.
-#[test]
-fn a_hand_drag_pans_by_the_distance_dragged() {
-    let mut s = State::default();
-    crate::scenes::scene_live(&mut s);
-    s.view.zoom = 1.0;
-    s.view.pan = [0.0, 0.0];
-    s.pan_by(10.0, -20.0);
-    assert_eq!(s.view.pan, [-10.0, 20.0], "the artwork follows the finger");
-
-    // **At half zoom a point of travel is two canvas units.** Panning by the
-    // raw delta makes the artwork lag the pointer by half.
-    s.view.zoom = 0.5;
-    s.view.pan = [0.0, 0.0];
-    s.pan_by(10.0, 0.0);
-    assert_eq!(s.view.pan[0], -20.0);
 }
 
 /// Zooming keeps whatever is under the pointer under the pointer.

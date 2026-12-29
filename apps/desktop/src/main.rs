@@ -313,6 +313,8 @@ struct State {
     /// through `f.rt.state`. That is also what makes a pan a `Tx::live_only`
     /// change — it moves state the *canvas* reads, not state the view reads.
     view: canvas::View,
+    /// What the pointer is doing, between press and release.
+    drag: Option<edit::Drag>,
     /// Which canvas tool is in force.
     tool: crate::tools::Tool,
     /// The glyph atlas the canvas draws text from.
@@ -427,6 +429,7 @@ impl Default for State {
             edits: 0,
             canvas: false,
             view: canvas::View::default(),
+            drag: None,
             tool: crate::tools::Tool::default(),
             atlas: core::cell::RefCell::new(typeset::atlas::Atlas::new()),
             collapsed: std::collections::HashSet::new(),
