@@ -311,6 +311,57 @@ impl Edit {
         }
     }
 
+    /// The accelerator a native menu registers for it.
+    ///
+    /// **The same chord [`Self::chord`] prints**, spelled the way Rune parses
+    /// it: `mod` is Command on macOS and Control elsewhere, which is what
+    /// makes one table serve a menu bar on three platforms. A menu whose key
+    /// equivalent disagreed with the handler would be the exact failure this
+    /// table exists to prevent, one layer out.
+    ///
+    /// `None` where the chord is not an accelerator a menu bar can own:
+    /// `⌫` has to stay a bare key, because a menu item holding it would eat
+    /// every backspace in every text field in the app.
+    pub(crate) const fn accelerator(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Copy => "mod+c",
+            Self::Paste => "mod+v",
+            Self::Duplicate => "mod+d",
+            Self::Group => "mod+g",
+            Self::Ungroup => "mod+shift+g",
+            Self::Rename => "mod+r",
+            Self::Undo => "mod+z",
+            Self::Redo => "mod+shift+z",
+            Self::ZoomIn => "mod+equal",
+            Self::ZoomOut => "mod+minus",
+            Self::ZoomActual => "mod+0",
+            Self::ToggleRail => "mod+backslash",
+            Self::Delete | Self::ZoomFit => return None,
+        })
+    }
+
+    /// Which menu it belongs under, or `None` when macOS already provides the
+    /// item and routing it twice would put two of them in one menu.
+    ///
+    /// **Undo, Redo, Copy and Paste are the system's.** AppKit puts them in
+    /// Edit, Rune wires them to the focused element, and an unhandled one
+    /// falls through to this app's own key handler: the same four actions, by
+    /// the same keys, reached through the menu a Mac user already knows. Our
+    /// own copies beside them would be a second Undo in the same menu, which
+    /// is a control that looks broken whichever one is picked.
+    pub(crate) const fn menu(self) -> Option<&'static str> {
+        Some(match self {
+            Self::ZoomIn | Self::ZoomOut | Self::ZoomActual | Self::ZoomFit | Self::ToggleRail => {
+                "View"
+            }
+            // Figma's arrangement, and the reason it exists: these act on
+            // what is selected in the *document*, which is not what Edit
+            // means on this platform.
+            Self::Duplicate | Self::Delete | Self::Group | Self::Ungroup | Self::Rename => "Object",
+            Self::Undo | Self::Redo | Self::Copy | Self::Paste => return None,
+        })
+    }
+
     /// What the cheat sheet calls it.
     pub(crate) const fn label(self) -> &'static str {
         match self {

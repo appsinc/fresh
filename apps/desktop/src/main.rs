@@ -29,6 +29,7 @@ mod live;
 mod manage;
 mod mcp;
 mod mcp_workspace;
+mod menu_bar;
 mod menus;
 mod optimistic;
 mod picker;
@@ -682,7 +683,7 @@ fn main() {
     // `App::new(..).compositor(..)` rather than `rune::run(..)`: the compositor is
     // how our own GPU draw gets into Rune's pass, and `rune::run` has no seam for
     // one. Everything else about the spec is unchanged.
-    App::new(AppSpec::<State> {
+    let app = App::new(AppSpec::<State> {
         min_size: Some(FLOOR),
         scenes: scenes::SCENES,
         on_key: Some(on_key),
@@ -692,8 +693,16 @@ fn main() {
         // screen can be laid straight over the artboard it came from.
         ..AppSpec::new("Fresh", (STAGE_W, STAGE_H), State::serving, view)
     })
-    .compositor(canvas_host::CanvasCompositor::new())
-    .run();
+    .compositor(canvas_host::CanvasCompositor::new());
+    // **The menu bar, on the builder.** `AppHandle::set_menu` is for a running
+    // app and quietly left the stock macOS menus in place when called before
+    // `run`; `menu_item` is the path that installs, which is only visible by
+    // opening the Edit menu and finding Cut, Copy and Paste where Duplicate
+    // and Group should have been.
+    let app = menu_bar::items()
+        .into_iter()
+        .fold(app, rune::App::menu_item);
+    app.run();
 }
 
 #[cfg(test)]

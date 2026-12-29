@@ -498,3 +498,138 @@ fn double_clicking_a_row_renames_it() {
         "and it is selected, so the inspector follows",
     );
 }
+
+/// The clipboard crosses files, which is the whole reason it holds a subtree
+/// rather than a node id.
+///
+/// **An id means nothing in another document.** Copying a reference and
+/// pasting it into a file that has never seen that id is the version of this
+/// that compiles, succeeds, and pastes nothing.
+#[test]
+fn a_copy_survives_closing_the_file_it_came_from() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let node = s.doc.editor.selection().key().expect("a selection");
+    let name = s
+        .doc
+        .editor
+        .document()
+        .get(node, client::tree::NAME)
+        .unwrap_or_default()
+        .to_owned();
+    let children = s.doc.editor.children(node).len();
+    s.copy_selection();
+
+    // The file is closed: a new, empty document, and the agent reset.
+    s.close_file();
+    assert!(
+        client::tree::rows(&s.doc.editor).is_empty(),
+        "the document really is a different one",
+    );
+    assert!(!s.clipboard.is_empty(), "but the clipboard came along");
+
+    // A new file, with somewhere to paste into.
+    s.insert_frame(400.0, 300.0);
+    let page = s.doc.editor.selection().key().expect("the new frame");
+    s.paste();
+
+    let pasted = s
+        .doc
+        .editor
+        .children(page)
+        .into_iter()
+        .next_back()
+        .expect("something landed");
+    assert_eq!(
+        s.doc.editor.document().get(pasted, client::tree::NAME),
+        Some(name.as_str()),
+        "the layer arrived by value, with its name",
+    );
+    assert_eq!(
+        s.doc.editor.children(pasted).len(),
+        children,
+        "and its whole subtree came with it",
+    );
+}
+
+/// Duplicating a frame puts the copy beside it, not inside it.
+///
+/// **Driven on the shape a new file actually has**: one frame with a text
+/// layer in it, which is what every file this product creates starts as. The
+/// seeded fixture is three levels deep and hid this.
+#[test]
+fn duplicate_puts_the_copy_beside_the_original() {
+    let mut s = crate::live::fixture::empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("the frame");
+    s.choose_tool(crate::tools::Tool::Text);
+    s.insert_here();
+    let text = s.doc.editor.selection().key().expect("the text layer");
+    assert_eq!(s.doc.editor.children(frame), vec![text]);
+
+    s.doc.editor.selection_mut().select(frame);
+    s.duplicate_selection();
+
+    let parent = s
+        .doc
+        .editor
+        .document()
+        .placement(frame)
+        .map(|(p, _)| p)
+        .expect("the frame has a parent");
+    // The theme is a child of the root too (0036), so count the frames rather
+    // than the children.
+    let siblings: Vec<crdt::NodeId> = s
+        .doc
+        .editor
+        .children(parent)
+        .into_iter()
+        .filter(|node| {
+            s.doc.editor.document().get(*node, client::tree::TAG) != Some(doc::Theme::NODE_TAG)
+        })
+        .collect();
+    assert_eq!(siblings.len(), 2, "two frames, side by side: {siblings:?}");
+    assert_eq!(
+        s.doc.editor.children(frame),
+        vec![text],
+        "and the original kept exactly its own child",
+    );
+    let copy = siblings
+        .into_iter()
+        .find(|node| *node != frame)
+        .expect("the copy");
+    assert_eq!(
+        s.doc.editor.children(copy).len(),
+        1,
+        "the copy carries one text layer, not a nest of them",
+    );
+}
+
+/// Duplicating a text layer puts the copy beside it, not inside it.
+///
+/// **Found in the built app, on a real file**: `Frame > Text` became
+/// `Frame > Text > Text`, so the second copy was laid out inside the first
+/// and a third would nest again. The frame case passed throughout, which is
+/// why this one is its own test.
+#[test]
+fn duplicating_a_text_layer_does_not_nest_it() {
+    let mut s = crate::live::fixture::empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("the frame");
+    s.choose_tool(crate::tools::Tool::Text);
+    s.insert_here();
+    let text = s.doc.editor.selection().key().expect("the text layer");
+
+    s.duplicate_selection();
+
+    assert_eq!(
+        s.doc.editor.children(text),
+        Vec::<crdt::NodeId>::new(),
+        "the copy did not land inside the original",
+    );
+    assert_eq!(
+        s.doc.editor.children(frame).len(),
+        2,
+        "it landed beside it, in the frame they share",
+    );
+}

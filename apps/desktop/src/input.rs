@@ -117,7 +117,7 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
 
 /// Nothing in the gallery takes focus, so every key arrives here.
 /// Carry out one editor chord.
-fn run_edit(s: &mut State, edit: keys::Edit) {
+pub(crate) fn run_edit(s: &mut State, edit: keys::Edit) {
     use keys::Edit;
     match edit {
         Edit::Copy => s.copy_selection(),
