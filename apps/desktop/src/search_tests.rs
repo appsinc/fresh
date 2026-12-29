@@ -87,6 +87,10 @@ fn enter_selects_and_escape_clears() {
     let mut s = live();
     s.open_search();
     assert!(s.find_open);
+    // The key `Tx::focus` resolves must be an element that exists — the
+    // field_shell's. "find-input" named nothing: the flag drew a caret while
+    // every keystroke fell on the floor, in the built app only.
+    assert_eq!(s.focus_field, Some("find-shell"));
     s.find_field.text = "button".to_owned();
     s.choose_first_hit();
     assert!(
@@ -127,4 +131,29 @@ fn reserved_nodes_are_not_results() {
         ),
         "a page row in the results would be a layer panel listing itself",
     );
+}
+
+/// `⌘F` is one menu item serving two searches. The native menu owns the key
+/// equivalent and swallows the chord on every screen, so the menu action is
+/// the only handler that sees it everywhere: `run_edit` has to route by
+/// place, or the dashboard's search is unreachable from the keyboard.
+#[test]
+fn find_routes_by_place() {
+    let mut s = live();
+    s.place = crate::Place::Editor;
+    crate::input::run_edit(&mut s, crate::keys::Edit::Find);
+    assert!(s.find_open, "the editor gets the rail search");
+    assert_eq!(s.focus_field, Some("find-shell"));
+
+    let mut s = State {
+        place: crate::Place::Dashboard,
+        ..State::default()
+    };
+    crate::input::run_edit(&mut s, crate::keys::Edit::Find);
+    assert_eq!(
+        s.prompt,
+        Some(crate::manage::Prompt::Search),
+        "the dashboard gets its own prompt",
+    );
+    assert_eq!(s.focus_field, Some("search-input"));
 }

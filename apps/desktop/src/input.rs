@@ -131,7 +131,17 @@ pub(crate) fn run_edit(s: &mut State, edit: keys::Edit) {
         // checking afterwards that it had landed on the right layer.
         Edit::MakeComponent => s.make_component(),
         Edit::Detach => s.detach_selection(),
-        Edit::Find => s.open_search(),
+        // **One chord, two searches, split here.** The native menu owns the
+        // `⌘F` key equivalent and swallows it before `on_key` ever runs, so
+        // the dashboard's own binding in `chords` is unreachable from a real
+        // keyboard: the menu action is the only place that sees the press on
+        // every screen, which makes it the place that routes by screen.
+        Edit::Find => match s.place {
+            Place::Editor => s.open_search(),
+            Place::Dashboard | Place::Settings | Place::Invite => {
+                manage::run(s, keys::Action::Search);
+            }
+        },
         Edit::Rename => {
             if let Some(node) = s.doc.editor.selection().key() {
                 s.begin_rename(node);

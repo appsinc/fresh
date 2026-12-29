@@ -181,7 +181,11 @@ impl State {
         let end = self.find_field.text.len();
         self.find_field.set_selection(0, end);
         self.find_field.focused = true;
-        self.focus_field = Some("find-input");
+        // The field_shell's key, which is what `Tx::focus` resolves — the
+        // dashboard's dialog proved the pattern. The first version said
+        // "find-input", a key no element has: the flag drew a caret while
+        // the keyboard went nowhere, which is this trap's third appearance.
+        self.focus_field = Some("find-shell");
     }
 
     /// The page a node lives under, by walking up to a child of the root.
