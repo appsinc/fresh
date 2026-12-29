@@ -208,12 +208,12 @@ fn saved_label(s: &State) -> &'static str {
 /// tab bar names the file and the status bar reports its state, and both are
 /// drawn below.
 pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
-    let selected = crate::document::selected_size(&s.doc.editor, s.active());
+    let selected = crate::document_scene::selected_size(&s.doc.editor, s.active());
     let size = selected.map_or_else(
         || "No selection".to_owned(),
         |(w, h)| format!("{} \u{00D7} {}", w.round() as i64, h.round() as i64),
     );
-    let breakpoint = selected.map_or(2, |(w, _)| crate::document::breakpoint_of(w));
+    let breakpoint = selected.map_or(2, |(w, _)| crate::document_scene::breakpoint_of(w));
     col()
         // Keyed as a canvas root so `canvas_host` can find its presented width
         // and derive the point-to-pixel scale. Get this wrong and the canvas

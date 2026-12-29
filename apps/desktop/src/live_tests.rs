@@ -636,8 +636,8 @@ fn a_click_on_the_canvas_selects_the_node_under_it() {
 
     // The pointer is in slot-local points; the scene is inset from the slot.
     s.pointer = Some((
-        target.x + crate::document::INSET + target.w / 2.0,
-        target.y + crate::document::INSET + target.h / 2.0,
+        target.x + crate::document_scene::INSET + target.w / 2.0,
+        target.y + crate::document_scene::INSET + target.h / 2.0,
     ));
     s.select_at_pointer();
 
@@ -659,7 +659,10 @@ fn a_click_on_empty_canvas_clears_the_selection() {
     );
 
     // Far past the page, which is `PAGE` wide plus the inset either side.
-    s.pointer = Some((crate::document::PAGE.0 + crate::document::INSET * 4.0, 10.0));
+    s.pointer = Some((
+        crate::document::PAGE.0 + crate::document_scene::INSET * 4.0,
+        10.0,
+    ));
     s.select_at_pointer();
 
     assert_eq!(
@@ -714,12 +717,12 @@ fn a_selection_draws_eight_handles_on_its_corners_and_edges() {
     .find(|r| r.node == node)
     .expect("the selection is in the solve");
     let (x, y, w, h) = (
-        solved.x + crate::document::INSET,
-        solved.y + crate::document::INSET,
+        solved.x + crate::document_scene::INSET,
+        solved.y + crate::document_scene::INSET,
         solved.w,
         solved.h,
     );
-    let scene = crate::document::scene(&s.doc.editor, active, [0.0, 0.0, 0.0, 0.0]);
+    let scene = crate::document_scene::scene(&s.doc.editor, active, [0.0, 0.0, 0.0, 0.0]);
 
     let handles: Vec<[f32; 4]> = scene
         .nodes()

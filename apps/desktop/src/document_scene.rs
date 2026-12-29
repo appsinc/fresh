@@ -1,0 +1,209 @@
+//! What the canvas draws, and what a point on it hits.
+//!
+//! Split from `document.rs` at the 800-line cap, and the seam is a real one:
+//! everything here is about *geometry* -- where a node lands, what is under
+//! the pointer, where a selection's handles go -- and nothing here knows what
+//! the document says. What stays behind is the document itself: its seed, its
+//! theme, and the values the panels read.
+//!
+//! **[`hit`] and [`scene`] run the same solve and share [`INSET`]**, which is
+//! the one invariant worth stating. A hit test that used a different inset
+//! would select the node 48 points away from the one under the pointer, which
+//! looks like a selection bug and is an arithmetic one.
+
+use canvas::{Node, Scene};
+use client::Editor;
+use client::layout::Space;
+use crdt::NodeId;
+use doc::resolve::Active;
+
+use crate::document::{PAGE, page, theme};
+
+/// The inset between the canvas slot's corner and the page's.
+///
+/// Shared by [`scene`] and [`hit`] because they have to agree: a hit test that
+/// used a different inset would select the node 48 points away from the one
+/// under the pointer, which looks like a selection bug and is an arithmetic
+/// one.
+pub(crate) const INSET: f32 = 48.0;
+
+/// Which node is under a point, in canvas space.
+///
+/// **The last containing rect wins.** `solve_with` returns parents before
+/// children, so the deepest node under the pointer is the last one that
+/// contains it. Taking the first would select the page every time, since the
+/// page contains everything.
+#[must_use]
+pub(crate) fn hit(editor: &Editor, active: Active, x: f32, y: f32) -> Option<NodeId> {
+    let page = page(editor)?;
+    let theme = theme(editor);
+    let library = client::component::library(editor);
+    client::layout::solve_with(
+        editor,
+        page,
+        Space::Fixed(PAGE.0, PAGE.1),
+        active,
+        &library,
+        &theme,
+    )
+    .into_iter()
+    .rfind(|rect| {
+        let (left, top) = (rect.x + INSET, rect.y + INSET);
+        x >= left && x <= left + rect.w && y >= top && y <= top + rect.h
+    })
+    .map(|rect| rect.node)
+}
+
+/// The selected node's solved size, for the status bar's readout.
+///
+/// **Solved, not declared.** A node whose width is `Fill` has no width of its
+/// own, and a readout that printed the class string would say `Fill` where the
+/// person can plainly see a number of pixels on the canvas. This runs the same
+/// layout the canvas runs, so the two cannot disagree.
+#[must_use]
+pub(crate) fn selected_size(editor: &Editor, active: Active) -> Option<(f32, f32)> {
+    let node = editor.selection().key()?;
+    let page = page(editor)?;
+    let theme = theme(editor);
+    let library = client::component::library(editor);
+    client::layout::solve_with(
+        editor,
+        page,
+        Space::Fixed(PAGE.0, PAGE.1),
+        active,
+        &library,
+        &theme,
+    )
+    .into_iter()
+    .find(|rect| rect.node == node)
+    .map(|rect| (rect.w, rect.h))
+}
+
+/// Which breakpoint a width falls into, from `--breakpoint-*`.
+///
+/// A **readout** rather than a control: `doc::resolve` does not apply
+/// breakpoint variants yet (that is D-35), so what the chips report is the
+/// breakpoint the selection is already sitting at, not one you can pick. A lit
+/// chip you cannot change is honest; a chip that accepts a click and changes
+/// nothing is not.
+#[must_use]
+pub(crate) fn breakpoint_of(width: f32) -> usize {
+    if width >= 1440.0 {
+        2
+    } else if width >= 768.0 {
+        1
+    } else {
+        0
+    }
+}
+
+/// The seeded document as a canvas scene, in the mode in force.
+///
+/// The whole pipeline in one function: the document's class strings are
+/// resolved against the mode, read as layout, solved by `rune-layout`, and the
+/// rectangles that come back become GPU instances with colours the document's
+/// own variables supply. Nothing between the token panel and the pixels is
+/// faked, which is what makes a mode switch in a screenshot evidence rather
+/// than a claim.
+///
+/// Canvas content is **not Rune elements** (D-005) — these are instances in one
+/// Rune element owning a custom draw.
+#[must_use]
+pub(crate) fn scene(editor: &Editor, active: Active, chrome_line: [f32; 4]) -> Scene {
+    let theme = theme(editor);
+    let mut scene = Scene::new();
+    let Some(page) = page(editor) else {
+        return scene;
+    };
+
+    let library = client::component::library(editor);
+    for rect in client::layout::solve_with(
+        editor,
+        page,
+        Space::Fixed(PAGE.0, PAGE.1),
+        active,
+        &library,
+        &theme,
+    ) {
+        let selected = editor.selection().contains(rect.node);
+        // **The page gets an edge from the chrome, not from the artwork.**
+        // `AGENTS.md` records this one: a dark page on a dark canvas is within
+        // a shade of it, so an unbordered plate has no edge and the design
+        // reads as bars floating on nothing. The fill is the document's and
+        // does not flip with the app theme; the edge is the editor's and does,
+        // exactly like the selection ring beside it.
+        let edge = rect.node == page && !selected;
+        scene.push(Node {
+            rect: [rect.x + INSET, rect.y + INSET, rect.w, rect.h],
+            radius: 4.0,
+            fill: client::paint::fill_with(editor, rect.node, active, &library, &theme),
+            // The selected node gets a ring, which is the only thing on the
+            // canvas that follows the *editor* rather than the artwork.
+            border_width: if selected {
+                2.0
+            } else if edge {
+                1.0
+            } else {
+                0.0
+            },
+            border: if selected {
+                SELECTION_RING
+            } else {
+                chrome_line
+            },
+        });
+        if selected {
+            handles(&mut scene, rect.x + INSET, rect.y + INSET, rect.w, rect.h);
+        }
+    }
+    scene
+}
+
+/// A selection handle's side, in canvas units.
+///
+/// Small enough to sit on the ring rather than swallow it, big enough to be a
+/// pointer target. Figma's is 7 at 100%; this matches it.
+const HANDLE: f32 = 7.0;
+
+/// The eight handles around a selection.
+///
+/// **Centred on the corners, not inside them.** A handle drawn inside its
+/// corner reads as a decoration sitting near the selection; one centred on the
+/// corner reads as something you can take hold of, which is the whole point of
+/// drawing it. They are scene nodes rather than chrome because they have to
+/// move with the artwork at the artwork's zoom.
+fn handles(scene: &mut Scene, x: f32, y: f32, w: f32, h: f32) {
+    let half = HANDLE / 2.0;
+    let (midx, midy) = (x + w / 2.0, y + h / 2.0);
+    for (cx, cy) in [
+        (x, y),
+        (midx, y),
+        (x + w, y),
+        (x + w, midy),
+        (x + w, y + h),
+        (midx, y + h),
+        (x, y + h),
+        (x, midy),
+    ] {
+        scene.push(Node {
+            rect: [cx - half, cy - half, HANDLE, HANDLE],
+            // Barely rounded: a square handle on a rounded ring looks like a
+            // mistake, and a round one reads as a rotation grip.
+            radius: 1.5,
+            fill: HANDLE_FILL,
+            border_width: 1.0,
+            border: SELECTION_RING,
+        });
+    }
+}
+
+/// A handle's body. White in both modes, like the ring's companion in every
+/// editor: it has to read against the artwork, which does not follow the app
+/// theme (`0013-design-conventions.md`).
+const HANDLE_FILL: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+
+/// The accent ring drawn around the selected node.
+///
+/// A literal because artwork does not follow the app theme, and this is drawn
+/// into the artwork's own space. It is the editor's accent at both themes.
+const SELECTION_RING: [f32; 4] = [0.145, 0.388, 0.922, 1.0];

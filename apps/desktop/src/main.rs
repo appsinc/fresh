@@ -14,6 +14,7 @@ mod auth;
 mod brand;
 mod canvas_host;
 mod document;
+mod document_scene;
 mod frame;
 mod home;
 mod input;
@@ -491,7 +492,7 @@ impl State {
         // Element-local points to canvas space: undo the zoom, then the pan.
         let canvas_x = x / self.view.zoom + self.view.pan[0];
         let canvas_y = y / self.view.zoom + self.view.pan[1];
-        match crate::document::hit(&self.doc.editor, self.active(), canvas_x, canvas_y) {
+        match crate::document_scene::hit(&self.doc.editor, self.active(), canvas_x, canvas_y) {
             Some(node) => {
                 self.doc.editor.selection_mut().select(node);
                 self.field = 0;
@@ -576,7 +577,7 @@ impl canvas_host::HasView for State {
             // not inside `document`: the artwork's colours come from the
             // document and only its edge comes from the chrome.
             let line = ui::tokens::Palette::new(dark).line_strong;
-            document::scene(
+            document_scene::scene(
                 &self.doc.editor,
                 self.active(),
                 [
