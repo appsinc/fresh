@@ -74,11 +74,21 @@ pub(super) fn left_rail(
             rail_header("file", file, p).on_press(|st: &mut crate::State| st.toggle_rail()),
             // The three panels the rail can show. Design is the only one built;
             // the other two are D-26 and D-27 and are not pretended to work.
-            rail_tabs(
-                "rail-tabs",
-                &[("Design", true), ("Components", false), ("Theme", false)],
-                p,
-            ),
+            // Components is D-26 and Theme is D-27; neither panel exists, so
+            // the two tabs are drawn because the artboard draws them and
+            // dimmed because pressing them would show nothing.
+            row()
+                .key("rail-tabs-row")
+                .w_full()
+                .child(rail_tabs("rail-tabs", &[("Design", true)], p).w(76.0))
+                .child(ui::chrome::unbuilt(
+                    rail_tabs(
+                        "rail-tabs-off",
+                        &[("Components", false), ("Theme", false)],
+                        p,
+                    )
+                    .grow(1.0),
+                )),
             section_row(
                 "pages-h",
                 "Pages",
@@ -100,7 +110,7 @@ pub(super) fn left_rail(
                     .key("pages")
                     .w_full()
                     .px(space::S2)
-                    .child(page_row("pg0", file, true, p))
+                    .child(ui::chrome::unbuilt(page_row("pg0", file, true, p)))
             },
             el().key("rule").w_full().h(1.0).fill(c(p.line)),
             section_row(

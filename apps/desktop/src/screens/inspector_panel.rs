@@ -372,6 +372,14 @@ fn fill_group(p: Palette, editor: &Editor, node: crdt::NodeId, active: doc::Acti
     let rgba = client::paint::fill_with(editor, node, active, &library, &theme);
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let (r, g, b) = (byte(rgba[0]), byte(rgba[1]), byte(rgba[2]));
+    // Which variable this node's fill names, so pressing the row can move it
+    // to the next one the document actually has.
+    let current = client::layout::classes_with(editor, node, active, &library, &theme)
+        .accepted()
+        .iter()
+        .filter_map(|class| class.utility.strip_prefix("bg-"))
+        .next_back()
+        .map(ToOwned::to_owned);
     ui::chrome::prop_group(
         "fill",
         vec![
@@ -388,16 +396,29 @@ fn fill_group(p: Palette, editor: &Editor, node: crdt::NodeId, active: doc::Acti
                         .border(1.0, c(p.line)),
                 )
                 .child(
-                    text(format!("{r:02X}{g:02X}{b:02X}"))
-                        .font(ui::control::mono_label_style())
-                        .color(c(p.text))
-                        .grow(1.0),
+                    text(current.clone().map_or_else(
+                        || crate::document::EMPTY.to_owned(),
+                        |token| format!("{r:02X}{g:02X}{b:02X}  {token}"),
+                    ))
+                    .font(ui::control::mono_label_style())
+                    .color(c(if current.is_some() {
+                        p.text
+                    } else {
+                        p.text_faint
+                    }))
+                    .grow(1.0),
                 )
                 .child(
                     text(format!("{}%", (rgba[3] * 100.0).round() as i32))
                         .font(ui::control::mono_label_style())
                         .color(c(p.text_dim)),
-                ),
+                )
+                // **Pressing it moves the fill to the document's next colour
+                // variable.** A picker is D-31's own screen; until it exists
+                // this is the smallest honest edit that still changes the
+                // document, undoes, and shows up as an op to an agent. It is
+                // not a swatch that opens nothing.
+                .on_press(move |st: &mut crate::State| st.cycle_fill()),
         ],
     )
 }

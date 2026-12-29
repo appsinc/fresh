@@ -78,14 +78,18 @@ impl Tool {
     }
 
     /// The glyph, and whether the tool has more than one shape behind it.
+    /// **No carets.** The artboard draws one on five of these, promising a
+    /// menu of related shapes behind each. There is no such menu, and a caret
+    /// that opens nothing is a control that lies about what it is. They come
+    /// back with the menus they stand for.
     const fn glyph(self) -> (&'static rune::Icon, bool) {
         match self {
-            Self::Select => (&ui::icon::SELECT, true),
+            Self::Select => (&ui::icon::SELECT, false),
             Self::Hand => (&ui::icon::HAND, false),
-            Self::Frame => (&ui::icon::FRAME, true),
-            Self::Shape => (&ui::icon::SQUARE, true),
-            Self::Pen => (&ui::icon::PEN, true),
-            Self::Text => (&ui::icon::TYPE, true),
+            Self::Frame => (&ui::icon::FRAME, false),
+            Self::Shape => (&ui::icon::SQUARE, false),
+            Self::Pen => (&ui::icon::PEN, false),
+            Self::Text => (&ui::icon::TYPE, false),
             Self::Image => (&ui::icon::IMAGE, false),
             Self::Component => (&ui::icon::COMPONENT, false),
             Self::Comment => (&ui::icon::COMMENT, false),

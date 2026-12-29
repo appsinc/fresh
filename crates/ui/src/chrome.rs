@@ -277,7 +277,11 @@ pub fn status_bar(p: Palette, st: &Status<'_>) -> El {
         // Two growing spacers, which is what centres the chips in the bar
         // rather than between its neighbours.
         .child(row().key("sp1").grow(1.0))
-        .child(breakpoints(p, st.breakpoint))
+        // **A readout, and dimmed to say so.** `doc::resolve` does not apply
+        // breakpoint variants yet (D-35), so the lit chip reports the
+        // breakpoint the selection already sits at. A chip that took a click
+        // and changed nothing would be worse than one that plainly cannot.
+        .child(crate::chrome::unbuilt(breakpoints(p, st.breakpoint)))
         .child(row().key("sp2").grow(1.0))
         .child(
             text(st.size)

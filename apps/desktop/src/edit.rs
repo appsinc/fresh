@@ -446,3 +446,62 @@ impl State {
         out
     }
 }
+
+impl State {
+    /// Move the selection's fill to the document's next colour variable.
+    ///
+    /// **Through the variables, not through raw hexes.** A fill that named a
+    /// literal colour would be a value with nothing behind it: the document's
+    /// `@theme` is what the canvas resolves against, and a fill outside it
+    /// cannot follow a theme change.
+    pub(crate) fn cycle_fill(&mut self) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let names = theme.names(doc::theme::Namespace::Color);
+        if names.is_empty() {
+            return;
+        }
+        let library = client::component::library(&self.doc.editor);
+        let classes =
+            client::layout::classes_with(&self.doc.editor, node, self.active(), &library, &theme);
+        let current = classes
+            .accepted()
+            .iter()
+            .filter_map(|class| class.utility.strip_prefix("bg-"))
+            .next_back();
+        let at = current
+            .and_then(|token| names.iter().position(|n| *n == token))
+            .map_or(0, |at| (at + 1) % names.len());
+        let next = format!("bg-{}", names[at]);
+
+        // **Built from the *resolved* classes, not the node's own.** An
+        // instance usually has no class of its own: its layout comes from its
+        // component. Writing an override from the node's own string therefore
+        // wrote a class that was only the fill, and the override replaced the
+        // component's layout with nothing. Caught by a test asserting the
+        // layout classes survived, which on an instance they did not.
+        let kept: Vec<String> = classes
+            .accepted()
+            .iter()
+            .map(|class| class.utility.clone())
+            .filter(|c| !c.starts_with("bg-"))
+            .collect();
+        let mut class = kept.join(" ");
+        if !class.is_empty() {
+            class.push(' ');
+        }
+        class.push_str(&next);
+
+        let command = client::Command::Set {
+            node,
+            key: client::layout::CLASS.to_string(),
+            value: class,
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+}

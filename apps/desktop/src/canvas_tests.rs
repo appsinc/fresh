@@ -543,3 +543,57 @@ fn closing_the_tab_closes_the_file() {
     assert!(!s.live, "and the editor is not showing");
     assert_eq!(s.place, crate::Place::Dashboard);
 }
+
+/// Pressing the Fill row moves the fill to the next colour variable.
+///
+/// **Through the variables, not raw hexes.** A fill naming a literal colour
+/// is a value with nothing behind it: it cannot follow a theme change, and the
+/// canvas resolves `bg-*` through the document's `@theme` or not at all.
+#[test]
+fn the_fill_row_moves_through_the_documents_colours() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let node = s.doc.editor.selection().key().expect("a selection");
+
+    let class_of = |s: &State| {
+        s.doc
+            .editor
+            .document()
+            .get(node, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let bg_of = |class: &str| {
+        class
+            .split_whitespace()
+            .find(|c| c.starts_with("bg-"))
+            .map(ToOwned::to_owned)
+    };
+
+    let theme = crate::document::theme(&s.doc.editor);
+    let names = theme.names(doc::theme::Namespace::Color);
+    assert!(
+        names.len() > 1,
+        "the seed has several colours to move through"
+    );
+
+    let first = bg_of(&class_of(&s));
+    s.cycle_fill();
+    let second = bg_of(&class_of(&s));
+    assert_ne!(first, second, "the fill moved");
+    assert!(
+        second
+            .as_ref()
+            .is_some_and(|c| { names.iter().any(|n| *n == &c["bg-".len()..]) }),
+        "and it names a variable the document has: {second:?}",
+    );
+
+    // The rest of the class string survives: this is a fill change, not a
+    // rewrite of the node's layout.
+    let kept: Vec<&str> = class_of(&s)
+        .split_whitespace()
+        .filter(|c| !c.starts_with("bg-"))
+        .map(|c| Box::leak(c.to_owned().into_boxed_str()) as &str)
+        .collect();
+    assert!(!kept.is_empty(), "the layout classes are still there");
+}
