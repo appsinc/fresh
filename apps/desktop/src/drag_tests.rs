@@ -380,3 +380,226 @@ fn a_marquee_catches_what_it_touches() {
         "and never the page, which would select the whole document every sweep",
     );
 }
+
+/// Dropping inside an auto-layout parent reorders, rather than appending.
+///
+/// **Every frame is auto layout (D-033), so there is no free position inside
+/// one and moving *is* reordering.** A drop that always appended was the whole
+/// of what dragging did, which made it useless for the thing it is most used
+/// for: putting a row above the row already there.
+#[test]
+fn dragging_a_row_above_another_puts_it_above() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+
+    // A column with three rows in it, so "above" and "below" both exist.
+    let page = crate::document::page(&s.doc.editor).expect("a page");
+    let column = insert(&mut s, page, "flex flex-col w-[400px] h-[300px]");
+    let first = insert(&mut s, column, "w-[400px] h-[80px] bg-line");
+    let second = insert(&mut s, column, "w-[400px] h-[80px] bg-muted");
+    let third = insert(&mut s, column, "w-[400px] h-[80px] bg-ink");
+    assert_eq!(s.doc.editor.children(column), vec![first, second, third]);
+
+    // The third row, dragged onto the top half of the first.
+    let boxes = crate::document_scene::rects(&s.doc.editor, s.active());
+    let top = boxes
+        .iter()
+        .find(|r| r.node == first)
+        .expect("the first row is laid out");
+    let inset = crate::document_scene::INSET;
+    s.doc.editor.selection_mut().select(third);
+    s.move_selection_to(top.x + inset + top.w / 2.0, top.y + inset + top.h * 0.12);
+
+    assert_eq!(
+        s.doc.editor.children(column),
+        vec![third, first, second],
+        "it landed above the row it was dropped on, not at the end",
+    );
+}
+
+/// The bottom half of a row drops below it, not above.
+#[test]
+fn dragging_onto_the_lower_half_drops_below() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = crate::document::page(&s.doc.editor).expect("a page");
+    let column = insert(&mut s, page, "flex flex-col w-[400px] h-[300px]");
+    let first = insert(&mut s, column, "w-[400px] h-[80px] bg-line");
+    let second = insert(&mut s, column, "w-[400px] h-[80px] bg-muted");
+    let third = insert(&mut s, column, "w-[400px] h-[80px] bg-ink");
+
+    let boxes = crate::document_scene::rects(&s.doc.editor, s.active());
+    let top = boxes.iter().find(|r| r.node == first).expect("laid out");
+    let inset = crate::document_scene::INSET;
+    s.doc.editor.selection_mut().select(third);
+    s.move_selection_to(top.x + inset + top.w / 2.0, top.y + inset + top.h * 0.88);
+
+    assert_eq!(
+        s.doc.editor.children(column),
+        vec![first, third, second],
+        "below the first, which is above the second",
+    );
+}
+
+/// A row reorders along the row's own axis, not always vertically.
+#[test]
+fn a_row_reorders_on_x() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = crate::document::page(&s.doc.editor).expect("a page");
+    let bar = insert(&mut s, page, "flex flex-row w-[400px] h-[80px]");
+    let left = insert(&mut s, bar, "w-[100px] h-[80px] bg-line");
+    let middle = insert(&mut s, bar, "w-[100px] h-[80px] bg-muted");
+    let right = insert(&mut s, bar, "w-[100px] h-[80px] bg-ink");
+
+    let boxes = crate::document_scene::rects(&s.doc.editor, s.active());
+    let first = boxes.iter().find(|r| r.node == left).expect("laid out");
+    let inset = crate::document_scene::INSET;
+    s.doc.editor.selection_mut().select(right);
+    s.move_selection_to(
+        first.x + inset + first.w * 0.12,
+        first.y + inset + first.h / 2.0,
+    );
+
+    assert_eq!(
+        s.doc.editor.children(bar),
+        vec![right, left, middle],
+        "the left quarter of the first cell is before it",
+    );
+}
+
+/// Insert a child and return it.
+fn insert(s: &mut crate::State, parent: crdt::NodeId, class: &str) -> crdt::NodeId {
+    let applied = s
+        .doc
+        .run(client::Command::Insert {
+            parent,
+            place: client::Place::Last,
+            props: vec![
+                (client::tree::TAG.to_string(), "div".to_owned()),
+                (client::layout::CLASS.to_string(), class.to_owned()),
+            ],
+        })
+        .expect("the insert lands");
+    applied
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            crdt::Op::InsertNode { node, .. } => Some(*node),
+            _ => None,
+        })
+        .expect("a node id")
+}
+
+/// The line a drag draws is where the drop actually lands.
+///
+/// **The two have to be one calculation.** A line that promised one place
+/// while the edit chose another would be worse than no line: the person would
+/// learn to distrust it and drag by trial and error instead.
+#[test]
+fn the_insertion_line_is_where_the_drop_goes() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = crate::document::page(&s.doc.editor).expect("a page");
+    let column = insert(&mut s, page, "flex flex-col w-[400px] h-[300px]");
+    let first = insert(&mut s, column, "w-[400px] h-[80px] bg-line");
+    let second = insert(&mut s, column, "w-[400px] h-[80px] bg-muted");
+    let third = insert(&mut s, column, "w-[400px] h-[80px] bg-ink");
+
+    let boxes = crate::document_scene::rects(&s.doc.editor, s.active());
+    let top = boxes.iter().find(|r| r.node == first).expect("laid out");
+    let inset = crate::document_scene::INSET;
+    let (x, y) = (top.x + inset + top.w / 2.0, top.y + inset + top.h * 0.12);
+
+    let line = crate::document_scene::insertion_line(&s.doc.editor, s.active(), x, y, third)
+        .expect("a line, because the drop has somewhere to go");
+    assert!(
+        (line.1 - (top.y + inset)).abs() < 2.0,
+        "the line sits on the first row's top edge: {line:?}",
+    );
+    assert!(
+        line.2 > line.3,
+        "and it lies across the column, not down it"
+    );
+
+    // And the drop agrees with it.
+    s.doc.editor.selection_mut().select(third);
+    s.move_selection_to(x, y);
+    assert_eq!(s.doc.editor.children(column), vec![third, first, second]);
+}
+
+/// With nothing under the pointer there is no line, rather than one at zero.
+#[test]
+fn a_drag_over_nothing_draws_no_line() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = crate::document::page(&s.doc.editor).expect("a page");
+    let node = insert(&mut s, page, "w-[40px] h-[40px] bg-ink");
+    assert_eq!(
+        crate::document_scene::insertion_line(&s.doc.editor, s.active(), -500.0, -500.0, node),
+        None,
+    );
+}
+
+/// A whole drag is one edit, and one undo puts it back.
+///
+/// **The defect this replaces**: a move was applied on every pointer event, so
+/// dragging a node across the canvas wrote one `Move` command per position.
+/// The tree churned under the pointer, and undoing what a person experienced
+/// as one movement took forty presses. The drag now only draws where it would
+/// land; the drop is the edit.
+#[test]
+fn a_drag_is_one_edit_and_one_undo() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    s.view.zoom = 1.0;
+    s.view.pan = [0.0, 0.0];
+    let page = crate::document::page(&s.doc.editor).expect("a page");
+    let column = insert(&mut s, page, "flex flex-col w-[400px] h-[300px]");
+    let first = insert(&mut s, column, "w-[400px] h-[80px] bg-line");
+    let second = insert(&mut s, column, "w-[400px] h-[80px] bg-muted");
+    let third = insert(&mut s, column, "w-[400px] h-[80px] bg-ink");
+    let before = s.doc.editor.children(column);
+
+    let boxes = crate::document_scene::rects(&s.doc.editor, s.active());
+    let inset = crate::document_scene::INSET;
+    let at = |node| {
+        let rect = boxes
+            .iter()
+            .find(|r| r.node == node)
+            .copied()
+            .expect("laid out");
+        (
+            rect.x + inset + rect.w / 2.0,
+            rect.y + inset + rect.h * 0.12,
+        )
+    };
+    let from = at(third);
+    let to = at(first);
+
+    s.doc.editor.selection_mut().select(third);
+    s.begin_drag(from.0, from.1);
+    // Four events of one gesture, each a total from the press.
+    for step in 1..=4_u8 {
+        let fraction = f32::from(step) / 4.0;
+        s.drag_by((to.0 - from.0) * fraction, (to.1 - from.1) * fraction);
+        assert_eq!(
+            s.doc.editor.children(column),
+            before,
+            "nothing moves until the drag ends (step {step})",
+        );
+        assert!(
+            s.insertion_for_test().is_some(),
+            "but the line says where it would land (step {step})",
+        );
+    }
+    s.end_drag();
+
+    assert_eq!(s.doc.editor.children(column), vec![third, first, second]);
+    s.undo();
+    assert_eq!(
+        s.doc.editor.children(column),
+        before,
+        "one undo, for one gesture",
+    );
+}

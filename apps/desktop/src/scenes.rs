@@ -19,6 +19,51 @@ pub(crate) fn scene_live(s: &mut State) {
     s.live = true;
 }
 
+/// Scene setup: a node mid-drag, with the line that says where it will land.
+///
+/// **Driven through the same three calls the canvas handlers make**, not by
+/// writing a drag into the state: a scene that set `Drag::Move` itself would
+/// photograph the line without proving the gesture produces it. The press
+/// point and the pointer are the real ones, in slot points.
+fn scene_dragging(s: &mut State) {
+    scene_live(s);
+    s.view.zoom = 1.0;
+    s.view.pan = [0.0, 0.0];
+    s.canvas_slot = (936.0, 850.0);
+
+    // The button the seed selects, and the top edge of the panel above it.
+    let Some(node) = s.doc.editor.selection().key() else {
+        return;
+    };
+    let rects = crate::document_scene::rects(&s.doc.editor, s.active());
+    let Some(from) = rects.iter().find(|r| r.node == node).copied() else {
+        return;
+    };
+    let inset = crate::document_scene::INSET;
+    let press = (from.x + inset + from.w / 2.0, from.y + inset + from.h / 2.0);
+    // The sibling above it, aimed at its top edge so the drop is "before".
+    let Some(above) = s
+        .doc
+        .editor
+        .document()
+        .placement(node)
+        .map(|(parent, _)| parent)
+        .map(|parent| s.doc.editor.children(parent))
+        .and_then(|siblings| {
+            let at = siblings.iter().position(|child| *child == node)?;
+            siblings.get(at.checked_sub(1)?).copied()
+        })
+        .and_then(|sibling| rects.iter().find(|r| r.node == sibling).copied())
+    else {
+        return;
+    };
+    let target = (above.x + inset + above.w / 2.0, above.y + inset + 6.0);
+
+    s.pointer = Some(press);
+    s.begin_drag(press.0, press.1);
+    s.drag_by(target.0 - press.0, target.1 - press.1);
+}
+
 /// Scene setup: the live editor after an edit that reflows the page.
 ///
 /// Drives [`crate::navigate`] with the same keys a person would press rather
@@ -612,6 +657,7 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "signin-failed" => scene_signin_failed,
     "live" => scene_live,
     "live-edited" => scene_edited,
+    "live-dragging" => scene_dragging,
     "live-mode" => scene_mode,
     "live-variable" => scene_variable,
     "live-overridden" => scene_overridden,
@@ -643,4 +689,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 68;
+pub(crate) const EXTRA_SCENES: usize = 70;

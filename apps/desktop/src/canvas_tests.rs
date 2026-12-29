@@ -134,6 +134,7 @@ fn a_selection_draws_eight_handles_on_its_corners_and_edges() {
         [0.0, 0.0, 0.0, 0.0],
         &mut atlas,
         None,
+        None,
     );
 
     let handles: Vec<[f32; 4]> = scene
@@ -552,7 +553,8 @@ fn a_text_node_becomes_glyph_quads_inside_its_box() {
         .expect("an insert makes a node");
 
     let mut atlas = typeset::atlas::Atlas::new();
-    let scene = crate::document_scene::scene(&s.doc.editor, s.active(), [0.0; 4], &mut atlas, None);
+    let scene =
+        crate::document_scene::scene(&s.doc.editor, s.active(), [0.0; 4], &mut atlas, None, None);
 
     let glyphs: Vec<&canvas::Node> = scene.nodes().iter().filter(|n| n.glyph.is_some()).collect();
     assert_eq!(glyphs.len(), 2, "one quad per inked character of \"Hi\"");

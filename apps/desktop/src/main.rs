@@ -331,6 +331,12 @@ struct State {
     clipboard: Vec<layers::Clipped>,
     /// What the pointer is doing, between press and release.
     drag: Option<edit::Drag>,
+    /// Where the press that started the drag was, in slot points.
+    ///
+    /// Rune's drag deltas are totals from the press, so a move needs the point
+    /// they are totals from. Read from the drag event rather than from the
+    /// last pointer move, which can be stale: see [`State::begin_drag`].
+    drag_start: (f32, f32),
     /// Which canvas tool is in force.
     tool: crate::tools::Tool,
     /// The glyph atlas the canvas draws text from.
@@ -446,6 +452,7 @@ impl Default for State {
             canvas: false,
             view: canvas::View::default(),
             picker: None,
+            drag_start: (0.0, 0.0),
             picker_hex: rune::TextEdit::default(),
             recent_colours: Vec::new(),
             clipboard: Vec::new(),
@@ -475,6 +482,23 @@ impl State {
             (to.0 - from.0).abs(),
             (to.1 - from.1).abs(),
         ))
+    }
+
+    /// Where a move in progress would drop, as a line in canvas space.
+    ///
+    /// **The same [`document_scene::drop_target`] the drop itself runs**, so
+    /// the line cannot promise one place and the edit do another.
+    fn insertion(&self) -> Option<(f32, f32, f32, f32)> {
+        let edit::Drag::Move { node, at } = self.drag? else {
+            return None;
+        };
+        document_scene::insertion_line(&self.doc.editor, self.active(), at.0, at.1, node)
+    }
+
+    /// [`State::insertion`], for a test that drives a whole gesture.
+    #[cfg(test)]
+    pub(crate) fn insertion_for_test(&self) -> Option<(f32, f32, f32, f32)> {
+        self.insertion()
     }
 
     pub(crate) const fn active(&self) -> doc::Active {
@@ -541,8 +565,10 @@ impl canvas_host::HasView for State {
                     .wrapping_add(*node)
                     .wrapping_mul(0x9E37_79B9_7F4A_7C15);
             }
-            if let Some((x, y, w, h)) = self.marquee() {
-                for value in [x, y, w, h] {
+            // The marquee and the insertion line are both drawn into the
+            // scene and both change every frame of a gesture.
+            for rect in [self.marquee(), self.insertion()].into_iter().flatten() {
+                for value in [rect.0, rect.1, rect.2, rect.3] {
                     generation = generation
                         .rotate_left(5)
                         .wrapping_add(u64::from(value.to_bits()));
@@ -571,6 +597,7 @@ impl canvas_host::HasView for State {
                 ],
                 &mut self.atlas.borrow_mut(),
                 self.marquee(),
+                self.insertion(),
             )
         } else {
             canvas_host::demo_scene()
@@ -760,6 +787,10 @@ mod tests;
 #[cfg(test)]
 #[path = "manage_tests.rs"]
 mod manage_tests;
+
+#[cfg(test)]
+#[path = "scene_tests.rs"]
+mod scene_tests;
 
 #[cfg(test)]
 #[path = "optimistic_tests.rs"]

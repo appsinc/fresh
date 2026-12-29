@@ -435,6 +435,9 @@ impl State {
     /// and some real ones -- decided against a stale position and silently
     /// refused to resize. The real app did nothing while the tests passed.
     pub(crate) fn begin_drag(&mut self, start_x: f32, start_y: f32) {
+        // Kept because `on_drag`'s deltas are totals from the press, and a
+        // move needs the press point to add them to.
+        self.drag_start = (start_x, start_y);
         self.drag = if self.tool == crate::tools::Tool::Hand {
             Some(Drag::Pan {
                 from: self.view.pan,
@@ -455,7 +458,7 @@ impl State {
             // first would mean the handles could never be grabbed.
             grip.or_else(|| {
                 crate::document_scene::hit(&self.doc.editor, self.active(), cx, cy)
-                    .map(|node| Drag::Move { node })
+                    .map(|node| Drag::Move { node, at: (cx, cy) })
             })
             // Nothing under the press: sweep a marquee from it.
             .or(Some(Drag::Marquee { from: (cx, cy) }))
@@ -488,14 +491,14 @@ impl State {
                 let to = self.to_canvas(px, py);
                 self.select_in(from, to);
             }
-            Some(Drag::Move { node }) => {
-                // Moving follows the pointer rather than the delta: where it
-                // lands is what matters, and the totals make this idempotent
-                // for free.
-                let Some((px, py)) = self.pointer else { return };
-                let (cx, cy) = self.to_canvas(px, py);
+            Some(Drag::Move { node, .. }) => {
+                // **Where it would land, not where it lands.** The document is
+                // left alone until the drag ends; this only moves the line the
+                // canvas draws.
+                let (sx, sy) = self.drag_start;
+                let at = self.to_canvas(sx + dx, sy + dy);
+                self.drag = Some(Drag::Move { node, at });
                 self.doc.editor.selection_mut().select(node);
-                self.move_selection_to(cx, cy);
             }
             Some(Drag::Resize { grip, rect }) => {
                 // The deltas arrive in slot points; the document is in canvas
@@ -511,7 +514,14 @@ impl State {
     }
 
     /// Finish a drag.
-    pub(crate) const fn end_drag(&mut self) {
+    ///
+    /// **Where a move is actually applied**: one command, one undo step, for a
+    /// gesture a person experienced as one movement.
+    pub(crate) fn end_drag(&mut self) {
+        if let Some(Drag::Move { node, at }) = self.drag {
+            self.doc.editor.selection_mut().select(node);
+            self.move_selection_to(at.0, at.1);
+        }
         self.drag = None;
     }
 
@@ -569,7 +579,17 @@ const MIN_SIDE: f32 = 8.0;
 pub(crate) enum Drag {
     /// Reordering or reparenting a node, which is what moving is inside an
     /// auto-layout parent (D-033).
-    Move { node: crdt::NodeId },
+    ///
+    /// **Carries where the pointer is, and applies nothing until the drag
+    /// ends.** Moving on every event wrote one `Move` command per mouse
+    /// position: the tree churned under the pointer, and undoing a single
+    /// drag took forty presses. The drag now only draws where it would land,
+    /// and the drop is one command and one undo step.
+    Move {
+        node: crdt::NodeId,
+        /// Where the pointer is, in canvas space.
+        at: (f32, f32),
+    },
     /// Sweeping a selection rectangle from a point on empty canvas.
     Marquee { from: (f32, f32) },
     Pan {
@@ -596,21 +616,13 @@ impl State {
         let Some(node) = self.doc.editor.selection().key() else {
             return;
         };
-        let Some(target) =
-            crate::document_scene::hit_excluding(&self.doc.editor, self.active(), x, y, node)
+        // Which parent, and **where among its children**: every frame is auto
+        // layout (D-033), so a drop that always appended would make dragging
+        // useless for putting a row above the row already there.
+        let Some((parent, place)) =
+            crate::document_scene::drop_target(&self.doc.editor, self.active(), x, y, node)
         else {
             return;
-        };
-
-        // The frame the pointer is over, or the one holding whatever it is
-        // over: a node is dropped *into* a frame and *beside* anything else.
-        let (parent, place) = if self.can_hold_children(target) {
-            (target, client::Place::Last)
-        } else {
-            let Some(parent) = self.parent_of(target) else {
-                return;
-            };
-            (parent, client::Place::Before(target))
         };
         if parent == node || self.is_ancestor(node, parent) {
             // Dropping a frame into itself or its own child would make a

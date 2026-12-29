@@ -27,6 +27,28 @@ use crate::document::{PAGE, page, theme};
 /// one.
 pub(crate) const INSET: f32 = 48.0;
 
+/// Every node's solved rectangle, in document space.
+///
+/// **One solve, shared.** The hit test, the readout and the drop target all
+/// need the same rectangles, and three copies of the call is three chances for
+/// one of them to be laid out into a different box than the canvas was.
+#[must_use]
+pub(crate) fn rects(editor: &Editor, active: Active) -> Vec<client::layout::Rect> {
+    let Some(page) = page(editor) else {
+        return Vec::new();
+    };
+    let theme = theme(editor);
+    let library = client::component::library(editor);
+    client::layout::solve_with(
+        editor,
+        page,
+        Space::Fixed(PAGE.0, PAGE.1),
+        active,
+        &library,
+        &theme,
+    )
+}
+
 /// Which node is under a point, in canvas space.
 ///
 /// **The last containing rect wins.** `solve_with` returns parents before
@@ -61,26 +83,125 @@ fn hit_excluding_inner(
     y: f32,
     skip: Option<NodeId>,
 ) -> Option<NodeId> {
-    let page = page(editor)?;
+    rects(editor, active)
+        .into_iter()
+        .rfind(|rect| {
+            if skip == Some(rect.node) {
+                return false;
+            }
+            let (left, top) = (rect.x + INSET, rect.y + INSET);
+            x >= left && x <= left + rect.w && y >= top && y <= top + rect.h
+        })
+        .map(|rect| rect.node)
+}
+
+/// Where a dragged node should land: which parent, and where among its
+/// children.
+///
+/// **Every frame is auto layout (D-033), so there is no free position inside
+/// one and moving *is* reordering.** A drop that always appended was useless
+/// for the thing dragging is most used for: putting a row above the row that
+/// is already there.
+///
+/// Two readings of the same gesture, and the edge is what separates them. Near
+/// a node's leading or trailing edge, along its parent's axis, the drop is
+/// *beside* it. Anywhere else inside a frame, the drop is *into* it, at the
+/// index the pointer names against its children's midpoints. Every `div` is a
+/// frame in this document model, so without the edge band a drop onto a row
+/// could only ever mean "inside that row", and a list could not be reordered
+/// at all.
+///
+/// `None` when the pointer is over nothing, or over the dragged node itself.
+#[must_use]
+pub(crate) fn drop_target(
+    editor: &Editor,
+    active: Active,
+    x: f32,
+    y: f32,
+    skip: NodeId,
+) -> Option<(NodeId, client::Place)> {
+    let target = hit_excluding(editor, active, x, y, skip)?;
+    let boxes = rects(editor, active);
     let theme = theme(editor);
-    let library = client::component::library(editor);
-    client::layout::solve_with(
-        editor,
-        page,
-        Space::Fixed(PAGE.0, PAGE.1),
-        active,
-        &library,
-        &theme,
-    )
-    .into_iter()
-    .rfind(|rect| {
-        if skip == Some(rect.node) {
-            return false;
+    let at = |node: NodeId| boxes.iter().find(|rect| rect.node == node).copied();
+
+    // Beside the target, when the pointer is in the band at either end of it.
+    if let Some((parent, _)) = editor.document().placement(target)
+        && let Some(rect) = at(target)
+    {
+        let column = is_column(editor, parent, active, &theme);
+        let (pos, start, extent) = if column {
+            (y, rect.y + INSET, rect.h)
+        } else {
+            (x, rect.x + INSET, rect.w)
+        };
+        let band = (extent * EDGE_BAND).clamp(EDGE_MIN, EDGE_MAX);
+        if pos < start + band {
+            return Some((parent, client::Place::Before(target)));
         }
-        let (left, top) = (rect.x + INSET, rect.y + INSET);
-        x >= left && x <= left + rect.w && y >= top && y <= top + rect.h
-    })
-    .map(|rect| rect.node)
+        if pos > start + extent - band {
+            return Some((parent, client::Place::After(target)));
+        }
+    }
+
+    // Otherwise into the frame under the pointer, at the index it names; or
+    // beside a leaf, which is the same question asked of the leaf's parent.
+    let frame = client::tree::Kind::from_tag(
+        editor
+            .document()
+            .get(target, client::tree::TAG)
+            .unwrap_or_default(),
+    ) == client::tree::Kind::Frame;
+    let parent = if frame {
+        target
+    } else {
+        editor.document().placement(target).map(|(p, _)| p)?
+    };
+    let column = is_column(editor, parent, active, &theme);
+    let place = editor
+        .children(parent)
+        .into_iter()
+        .filter(|child| *child != skip)
+        .find(|child| {
+            at(*child).is_some_and(|rect| {
+                if column {
+                    y < rect.y + INSET + rect.h / 2.0
+                } else {
+                    x < rect.x + INSET + rect.w / 2.0
+                }
+            })
+        })
+        .map_or(client::Place::Last, client::Place::Before);
+    Some((parent, place))
+}
+
+/// How much of a node's extent, at each end, reads as "beside it".
+///
+/// **Generous on purpose.** Every `div` is a frame in this document model, so
+/// the only thing separating "drop into this row" from "drop above this row"
+/// is where in the row the pointer is. A mean band makes reordering a list
+/// feel like a knack; a wide one makes dropping *into* a small node hard, and
+/// dropping into a small node is the rarer of the two.
+const EDGE_BAND: f32 = 0.3;
+
+/// A floor, so a thin node is not all interior, and a cap, so a tall frame is
+/// not mostly edge.
+const EDGE_MIN: f32 = 4.0;
+const EDGE_MAX: f32 = 24.0;
+
+/// Whether a frame stacks its children down the screen rather than across it.
+fn is_column(editor: &Editor, node: NodeId, active: Active, theme: &doc::Theme) -> bool {
+    matches!(
+        client::layout::layout_of(
+            editor,
+            node,
+            client::layout::parent_axis(editor, node, theme),
+            active,
+            theme,
+        )
+        .axis,
+        doc::layout::Axis::Column | doc::layout::Axis::ColumnReverse
+    )
 }
 
 /// The selected node's solved size, for the status bar's readout.
@@ -92,20 +213,10 @@ fn hit_excluding_inner(
 #[must_use]
 pub(crate) fn selected_size(editor: &Editor, active: Active) -> Option<(f32, f32)> {
     let node = editor.selection().key()?;
-    let page = page(editor)?;
-    let theme = theme(editor);
-    let library = client::component::library(editor);
-    client::layout::solve_with(
-        editor,
-        page,
-        Space::Fixed(PAGE.0, PAGE.1),
-        active,
-        &library,
-        &theme,
-    )
-    .into_iter()
-    .find(|rect| rect.node == node)
-    .map(|rect| (rect.w, rect.h))
+    rects(editor, active)
+        .into_iter()
+        .find(|rect| rect.node == node)
+        .map(|rect| (rect.w, rect.h))
 }
 
 /// Which breakpoint a width falls into, from `--breakpoint-*`.
@@ -144,6 +255,7 @@ pub(crate) fn scene(
     chrome_line: [f32; 4],
     atlas: &mut typeset::atlas::Atlas,
     marquee: Option<(f32, f32, f32, f32)>,
+    insertion: Option<(f32, f32, f32, f32)>,
 ) -> Scene {
     let theme = theme(editor);
     let mut scene = Scene::new();
@@ -225,8 +337,92 @@ pub(crate) fn scene(
             glyph: None,
         });
     }
+    // **Where the drop will land.** A reorder a person cannot see coming is
+    // one they have to try and undo; the line is what makes dragging a list
+    // into an edit rather than a guess.
+    if let Some((x, y, w, h)) = insertion {
+        scene.push(Node {
+            rect: [x, y, w, h],
+            radius: h.min(w) / 2.0,
+            fill: SELECTION_RING,
+            border_width: 0.0,
+            border: SELECTION_RING,
+            glyph: None,
+        });
+    }
     scene
 }
+
+/// The line that says where a drop will land, in canvas space.
+///
+/// Returned as a rectangle rather than drawn here so the hit test and the
+/// scene keep agreeing about geometry: this runs the same [`drop_target`] the
+/// drop itself runs, so the line cannot promise one place and the edit do
+/// another.
+#[must_use]
+pub(crate) fn insertion_line(
+    editor: &Editor,
+    active: Active,
+    x: f32,
+    y: f32,
+    dragged: NodeId,
+) -> Option<(f32, f32, f32, f32)> {
+    let (parent, place) = drop_target(editor, active, x, y, dragged)?;
+    let boxes = rects(editor, active);
+    let at = |node: NodeId| boxes.iter().find(|rect| rect.node == node).copied();
+    let theme = theme(editor);
+    let column = is_column(editor, parent, active, &theme);
+    let frame = at(parent)?;
+
+    // The edge the line sits on: before a child is that child's leading edge,
+    // after one is its trailing edge, and last is the parent's inside end.
+    let edge = match place {
+        client::Place::Before(node) => {
+            let rect = at(node)?;
+            if column {
+                rect.y + INSET
+            } else {
+                rect.x + INSET
+            }
+        }
+        client::Place::After(node) => {
+            let rect = at(node)?;
+            if column {
+                rect.y + INSET + rect.h
+            } else {
+                rect.x + INSET + rect.w
+            }
+        }
+        client::Place::First => {
+            if column {
+                frame.y + INSET
+            } else {
+                frame.x + INSET
+            }
+        }
+        client::Place::Last => {
+            let last = editor
+                .children(parent)
+                .into_iter()
+                .rfind(|child| *child != dragged)
+                .and_then(at);
+            match last {
+                Some(rect) if column => rect.y + INSET + rect.h,
+                Some(rect) => rect.x + INSET + rect.w,
+                None if column => frame.y + INSET,
+                None => frame.x + INSET,
+            }
+        }
+    };
+    Some(if column {
+        (frame.x + INSET, edge - LINE / 2.0, frame.w, LINE)
+    } else {
+        (edge - LINE / 2.0, frame.y + INSET, LINE, frame.h)
+    })
+}
+
+/// How thick the insertion line is drawn.
+const LINE: f32 = 2.0;
 
 /// Lay one run of text out as glyph quads, left to right along the baseline.
 ///
