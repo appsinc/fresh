@@ -57,11 +57,6 @@ path = "tests/live.rs"
 test = false
 
 [[test]]
-name = "team"
-path = "tests/team.rs"
-test = false
-
-[[test]]
 name = "feed"
 path = "tests/feed.rs"
 test = false
