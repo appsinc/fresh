@@ -140,4 +140,40 @@ mod tests {
             );
         }
     }
+
+    /// Every editor action a person can take has a tool too.
+    ///
+    /// **The same rule as the dashboard's, one screen along.** `AGENTS.md`
+    /// makes this mechanical rather than remembered: take the screen's
+    /// inventory of actions and name the tool for each, and a gap is a task
+    /// rather than a footnote. A capability that exists only behind a mouse is
+    /// one we have not shipped (D-020).
+    ///
+    /// Actions still missing a tool are listed here commented out, so the list
+    /// is the plan rather than only the score.
+    #[test]
+    fn every_editor_action_has_a_tool() {
+        const ACTIONS: [(&str, &str); 7] = [
+            ("read the document", "get_document"),
+            ("inspect a node", "get_node"),
+            ("read the theme", "get_tokens"),
+            ("change any property", "set_properties"),
+            ("draw a frame", "create_frame"),
+            ("write some text", "create_text"),
+            ("delete a layer", "remove_node"),
+        ];
+        // Not yet, and each is a line in `0013-editor-production.md`:
+        //   resize a node        -> resize_node       (1.2)
+        //   duplicate a layer    -> duplicate_node    (1.3)
+        //   group a selection    -> group_nodes       (1.3)
+        //   set a theme variable -> set_token         (2)
+        //   export a node        -> export_node       (2)
+        let names: Vec<&str> = all().iter().map(|t| t.name).collect();
+        for (action, tool) in ACTIONS {
+            assert!(
+                names.contains(&tool),
+                "a person can {action} and an agent cannot: `{tool}` is missing",
+            );
+        }
+    }
 }

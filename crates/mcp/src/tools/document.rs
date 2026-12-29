@@ -97,6 +97,30 @@ pub fn all() -> Vec<Tool> {
             }),
         },
         Tool {
+            name: "create_text",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Create a text layer under a parent. Takes the words; the tag and \
+                          the class are this tool's job. Use it rather than create_frame \
+                          with a tag: a node tagged anything else is not a text node, and \
+                          one with no words lays out at zero height.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "parent": { "type": "integer" },
+                    "text": { "type": "string" },
+                    "properties": {
+                        "type": "object",
+                        "description": "Extra properties, such as a class string.",
+                        "additionalProperties": { "type": "string" },
+                    },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["parent", "text"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
             name: "move_node",
             mutates: true,
             scope: Scope::Document,
@@ -143,6 +167,7 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         "get_tokens" => get_tokens(host),
         "set_properties" => set_properties(host, args),
         "create_frame" => create_frame(host, args),
+        "create_text" => create_text(host, args),
         "move_node" => move_node(host, args),
         "remove_node" => remove_node(host, args),
         // Unknown here is not unknown everywhere — `super::call` tries the
@@ -262,6 +287,47 @@ fn set_properties<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, Too
     }
 
     finish(host, ops, diff, args, json!({ "node": node }))
+}
+
+/// Create a text layer.
+///
+/// **A thin wrapper over [`create_frame`], and worth existing.** A text node is
+/// a node tagged `#text` carrying a `text` property, and getting either wrong
+/// produces something that is in the layer tree and invisible on the canvas:
+/// the wrong tag draws a frame glyph on a layer calling itself text, and no
+/// content lays out at zero height. Both of those are mistakes I made by hand
+/// before this tool existed, which is the argument for encoding them once.
+fn create_text<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolError> {
+    let text = args
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or(ToolError::BadParameter {
+            parameter: "text",
+            expected: "the words the layer says",
+            got: "nothing".to_owned(),
+        })?;
+
+    let mut properties = args
+        .get("properties")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    properties.insert("tag".to_owned(), Value::String("#text".to_owned()));
+    properties.insert("text".to_owned(), Value::String(text.to_owned()));
+    properties
+        .entry("prop:name".to_owned())
+        .or_insert_with(|| Value::String("Text".to_owned()));
+    // A colour, so the words are not painted the shade of the box behind them.
+    properties
+        .entry("class".to_owned())
+        .or_insert_with(|| Value::String("text-ink".to_owned()));
+
+    let mut forwarded = args.clone();
+    if let Some(object) = forwarded.as_object_mut() {
+        object.insert("properties".to_owned(), Value::Object(properties));
+        object.remove("text");
+    }
+    create_frame(host, &forwarded)
 }
 
 fn create_frame<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolError> {

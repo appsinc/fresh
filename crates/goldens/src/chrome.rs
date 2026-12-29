@@ -121,7 +121,12 @@ pub fn render(
 /// Only what Chrome actually emits: 8-bit RGB or RGBA, non-interlaced, with
 /// deflate-compressed IDAT and per-row filters. Anything else is rejected
 /// loudly rather than guessed at.
-fn decode_png(bytes: &[u8]) -> Result<Image, String> {
+/// Decode a PNG into an [`Image`].
+///
+/// Shared rather than private to this module: a committed reference image is
+/// read back exactly the way a browser capture is, and two decoders would be
+/// two things that can disagree.
+pub fn decode_png(bytes: &[u8]) -> Result<Image, String> {
     if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
         return Err("not a PNG".to_owned());
     }

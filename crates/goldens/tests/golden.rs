@@ -235,3 +235,74 @@ fn the_png_encoder_round_trips_through_chrome() {
         difference.worst_at,
     );
 }
+
+/// Text renders, and keeps rendering the same way.
+///
+/// **A stability golden, and the reason is worth stating.** Every other case
+/// here is pixel-diffed against real Chrome, which is the rule for the exact
+/// path. Glyph coverage cannot be: hinting, gamma and subpixel positioning
+/// differ by rasterizer, and a tolerance loose enough to pass text would be
+/// loose enough to pass a wrong colour. What a browser *can* settle about text
+/// is where it sits and how wide it is, and that is measurement, checked in
+/// `crates/client` against the same font.
+///
+/// The reference was generated once and looked at: `AGENTS.md` is explicit
+/// that a capture nobody has looked at is evidence something is there and no
+/// evidence it is right.
+#[test]
+fn text_renders_and_keeps_rendering_the_same_way() {
+    let gpu = offscreen::gpu().expect("a GPU");
+    let (scene, atlas, width, height) = scene::text_case();
+
+    let ours = offscreen::render_with(
+        &gpu,
+        &scene,
+        width,
+        height,
+        scene::srgb_to_rgba(0xFFFFFF),
+        Some(&atlas),
+    )
+    .expect("rendering the text case");
+
+    let dir = artifact_dir("text");
+    std::fs::create_dir_all(&dir).expect("an artifact directory");
+    let path = std::path::Path::new("tests/reference/text.png");
+
+    // The ink is dark on white, so a pixel well below mid grey is a glyph.
+    let inked = ours
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[0] < 128 && p[3] > 128)
+        .count();
+    assert!(
+        inked > 200,
+        "the word is actually drawn: {inked} inked pixels",
+    );
+    assert!(
+        inked < (width * height / 3) as usize,
+        "and it is a word, not a filled box: {inked} inked pixels",
+    );
+
+    if !path.exists() {
+        std::fs::write(path, ours.to_png()).expect("writes");
+        panic!(
+            "no reference yet; wrote one to {}. Look at it, then run again.",
+            path.display(),
+        );
+    }
+
+    let reference =
+        chrome::decode_png(&std::fs::read(path).expect("the reference")).expect("decodes");
+    let difference = compare(&ours, &reference, TOLERANCE);
+    if difference.differing > 0 {
+        let out = dir.join("actual.png");
+        std::fs::write(&out, ours.to_png()).expect("writes");
+        panic!(
+            "the rasterizer changed: {} pixels differ. New render at {}",
+            difference.differing,
+            out.display(),
+        );
+    }
+}

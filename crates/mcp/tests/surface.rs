@@ -546,3 +546,40 @@ fn an_unknown_tool_is_treated_as_mutating() {
     assert!(mcp::tools::mutates("something_added_later"));
     assert!(!mcp::tools::mutates("get_document"));
 }
+
+/// `create_text` makes a node the canvas can actually draw.
+///
+/// **The two things it encodes are the two I got wrong by hand**: a node
+/// tagged anything but `#text` is not a text node, and one with no words lays
+/// out at zero height. Both produce a layer in the tree and nothing on screen.
+#[test]
+fn create_text_makes_a_drawable_text_node() {
+    for (name, host) in hosts() {
+        let mut server = Server::new(host);
+        let node = call(
+            &mut server,
+            "create_text",
+            json!({ "parent": 0, "text": "Order summary" }),
+        )["node"]
+            .as_u64()
+            .expect("an id");
+
+        let shown = call(&mut server, "get_node", json!({ "node": node }));
+        let props = &shown["properties"];
+        assert_eq!(props["tag"], json!("#text"), "{name}: tagged as text");
+        assert_eq!(
+            props["text"],
+            json!("Order summary"),
+            "{name}: carrying its words",
+        );
+        assert_eq!(
+            props["prop:name"],
+            json!("Text"),
+            "{name}: named, so the rail has something to show",
+        );
+        assert!(
+            props["class"].as_str().is_some_and(|c| c.contains("text-")),
+            "{name}: coloured, so the words are not the shade of the box behind them",
+        );
+    }
+}

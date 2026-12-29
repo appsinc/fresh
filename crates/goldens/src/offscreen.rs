@@ -86,6 +86,22 @@ pub fn render(
     height: u32,
     background: [f32; 4],
 ) -> Result<Image, String> {
+    render_with(gpu_ctx, scene, width, height, background, None)
+}
+
+/// [`render`], with a glyph atlas for a scene that contains text.
+///
+/// **Separate rather than always required**, because almost every case is
+/// rectangles and an atlas argument on all of them would be noise in the one
+/// place a golden should be plain.
+pub fn render_with(
+    gpu_ctx: &Gpu,
+    scene: &Scene,
+    width: u32,
+    height: u32,
+    background: [f32; 4],
+    atlas: Option<&typeset::atlas::Atlas>,
+) -> Result<Image, String> {
     let Gpu { device, queue, .. } = gpu_ctx;
 
     let texture = device.create_texture(&gpu::TextureDescriptor {
@@ -107,6 +123,9 @@ pub fn render(
     let mut renderer = Renderer::new(device);
     let instances: Vec<_> = scene.nodes().iter().map(canvas::Node::instance).collect();
     renderer.upload(device, queue, &instances);
+    if let Some(atlas) = atlas {
+        renderer.upload_glyphs(queue, atlas);
+    }
 
     // The whole texture, one canvas unit per pixel, no pan or zoom: a golden
     // compares painting, and a transform would add a second thing to be wrong.

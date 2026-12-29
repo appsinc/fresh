@@ -186,3 +186,45 @@ pub fn cases() -> Vec<Case> {
         },
     ]
 }
+
+/// A line of text, as a scene and as the atlas it needs.
+///
+/// **Our own render, not a comparison with Chrome.** Every other case here is
+/// pixel-diffed against a browser, which is the rule for the exact path. Glyph
+/// coverage cannot be: hinting, gamma and subpixel positioning differ by
+/// rasterizer, and a tolerance loose enough to let text through would be loose
+/// enough to let a wrong colour through too. What *can* be compared with a
+/// browser is where the text sits and how wide it is, which is measurement,
+/// and that is checked in `crates/client`.
+///
+/// So this is a stability golden: it catches the rasterizer silently changing,
+/// which is the risk a committed reference is actually for.
+#[must_use]
+pub fn text_case() -> (Scene, typeset::atlas::Atlas, u32, u32) {
+    const SIZE: f32 = 32.0;
+    const AT: (f32, f32) = (12.0, 48.0);
+
+    let mut atlas = typeset::atlas::Atlas::new();
+    let mut scene = Scene::new();
+    let font = typeset::face_of(typeset::Face::Regular).expect("the face parses");
+    let cmap = font.cmap().expect("a cmap");
+
+    let mut pen = AT.0;
+    for ch in "Handgloves".chars() {
+        let Some(gid) = cmap.map_codepoint(ch as u32) else {
+            continue;
+        };
+        if let Some(p) = atlas.glyph(typeset::Face::Regular, SIZE, gid.0) {
+            scene.push(Node {
+                rect: [pen + p.left, AT.1 - p.top, p.size[0], p.size[1]],
+                radius: 0.0,
+                fill: srgb_to_rgba(0x11181C),
+                border_width: 0.0,
+                border: [0.0; 4],
+                glyph: Some(p.uv),
+            });
+        }
+        pen += font.advance_width(gid, Some(SIZE), &[]).unwrap_or(0.0);
+    }
+    (scene, atlas, 256, 64)
+}
