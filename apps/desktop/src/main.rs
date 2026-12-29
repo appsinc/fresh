@@ -19,6 +19,7 @@ mod canvas_view;
 mod document;
 mod document_scene;
 mod edit;
+mod export;
 mod frame;
 mod home;
 mod input;
@@ -357,6 +358,10 @@ struct State {
     rail_tab: RailTab,
     /// What the components library's search field holds.
     component_filter: rune::TextEdit,
+    /// The export scale the inspector's Export section has chosen (D-34).
+    export_scale: u8,
+    /// What the last export did, shown in the status strip.
+    export_status: Option<String>,
     /// Whether the in-file search field is shown (D-28). `⌘F` opens it.
     find_open: bool,
     /// What it holds. Text present = results replace the Design panel.
@@ -516,6 +521,8 @@ impl Default for State {
             guides: (None, None),
             rail_tab: RailTab::Design,
             component_filter: rune::TextEdit::default(),
+            export_scale: 1,
+            export_status: None,
             find_open: false,
             find_field: rune::TextEdit::default(),
             find_searched: String::new(),

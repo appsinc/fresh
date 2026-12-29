@@ -527,6 +527,8 @@ pub(crate) struct Live<'a> {
     /// D-30's Typography section, prebuilt. Empty unless a text node is
     /// selected.
     pub typography: Vec<El>,
+    /// The export scale the inspector shows (D-34).
+    pub export_scale: u8,
 }
 
 pub(crate) fn live(v: Live<'_>) -> El {
@@ -553,6 +555,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         search_body,
         find,
         typography,
+        export_scale,
     } = v;
     col()
         .key("live")
@@ -617,7 +620,14 @@ pub(crate) fn live(v: Live<'_>) -> El {
                 })
                 .child(live_canvas(p, dock, tree::rows(editor).is_empty()))
                 .child(super::inspector_panel::live_inspector_full(
-                    p, editor, field, active, zoom, renaming, typography,
+                    p,
+                    editor,
+                    field,
+                    active,
+                    zoom,
+                    renaming,
+                    typography,
+                    export_scale,
                 )),
         )
         .child(ui::chrome::status_bar(p, status))

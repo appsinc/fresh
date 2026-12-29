@@ -16,22 +16,14 @@
 use goldens::image::{Image, compare};
 use goldens::{chrome, offscreen, scene};
 
-/// Per-channel allowance, and **a measurement rather than a guess**.
+/// How far one channel may drift between our renderer and Chrome.
 ///
-/// `canvas.wgsl` converts sRGB to linear with `pow(c, 2.2)`, which is an
-/// approximation of the piecewise sRGB transform rather than the transform.
-/// Swept over all 256 input values against the exact curve, the approximation
-/// is wrong by at most **9/255**, worst in the dark end (`0x0F` arrives as
-/// `0x06`). The goldens measured exactly that: `#2563EB` arrives as `#2063EC`
-/// and `#FF2121` as `#FF1B1B`, both predicted to the byte.
-///
-/// So this is the cost of a known, filed defect — see `0038-srgb-exact` — not
-/// a fudge factor for an unknown one. It still catches the class that actually
-/// shipped: the de-gamma bug moved a channel by more than `0x40`.
-///
-/// **Tighten this to 2 when the shader uses the exact transform.** A tolerance
-/// that outlives its reason becomes a place for the next bug to hide.
-const TOLERANCE: u8 = 9;
+/// **Two steps, for rounding at edges**, now that the shader decodes with
+/// the exact piecewise sRGB transform (`0038-srgb-exact`). It was 9 while
+/// the decode was `pow(2.2)`, with the divergence predicted to the byte;
+/// that reason is gone, and a tolerance that outlives its reason becomes a
+/// place for the next bug to hide.
+const TOLERANCE: u8 = 2;
 
 /// The share of pixels allowed to differ by more than [`TOLERANCE`].
 ///
@@ -138,45 +130,19 @@ fn a_flat_fill_is_not_de_gammaed_on_its_way_to_the_target() {
     let y = (rect.y + rect.h / 2.0) as u32;
     let [r, g, b, _] = image.at(x, y);
 
-    // What the shader produces today: `pow(c, 2.2)` instead of the exact sRGB
-    // transform, which costs at most 9/255 and lands `#2563EB` on `#2063EC`.
-    // Pinned rather than rounded away, so the day somebody fixes the shader
-    // (`0038-srgb-exact`) this test tells them to tighten it rather than
-    // silently accepting either answer.
-    const MEASURED: [u8; 3] = [0x20, 0x63, 0xEC];
+    // **Exact, since the shader took the piecewise sRGB transform**
+    // (`0038-srgb-exact`). It measured #2063EC for a week while the decode
+    // was `pow(2.2)`; the dark end was worse — #18181B exported as #111114,
+    // a designer's token altered on its way into their own repository. If
+    // this is off by even one step the transform regressed; if it is
+    // #0420D5 the de-gamma bug is back (D-065).
     const INTENDED: [u8; 3] = [0x25, 0x63, 0xEB];
-
     let got = [r, g, b];
-    for c in 0..3 {
-        assert!(
-            got[c].abs_diff(MEASURED[c]) <= 1,
-            "a #2563EB fill reached the target as #{:02X}{:02X}{:02X}, \
-             where this renderer has measured #2063EC. \
-             If it is now #{:02X}{:02X}{:02X} the shader was fixed — tighten \
-             this test and TOLERANCE. If it is #0420D5 the de-gamma bug is \
-             back (D-065).",
-            got[0],
-            got[1],
-            got[2],
-            INTENDED[0],
-            INTENDED[1],
-            INTENDED[2],
-        );
-    }
-
-    // And the bound that matters regardless of which transform is in use: a
-    // de-gamma takes the red channel from 0x25 to 0x04 and the blue from 0xEB
-    // to 0xD5. Nothing within 9/255 of the intended colour can do that.
-    for c in 0..3 {
-        assert!(
-            got[c].abs_diff(INTENDED[c]) <= TOLERANCE,
-            "#{:02X}{:02X}{:02X} is more than {TOLERANCE}/255 from #2563EB — \
-             that is a colour-space bug, not rounding.",
-            got[0],
-            got[1],
-            got[2],
-        );
-    }
+    assert_eq!(
+        got, INTENDED,
+        "a #2563EB fill must reach the target unchanged; got #{:02X}{:02X}{:02X}",
+        got[0], got[1], got[2],
+    );
 }
 
 #[test]

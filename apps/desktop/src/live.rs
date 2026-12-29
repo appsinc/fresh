@@ -129,10 +129,17 @@ fn status<'a>(
     ui::chrome::Status {
         tone,
         sync,
-        // **The trouble line wins.** A landing that failed leaves the person
-        // on a local document with no account behind it, and a strip that said
-        // only "Saved" would be a screen quietly pretending everything worked.
-        saved: s.trouble.as_deref().unwrap_or_else(|| saved_label(s)),
+        // **The trouble line wins**, then the last export, then the save
+        // age. A landing that failed leaves the person on a local document
+        // with no account behind it, and a strip that said only "Saved"
+        // would be a screen quietly pretending everything worked. The export
+        // line is here because a file written with no acknowledgement reads
+        // as a button that did nothing.
+        saved: s
+            .trouble
+            .as_deref()
+            .or(s.export_status.as_deref())
+            .unwrap_or_else(|| saved_label(s)),
         breakpoint,
         size,
         agent: s.mcp_http,
@@ -213,6 +220,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             },
             find: s.find_open.then(|| s.find_field.clone()),
             typography: screens::typography_panel::section(s, p),
+            export_scale: s.export_scale,
         }))
         // **Over the editor, the way it goes over the dashboard.** `⌘/` is
         // meant to answer "what was that key" at any moment; a reference that
@@ -297,6 +305,10 @@ mod typography_tests;
 #[cfg(test)]
 #[path = "instance_tests.rs"]
 mod instance_tests;
+
+#[cfg(test)]
+#[path = "export_tests.rs"]
+mod export_tests;
 
 #[cfg(test)]
 #[path = "layer_tests.rs"]

@@ -474,7 +474,7 @@ fn guide(rect: [f32; 4]) -> Node {
 /// **The pen advances by the font's advance width**, which is where the next
 /// character starts; stepping by the inked box instead crowds every pair of
 /// letters by a fraction that compounds across a word.
-fn glyphs(
+pub(crate) fn glyphs(
     scene: &mut Scene,
     atlas: &mut typeset::atlas::Atlas,
     run: &client::layout::TextRun,

@@ -30,6 +30,8 @@ extern crate alloc;
 /// Measuring what an interaction costs us, against the budgets in
 /// `0005-canvas-renderer.md`.
 pub mod bench;
+pub mod image;
+pub mod offscreen;
 /// The presentation half: input to the drawable actually reaching the screen.
 pub mod photon;
 mod render;

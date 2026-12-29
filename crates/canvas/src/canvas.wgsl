@@ -84,6 +84,18 @@ fn rounded_box(local: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
 }
 
+// The exact piecewise sRGB EOTF, not `pow(2.2)`.
+//
+// The approximation was wrong by up to 9/255, and worst in the dark end:
+// `#18181B` reached an export as `#111114`, which is a designer's token
+// altered on its way into their own repository. The hardware encodes with
+// the exact curve, so the decode has to match it (`0038-srgb-exact`).
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let lo = c / 12.92;
+    let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
 @fragment
 fn fs(in: Out) -> @location(0) vec4<f32> {
     // **A glyph is the same quad with its coverage sampled rather than
@@ -98,7 +110,7 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
         }
         let glyph_rgb = select(
             in.fill.rgb,
-            pow(in.fill.rgb, vec3<f32>(2.2)),
+            srgb_to_linear(in.fill.rgb),
             view.flags.x > 0.5,
         );
         return vec4<f32>(glyph_rgb, in.fill.a * coverage);
@@ -133,6 +145,6 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     // on near-black, and it is exactly a de-gamma everywhere else: a measured
     // `#2563EB` came back `#0420D5` in a `--snap` capture, while Rune's own
     // chrome in the same image was pixel-exact.
-    let rgb = select(colour.rgb, pow(colour.rgb, vec3<f32>(2.2)), view.flags.x > 0.5);
+    let rgb = select(colour.rgb, srgb_to_linear(colour.rgb), view.flags.x > 0.5);
     return vec4<f32>(rgb, colour.a * coverage);
 }

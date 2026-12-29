@@ -48,7 +48,7 @@ pub(super) fn live_inspector_renaming(
     zoom: f32,
     renaming: Option<(crdt::NodeId, &rune::TextEdit)>,
 ) -> El {
-    live_inspector_full(p, editor, field, active, zoom, renaming, Vec::new())
+    live_inspector_full(p, editor, field, active, zoom, renaming, Vec::new(), 1)
 }
 
 /// The full inspector, with the Typography section prebuilt by the caller.
@@ -63,6 +63,7 @@ pub(super) fn live_inspector_full(
     zoom: f32,
     renaming: Option<(crdt::NodeId, &rune::TextEdit)>,
     typography: Vec<El>,
+    export_scale: u8,
 ) -> El {
     let Some(node) = editor.selection().key() else {
         return page_inspector(p, editor, active, zoom);
@@ -134,6 +135,9 @@ pub(super) fn live_inspector_full(
         // real, it is what the fills above resolve against, and `V` cycles it.
         prop_header("th-h", "Theme", None, p),
         theme_swatches(p, editor, active),
+        inspector_rule("r-th", p),
+        prop_header("ex-h", "Export", None, p),
+        export_group(p, &name, export_scale),
     ];
     // Variants belong to an instance and nothing else, so the section is absent
     // rather than empty when the selection is a frame.
@@ -194,6 +198,71 @@ fn page_inspector(p: Palette, editor: &Editor, active: doc::Active, zoom: f32) -
 fn stepper(key: &str, field: &ui::control::NumField<'_>, which: Field, p: Palette) -> El {
     ui::control::num_field(key, field, p)
         .on_press(move |st: &mut crate::State| st.step_layout(which, true))
+}
+
+/// D-34's Export row: scale, format, and the button that writes the file.
+///
+/// One row rather than the artboard's list of three: v1 renders PNG and
+/// nothing else, and a format dropdown with one entry plus an SVG row that
+/// cannot run would be two dead controls dressed as settings. The scale menu
+/// is real; the button asks where to save and rasterises the real node.
+fn export_group(p: Palette, name: &str, scale: u8) -> El {
+    use ui::control::{Emphasis, NumField, button, num_field};
+    let label = format!("Export {name}");
+    col()
+        .key("export")
+        .w_full()
+        .px(space::S5)
+        .pb(space::S5)
+        .gap(space::S3)
+        .child(
+            row()
+                .key("ex-row")
+                .w_full()
+                .gap(space::S2)
+                .child(
+                    num_field(
+                        "ex-scale",
+                        &NumField {
+                            value: match scale {
+                                2 => "2x",
+                                3 => "3x",
+                                _ => "1x",
+                            },
+                            dropdown: true,
+                            ..NumField::default()
+                        },
+                        p,
+                    )
+                    .on_press(|_st: &mut crate::State, tx: &mut rune::Tx| {
+                        let menu =
+                            rune::PopupMenu::picker([("1", "1x"), ("2", "2x"), ("3", "3x")], "");
+                        tx.popup_menu(menu, "ex-scale", |st: &mut crate::State, picked, _| {
+                            if let Some(value) = picked.and_then(|v| v.parse::<u8>().ok()) {
+                                st.export_scale = value;
+                                st.edits += 1;
+                            }
+                        });
+                    })
+                    .grow(1.0),
+                )
+                .child(
+                    num_field(
+                        "ex-format",
+                        &NumField {
+                            value: "PNG",
+                            ..NumField::default()
+                        },
+                        p,
+                    )
+                    .grow(1.0),
+                ),
+        )
+        .child(
+            button("ex-go", &label, Emphasis::Secondary, p)
+                .w_full()
+                .on_press(|st: &mut crate::State, tx: &mut rune::Tx| st.export_selection(tx)),
+        )
 }
 
 /// A 1px rule between property groups.
