@@ -52,6 +52,12 @@ impl State {
         let node = self.doc.editor.selection().key()?;
         let theme = crate::document::theme(&self.doc.editor);
         let library = client::component::library(&self.doc.editor);
-        client::layout::text_of(&self.doc.editor, node, self.active(), &library, &theme)
+        client::layout::text_of(
+            &self.doc.editor,
+            node,
+            self.selection_active(),
+            &library,
+            &theme,
+        )
     }
 }

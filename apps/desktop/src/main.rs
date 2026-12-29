@@ -13,6 +13,7 @@ mod align;
 mod api;
 mod auth;
 mod brand;
+mod breakpoint;
 mod canvas_host;
 #[path = "canvas_view.rs"]
 mod canvas_view;
@@ -552,6 +553,10 @@ impl State {
     pub(crate) const fn active(&self) -> doc::Active {
         doc::Active {
             dark: self.mode_dark,
+            // Base here, always: each top-level frame is its own viewport,
+            // so the breakpoint in force is derived per frame from its width
+            // during the solve (D-35), never set globally.
+            breakpoint: doc::resolve::Breakpoint::Base,
         }
     }
 

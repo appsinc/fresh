@@ -46,6 +46,12 @@ pub struct Rect {
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    /// The variants in force where this node sits (D-35): a frame is its own
+    /// viewport, so a node inside a 768-wide frame resolves `md:` and a node
+    /// inside a 390-wide one does not. Carried on the rect because paint runs
+    /// long after the solve, and recomputing it there would be a second
+    /// opinion about the same fact.
+    pub active: Active,
 }
 
 /// What space a frame is being laid out into.
@@ -135,7 +141,7 @@ pub fn solve_with(
     let runs: Vec<Option<TextRun>> = nodes
         .iter()
         .map(|flat| {
-            let classes = classes_with(editor, flat.node, active, library, theme);
+            let classes = classes_with(editor, flat.node, flat.active, library, theme);
             text_run(editor, flat.node, &classes, theme)
         })
         .collect();
@@ -218,6 +224,7 @@ pub fn solve_with(
             y: oy + box_layout.y,
             w: box_layout.w,
             h: box_layout.h,
+            active: node.active,
         });
     }
     out
@@ -354,6 +361,9 @@ struct Flat {
     /// `Fill` lowers differently along it and across it, and a `style()` that
     /// could not see it got that wrong in a way only the render showed.
     parent_axis: Axis,
+    /// The variants in force here: the enclosing frame's breakpoint rides
+    /// down the subtree (D-35).
+    active: Active,
 }
 
 fn flatten(
@@ -366,6 +376,23 @@ fn flatten(
     theme: &Theme,
     out: &mut Vec<Flat>,
 ) {
+    // **A top-level frame is its own viewport (D-35).** Its width decides
+    // which breakpoint variants are in force for it and everything inside it,
+    // exactly as a browser window's width does. The width is read at the
+    // incoming breakpoint, because a frame's own size cannot depend on the
+    // breakpoint that size produces.
+    let active = if parent == 0 {
+        let base = classes_with(editor, node, active, library, theme);
+        match Layout::read(&base, parent_axis, theme).width {
+            doc::layout::Sizing::Fixed(width) => Active {
+                breakpoint: doc::resolve::Breakpoint::at_width(width),
+                ..active
+            },
+            _ => active,
+        }
+    } else {
+        active
+    };
     let classes = classes_with(editor, node, active, library, theme);
     // **`hidden` is `display: none`**: the node and its whole subtree leave
     // the flow, siblings close over the gap, and — because the hit test runs
@@ -388,6 +415,7 @@ fn flatten(
         parent,
         layout,
         parent_axis,
+        active,
     });
     for child in editor.children(node) {
         flatten(editor, child, index, axis, active, library, theme, out);

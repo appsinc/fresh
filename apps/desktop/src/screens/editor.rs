@@ -630,5 +630,19 @@ pub(crate) fn live(v: Live<'_>) -> El {
                     export_scale,
                 )),
         )
-        .child(ui::chrome::status_bar(p, status))
+        .child(ui::chrome::status_bar_with(p, status, {
+            // **The chips are a control here (D-35).** Each one resizes the
+            // frame being previewed to its device width, and the lit chip is
+            // still the readout of the width that frame actually has — so a
+            // click whose resize failed (no frame) lights nothing new.
+            let chips = ["sm", "md", "lg"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, label)| {
+                    ui::chrome::breakpoint_chip(label, i == status.breakpoint, p)
+                        .on_press(move |st: &mut crate::State| st.choose_breakpoint(i))
+                })
+                .collect();
+            ui::chrome::breakpoint_pill(chips, p)
+        }))
 }

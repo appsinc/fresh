@@ -303,3 +303,43 @@ fn renaming_a_token_rewrites_component_sources() {
         "other tokens in the source stay: {source}",
     );
 }
+
+/// A top-level frame is its own viewport (D-35): its width decides which
+/// breakpoint variants are in force for everything inside it.
+#[test]
+fn a_frame_is_its_own_viewport() {
+    use doc::resolve::Breakpoint;
+    let mut editor = seeded();
+    let desktop = add(&mut editor, ROOT, "flex w-[1440px] h-[400px] bg-page");
+    let wide_child = add(&mut editor, desktop, "w-4 h-4 bg-page md:bg-brand");
+    let mobile = add(&mut editor, ROOT, "flex w-[390px] h-[400px] bg-page");
+    let narrow_child = add(&mut editor, mobile, "w-4 h-4 bg-page md:bg-brand");
+    let theme = theme::of(&editor);
+
+    let rects = solve(&editor, ROOT, Space::Content, Active::light(), &theme);
+    let active_of = |node| {
+        rects
+            .iter()
+            .find(|r| r.node == node)
+            .expect("solved")
+            .active
+    };
+    assert_eq!(active_of(wide_child).breakpoint, Breakpoint::Lg);
+    assert_eq!(active_of(narrow_child).breakpoint, Breakpoint::Base);
+
+    // And the paint follows: the same class string, two different fills,
+    // because the two frames are two different viewports.
+    let library = doc::jsx::Library::new();
+    let wide_fill = paint::fill_with(&editor, wide_child, active_of(wide_child), &library, &theme);
+    let narrow_fill = paint::fill_with(
+        &editor,
+        narrow_child,
+        active_of(narrow_child),
+        &library,
+        &theme,
+    );
+    assert_ne!(
+        wide_fill, narrow_fill,
+        "md:bg-brand applies at 1440 and not at 390",
+    );
+}

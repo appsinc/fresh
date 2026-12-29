@@ -291,7 +291,7 @@ pub(crate) fn scene(
         scene.push(Node {
             rect: [rect.x + INSET, rect.y + INSET, rect.w, rect.h],
             radius: 4.0,
-            fill: client::paint::fill_with(editor, rect.node, active, &library, &theme),
+            fill: client::paint::fill_with(editor, rect.node, rect.active, &library, &theme),
             // The selected node gets a ring, which is the only thing on the
             // canvas that follows the *editor* rather than the artwork.
             border_width: if selected {
@@ -311,7 +311,8 @@ pub(crate) fn scene(
             glyph: None,
         });
         // The node's text, laid out along its own box.
-        if let Some(run) = client::layout::text_of(editor, rect.node, active, &library, &theme) {
+        if let Some(run) = client::layout::text_of(editor, rect.node, rect.active, &library, &theme)
+        {
             glyphs(
                 &mut scene,
                 atlas,
@@ -319,7 +320,7 @@ pub(crate) fn scene(
                 rect.x + INSET,
                 rect.y + INSET,
                 rect.w,
-                client::paint::text_colour(editor, rect.node, active, &library, &theme),
+                client::paint::text_colour(editor, rect.node, rect.active, &library, &theme),
             );
         }
         // **Handles on one selection only.** Eight grips around each of five

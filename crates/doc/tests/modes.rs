@@ -174,3 +174,49 @@ fn an_edited_class_list_serialises_in_canonical_order() {
     let (again, _) = parse(&once, &theme);
     assert_eq!(once, again.text(), "serialising must be a fixed point");
 }
+
+/// Breakpoints are min-width: at `lg`, every smaller one applies too (D-35).
+#[test]
+fn a_breakpoint_puts_everything_below_it_in_force() {
+    let at = |breakpoint| Active {
+        breakpoint,
+        ..Active::light()
+    };
+    use doc::resolve::Breakpoint;
+
+    let base = applied("bg-page md:bg-ink", &at(Breakpoint::Base));
+    assert!(base.contains(&"bg-page".to_string()), "{base:?}");
+    assert!(!base.iter().any(|c| c.contains("md:")), "{base:?}");
+
+    let md = applied("bg-page md:bg-ink", &at(Breakpoint::Md));
+    assert!(md.contains(&"bg-ink".to_string()), "{md:?}");
+    assert!(!md.contains(&"bg-page".to_string()), "{md:?}");
+
+    // `sm:` is in force at `md` too — min-width, not an exact match.
+    let sm_at_md = applied("bg-page sm:bg-ink", &at(Breakpoint::Md));
+    assert!(sm_at_md.contains(&"bg-ink".to_string()), "{sm_at_md:?}");
+}
+
+/// At `lg`, `md:` beats `sm:` wherever the author wrote them, because the
+/// stylesheet Tailwind generates orders breakpoints ascending.
+#[test]
+fn the_wider_breakpoint_wins_regardless_of_author_order() {
+    let lg = Active {
+        breakpoint: doc::resolve::Breakpoint::Lg,
+        ..Active::light()
+    };
+    let classes = applied("md:bg-ink sm:bg-page", &lg);
+    assert!(classes.contains(&"bg-ink".to_string()), "{classes:?}");
+    assert!(!classes.contains(&"bg-page".to_string()), "{classes:?}");
+}
+
+/// A width maps to the breakpoint its media query satisfies.
+#[test]
+fn a_width_falls_into_its_breakpoint() {
+    use doc::resolve::Breakpoint;
+    assert_eq!(Breakpoint::at_width(390.0), Breakpoint::Base);
+    assert_eq!(Breakpoint::at_width(640.0), Breakpoint::Sm);
+    assert_eq!(Breakpoint::at_width(768.0), Breakpoint::Md);
+    assert_eq!(Breakpoint::at_width(1024.0), Breakpoint::Lg);
+    assert_eq!(Breakpoint::at_width(1440.0), Breakpoint::Lg);
+}

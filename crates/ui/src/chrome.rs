@@ -221,34 +221,48 @@ pub struct Status<'a> {
     pub agent: bool,
 }
 
-/// The three breakpoint chips, as one pill.
-fn breakpoints(p: Palette, active: usize) -> El {
-    let mut group = row()
+/// One breakpoint chip. Public so the live editor can bind a press to it;
+/// the static screens compose the same chip into a dimmed readout.
+#[must_use]
+pub fn breakpoint_chip(label: &'static str, on: bool, p: Palette) -> El {
+    row()
+        .key(label)
+        .center()
+        .h(18.0)
+        .px(space::S4)
+        .radius(radius::CONTROL)
+        .fill(if on { c(p.accent) } else { clear() })
+        .child(
+            text(label)
+                .font(crate::control::chip_style())
+                .color(c(if on { p.on_accent } else { p.text_faint })),
+        )
+}
+
+/// The pill the chips sit in.
+#[must_use]
+pub fn breakpoint_pill(chips: Vec<El>, p: Palette) -> El {
+    row()
         .key("bp")
         .center_y()
         .gap(space::S1)
         .px(space::S1)
         .py(space::S1)
         .radius(radius::CONTROL)
-        .fill(c(p.well));
-    for (i, label) in ["sm", "md", "lg"].into_iter().enumerate() {
-        let on = i == active;
-        group = group.child(
-            row()
-                .key(label)
-                .center()
-                .h(18.0)
-                .px(space::S4)
-                .radius(radius::CONTROL)
-                .fill(if on { c(p.accent) } else { clear() })
-                .child(
-                    text(label)
-                        .font(crate::control::chip_style())
-                        .color(c(if on { p.on_accent } else { p.text_faint })),
-                ),
-        );
-    }
-    group
+        .fill(c(p.well))
+        .children(chips)
+}
+
+/// The three breakpoint chips, as one pill.
+fn breakpoints(p: Palette, active: usize) -> El {
+    breakpoint_pill(
+        ["sm", "md", "lg"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, label)| breakpoint_chip(label, i == active, p))
+            .collect(),
+        p,
+    )
 }
 
 /// D-16's bottom strip: what is saved, where, how wide, and who is attached.
@@ -259,6 +273,17 @@ fn breakpoints(p: Palette, active: usize) -> El {
 /// everybody else that something is green.
 #[must_use]
 pub fn status_bar(p: Palette, st: &Status<'_>) -> El {
+    // **A readout, and dimmed to say so**, for the static screens: their
+    // chips report a drawn state and a chip that took a click and changed
+    // nothing would be worse than one that plainly cannot.
+    status_bar_with(p, st, unbuilt(breakpoints(p, st.breakpoint)))
+}
+
+/// [`status_bar`] with the breakpoint chips supplied by the caller — the live
+/// editor binds a press to each one (D-35), which this crate cannot do for it
+/// because the handlers close over the app's own state.
+#[must_use]
+pub fn status_bar_with(p: Palette, st: &Status<'_>, chips: El) -> El {
     let rule = |k: &str| el().key(k).size(1.0, 12.0).fill(c(p.line));
     let mut bar = row()
         .key("status")
@@ -281,11 +306,7 @@ pub fn status_bar(p: Palette, st: &Status<'_>) -> El {
         // Two growing spacers, which is what centres the chips in the bar
         // rather than between its neighbours.
         .child(row().key("sp1").grow(1.0))
-        // **A readout, and dimmed to say so.** `doc::resolve` does not apply
-        // breakpoint variants yet (D-35), so the lit chip reports the
-        // breakpoint the selection already sits at. A chip that took a click
-        // and changed nothing would be worse than one that plainly cannot.
-        .child(crate::chrome::unbuilt(breakpoints(p, st.breakpoint)))
+        .child(chips)
         .child(row().key("sp2").grow(1.0))
         .child(
             text(st.size)

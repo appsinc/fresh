@@ -653,3 +653,39 @@ fn a_marquee_moves_the_scene_generation_as_it_sweeps() {
         "the rectangle changes every frame of a sweep, so the scene must too",
     );
 }
+
+/// D-35's chips resize the previewed frame to the chip's device width, and
+/// the breakpoint in force follows from that width rather than from the chip.
+#[test]
+fn a_breakpoint_chip_resizes_the_previewed_frame() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+
+    s.choose_breakpoint(1);
+    let class = s
+        .doc
+        .editor
+        .document()
+        .get(frame, client::layout::CLASS)
+        .expect("a class");
+    assert!(class.contains("w-[768px]"), "md resizes to 768: {class}");
+
+    // The readout lights the chip the width now falls into.
+    assert_eq!(crate::document_scene::breakpoint_of(768.0), 1);
+
+    // With nothing selected, the page's only frame is the one previewed.
+    s.doc.editor.selection_mut().clear();
+    if s.doc.editor.children(page).len() == 1 {
+        s.choose_breakpoint(0);
+        let class = s
+            .doc
+            .editor
+            .document()
+            .get(frame, client::layout::CLASS)
+            .expect("a class");
+        assert!(class.contains("w-[390px]"), "sm resizes to 390: {class}");
+    }
+}

@@ -193,7 +193,10 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             p,
             editor: &s.doc.editor,
             field: s.field,
-            active: s.active(),
+            // The selection's own viewport, not the base: the inspector
+            // describes what the canvas paints, and the canvas paints each
+            // frame at its own breakpoint (D-35).
+            active: s.selection_active(),
             file: s.file.as_ref().map_or("Untitled", |f| f.name.as_str()),
             status: &status(s, p, &size, breakpoint),
             dock: crate::tools::dock(s.tool, p),

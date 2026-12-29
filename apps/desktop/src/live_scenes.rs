@@ -238,3 +238,32 @@ pub(crate) fn scene_stroke(s: &mut State) {
     s.set_stroke_token("ink");
     s.doc.editor.selection_mut().clear();
 }
+
+/// D-35 — the previewed frame at `md`, with a breakpoint variant in force.
+///
+/// The seed's first frame gets `md:bg-ink` and the md chip's width, so the
+/// capture shows all three facts at once: the chip lit, the width in the
+/// status strip, and a fill the base classes alone would not produce.
+pub(crate) fn scene_breakpoint(s: &mut State) {
+    crate::scenes::scene_live(s);
+    let Some(page) = s.active_page() else {
+        return;
+    };
+    let Some(frame) = s.doc.editor.children(page).first().copied() else {
+        return;
+    };
+    let class = s
+        .doc
+        .editor
+        .document()
+        .get(frame, client::layout::CLASS)
+        .unwrap_or_default()
+        .to_owned();
+    let _ = s.doc.run(client::Command::Set {
+        node: frame,
+        key: client::layout::CLASS.to_string(),
+        value: format!("{class} md:bg-ink"),
+    });
+    s.doc.editor.selection_mut().select(frame);
+    s.choose_breakpoint(1);
+}

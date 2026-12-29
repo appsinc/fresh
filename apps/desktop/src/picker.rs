@@ -247,8 +247,13 @@ impl State {
         let node = self.doc.editor.selection().key()?;
         let theme = crate::document::theme(&self.doc.editor);
         let library = client::component::library(&self.doc.editor);
-        let rgba =
-            client::paint::fill_with(&self.doc.editor, node, self.active(), &library, &theme);
+        let rgba = client::paint::fill_with(
+            &self.doc.editor,
+            node,
+            self.selection_active(),
+            &library,
+            &theme,
+        );
         let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         Some(format!(
             "{:02X}{:02X}{:02X}",

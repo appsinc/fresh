@@ -123,8 +123,13 @@ impl State {
         let mut scene = Scene::new();
         let mut atlas = self.atlas.borrow_mut();
         for rect in boxes.iter().filter(|rect| subtree.contains(&rect.node)) {
-            let fill =
-                client::paint::fill_with(&self.doc.editor, rect.node, active, &library, &theme);
+            let fill = client::paint::fill_with(
+                &self.doc.editor,
+                rect.node,
+                rect.active,
+                &library,
+                &theme,
+            );
             scene.push(Node {
                 rect: [
                     (rect.x - origin_x) * scale,
@@ -139,7 +144,7 @@ impl State {
                 glyph: None,
             });
             if let Some(run) =
-                client::layout::text_of(&self.doc.editor, rect.node, active, &library, &theme)
+                client::layout::text_of(&self.doc.editor, rect.node, rect.active, &library, &theme)
             {
                 // The run at export scale: the atlas rasterises at the scaled
                 // size, so a 2x export has 2x glyphs rather than stretched 1x.
@@ -157,7 +162,7 @@ impl State {
                     client::paint::text_colour(
                         &self.doc.editor,
                         rect.node,
-                        active,
+                        rect.active,
                         &library,
                         &theme,
                     ),
