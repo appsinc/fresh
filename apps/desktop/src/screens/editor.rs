@@ -6,7 +6,8 @@ use client::tree::{self, Kind};
 use rune::{El, col, el, row, text};
 use ui::c;
 use ui::chrome::{
-    artwork_frame, field_row, focusable_row, inspector, rail, section_header, tab, tab_bar, toolbar,
+    TabKind, artwork_frame, field_row, focusable_row, inspector, rail, section_header, tab,
+    tab_bar, toolbar,
 };
 use ui::control::{Emphasis, LayerKind, body_style, button, layer_row, tree_row, ui_style};
 use ui::tokens::{Palette, space};
@@ -418,19 +419,25 @@ pub(super) fn canvas(p: Palette, selected: bool) -> El {
         )
 }
 
-pub(super) fn status_bar(p: Palette, text_left: &str) -> El {
-    row()
-        .key("status")
-        .w_full()
-        .h(26.0)
-        .center_y()
-        .gap(space::S5)
-        .px(space::S5)
-        .fill(c(p.bg))
-        .child(el().key("dot").size(7.0, 7.0).radius(4.0).fill(c(p.accept)))
-        .child(text(text_left).font(body_style()).color(c(p.text_faint)))
-        .child(row().key("spacer").grow(1.0))
-        .child(text("MCP connected").font(body_style()).color(c(p.accent)))
+/// The gallery's status bar: D-16's strip with the artboard's own values.
+///
+/// **One argument, because only one of the six differs between screens.** The
+/// sync state, the breakpoint and the size are the same on every editor
+/// artboard; what changes is the note in the middle, which is why that is what
+/// the caller passes. The structured version is [`ui::chrome::status_bar`],
+/// and live mode fills every field from the document.
+pub(super) fn status_bar(p: Palette, note: &str) -> El {
+    ui::chrome::status_bar(
+        p,
+        &ui::chrome::Status {
+            tone: p.accept,
+            sync: "Synced",
+            saved: note,
+            breakpoint: 2,
+            size: "1440 × 900",
+            agent: true,
+        },
+    )
 }
 
 /// **D-16** — the screen the product is judged on.
@@ -443,8 +450,8 @@ pub(super) fn node_selected(p: Palette) -> El {
         .child(tab_bar(
             p,
             vec![
-                tab("t0", "Dashboard", false, p),
-                tab("t1", "Checkout flow", true, p),
+                tab("t0", "Dashboard", TabKind::Dashboard, false, p),
+                tab("t1", "Checkout flow", TabKind::File, true, p),
             ],
         ))
         .child(
@@ -471,7 +478,10 @@ pub(super) fn nothing_selected(p: Palette) -> El {
         .w_full()
         .h_full()
         .fill(c(p.bg))
-        .child(tab_bar(p, vec![tab("t1", "Checkout flow", true, p)]))
+        .child(tab_bar(
+            p,
+            vec![tab("t1", "Checkout flow", TabKind::File, true, p)],
+        ))
         .child(
             row()
                 .key("body")
@@ -495,7 +505,10 @@ pub(super) fn focus_mode(p: Palette) -> El {
         .w_full()
         .h_full()
         .fill(c(p.bg))
-        .child(tab_bar(p, vec![tab("t1", "Checkout flow", true, p)]))
+        .child(tab_bar(
+            p,
+            vec![tab("t1", "Checkout flow", TabKind::File, true, p)],
+        ))
         .child(row().key("body").w_full().grow(1.0).child(canvas(p, true)))
         .child(status_bar(p, "Focus mode · ⇧⌘\\ to exit"))
 }
@@ -534,7 +547,10 @@ pub(super) fn with_panels(
         .w_full()
         .h_full()
         .fill(c(p.bg))
-        .child(tab_bar(p, vec![tab("t1", "Checkout flow", true, p)]))
+        .child(tab_bar(
+            p,
+            vec![tab("t1", "Checkout flow", TabKind::File, true, p)],
+        ))
         .child(body)
         .child(status_bar(p, status));
 
@@ -582,6 +598,7 @@ pub(crate) fn live(
     field: usize,
     active: doc::Active,
     file: &str,
+    status: &ui::chrome::Status<'_>,
 ) -> El {
     col()
         .key("live")
@@ -597,9 +614,14 @@ pub(crate) fn live(
             vec![
                 // The way back, and a real one: the dashboard is a destination
                 // reached from the editor, not a gate in front of it (D-086).
-                tab("t0", "Dashboard", false, p)
+                tab("t0", "Dashboard", TabKind::Dashboard, false, p)
                     .on_press(|st: &mut crate::State| st.place = crate::Place::Dashboard),
-                tab("t1", file, true, p),
+                tab("t1", file, TabKind::File, true, p),
+                // D-16 ends its bar with this, and it does the one thing the
+                // glyph promises: makes a file and opens it. A `+` that opened
+                // nothing would be the dead control this shell exists to stop
+                // shipping.
+                ui::chrome::tab_add("t-add", p).on_press(|st: &mut crate::State| st.new_file()),
             ],
         ))
         .child(
@@ -611,19 +633,5 @@ pub(crate) fn live(
                 .child(live_canvas(p))
                 .child(live_inspector(p, editor, field, active)),
         )
-        .child(status_bar(p, &live_status(editor)))
-}
-
-/// What the status bar says in live mode.
-///
-/// Names the undo depth, because the one thing a reader cannot see from a
-/// screenshot of an editing loop is whether the edit is undoable.
-fn live_status(editor: &Editor) -> String {
-    let undo = editor.history().undo_depth();
-    let selected = editor
-        .selection()
-        .key()
-        .and_then(|node| editor.document().get(node, tree::NAME))
-        .unwrap_or("nothing");
-    format!("live · {selected} selected · {undo} to undo")
+        .child(ui::chrome::status_bar(p, status))
 }

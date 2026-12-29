@@ -8,13 +8,12 @@
 //! [`client::Command`] or through undo, because [`client::Editor`] exposes no
 //! other way in.
 
-use rune::{El, Key, col, row, text};
+use rune::{El, Key, col};
 use ui::c;
-use ui::control::{body_style, label_style};
-use ui::tokens::{Palette, space};
+use ui::tokens::Palette;
 
 use crate::inspector::{Focus, cycle_value, focus_len, focused};
-use crate::{CAPTION_H, Handled, State, screens};
+use crate::{Handled, State, screens};
 
 /// The editing loop, as keys.
 ///
@@ -152,7 +151,69 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
 /// Built here rather than in `screens` because it is a function of `State` and
 /// every entry in that table is `fn(Palette) -> El`. Keeping the signature is
 /// what lets the other 64 stay static renders.
-pub(crate) fn live_view(s: &State, p: Palette, dark: bool) -> El {
+/// What the status bar reports in live mode.
+///
+/// Every field is read from the document or the session. Nothing here is a
+/// literal from the artboard: the strip is the one place a person looks to
+/// find out whether their work is safe, and a hardcoded "Synced" would be a
+/// lie told in the calmest possible voice.
+fn status<'a>(
+    s: &'a State,
+    p: Palette,
+    size: &'a str,
+    breakpoint: usize,
+) -> ui::chrome::Status<'a> {
+    let (tone, sync) = match s.doc.status_label() {
+        "synced" => (p.accept, "Synced"),
+        "syncing" => (p.caution, "Saving"),
+        "conflict" => (p.reject, "Conflict"),
+        _ => (p.text_faint, "Offline"),
+    };
+    ui::chrome::Status {
+        tone,
+        sync,
+        // **The trouble line wins.** A landing that failed leaves the person
+        // on a local document with no account behind it, and a strip that said
+        // only "Saved" would be a screen quietly pretending everything worked.
+        saved: s.trouble.as_deref().unwrap_or_else(|| saved_label(s)),
+        breakpoint,
+        size,
+        agent: s.mcp_http,
+    }
+}
+
+/// How long ago the last edit was acknowledged, in words.
+///
+/// Words rather than a count, because the count would need a redraw every
+/// second to stay true and the app deliberately sleeps when idle. "Saved
+/// minutes ago" is honest at every moment it is on screen; "Saved 3 min ago"
+/// is honest for sixty seconds and then quietly wrong.
+fn saved_label(s: &State) -> &'static str {
+    let Some(at) = s.saved_at else {
+        // Nothing has been edited this session, so there is nothing to date.
+        return "Up to date";
+    };
+    match (s.clock - at).max(0.0) as u64 {
+        0..=4 => "Saved just now",
+        5..=59 => "Saved seconds ago",
+        60..=3599 => "Saved minutes ago",
+        _ => "Saved earlier",
+    }
+}
+
+/// Live mode: the editor shell, drawn from a real document.
+///
+/// **No caption strip.** What sat here was a debug line naming the screen and
+/// its keys, above a window that already had a tab bar. D-16 has neither: the
+/// tab bar names the file and the status bar reports its state, and both are
+/// drawn below.
+pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
+    let selected = crate::document::selected_size(&s.doc.editor, s.active());
+    let size = selected.map_or_else(
+        || "No selection".to_owned(),
+        |(w, h)| format!("{} \u{00D7} {}", w.round() as i64, h.round() as i64),
+    );
+    let breakpoint = selected.map_or(2, |(w, _)| crate::document::breakpoint_of(w));
     col()
         // Keyed as a canvas root so `canvas_host` can find its presented width
         // and derive the point-to-pixel scale. Get this wrong and the canvas
@@ -161,60 +222,14 @@ pub(crate) fn live_view(s: &State, p: Palette, dark: bool) -> El {
         .w_full()
         .h_full()
         .fill(c(p.canvas))
-        .child(
-            // Inline like the gallery's and the canvas's, which differ from
-            // each other in emphasis and child count. A helper general enough
-            // for all three would be contorted, and unifying them would change
-            // two screens the fidelity pass has already captured.
-            row()
-                .key("caption")
-                .w_full()
-                .h(CAPTION_H)
-                .center_y()
-                .gap(space::S4)
-                .px(space::S5)
-                .fill(c(p.canvas))
-                .child(text("live").font(label_style()).color(c(p.accent)))
-                .child(
-                    // **The trouble line wins.** A landing that failed leaves
-                    // the person on a local document with no account behind
-                    // it, and a caption that said only the file name would be
-                    // a screen quietly pretending everything worked.
-                    text(match (s.trouble.as_ref(), s.file.as_ref()) {
-                        (Some(trouble), _) => trouble.clone(),
-                        (None, Some(file)) => {
-                            format!("{} · {}", file.name, s.doc.status_label())
-                        }
-                        (None, None) => "D-16 from a real document".to_owned(),
-                    })
-                    .font(label_style())
-                    .color(c(if s.trouble.is_some() { p.reject } else { p.text })),
-                )
-                .child(row().key("sp").grow(1.0))
-                .child(
-                    text("↑/↓ layer · ⇥ field · [ ] value · S swap · M mode · V brand · Z undo · E exit")
-                        .font(label_style())
-                        .color(c(p.text_faint)),
-                )
-                .child(
-                    text(s.theme.caption(dark))
-                        .font(body_style())
-                        .color(c(p.text_faint)),
-                ),
-        )
-        .child(
-            row()
-                .key("stage")
-                .w_full()
-                .grow(1.0)
-                .child(screens::editor::live(
-                    p,
-                    &s.doc.editor,
-                    s.field,
-                    s.active(),
-                    s.file.as_ref().map_or("Untitled", |f| f.name.as_str()),
-                )),
-        )
+        .child(screens::editor::live(
+            p,
+            &s.doc.editor,
+            s.field,
+            s.active(),
+            s.file.as_ref().map_or("Untitled", |f| f.name.as_str()),
+            &status(s, p, &size, breakpoint),
+        ))
 }
 
 #[cfg(test)]

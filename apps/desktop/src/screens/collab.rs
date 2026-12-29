@@ -3,7 +3,7 @@
 
 use rune::{El, col, el, row, text};
 use ui::c;
-use ui::chrome::{section_header, tab, tab_bar};
+use ui::chrome::{TabKind, section_header, tab, tab_bar};
 use ui::control::{
     Emphasis, body_style, button, chip, field_static, label_style, toggle, ui_style,
 };
@@ -237,7 +237,10 @@ pub(super) fn comments_sidebar(p: Palette) -> El {
         .w_full()
         .h_full()
         .fill(c(p.bg))
-        .child(tab_bar(p, vec![tab("t", "Checkout flow", true, p)]))
+        .child(tab_bar(
+            p,
+            vec![tab("t", "Checkout flow", TabKind::File, true, p)],
+        ))
         .child(
             row()
                 .key("b")

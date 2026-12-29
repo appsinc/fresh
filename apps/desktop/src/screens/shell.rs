@@ -6,7 +6,7 @@
 
 use rune::{El, col, row, text};
 use ui::c;
-use ui::chrome::{tab, tab_bar};
+use ui::chrome::{TabKind, tab, tab_bar};
 use ui::control::title_style;
 use ui::tokens::{Palette, radius, space};
 
@@ -19,7 +19,10 @@ pub(super) fn editor_with(p: Palette, key: &'static str, overlay: Option<El>, st
         .w_full()
         .h_full()
         .fill(c(p.bg))
-        .child(tab_bar(p, vec![tab("t", "Checkout flow", true, p)]))
+        .child(tab_bar(
+            p,
+            vec![tab("t", "Checkout flow", TabKind::File, true, p)],
+        ))
         .child(
             row()
                 .key("b")

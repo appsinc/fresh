@@ -35,7 +35,7 @@
 
 use rune::{El, col, el, row, text};
 use ui::c;
-use ui::chrome::{tab, window_tab_bar};
+use ui::chrome::{TabKind, tab, window_tab_bar};
 use ui::control::{
     Emphasis, body_style, button, button_icon, field_shell, label_style, page_style, title_style,
 };
@@ -164,15 +164,21 @@ fn shell(s: &State, person: &str, workspace: &str, content: El, p: Palette) -> E
                 // the members sheet this tab is the way back to the files,
                 // and without one it was a control that did nothing from the
                 // two places you most want to press it (D-088).
-                tab("t-home", "Dashboard", s.place == Place::Dashboard, p).on_press(
-                    |st: &mut State| {
-                        st.place = Place::Dashboard;
-                        st.menu = None;
-                    },
-                ),
+                tab(
+                    "t-home",
+                    "Dashboard",
+                    TabKind::Dashboard,
+                    s.place == Place::Dashboard,
+                    p,
+                )
+                .on_press(|st: &mut State| {
+                    st.place = Place::Dashboard;
+                    st.menu = None;
+                }),
                 tab(
                     "t-file",
                     s.file.as_ref().map_or("Editor", |f| f.name.as_str()),
+                    TabKind::File,
                     false,
                     p,
                 )

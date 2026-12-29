@@ -44,6 +44,39 @@ pub fn mono_style() -> TextStyle {
         .mono()
 }
 
+/// A breakpoint chip: monospace, 8px, medium.
+///
+/// The one place the artboard asks for medium explicitly, because at 8px a
+/// regular weight on a lit chip disappears into its own background.
+#[must_use]
+pub fn chip_style() -> TextStyle {
+    TextStyle::new(size::MICRO, f32::from(weight::MEDIUM))
+        .lh(leading::MICRO)
+        .mono()
+}
+
+/// A measurement read at a glance: a frame size, a coordinate, a percentage.
+///
+/// Monospace so a column of them lines up by digit, and 9px/12 rather than
+/// [`mono_style`]'s 9px/14 because this sits in a 28px strip where two extra
+/// points of leading push it off centre.
+#[must_use]
+pub fn mono_label_style() -> TextStyle {
+    TextStyle::new(size::LABEL, f32::from(weight::REGULAR))
+        .lh(leading::LABEL)
+        .mono()
+}
+
+/// Secondary chrome text at its drawn weight.
+///
+/// **Regular, where [`label_style`] is medium.** The artboards set a weight
+/// only where they want one, and the status strip is not one of those places;
+/// at 9px the difference between the two is clearly visible.
+#[must_use]
+pub fn status_style() -> TextStyle {
+    TextStyle::new(size::LABEL, f32::from(weight::REGULAR)).lh(leading::LABEL)
+}
+
 #[must_use]
 pub fn ui_style() -> TextStyle {
     TextStyle::new(size::UI, f32::from(weight::MEDIUM)).lh(leading::UI)

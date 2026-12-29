@@ -204,11 +204,6 @@ pub(crate) fn nth(i: usize, p: Palette) -> El {
     (SCREENS[i.min(SCREENS.len() - 1)].2)(p)
 }
 
-#[must_use]
-pub(crate) fn title(i: usize) -> &'static str {
-    SCREENS[i.min(SCREENS.len() - 1)].1
-}
-
 #[cfg(test)]
 mod tests {
     use super::SCREENS;

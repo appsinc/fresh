@@ -393,6 +393,49 @@ fn number(value: f32) -> String {
     }
 }
 
+/// The selected node's solved size, for the status bar's readout.
+///
+/// **Solved, not declared.** A node whose width is `Fill` has no width of its
+/// own, and a readout that printed the class string would say `Fill` where the
+/// person can plainly see a number of pixels on the canvas. This runs the same
+/// layout the canvas runs, so the two cannot disagree.
+#[must_use]
+pub(crate) fn selected_size(editor: &Editor, active: Active) -> Option<(f32, f32)> {
+    let node = editor.selection().key()?;
+    let page = page(editor)?;
+    let theme = theme(editor);
+    let library = client::component::library(editor);
+    client::layout::solve_with(
+        editor,
+        page,
+        Space::Fixed(PAGE.0, PAGE.1),
+        active,
+        &library,
+        &theme,
+    )
+    .into_iter()
+    .find(|rect| rect.node == node)
+    .map(|rect| (rect.w, rect.h))
+}
+
+/// Which breakpoint a width falls into, from `--breakpoint-*`.
+///
+/// A **readout** rather than a control: `doc::resolve` does not apply
+/// breakpoint variants yet (that is D-35), so what the chips report is the
+/// breakpoint the selection is already sitting at, not one you can pick. A lit
+/// chip you cannot change is honest; a chip that accepts a click and changes
+/// nothing is not.
+#[must_use]
+pub(crate) fn breakpoint_of(width: f32) -> usize {
+    if width >= 1440.0 {
+        2
+    } else if width >= 768.0 {
+        1
+    } else {
+        0
+    }
+}
+
 /// The seeded document as a canvas scene, in the mode in force.
 ///
 /// The whole pipeline in one function: the document's class strings are

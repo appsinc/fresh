@@ -13,6 +13,18 @@
 
 use rune::Icon;
 
+/// `interface/layout-dashboard`
+pub static DASHBOARD: Icon = Icon::svg(
+    "layout-dashboard",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="2"/>    <line x1="7" y1="2.75" x2="7" y2="13.25"/>    <line x1="2.25" y1="9.5" x2="7" y2="9.5"/>    <line x1="7" y1="6.5" x2="13.75" y2="6.5"/>  </g></svg>"##,
+);
+
+/// `ai/ai-agent`
+pub static AGENT: Icon = Icon::svg(
+    "ai-agent",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.5" y="6.25" width="11" height="7.5" rx="2"/>    <circle cx="5.75" cy="9.75" r="0.66" fill="currentColor" stroke="none"/>    <circle cx="10.25" cy="9.75" r="0.66" fill="currentColor" stroke="none"/>    <line x1="8" y1="6.25" x2="8" y2="4.5"/>    <path d="M8 1.5 C8.15 2.475 8.525 2.85 9.5 3 C8.525 3.15 8.15 3.525 8 4.5 C7.85 3.525 7.475 3.15 6.5 3 C7.475 2.85 7.85 2.475 8 1.5 Z"/>  </g></svg>"##,
+);
+
 /// `editor/select-pointer`
 pub static SELECT: Icon = Icon::svg(
     "select-pointer",
@@ -399,6 +411,8 @@ pub static LEARN: Icon = Icon::svg(
 
 /// Every icon in the registry, for the gallery and the coverage tests.
 pub static ALL: &[&Icon] = &[
+    &DASHBOARD,
+    &AGENT,
     &SELECT,
     &PAN,
     &FRAME,

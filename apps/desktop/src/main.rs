@@ -38,10 +38,9 @@ mod theme;
 
 pub(crate) use input::{navigate, on_key};
 
-use rune::{App, AppSpec, Cx, El, col, row, text};
+use rune::{App, AppSpec, Cx, El, col, row};
 use sync::NativeSocket;
 use ui::c;
-use ui::control::{body_style, label_style};
 use ui::tokens::{Palette, space};
 
 /// One headless capture: a scene name and the state it puts the app in.
@@ -204,6 +203,16 @@ struct State {
     clock: f64,
     /// Which copy button was last pressed, and when — see `ui::COPIED_FOR`.
     copied: Option<(String, f64)>,
+    /// When the document last went from having work in flight to having none.
+    ///
+    /// **The acknowledgement, not the edit.** Stamping this when a command is
+    /// applied would date the moment the change existed locally, which is the
+    /// moment it was least safe; the status bar is there to say when the work
+    /// became somebody else's problem to lose.
+    saved_at: Option<f64>,
+    /// Whether the document had work in flight on the previous frame, which is
+    /// the only way to notice the edge where it stops having any.
+    was_syncing: bool,
     /// Whether the Agent page is describing a remote agent rather than one
     /// on this Mac. The two need different addresses and different words.
     agent_remote: bool,
@@ -341,6 +350,8 @@ impl Default for State {
             landing_rx: None,
             workspace_rx: None,
             trouble: None,
+            saved_at: None,
+            was_syncing: false,
             task_rx: None,
             busy: false,
             archive: Vec::new(),
@@ -479,13 +490,19 @@ const FLOOR: (f32, f32) = (
 const STAGE_W: f32 = 1440.0;
 const STAGE_H: f32 = 900.0;
 
-/// The gallery's caption strip.
-///
-/// It is stacked above the stage rather than drawn over it, so the window has
-/// to carry it on top of the stage. Fold it into the screen's height instead
-/// and every capture is 22px short — invisible until you put one beside its
-/// artboard, and wrong in all 128 at once.
-const CAPTION_H: f32 = 22.0;
+// **There is no caption strip, and the window is exactly the artboard.**
+//
+// There was one: a 22px line naming the screen, stacked above a 1440 × 900
+// stage, which made the window 922 tall. That was correct for the gallery and
+// wrong for the product, because the live editor fills its window rather than
+// sitting on a stage, so a live capture came out 1440 × 922 and could not be
+// laid over a 1440 × 900 artboard without someone doing arithmetic in their
+// head and getting it right every time.
+//
+// What the caption bought was a screenshot that names itself in a pull
+// request. The file name already does that. What it cost was the one
+// guarantee worth having: that a capture and its artboard are the same
+// rectangle.
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     // **The OS preference is read here, every frame, rather than cached.**
@@ -517,44 +534,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         return live::live_view(s, p, dark);
     }
 
-    // A thin strip naming what you are looking at, so a screenshot is
-    // self-describing in a pull request.
-    let caption = row()
-        .key("caption")
-        .w_full()
-        .h(CAPTION_H)
-        .center_y()
-        .gap(space::S4)
-        .px(space::S5)
-        .fill(c(p.canvas))
-        .child(
-            text(format!("{} / {}", s.screen + 1, screens::SCREENS.len()))
-                .font(label_style())
-                .color(c(p.text_faint)),
-        )
-        .child(
-            text(screens::title(s.screen))
-                .font(label_style())
-                .color(c(p.text)),
-        )
-        .child(row().key("sp").grow(1.0))
-        .child(
-            text("←/→ screen · T theme · C canvas")
-                .font(label_style())
-                .color(c(p.text_faint)),
-        )
-        .child(
-            text(s.theme.caption(dark))
-                .font(body_style())
-                .color(c(p.text_faint)),
-        );
-
     col()
         .key("gallery")
         .w_full()
         .h_full()
         .fill(c(p.canvas))
-        .child(caption)
         .child(
             row()
                 .key("stage")
@@ -568,37 +552,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 /// **one Rune element owning a custom GPU draw** (D-005), which is the effect
 /// slot below. Nothing inside it is a Rune element.
 fn canvas_view(p: &Palette) -> El {
-    let caption = row()
-        .key("caption")
-        .w_full()
-        .h(CAPTION_H)
-        .center_y()
-        .gap(space::S4)
-        .px(space::S5)
-        .fill(c(p.canvas))
-        .child(
-            text("canvas / gpu seam")
-                .font(label_style())
-                .color(c(p.text)),
-        )
-        .child(
-            text("19,200 nodes · ~4,300 drawn after culling · rune-paint Instance ABI")
-                .font(label_style())
-                .color(c(p.text_faint)),
-        )
-        .child(row().key("sp").grow(1.0))
-        .child(
-            text("←/→/↑/↓ pan · +/− zoom · C gallery · T theme")
-                .font(label_style())
-                .color(c(p.text_faint)),
-        );
-
     col()
         .key("canvas-screen")
         .w_full()
         .h_full()
         .fill(c(p.canvas))
-        .child(caption)
         .child(
             row()
                 .key("stage")
@@ -677,13 +635,9 @@ fn main() {
         on_key: Some(on_key),
         setup: Some(frame::setup),
         poll: Some(frame::poll),
-        // The stage at its designed size, plus the caption stacked above it.
-        ..AppSpec::new(
-            "Fresh",
-            (STAGE_W, STAGE_H + CAPTION_H),
-            State::serving,
-            view,
-        )
+        // Exactly the size every artboard is drawn at, so a capture of any
+        // screen can be laid straight over the artboard it came from.
+        ..AppSpec::new("Fresh", (STAGE_W, STAGE_H), State::serving, view)
     })
     .compositor(canvas_host::CanvasCompositor::new())
     .run();

@@ -82,6 +82,16 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.agent.record(&arrived);
         s.edits += 1;
     }
+    // **The falling edge of "syncing" is what "saved" means.** Watching for
+    // the word alone would restamp the time on every idle frame, so the strip
+    // would say "Saved just now" forever on a document nobody had touched.
+    let syncing = s.doc.status_label() == "syncing";
+    if s.was_syncing && !syncing && s.doc.status_label() == "synced" {
+        s.saved_at = Some(now);
+        changed = true;
+    }
+    s.was_syncing = syncing;
+
     changed |= session::landing(s);
     changed |= session::workspace(s);
     changed |= manage::poll(s);

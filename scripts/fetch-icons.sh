@@ -15,6 +15,8 @@ call() {
 
 # meaning:const:name:set — straight from the F-3 registry table.
 REGISTRY='
+DASHBOARD:layout-dashboard:interface
+AGENT:ai-agent:ai
 SELECT:select-pointer:editor
 PAN:cursor-pan:interface
 FRAME:frame:editor

@@ -3,7 +3,7 @@
 
 use rune::{El, col, el, row, text};
 use ui::c;
-use ui::chrome::{rail, section_header, tab, tab_bar};
+use ui::chrome::{TabKind, rail, section_header, tab, tab_bar};
 use ui::control::{Emphasis, body_style, button, label_style, title_style, tree_row, ui_style};
 use ui::tokens::{Palette, radius, space};
 
@@ -227,7 +227,10 @@ pub(crate) fn frame_for(
         .w_full()
         .h_full()
         .fill(c(p.bg))
-        .child(tab_bar(p, vec![tab("t0", "Dashboard", true, p)]))
+        .child(tab_bar(
+            p,
+            vec![tab("t0", "Dashboard", TabKind::Dashboard, true, p)],
+        ))
         .child(
             row()
                 .key("body")

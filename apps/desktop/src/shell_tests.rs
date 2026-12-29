@@ -3,9 +3,7 @@
 //! Split from `main.rs` when that file reached the 800-line cap, which is the
 //! same reason `scenes.rs` exists. Nothing here changed in the move.
 
-use super::{
-    CAPTION_H, Handled, STAGE_H, STAGE_W, State, navigate, scenes::SCENES, screens::SCREENS, theme,
-};
+use super::{Handled, STAGE_H, STAGE_W, State, navigate, scenes::SCENES, screens::SCREENS, theme};
 use rune::Key;
 use ui::tokens::container;
 
@@ -157,24 +155,18 @@ fn panning_the_canvas_is_live_only_and_changing_screen_is_not() {
     assert_eq!(navigate(&mut s, &Key::Right), Handled::Commit);
 }
 
-/// The stage has to be exactly the size every screen was drawn at.
+/// The window has to be exactly the size every screen was drawn at.
 ///
-/// The caption is stacked above it rather than drawn over it, so the window
-/// carries both. Fold the caption into the screen's height instead and
-/// every capture is 22px short — which is invisible until you put one
-/// beside its artboard, and wrong in all 128 of them at once.
+/// **This is what makes a capture comparable to an artboard at all.** It used
+/// to be 22px taller, to carry a caption strip above a 1440 x 900 stage, which
+/// was right for the gallery and wrong for the live editor: the editor fills
+/// its window, so its captures came out 1440 x 922 and could only be laid over
+/// an artboard by someone subtracting the difference in their head.
 #[test]
-fn stage_is_the_artboard_size() {
+fn the_window_is_the_artboard_size() {
     // The numbers the artboards are drawn at. If a screen ever needs a
     // different size, the artboard moves first and this follows it.
     assert_eq!((STAGE_W, STAGE_H), (1440.0, 900.0));
-    // The window carries the caption on top, so the stage keeps its size.
-    let window_h = STAGE_H + CAPTION_H;
-    assert_eq!(
-        window_h - CAPTION_H,
-        STAGE_H,
-        "the caption must be added to the window, never taken out of the stage",
-    );
 }
 
 /// The non-gallery scenes must reach the mode they are named for.
