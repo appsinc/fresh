@@ -140,6 +140,23 @@ pub fn all() -> Vec<Tool> {
             }),
         },
         Tool {
+            name: "duplicate_node",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Copy a node and everything inside it, placing the copy next to \
+                          the original. Deep: a copy without its children is an empty box \
+                          where the thing was.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "node": { "type": "integer" },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["node"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
             name: "move_node",
             mutates: true,
             scope: Scope::Document,
@@ -188,6 +205,7 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         "create_frame" => create_frame(host, args),
         "create_text" => create_text(host, args),
         "resize_node" => resize_node(host, args),
+        "duplicate_node" => duplicate_node(host, args),
         "move_node" => move_node(host, args),
         "remove_node" => remove_node(host, args),
         // Unknown here is not unknown everywhere — `super::call` tries the
@@ -307,6 +325,84 @@ fn set_properties<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, Too
     }
 
     finish(host, ops, diff, args, json!({ "node": node }))
+}
+
+/// Copy a node and its subtree, next to the original.
+///
+/// **Deep, because a shallow copy is not a duplicate.** Copying one node and
+/// leaving its children behind produces an empty box where the person expected
+/// the thing they were looking at.
+fn duplicate_node<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolError> {
+    let node = node_arg(args, "node")?;
+    live(host.document(), node)?;
+    let parent = parent_of(host.document(), node).ok_or(ToolError::BadParameter {
+        parameter: "node",
+        expected: "a node with a parent",
+        got: node.to_string(),
+    })?;
+
+    let mut diff = Diff::new();
+    let mut ops = Vec::new();
+    let mut next = next_node_id(host.document());
+    let copy = next;
+    copy_subtree(host, node, parent, &mut next, &mut diff, &mut ops);
+
+    finish(
+        host,
+        ops,
+        diff,
+        args,
+        json!({ "node": copy, "nodes": next - copy }),
+    )
+}
+
+/// Emit the ops that recreate `node` and everything under it beneath `parent`.
+///
+/// **Ids are minted here rather than read back**, because the ops are not
+/// applied until `finish`: asking the document for the next id after each
+/// insert would return the same id every time.
+fn copy_subtree<H: Host>(
+    host: &mut H,
+    node: NodeId,
+    parent: NodeId,
+    next: &mut NodeId,
+    diff: &mut Diff,
+    ops: &mut Vec<Op>,
+) {
+    let copy = *next;
+    *next += 1;
+    diff.push(Change::CreateNode { node: copy, parent });
+    ops.push(Op::InsertNode {
+        node: copy,
+        parent,
+        index: append_index(host.document(), parent),
+        stamp: stamp(host),
+    });
+    for (key, value) in host.document().properties(node) {
+        diff.push(Change::SetProperty {
+            node: copy,
+            key: key.clone(),
+            from: None,
+            to: value.clone(),
+        });
+        ops.push(Op::SetProperty {
+            node: copy,
+            key,
+            value,
+            stamp: stamp(host),
+        });
+    }
+    for child in host.document().children(node) {
+        copy_subtree(host, child, copy, next, diff, ops);
+    }
+}
+
+/// The node whose child this is.
+fn parent_of(doc: &crdt::Document, node: NodeId) -> Option<NodeId> {
+    doc.nodes()
+        .into_iter()
+        .chain(core::iter::once(0))
+        .find(|candidate| doc.children(*candidate).contains(&node))
 }
 
 /// Set a node's width or height.

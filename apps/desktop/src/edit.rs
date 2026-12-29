@@ -699,7 +699,7 @@ impl State {
     }
 
     /// The node whose child this is.
-    fn parent_of(&self, node: crdt::NodeId) -> Option<crdt::NodeId> {
+    pub(crate) fn parent_of(&self, node: crdt::NodeId) -> Option<crdt::NodeId> {
         client::tree::rows(&self.doc.editor)
             .iter()
             .map(|row| row.node)
@@ -718,3 +718,5 @@ impl State {
         false
     }
 }
+
+impl State {}

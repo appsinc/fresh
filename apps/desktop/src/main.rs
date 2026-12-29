@@ -21,6 +21,7 @@ mod home;
 mod input;
 mod inspector;
 mod keys;
+mod layers;
 mod listing;
 mod live;
 mod manage;

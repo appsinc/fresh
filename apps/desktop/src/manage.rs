@@ -118,6 +118,8 @@ pub(crate) enum Prompt {
     RenameFile(String),
     /// Name a new workspace.
     NewWorkspace,
+    /// Rename the selected layer, carrying its current name as the seed.
+    RenameLayer(String),
 }
 
 impl Prompt {
@@ -129,6 +131,7 @@ impl Prompt {
             Self::RenameProject(_) => "Rename project",
             Self::RenameFile(_) => "Rename file",
             Self::NewWorkspace => "Name the workspace",
+            Self::RenameLayer(_) => "Rename layer",
         }
     }
 
@@ -139,6 +142,7 @@ impl Prompt {
             Self::NewProject | Self::RenameProject(_) => "Project name",
             Self::RenameFile(_) => "File name",
             Self::NewWorkspace => "Workspace name",
+            Self::RenameLayer(_) => "Layer name",
         }
     }
 
@@ -148,7 +152,7 @@ impl Prompt {
             Self::Search => "Search",
             Self::NewProject => "Create",
             Self::NewWorkspace => "Create",
-            Self::RenameProject(_) | Self::RenameFile(_) => "Rename",
+            Self::RenameProject(_) | Self::RenameFile(_) | Self::RenameLayer(_) => "Rename",
         }
     }
 
@@ -502,6 +506,7 @@ impl State {
             Prompt::RenameProject(id) => self.rename_project(id, typed),
             Prompt::RenameFile(id) => self.rename_file(id, typed),
             Prompt::NewWorkspace => self.create_workspace(typed),
+            Prompt::RenameLayer(_) => self.rename_selection(&typed),
         }
         self.prompt = None;
         self.prompt_field.text.clear();

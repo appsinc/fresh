@@ -72,6 +72,31 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
             s.edits += 1;
             Some(Handled::Commit)
         }
+        // Delete, which every tool binds to both of these.
+        Key::Backspace | Key::Delete => {
+            s.delete_selection();
+            Some(Handled::Commit)
+        }
+        // Duplicate. `d` rather than a chord for the same reason `z` is undo
+        // here: `navigate` takes a key and not a `KeyEvent`, deliberately, so
+        // the tested seam is the key alone.
+        Key::Text(c) if c.eq_ignore_ascii_case("d") => {
+            s.duplicate_selection();
+            Some(Handled::Commit)
+        }
+        // Rename, which opens the same prompt the dashboard renames with.
+        Key::Text(c) if c.eq_ignore_ascii_case("r") => {
+            let name = s
+                .doc
+                .editor
+                .selection()
+                .key()
+                .and_then(|node| s.doc.editor.document().get(node, client::tree::NAME))
+                .unwrap_or_default()
+                .to_owned();
+            s.ask(crate::manage::Prompt::RenameLayer(name));
+            Some(Handled::Commit)
+        }
         // Zoom, on the keys every editor uses. There is no wheel handler to
         // hang this on: Rune's scroll is a scroll container's, and the canvas
         // is one element owning a custom draw.

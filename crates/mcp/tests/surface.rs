@@ -625,3 +625,40 @@ fn resize_node_writes_the_class_the_canvas_reads() {
         );
     }
 }
+
+/// `duplicate_node` copies the subtree, not just its root.
+///
+/// **A shallow copy is not a duplicate.** Copying one node and leaving its
+/// children produces an empty box where the thing was.
+#[test]
+fn duplicate_node_copies_the_whole_subtree() {
+    for (name, host) in hosts() {
+        let mut server = Server::new(host);
+        let parent = call(
+            &mut server,
+            "create_frame",
+            json!({ "parent": 0, "properties": { "class": "flex flex-col" } }),
+        )["node"]
+            .as_u64()
+            .expect("an id");
+        for _ in 0..2 {
+            call(&mut server, "create_frame", json!({ "parent": parent }));
+        }
+
+        let made = call(&mut server, "duplicate_node", json!({ "node": parent }));
+        let copy = made["node"].as_u64().expect("the copy's id");
+        assert_ne!(copy, parent, "{name}: a new node");
+
+        let shown = call(&mut server, "get_node", json!({ "node": copy }));
+        assert_eq!(
+            shown["children"].as_array().map(Vec::len),
+            Some(2),
+            "{name}: the copy brought its children: {shown}",
+        );
+        assert_eq!(
+            shown["properties"]["class"],
+            json!("flex flex-col"),
+            "{name}: and its properties",
+        );
+    }
+}
