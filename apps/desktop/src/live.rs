@@ -72,6 +72,27 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
             s.edits += 1;
             Some(Handled::Commit)
         }
+        // Copy and paste. `c` and `v` without a modifier for the same reason
+        // the rest are bare letters, and `v` is free here because the tool
+        // shortcuts are D-60's.
+        Key::Text(c) if c.eq_ignore_ascii_case("c") => {
+            s.copy_selection();
+            Some(Handled::Commit)
+        }
+        Key::Text(c) if c.eq_ignore_ascii_case("v") => {
+            s.paste();
+            Some(Handled::Commit)
+        }
+        // Group and ungroup. `g` and `u`, for the reason the other letters
+        // here are letters: `navigate` takes a key and not a `KeyEvent`.
+        Key::Text(c) if c.eq_ignore_ascii_case("g") => {
+            s.group_selection();
+            Some(Handled::Commit)
+        }
+        Key::Text(c) if c.eq_ignore_ascii_case("u") => {
+            s.ungroup_selection();
+            Some(Handled::Commit)
+        }
         // Delete, which every tool binds to both of these.
         Key::Backspace | Key::Delete => {
             s.delete_selection();
@@ -141,18 +162,6 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
         // wired together (`0013-design-conventions.md`).
         Key::Text(c) if c.eq_ignore_ascii_case("m") => {
             s.mode_dark = !s.mode_dark;
-            Some(Handled::Commit)
-        }
-        // Cycle the focused colour variable's value, so a variable edit is
-        // reachable from the keyboard like a layout one. `v` for variable.
-        Key::Text(c) if c.eq_ignore_ascii_case("v") => {
-            let theme = crate::document::theme(&s.doc.editor);
-            let (ns, token, _) = crate::document::brand_token(&theme, s.active())?;
-            let next = crate::document::next_brand(&theme, s.active());
-            let command = client::theme::set(&s.doc.editor, ns, &token, &next)?;
-            let applied = s.doc.run(command).ok()?;
-            s.agent.record(&applied.ops);
-            s.edits += 1;
             Some(Handled::Commit)
         }
         // Convert to auto layout — `0010-roadmap.md` calls it the most-used
@@ -319,3 +328,7 @@ mod canvas_tests;
 #[cfg(test)]
 #[path = "drag_tests.rs"]
 mod drag_tests;
+
+#[cfg(test)]
+#[path = "layer_tests.rs"]
+mod layer_tests;

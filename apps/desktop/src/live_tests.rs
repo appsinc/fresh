@@ -63,6 +63,18 @@ fn live() -> State {
     }
 }
 
+/// Cycle the document's brand colour the way the theme swatch does.
+///
+/// **The swatch, not a key.** `v` used to cycle the focused variable; it is
+/// paste now, like everywhere else, and the capability moved to the control
+/// that was always meant to carry it.
+fn cycle_brand(s: &mut State) {
+    let theme = crate::document::theme(&s.doc.editor);
+    if let Some((_, token, _)) = crate::document::brand_token(&theme, s.active()) {
+        s.cycle_token(&token);
+    }
+}
+
 #[test]
 fn the_live_screen_opens_on_the_artboards_selection() {
     let s = live();
@@ -368,12 +380,12 @@ fn the_mode_repaints_without_touching_the_document() {
 }
 
 #[test]
-fn v_edits_a_variable_and_z_puts_it_back() {
+fn a_swatch_edits_a_variable_and_z_puts_it_back() {
     let mut s = live();
     let theme = crate::document::theme(&s.doc.editor);
     let before = crate::document::brand_token(&theme, s.active()).expect("a brand");
 
-    assert_eq!(navigate(&mut s, &Key::Text("v".into())), Handled::Commit);
+    cycle_brand(&mut s);
     let after = crate::document::brand_token(&crate::document::theme(&s.doc.editor), s.active())
         .expect("a brand");
     assert_ne!(after.2, before.2, "the variable changed");
@@ -407,7 +419,7 @@ fn a_variable_edit_repaints_every_node_that_uses_it() {
     };
     let before = fills(&s, &theme);
 
-    navigate(&mut s, &Key::Text("v".into()));
+    cycle_brand(&mut s);
     let after = fills(&s, &crate::document::theme(&s.doc.editor));
 
     let changed = before.iter().zip(&after).filter(|(a, b)| a != b).count();

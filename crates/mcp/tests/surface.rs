@@ -662,3 +662,45 @@ fn duplicate_node_copies_the_whole_subtree() {
         );
     }
 }
+
+/// `group_nodes` wraps siblings, and refuses nodes from different parents.
+///
+/// **A group spanning parents moves nodes out of frames they were
+/// deliberately put in**, which is a bigger edit than the one asked for.
+#[test]
+fn group_nodes_wraps_siblings_and_refuses_strangers() {
+    for (name, host) in hosts() {
+        let mut server = Server::new(host);
+        let parent = call(&mut server, "create_frame", json!({ "parent": 0 }))["node"]
+            .as_u64()
+            .expect("an id");
+        let a = call(&mut server, "create_frame", json!({ "parent": parent }))["node"]
+            .as_u64()
+            .expect("an id");
+        let b = call(&mut server, "create_frame", json!({ "parent": parent }))["node"]
+            .as_u64()
+            .expect("an id");
+        let deep = call(&mut server, "create_frame", json!({ "parent": a }))["node"]
+            .as_u64()
+            .expect("an id");
+
+        let made = call(&mut server, "group_nodes", json!({ "nodes": [a, b] }));
+        let group = made["node"].as_u64().expect("the group");
+        let shown = call(&mut server, "get_node", json!({ "node": group }));
+        assert_eq!(
+            shown["children"].as_array().map(Vec::len),
+            Some(2),
+            "{name}: both siblings moved in: {shown}",
+        );
+
+        let refused = call_err(
+            &mut server,
+            "group_nodes",
+            json!({ "nodes": [group, deep] }),
+        );
+        assert!(
+            refused.to_string().contains("parent"),
+            "{name}: grouping across parents is refused, saying why: {refused}",
+        );
+    }
+}

@@ -315,6 +315,8 @@ struct State {
     /// through `f.rt.state`. That is also what makes a pan a `Tx::live_only`
     /// change — it moves state the *canvas* reads, not state the view reads.
     view: canvas::View,
+    /// What was last copied, as values rather than ids.
+    clipboard: Vec<layers::Clipped>,
     /// What the pointer is doing, between press and release.
     drag: Option<edit::Drag>,
     /// Which canvas tool is in force.
@@ -431,6 +433,7 @@ impl Default for State {
             edits: 0,
             canvas: false,
             view: canvas::View::default(),
+            clipboard: Vec::new(),
             drag: None,
             tool: crate::tools::Tool::default(),
             atlas: core::cell::RefCell::new(typeset::atlas::Atlas::new()),

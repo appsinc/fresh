@@ -524,17 +524,6 @@ pub(crate) fn next_value(theme: &Theme, token: &str, active: Active) -> String {
     RING[(at + 1) % RING.len()].to_string()
 }
 
-pub(crate) fn next_brand(theme: &Theme, active: Active) -> String {
-    const RING: &[&str] = &["#2563EB", "#DC2626", "#16A34A", "#9333EA"];
-    const RING_DARK: &[&str] = &["#3B82F6", "#EF4444", "#22C55E", "#A855F7"];
-    let ring = if active.dark { RING_DARK } else { RING };
-    let current = brand_token(theme, active).map(|(_, _, value)| value);
-    let at = current
-        .and_then(|value| ring.iter().position(|v| *v == value))
-        .unwrap_or(0);
-    ring[(at + 1) % ring.len()].to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -688,7 +688,7 @@ impl State {
     }
 
     /// Whether a node takes children.
-    fn can_hold_children(&self, node: crdt::NodeId) -> bool {
+    pub(crate) fn can_hold_children(&self, node: crdt::NodeId) -> bool {
         client::tree::Kind::from_tag(
             self.doc
                 .editor

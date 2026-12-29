@@ -105,3 +105,188 @@ impl State {
         Some(copy)
     }
 }
+
+impl State {
+    /// Wrap the selection in a new frame.
+    ///
+    /// **The group goes where the first member was**, and takes the others in
+    /// document order. Appending it at the end instead moves the whole group
+    /// to the bottom of its parent, which is a reorder nobody asked for.
+    pub(crate) fn group_selection(&mut self) {
+        let mut nodes: Vec<crdt::NodeId> = self.doc.editor.selection().nodes().to_vec();
+        if nodes.len() < 2 {
+            return;
+        }
+        // Only siblings can be grouped: a group spanning two parents would
+        // have to move nodes out of frames they were deliberately put in.
+        let Some(parent) = self.parent_of(nodes[0]) else {
+            return;
+        };
+        if nodes.iter().any(|n| self.parent_of(*n) != Some(parent)) {
+            return;
+        }
+        let order = self.doc.editor.children(parent);
+        nodes.sort_by_key(|n| order.iter().position(|c| c == n).unwrap_or(usize::MAX));
+
+        let Ok(applied) = self.doc.run(client::Command::Insert {
+            parent,
+            place: client::Place::Before(nodes[0]),
+            props: vec![
+                (client::tree::NAME.to_string(), "Group".to_owned()),
+                (client::tree::TAG.to_string(), "div".to_owned()),
+                (
+                    client::layout::CLASS.to_string(),
+                    "flex flex-col".to_owned(),
+                ),
+            ],
+        }) else {
+            return;
+        };
+        self.agent.record(&applied.ops);
+        self.edits += 1;
+        let Some(group) = applied.ops.iter().find_map(|op| match op {
+            crdt::Op::InsertNode { node, .. } => Some(*node),
+            _ => None,
+        }) else {
+            return;
+        };
+
+        for node in nodes {
+            if let Ok(applied) = self.doc.run(client::Command::Move {
+                node,
+                parent: group,
+                place: client::Place::Last,
+            }) {
+                self.agent.record(&applied.ops);
+                self.edits += 1;
+            }
+        }
+        self.doc.editor.selection_mut().select(group);
+        self.field = 0;
+    }
+
+    /// Unwrap a group, leaving its children where it was.
+    pub(crate) fn ungroup_selection(&mut self) {
+        let Some(group) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let Some(parent) = self.parent_of(group) else {
+            return;
+        };
+        let children = self.doc.editor.children(group);
+        if children.is_empty() {
+            return;
+        }
+        // **Before the group, in order**, so the children end up where the
+        // group was rather than at the end of its parent.
+        for child in &children {
+            if let Ok(applied) = self.doc.run(client::Command::Move {
+                node: *child,
+                parent,
+                place: client::Place::Before(group),
+            }) {
+                self.agent.record(&applied.ops);
+                self.edits += 1;
+            }
+        }
+        if let Ok(applied) = self.doc.run(client::Command::Remove { nodes: vec![group] }) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+        self.doc.editor.selection_mut().set(children);
+        self.field = 0;
+    }
+}
+
+impl State {
+    /// Put the selection on the clipboard.
+    ///
+    /// **The subtree, serialised as properties and children**, rather than a
+    /// node id: an id is only meaningful in the document it came from, and
+    /// pasting into another file has to carry the thing itself.
+    pub(crate) fn copy_selection(&mut self) {
+        let nodes: Vec<crdt::NodeId> = self.doc.editor.selection().nodes().to_vec();
+        self.clipboard = nodes.iter().map(|n| self.capture(*n)).collect();
+    }
+
+    /// Read a subtree out of the document.
+    fn capture(&self, node: crdt::NodeId) -> Clipped {
+        Clipped {
+            props: self.doc.editor.document().properties(node),
+            children: self
+                .doc
+                .editor
+                .children(node)
+                .into_iter()
+                .map(|child| self.capture(child))
+                .collect(),
+        }
+    }
+
+    /// Paste the clipboard into the selection, or beside it.
+    pub(crate) fn paste(&mut self) {
+        if self.clipboard.is_empty() {
+            return;
+        }
+        let parent = self
+            .doc
+            .editor
+            .selection()
+            .key()
+            .and_then(|node| {
+                // Into a frame, beside anything else: the same rule a drag
+                // follows, so the two cannot mean different things.
+                if self.can_hold_children(node) {
+                    Some(node)
+                } else {
+                    self.parent_of(node)
+                }
+            })
+            .or_else(|| crate::document::page(&self.doc.editor))
+            .unwrap_or(client::ROOT);
+
+        let clipped = core::mem::take(&mut self.clipboard);
+        let mut made = Vec::new();
+        for item in &clipped {
+            if let Some(node) = self.paste_into(item, parent) {
+                made.push(node);
+            }
+        }
+        self.clipboard = clipped;
+        if !made.is_empty() {
+            self.doc.editor.selection_mut().set(made);
+            self.field = 0;
+        }
+    }
+
+    fn paste_into(&mut self, item: &Clipped, parent: crdt::NodeId) -> Option<crdt::NodeId> {
+        let applied = self
+            .doc
+            .run(client::Command::Insert {
+                parent,
+                place: client::Place::Last,
+                props: item.props.clone(),
+            })
+            .ok()?;
+        self.agent.record(&applied.ops);
+        self.edits += 1;
+        let node = applied.ops.iter().find_map(|op| match op {
+            crdt::Op::InsertNode { node, .. } => Some(*node),
+            _ => None,
+        })?;
+        for child in &item.children {
+            self.paste_into(child, node);
+        }
+        Some(node)
+    }
+}
+
+/// A subtree on the clipboard.
+///
+/// **Values, not ids.** An id means nothing in another document, and the
+/// clipboard has to survive closing the file it was filled from.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Clipped {
+    pub props: Vec<(String, String)>,
+    pub children: Vec<Clipped>,
+}

@@ -97,7 +97,13 @@ pub(crate) fn scene_mode(s: &mut State) {
 /// Scene setup: a variable edited, repainting every node that uses it.
 pub(crate) fn scene_variable(s: &mut State) {
     scene_live(s);
-    crate::navigate(s, &Key::Text("v".into()));
+    // **The swatch, not a key.** `v` cycled the brand variable until it became
+    // paste, like everywhere else; the capability moved to the control in the
+    // inspector that was always meant to carry it.
+    let theme = crate::document::theme(&s.doc.editor);
+    if let Some((_, token, _)) = crate::document::brand_token(&theme, s.active()) {
+        s.cycle_token(&token);
+    }
 }
 
 pub(crate) fn scene_edited(s: &mut State) {
