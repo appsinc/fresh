@@ -154,7 +154,7 @@ mod tests {
     /// is the plan rather than only the score.
     #[test]
     fn every_editor_action_has_a_tool() {
-        const ACTIONS: [(&str, &str); 10] = [
+        const ACTIONS: [(&str, &str); 11] = [
             ("read the document", "get_document"),
             ("inspect a node", "get_node"),
             ("read the theme", "get_tokens"),
@@ -164,10 +164,10 @@ mod tests {
             ("resize a node", "resize_node"),
             ("duplicate a layer", "duplicate_node"),
             ("group a selection", "group_nodes"),
+            ("set a theme variable", "set_token"),
             ("delete a layer", "remove_node"),
         ];
         // Not yet, and each is a line in `0013-editor-production.md`:
-        //   set a theme variable -> set_token         (2)
         //   export a node        -> export_node       (2)
         let names: Vec<&str> = all().iter().map(|t| t.name).collect();
         for (action, tool) in ACTIONS {

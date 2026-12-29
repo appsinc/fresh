@@ -179,6 +179,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
         .w_full()
         .h_full()
         .fill(c(p.canvas))
+        .children(crate::picker::view(s, p).into_iter().collect::<Vec<_>>())
         .child(screens::editor::live(screens::editor::Live {
             p,
             editor: &s.doc.editor,

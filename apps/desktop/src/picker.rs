@@ -1,0 +1,306 @@
+//! The colour picker: D-31's panel, as the inspector's own popover.
+//!
+//! **A hex field and the document's variables, not a wheel.** A design tool
+//! whose colours come from a `@theme` (0036) is a tool where picking a colour
+//! is usually picking a *name*: the swatch list is the common case and the hex
+//! field is the escape hatch for when a new value is being chosen. A gradient
+//! wheel would be a third way to say the same thing and the only one whose
+//! result cannot be written back as a token.
+//!
+//! The cycle it replaces is still in the code's history for a reason: it was
+//! honest about being a stopgap, and this is what it stood in for.
+
+use rune::{El, col, el, row, text};
+use ui::control::{body_style, mono_label_style};
+use ui::tokens::{Palette, radius, space};
+use ui::{c, clear};
+
+use crate::State;
+
+/// What the picker is choosing for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Target {
+    /// The selected node's fill.
+    Fill,
+    /// One of the document's own colour variables.
+    Token(String),
+}
+
+/// The picker, or nothing when it is closed.
+pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
+    let target = s.picker.clone()?;
+    let theme = crate::document::theme(&s.doc.editor);
+
+    let mut swatches = col().key("pick-tokens").w_full().gap(space::S1);
+    for (name, value) in crate::document::colour_tokens(&theme, s.active()) {
+        let token = name.strip_prefix("--color-").unwrap_or(&name).to_owned();
+        let rgba = client::paint::rgba(&value).unwrap_or(client::paint::NONE);
+        let byte = |v: f32| (v * 255.0).round() as u8;
+        let chosen = matches!(&target, Target::Token(t) if *t == token);
+        swatches = swatches.child(
+            row()
+                .key(token.clone())
+                .w_full()
+                .center_y()
+                .gap(space::S4)
+                .h(28.0)
+                .px(space::S3)
+                .radius(radius::CONTROL)
+                .fill(if chosen { c(p.well) } else { clear() })
+                .child(
+                    el().key("sw")
+                        .size(16.0, 16.0)
+                        .radius(4.0)
+                        .fill(rune::Color::srgb_u8(
+                            byte(rgba[0]),
+                            byte(rgba[1]),
+                            byte(rgba[2]),
+                        ))
+                        .border(1.0, c(p.line)),
+                )
+                .child(
+                    text(token.clone())
+                        .font(body_style())
+                        .color(c(p.text))
+                        .grow(1.0),
+                )
+                .child(
+                    text(value.to_uppercase())
+                        .font(mono_label_style())
+                        .color(c(p.text_faint)),
+                )
+                .on_press(move |st: &mut State| st.pick_token(&token)),
+        );
+    }
+
+    let panel = col()
+        .key("picker")
+        .w(248.0)
+        .radius(radius::CARD)
+        .fill(c(p.raised))
+        .border(1.0, c(p.line_strong))
+        .shadow(16.0, 40.0, c(p.shadow))
+        .clip_rounded(radius::CARD)
+        .child(
+            row()
+                .key("pick-head")
+                .w_full()
+                .center_y()
+                .h(32.0)
+                .px(space::S5)
+                .child(
+                    text(match &target {
+                        Target::Fill => "Fill".to_owned(),
+                        Target::Token(name) => name.clone(),
+                    })
+                    .font(body_style())
+                    .color(c(p.text))
+                    .grow(1.0),
+                ),
+        )
+        .child(el().key("pick-rule").w_full().h(1.0).fill(c(p.line)))
+        .child(
+            col()
+                .key("pick-body")
+                .w_full()
+                .px(space::S3)
+                .py(space::S3)
+                .gap(space::S3)
+                // **The hex field first.** It is the escape hatch, and putting
+                // it under a list of eight means scrolling past the common
+                // case to reach the uncommon one.
+                .child(ui::control::field_shell(
+                    "pick-hex",
+                    p,
+                    ui::control::input(&s.picker_hex, "RRGGBB", p)
+                        .on_edit(|st: &mut State| &mut st.picker_hex)
+                        // **The field's own submit, not only the shell's.**
+                        // A focused single-line input eats Enter before the
+                        // app key handler sees it, so the handler in
+                        // `input.rs` is the path for a picker with nothing
+                        // focused and this is the path for the common one.
+                        .on_submit(|st: &mut State, _| st.commit_hex()),
+                ))
+                .child(swatches),
+        );
+
+    Some(
+        panel
+            .anchored("fill-row", rune::Side::Bottom, rune::Align::Start, 4.0)
+            .modal(true, |st: &mut State| st.close_picker())
+            .on_escape(|st: &mut State, _| st.close_picker()),
+    )
+}
+
+impl State {
+    /// Open the picker for a target.
+    pub(crate) fn open_picker(&mut self, target: Target) {
+        // Seed the field with what is there, so editing starts from the
+        // current value rather than from nothing.
+        let theme = crate::document::theme(&self.doc.editor);
+        let current = match &target {
+            Target::Fill => self.fill_hex(),
+            Target::Token(name) => theme
+                .get(doc::theme::Namespace::Color, name)
+                .map(ToOwned::to_owned),
+        };
+        self.picker_hex.text = current
+            .unwrap_or_default()
+            .trim_start_matches('#')
+            .to_owned();
+        // **Selected, not just filled**, for the reason the rename dialog
+        // selects: somebody who opens the picker to type a hex gets
+        // `dc26262563EB` otherwise, which is not a colour and is refused.
+        // Selecting keeps both readings: type to replace, click to edit.
+        let end = self.picker_hex.text.len();
+        self.picker_hex.set_selection(0, end);
+        // **Focus is a `Tx` request, not a flag.** The flag only decides how
+        // the field *draws*; `Tx::focus` is what puts the keyboard in it, and
+        // the frame poll is the first place with a `Tx` in reach. Setting the
+        // flag alone is exactly the bug the rename dialog already had: a
+        // caret, and every keystroke dropped on the floor.
+        self.picker_hex.focused = true;
+        self.focus_field = Some("pick-hex");
+        self.picker = Some(target);
+    }
+
+    pub(crate) fn close_picker(&mut self) {
+        self.picker = None;
+        self.focus_field = None;
+        self.picker_hex.text.clear();
+        self.picker_hex.focused = false;
+    }
+
+    /// The selection's resolved fill, as a hex string.
+    fn fill_hex(&self) -> Option<String> {
+        let node = self.doc.editor.selection().key()?;
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        let rgba =
+            client::paint::fill_with(&self.doc.editor, node, self.active(), &library, &theme);
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        Some(format!(
+            "{:02X}{:02X}{:02X}",
+            byte(rgba[0]),
+            byte(rgba[1]),
+            byte(rgba[2])
+        ))
+    }
+
+    /// Choose one of the document's variables.
+    pub(crate) fn pick_token(&mut self, token: &str) {
+        match self.picker.clone() {
+            Some(Target::Fill) => self.set_fill_token(token),
+            // Picking a token *for* a token is choosing which one to edit.
+            Some(Target::Token(_)) => self.picker = Some(Target::Token(token.to_owned())),
+            None => {}
+        }
+        if matches!(self.picker, Some(Target::Fill)) {
+            self.close_picker();
+        }
+    }
+
+    /// Point the selection's fill at a variable.
+    ///
+    /// **A name, not a value.** A fill naming a literal colour cannot follow a
+    /// theme change, and the canvas resolves `bg-*` through the document's own
+    /// `@theme` or not at all.
+    pub(crate) fn set_fill_token(&mut self, token: &str) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        let classes =
+            client::layout::classes_with(&self.doc.editor, node, self.active(), &library, &theme);
+        let mut kept: Vec<String> = classes
+            .accepted()
+            .iter()
+            .map(|class| class.utility.clone())
+            .filter(|c| !c.starts_with("bg-"))
+            .collect();
+        kept.push(format!("bg-{token}"));
+        let command = client::Command::Set {
+            node,
+            key: client::layout::CLASS.to_string(),
+            value: kept.join(" "),
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
+    /// Commit whatever the hex field holds.
+    ///
+    /// **A hex writes the *variable*, not the node.** The node names a token;
+    /// typing a colour means that token now has this value, which is what
+    /// keeps every other node using it in step. Typing one for a fill whose
+    /// class names no token has nowhere to go, so it is refused rather than
+    /// silently making the node a one-off.
+    pub(crate) fn commit_hex(&mut self) {
+        let typed = self
+            .picker_hex
+            .text
+            .trim()
+            .trim_start_matches('#')
+            .to_owned();
+        let Some(value) = normalise_hex(&typed) else {
+            return;
+        };
+        let token = match self.picker.clone() {
+            Some(Target::Token(name)) => Some(name),
+            Some(Target::Fill) => self.fill_token(),
+            None => None,
+        };
+        if let Some(token) = token {
+            self.set_token_value(&token, &value);
+        }
+        self.close_picker();
+    }
+
+    /// Which variable the selection's fill names, if any.
+    fn fill_token(&self) -> Option<String> {
+        let node = self.doc.editor.selection().key()?;
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        client::layout::classes_with(&self.doc.editor, node, self.active(), &library, &theme)
+            .accepted()
+            .iter()
+            .filter_map(|class| class.utility.strip_prefix("bg-"))
+            .next_back()
+            .map(ToOwned::to_owned)
+    }
+
+    /// Write a variable's value.
+    pub(crate) fn set_token_value(&mut self, token: &str, value: &str) {
+        let Some(command) =
+            client::theme::set(&self.doc.editor, doc::theme::Namespace::Color, token, value)
+        else {
+            return;
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+}
+
+/// `#RGB`, `RGB`, `#RRGGBB` or `RRGGBB`, as `#RRGGBB`.
+///
+/// **Short form expanded rather than rejected.** `#fff` is what a person
+/// types, and refusing it to save six lines would be the tool being pedantic
+/// about something it can plainly understand.
+#[must_use]
+pub(crate) fn normalise_hex(input: &str) -> Option<String> {
+    let body = input.trim().trim_start_matches('#');
+    if !body.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let expanded = match body.len() {
+        3 => body.chars().flat_map(|c| [c, c]).collect::<String>(),
+        6 => body.to_owned(),
+        _ => return None,
+    };
+    Some(format!("#{}", expanded.to_uppercase()))
+}

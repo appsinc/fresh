@@ -411,12 +411,10 @@ fn fill_group(p: Palette, editor: &Editor, node: crdt::NodeId, active: doc::Acti
                         .font(ui::control::mono_label_style())
                         .color(c(p.text_dim)),
                 )
-                // **Pressing it moves the fill to the document's next colour
-                // variable.** A picker is D-31's own screen; until it exists
-                // this is the smallest honest edit that still changes the
-                // document, undoes, and shows up as an op to an agent. It is
-                // not a swatch that opens nothing.
-                .on_press(move |st: &mut crate::State| st.cycle_fill()),
+                // D-31's picker, which the cycle stood in for.
+                .on_press(move |st: &mut crate::State| {
+                    st.open_picker(crate::picker::Target::Fill);
+                }),
         ],
     )
 }
@@ -680,10 +678,10 @@ fn theme_swatches(p: Palette, editor: &Editor, active: doc::Active) -> El {
                         .border(1.0, c(p.line)),
                 )
                 .child(text(&name).font(body_style()).color(c(p.text_dim)))
-                // Pressing a swatch cycles that variable's value. A picker is
-                // D-31's screen; a swatch that opened nothing was one of the
-                // controls that looked live and was not.
-                .on_press(move |st: &mut crate::State| st.cycle_token(&token)),
+                // The picker, on the variable this row names.
+                .on_press(move |st: &mut crate::State| {
+                    st.open_picker(crate::picker::Target::Token(token.clone()));
+                }),
         );
     }
     list

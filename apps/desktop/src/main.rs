@@ -29,6 +29,7 @@ mod mcp;
 mod mcp_workspace;
 mod menus;
 mod optimistic;
+mod picker;
 mod rail;
 mod scenes;
 mod screens;
@@ -315,6 +316,10 @@ struct State {
     /// through `f.rt.state`. That is also what makes a pan a `Tx::live_only`
     /// change — it moves state the *canvas* reads, not state the view reads.
     view: canvas::View,
+    /// What the colour picker is choosing for, when it is open.
+    picker: Option<picker::Target>,
+    /// The picker's hex field.
+    picker_hex: rune::TextEdit,
     /// What was last copied, as values rather than ids.
     clipboard: Vec<layers::Clipped>,
     /// What the pointer is doing, between press and release.
@@ -433,6 +438,8 @@ impl Default for State {
             edits: 0,
             canvas: false,
             view: canvas::View::default(),
+            picker: None,
+            picker_hex: rune::TextEdit::default(),
             clipboard: Vec::new(),
             drag: None,
             tool: crate::tools::Tool::default(),

@@ -513,58 +513,125 @@ fn closing_the_tab_closes_the_file() {
     assert_eq!(s.place, crate::Place::Dashboard);
 }
 
-/// Pressing the Fill row moves the fill to the next colour variable.
+/// The picker points a fill at one of the document's variables.
 ///
-/// **Through the variables, not raw hexes.** A fill naming a literal colour
-/// is a value with nothing behind it: it cannot follow a theme change, and the
-/// canvas resolves `bg-*` through the document's `@theme` or not at all.
+/// **A name, not a value.** A fill naming a literal colour cannot follow a
+/// theme change, and the canvas resolves `bg-*` through the document's own
+/// `@theme` or not at all.
 #[test]
-fn the_fill_row_moves_through_the_documents_colours() {
+fn the_picker_points_a_fill_at_a_variable() {
     let mut s = State::default();
     crate::scenes::scene_live(&mut s);
     let node = s.doc.editor.selection().key().expect("a selection");
 
-    let class_of = |s: &State| {
-        s.doc
-            .editor
-            .document()
-            .get(node, client::layout::CLASS)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let bg_of = |class: &str| {
-        class
-            .split_whitespace()
-            .find(|c| c.starts_with("bg-"))
-            .map(ToOwned::to_owned)
-    };
-
     let theme = crate::document::theme(&s.doc.editor);
     let names = theme.names(doc::theme::Namespace::Color);
+    let target = names
+        .iter()
+        .find(|n| **n != "brand")
+        .expect("another colour")
+        .to_string();
+
+    s.open_picker(crate::picker::Target::Fill);
+    s.pick_token(&target);
+
+    let class = s
+        .doc
+        .editor
+        .document()
+        .get(node, client::layout::CLASS)
+        .unwrap_or_default();
     assert!(
-        names.len() > 1,
-        "the seed has several colours to move through"
+        class.contains(&format!("bg-{target}")),
+        "the fill names the variable: {class}",
+    );
+    assert_eq!(
+        class.matches("bg-").count(),
+        1,
+        "and only one of them: {class}",
+    );
+    assert!(s.picker.is_none(), "choosing a colour closes the picker");
+}
+
+/// A hex writes the variable, so everything using it moves together.
+#[test]
+fn a_typed_hex_writes_the_variable_the_fill_names() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let node = s.doc.editor.selection().key().expect("a selection");
+    s.doc
+        .run(client::Command::Set {
+            node,
+            key: client::layout::CLASS.to_string(),
+            value: "bg-brand".to_owned(),
+        })
+        .expect("a fill naming a token");
+
+    s.open_picker(crate::picker::Target::Fill);
+    s.picker_hex.text = "fa0".to_owned();
+    s.commit_hex();
+
+    let theme = crate::document::theme(&s.doc.editor);
+    assert_eq!(
+        theme.get(doc::theme::Namespace::Color, "brand"),
+        Some("#FFAA00"),
+        "short form expands, which is what a person types",
+    );
+}
+
+/// An open picker asks for the keyboard, and keeps every text key.
+///
+/// **Two defects, one test, both found by typing into the built app.** The
+/// field drew a caret and dropped every keystroke, because `TextEdit::focused`
+/// decides how a field *draws* and `Tx::focus` is what moves the keyboard —
+/// the trap `manage::ask` already carries a comment about. And with the field
+/// focused, `d` still reached the shell's own branch and left the editor for
+/// the dashboard mid-hex.
+#[test]
+fn an_open_picker_takes_the_keyboard_and_keeps_it() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+
+    s.open_picker(crate::picker::Target::Fill);
+    assert_eq!(
+        s.focus_field,
+        Some("pick-hex"),
+        "the field asked for the keyboard through `Tx`, not through the flag",
     );
 
-    let first = bg_of(&class_of(&s));
-    s.cycle_fill();
-    let second = bg_of(&class_of(&s));
-    assert_ne!(first, second, "the fill moved");
-    assert!(
-        second
-            .as_ref()
-            .is_some_and(|c| { names.iter().any(|n| *n == &c["bg-".len()..]) }),
-        "and it names a variable the document has: {second:?}",
+    // Every character of a hex, plus the two letters the shell wants most.
+    for ch in ["d", "c", "2", "6", "a", "f", "t", "e"] {
+        assert_eq!(
+            crate::input::navigate(&mut s, &rune::Key::Text(ch.to_owned())),
+            crate::Handled::No,
+            "`{ch}` belongs to the field while the picker is open",
+        );
+    }
+    assert!(s.live, "so the editor is still the screen");
+    assert_eq!(
+        s.place,
+        crate::Place::Editor,
+        "and the dashboard stayed shut"
     );
 
-    // The rest of the class string survives: this is a fill change, not a
-    // rewrite of the node's layout.
-    let kept: Vec<&str> = class_of(&s)
-        .split_whitespace()
-        .filter(|c| !c.starts_with("bg-"))
-        .map(|c| Box::leak(c.to_owned().into_boxed_str()) as &str)
-        .collect();
-    assert!(!kept.is_empty(), "the layout classes are still there");
+    s.close_picker();
+    assert_eq!(s.focus_field, None, "and the request is spent, not stale");
+}
+
+/// A hex that is not a colour changes nothing.
+#[test]
+fn a_bad_hex_is_refused() {
+    assert_eq!(
+        crate::picker::normalise_hex("#fff"),
+        Some("#FFFFFF".to_owned())
+    );
+    assert_eq!(
+        crate::picker::normalise_hex("2563eb"),
+        Some("#2563EB".to_owned())
+    );
+    assert_eq!(crate::picker::normalise_hex("nope"), None);
+    assert_eq!(crate::picker::normalise_hex("#12345"), None);
+    assert_eq!(crate::picker::normalise_hex(""), None);
 }
 
 /// A text node puts glyphs on the canvas.
