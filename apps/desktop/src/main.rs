@@ -315,6 +315,14 @@ struct State {
     view: canvas::View,
     /// Which canvas tool is in force.
     tool: crate::tools::Tool,
+    /// The glyph atlas the canvas draws text from.
+    ///
+    /// **A `RefCell`, because it is a cache.** `build_scene` takes `&self` by
+    /// the trait's shape and is the only thing that knows which glyphs a
+    /// document needs; the compositor is the only thing that can upload them.
+    /// Interior mutability is what lets one cache serve both without the
+    /// renderer owning the document's typography.
+    atlas: core::cell::RefCell<typeset::atlas::Atlas>,
     /// Layers folded in the tree, by node.
     collapsed: std::collections::HashSet<crdt::NodeId>,
     /// Rail sections folded by their chevron.
@@ -420,6 +428,7 @@ impl Default for State {
             canvas: false,
             view: canvas::View::default(),
             tool: crate::tools::Tool::default(),
+            atlas: core::cell::RefCell::new(typeset::atlas::Atlas::new()),
             collapsed: std::collections::HashSet::new(),
             folded: std::collections::HashSet::new(),
             rail_open: true,
@@ -471,6 +480,10 @@ impl canvas_host::HasView for State {
     /// Zero is the GPU spike's demo scene, which never changes. Live mode
     /// counts from one and moves with every edit, so switching between the two
     /// screens is itself a change and the compositor rebuilds.
+    fn glyph_atlas(&self) -> core::cell::Ref<'_, typeset::atlas::Atlas> {
+        self.atlas.borrow()
+    }
+
     fn scene_generation(&self) -> u64 {
         if self.live {
             // The mode is part of what is drawn, so it has to move the counter
@@ -496,6 +509,7 @@ impl canvas_host::HasView for State {
                     f32::from(line.b) / 255.0,
                     1.0,
                 ],
+                &mut self.atlas.borrow_mut(),
             )
         } else {
             canvas_host::demo_scene()

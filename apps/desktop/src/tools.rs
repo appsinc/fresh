@@ -11,15 +11,12 @@
 //! primitive, image needs an asset pipeline, component needs the library
 //! picker (D-26), and comment needs the thread model (D-49).
 //!
-//! **Text is held back for a reason worth stating.** The document side of it
-//! works: the tool makes a real `#text` node, correctly tagged, with content,
-//! nested where you clicked. What does not work is showing it. There is no
-//! text measurement (`measure_leaf` says so, and `0010-roadmap.md` item 6 is
-//! the font stack it needs) and `canvas::Node` carries rect, radius, fill and
-//! border and nothing else, so a text layer lays out at zero height and draws
-//! as nothing. Shipping it would mean a tool whose only visible effect is a
-//! row appearing in the rail, which is the exact defect this file exists to
-//! avoid. The seed fakes its text layers as grey bars for the same reason.
+//! **Text works now.** It was held back while the canvas could not draw it:
+//! there was no text measurement and `canvas::Node` carried rect, radius, fill
+//! and border and nothing else, so a text layer laid out at zero height and
+//! drew as nothing. `crates/typeset` measures and rasterizes, the atlas packs,
+//! and the scene emits glyph quads through the same instance buffer as every
+//! box, so the tool creates something you can see.
 //!
 //! **No keyboard shortcuts here yet, deliberately.** Figma's letters are `V`,
 //! `H`, `F`, `T`, and every one of those is already bound in live mode to a
@@ -69,12 +66,12 @@ impl Tool {
 
     /// Whether this tool does anything yet.
     pub(crate) const fn available(self) -> bool {
-        matches!(self, Self::Select | Self::Hand | Self::Frame)
+        matches!(self, Self::Select | Self::Hand | Self::Frame | Self::Text)
     }
 
     /// Whether a click with this tool inserts a node.
     pub(crate) const fn inserts(self) -> bool {
-        matches!(self, Self::Frame)
+        matches!(self, Self::Frame | Self::Text)
     }
 
     /// The glyph, and whether the tool has more than one shape behind it.

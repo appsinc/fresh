@@ -143,7 +143,9 @@ fn a_selection_draws_eight_handles_on_its_corners_and_edges() {
         solved.w,
         solved.h,
     );
-    let scene = crate::document_scene::scene(&s.doc.editor, active, [0.0, 0.0, 0.0, 0.0]);
+    let mut atlas = typeset::atlas::Atlas::new();
+    let scene =
+        crate::document_scene::scene(&s.doc.editor, active, [0.0, 0.0, 0.0, 0.0], &mut atlas);
 
     let handles: Vec<[f32; 4]> = scene
         .nodes()
@@ -592,4 +594,85 @@ fn the_fill_row_moves_through_the_documents_colours() {
         .map(|c| Box::leak(c.to_owned().into_boxed_str()) as &str)
         .collect();
     assert!(!kept.is_empty(), "the layout classes are still there");
+}
+
+/// A text node puts glyphs on the canvas.
+///
+/// **The end of the chain this whole piece exists for.** Measurement said a
+/// text node is 80 by 19; the rasterizer turned outlines into coverage; the
+/// atlas packed them; and this asserts the scene actually emits one quad per
+/// inked character, inside the box the layout gave it. Any link broken and
+/// there is nothing on the canvas, which is where this started.
+#[test]
+fn a_text_node_becomes_glyph_quads_inside_its_box() {
+    let mut s = empty_file();
+    s.insert_frame(1440.0, 900.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+
+    let applied = s
+        .doc
+        .run(client::Command::Insert {
+            parent: frame,
+            place: client::Place::Last,
+            props: vec![
+                (client::tree::NAME.to_string(), "Text".to_owned()),
+                (
+                    client::tree::TAG.to_string(),
+                    doc::jsx::node::TEXT_TAG.to_owned(),
+                ),
+                (client::layout::CLASS.to_string(), "text-base".to_owned()),
+                (doc::jsx::node::key::TEXT.to_string(), "Hi".to_owned()),
+            ],
+        })
+        .expect("a text node");
+    let text = applied
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            crdt::Op::InsertNode { node, .. } => Some(*node),
+            _ => None,
+        })
+        .expect("an insert makes a node");
+
+    let mut atlas = typeset::atlas::Atlas::new();
+    let scene = crate::document_scene::scene(&s.doc.editor, s.active(), [0.0; 4], &mut atlas);
+
+    let glyphs: Vec<&canvas::Node> = scene.nodes().iter().filter(|n| n.glyph.is_some()).collect();
+    assert_eq!(glyphs.len(), 2, "one quad per inked character of \"Hi\"");
+    assert!(atlas.revision() >= 2, "and the atlas holds them: {atlas:?}",);
+
+    // Every quad sits inside the text node's own box, which is what proves the
+    // baseline and the pen are right rather than merely producing output.
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    let page = crate::document::page(&s.doc.editor).expect("a page");
+    let box_ = client::layout::solve_with(
+        &s.doc.editor,
+        page,
+        client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
+        s.active(),
+        &library,
+        &theme,
+    )
+    .into_iter()
+    .find(|r| r.node == text)
+    .expect("the text node is in the solve");
+    let inset = crate::document_scene::INSET;
+    for g in &glyphs {
+        let (x, y, w, h) = (g.rect[0], g.rect[1], g.rect[2], g.rect[3]);
+        assert!(
+            x >= box_.x + inset - 2.0 && x + w <= box_.x + inset + box_.w + 2.0,
+            "glyph {g:?} is inside its box horizontally ({box_:?})",
+        );
+        assert!(
+            y >= box_.y + inset - 2.0 && y + h <= box_.y + inset + box_.h + 2.0,
+            "glyph {g:?} sits on the baseline inside its box ({box_:?})",
+        );
+    }
+
+    // The two glyphs do not sit on top of one another: the pen advanced.
+    assert!(
+        (glyphs[0].rect[0] - glyphs[1].rect[0]).abs() > 1.0,
+        "the pen advanced between characters",
+    );
 }

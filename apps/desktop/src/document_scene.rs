@@ -109,7 +109,12 @@ pub(crate) fn breakpoint_of(width: f32) -> usize {
 /// Canvas content is **not Rune elements** (D-005): these are instances in one
 /// Rune element owning a custom draw.
 #[must_use]
-pub(crate) fn scene(editor: &Editor, active: Active, chrome_line: [f32; 4]) -> Scene {
+pub(crate) fn scene(
+    editor: &Editor,
+    active: Active,
+    chrome_line: [f32; 4],
+    atlas: &mut typeset::atlas::Atlas,
+) -> Scene {
     let theme = theme(editor);
     let mut scene = Scene::new();
     let Some(page) = page(editor) else {
@@ -153,11 +158,66 @@ pub(crate) fn scene(editor: &Editor, active: Active, chrome_line: [f32; 4]) -> S
             },
             glyph: None,
         });
+        // The node's text, laid out along its own box.
+        if let Some(run) = client::layout::text_of(editor, rect.node, active, &library, &theme) {
+            glyphs(
+                &mut scene,
+                atlas,
+                &run,
+                rect.x + INSET,
+                rect.y + INSET,
+                client::paint::text_colour(editor, rect.node, active, &library, &theme),
+            );
+        }
         if selected {
             handles(&mut scene, rect.x + INSET, rect.y + INSET, rect.w, rect.h);
         }
     }
     scene
+}
+
+/// Lay one run of text out as glyph quads, left to right along the baseline.
+///
+/// **The pen advances by the font's advance width**, which is where the next
+/// character starts; stepping by the inked box instead crowds every pair of
+/// letters by a fraction that compounds across a word.
+fn glyphs(
+    scene: &mut Scene,
+    atlas: &mut typeset::atlas::Atlas,
+    run: &client::layout::TextRun,
+    x: f32,
+    y: f32,
+    fill: [f32; 4],
+) {
+    let Some(font) = typeset::face_of(run.face) else {
+        return;
+    };
+    let Ok(cmap) = font.cmap() else { return };
+    // The baseline sits an ascent below the box's top, which is what makes a
+    // line of text align with the box the layout gave it.
+    let baseline = y + typeset::ascent(run.face, run.size);
+    let mut pen = x;
+    for ch in run.text.chars() {
+        let Some(gid) = cmap.map_codepoint(ch as u32) else {
+            continue;
+        };
+        if let Some(placed) = atlas.glyph(run.face, run.size, gid.0) {
+            scene.push(Node {
+                rect: [
+                    pen + placed.left,
+                    baseline - placed.top,
+                    placed.size[0],
+                    placed.size[1],
+                ],
+                radius: 0.0,
+                fill,
+                border_width: 0.0,
+                border: [0.0; 4],
+                glyph: Some(placed.uv),
+            });
+        }
+        pen += font.advance_width(gid, Some(run.size), &[]).unwrap_or(0.0);
+    }
 }
 
 /// A selection handle's side, in canvas units.

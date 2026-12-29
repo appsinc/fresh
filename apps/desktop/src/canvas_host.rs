@@ -132,6 +132,14 @@ pub(crate) trait HasView {
     /// Called only when [`HasView::scene_generation`] has moved, so it may be
     /// as expensive as laying the document out — which is exactly what it is.
     fn build_scene(&self, dark: bool) -> Scene;
+
+    /// The glyph atlas the last [`HasView::build_scene`] filled.
+    ///
+    /// **Shared, not owned by the compositor.** The scene builder is what
+    /// discovers which glyphs a document needs, and the compositor is what can
+    /// reach a queue to upload them; the atlas is the one thing both touch, so
+    /// it lives with the state and is lent to each.
+    fn glyph_atlas(&self) -> core::cell::Ref<'_, typeset::atlas::Atlas>;
 }
 
 impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
@@ -205,6 +213,10 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
 
         // Stages one to four, once. An edit re-runs this; a pan must not.
         if !self.uploaded {
+            // The scene may have asked the atlas for glyphs it had never seen,
+            // so the texture goes up before anything samples it. Guarded by
+            // the atlas's own revision, so an unchanged one costs a compare.
+            renderer.upload_glyphs(f.queue, &f.rt.state.glyph_atlas());
             let instances = self.scene.visible_instances(&view, at);
             renderer.upload(f.device, f.queue, &instances);
             self.uploaded = true;

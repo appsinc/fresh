@@ -98,3 +98,31 @@ pub fn rgba(hex: &str) -> Option<Rgba> {
         _ => None,
     }
 }
+
+/// A node's text colour, from its `text-*` class.
+///
+/// **A different prefix from the fill**, and worth its own function: reading
+/// `bg-` for text paints every word in the colour of the box behind it, which
+/// is invisible by construction.
+#[must_use]
+pub fn text_colour(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> Rgba {
+    let classes = crate::layout::classes_with(editor, node, active, library, theme);
+    classes
+        .accepted()
+        .iter()
+        .filter_map(|class| class.utility.strip_prefix("text-"))
+        .filter_map(|token| theme.get(Namespace::Color, token))
+        .next_back()
+        .and_then(rgba)
+        // **Ink, not nothing.** A text node whose class names no colour still
+        // has to be readable: falling back to transparent would make the
+        // commonest case invisible.
+        .or_else(|| theme.get(Namespace::Color, "ink").and_then(rgba))
+        .unwrap_or([0.1, 0.1, 0.11, 1.0])
+}

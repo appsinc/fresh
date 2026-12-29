@@ -98,6 +98,27 @@ pub fn measure(text: &str, face: Face, size: f32) -> Option<Extent> {
     })
 }
 
+/// The parsed face, for a caller walking a string glyph by glyph.
+///
+/// Returned rather than kept, because `FontRef` borrows the embedded bytes and
+/// those are `'static`: there is nothing to cache and nothing to own.
+#[must_use]
+pub fn face_of(face: Face) -> Option<FontRef<'static>> {
+    FontRef::from_data(face.bytes()).ok()
+}
+
+/// How far the baseline sits below the top of a line box.
+///
+/// **This is what makes text sit inside the box the layout gave it.** Drawing
+/// from the top instead puts every line a full ascent too high, which reads as
+/// text escaping its frame.
+#[must_use]
+pub fn ascent(face: Face, size: f32) -> f32 {
+    face_of(face).map_or(size * 0.8, |font| {
+        font.scaled_metrics(Some(size), &[]).ascent
+    })
+}
+
 /// The line box for a face at a size, with no text in it.
 ///
 /// **An empty text layer still has a height**, which is what stops a new text

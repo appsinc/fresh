@@ -254,10 +254,10 @@ fn anchor_root(style: &mut LayoutStyle, layout: &Layout, space: Space) {
 /// callback, because the callback runs under the layout store and cannot reach
 /// the document.
 #[derive(Debug, Clone)]
-struct TextRun {
-    text: String,
-    face: typeset::Face,
-    size: f32,
+pub struct TextRun {
+    pub text: String,
+    pub face: typeset::Face,
+    pub size: f32,
 }
 
 /// The text a node is, if it is a text node at all.
@@ -266,7 +266,11 @@ struct TextRun {
 /// about a node's layout: `text-sm` and `font-medium` are what the document
 /// says, so measuring with anything else would lay out one way here and
 /// another way in a browser, which is the gap this product exists to close.
-fn text_run(editor: &Editor, node: NodeId, classes: &doc::class::ClassList) -> Option<TextRun> {
+pub(crate) fn text_run(
+    editor: &Editor,
+    node: NodeId,
+    classes: &doc::class::ClassList,
+) -> Option<TextRun> {
     if editor.document().get(node, crate::tree::TAG)? != doc::jsx::node::TEXT_TAG {
         return None;
     }
@@ -654,4 +658,20 @@ fn infer_axis(editor: &Editor, node: NodeId, theme: &Theme) -> Axis {
     } else {
         Axis::Column
     }
+}
+
+/// The text one node is, resolved through its component and theme.
+///
+/// The renderer's entry point: the solve builds these for every node, and this
+/// answers for one without re-running it.
+#[must_use]
+pub fn text_of(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> Option<TextRun> {
+    let classes = classes_with(editor, node, active, library, theme);
+    text_run(editor, node, &classes)
 }

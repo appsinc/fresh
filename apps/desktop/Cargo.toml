@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 canvas.workspace = true
+typeset.workspace = true
 client.workspace = true
 doc.workspace = true
 crdt.workspace = true
@@ -33,6 +34,7 @@ ureq.workspace = true
 [dev-dependencies]
 # The photon harness is an example, so it needs the analysis crate at dev time.
 canvas.workspace = true
+typeset.workspace = true
 
 [lints]
 workspace = true
