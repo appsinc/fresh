@@ -657,12 +657,6 @@ const SWATCH_KEYS: &[&str] = &[
     "sw0", "sw1", "sw2", "sw3", "sw4", "sw5", "sw6", "sw7", "sw8", "sw9", "sw10", "sw11",
 ];
 
-/// Element keys for the AUTO LAYOUT rows.
-///
-/// Rune wants a `&'static str` key per element and the labels come from the
-/// document, so this is a parallel table — short enough to read against
-/// `live::Field::ALL` at a glance, which is the only way two tables stay honest.
-
 /// What the 63 static screens pass for focus.
 ///
 /// Out of range on purpose, so no row draws a ring: those screens are captured
