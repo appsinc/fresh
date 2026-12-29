@@ -206,6 +206,59 @@ pub fn all() -> Vec<Tool> {
             }),
         },
         Tool {
+            name: "create_component",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Make a component out of a node's subtree and leave an instance \
+                          of it in the node's place. The node keeps its id; its children \
+                          become the component's.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "node": { "type": "integer" },
+                    "name": {
+                        "type": "string",
+                        "description": "Capitalised, unique. Defaults to the layer's name.",
+                    },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["node"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "place_instance",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Place an instance of a declared component under a parent.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "parent": { "type": "integer" },
+                    "component": { "type": "string" },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["parent", "component"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "detach_node",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Turn an instance back into the layers its component draws. The \
+                          node keeps its id and stops following the component.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "node": { "type": "integer" },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["node"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
             name: "set_token",
             mutates: true,
             scope: Scope::Document,
@@ -285,6 +338,9 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         "get_tokens" => super::theme::get_tokens(host),
         "list_pages" => super::pages::list_pages(host),
         "create_page" => super::pages::create_page(host, args),
+        "create_component" => super::components::create_component(host, args),
+        "place_instance" => super::components::place_instance(host, args),
+        "detach_node" => super::components::detach_node(host, args),
         "set_properties" => set_properties(host, args),
         "create_frame" => create_frame(host, args),
         "create_text" => create_text(host, args),
@@ -694,7 +750,7 @@ fn descends_from(doc: &crdt::Document, candidate: NodeId, ancestor: NodeId) -> b
     false
 }
 
-fn subtree(doc: &crdt::Document, root: NodeId) -> Vec<NodeId> {
+pub(super) fn subtree(doc: &crdt::Document, root: NodeId) -> Vec<NodeId> {
     let mut found = Vec::new();
     let mut stack = doc.children(root);
     while let Some(node) = stack.pop() {

@@ -270,7 +270,11 @@ pub fn source_of(editor: &Editor, node: NodeId, name: &str) -> String {
 
 /// One node of the document, as a node of the printer's tree.
 fn node_of(editor: &Editor, node: NodeId) -> doc::jsx::Node {
-    let mut out = doc::jsx::Node::default();
+    // `div` unless the node says otherwise: a node with no `tag` property is
+    // drawn as a frame, and a printer handed no tag prints `< className=..>`,
+    // which nothing can parse back. MCP's `create_component` hit exactly
+    // this, because its `create_frame` writes no tag at all.
+    let mut out = doc::jsx::Node::element("div");
     for (key, value) in editor.document().properties(node) {
         // The name is the *layer's*, and a component's name is its own. Keeping
         // it would print a `prop:name` attribute into the source, which the

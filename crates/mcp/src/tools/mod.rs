@@ -12,6 +12,7 @@
 //! list kept in a transport drifts the first time a tool is added — silently,
 //! and in the direction of allowing writes.
 
+mod components;
 pub mod document;
 mod pages;
 mod structure;
@@ -156,7 +157,7 @@ mod tests {
     /// is the plan rather than only the score.
     #[test]
     fn every_editor_action_has_a_tool() {
-        const ACTIONS: [(&str, &str); 16] = [
+        const ACTIONS: [(&str, &str); 19] = [
             ("read the document", "get_document"),
             ("inspect a node", "get_node"),
             ("read the theme", "get_tokens"),
@@ -176,6 +177,9 @@ mod tests {
             // main-axis from cross-axis for the agent, which is the one thing
             // an agent reading the class can already see.
             ("align a selection", "set_properties"),
+            ("make a component", "create_component"),
+            ("place an instance", "place_instance"),
+            ("detach an instance", "detach_node"),
             ("duplicate a layer", "duplicate_node"),
             ("group a selection", "group_nodes"),
             ("set a theme variable", "set_token"),
