@@ -34,7 +34,11 @@ impl State {
         // Element-local points to canvas space: undo the zoom, then the pan.
         let canvas_x = x / self.view.zoom + self.view.pan[0];
         let canvas_y = y / self.view.zoom + self.view.pan[1];
-        match crate::document_scene::hit(&self.doc.editor, self.active(), canvas_x, canvas_y) {
+        let Some(page) = self.active_page() else {
+            return;
+        };
+        match crate::document_scene::hit(&self.doc.editor, page, self.active(), canvas_x, canvas_y)
+        {
             Some(node) => {
                 self.doc.editor.selection_mut().select(node);
                 self.field = 0;
@@ -53,7 +57,12 @@ impl State {
     pub(crate) fn toggle_at_pointer(&mut self) {
         let Some((x, y)) = self.pointer else { return };
         let (cx, cy) = self.to_canvas(x, y);
-        if let Some(node) = crate::document_scene::hit(&self.doc.editor, self.active(), cx, cy) {
+        let Some(page) = self.active_page() else {
+            return;
+        };
+        if let Some(node) =
+            crate::document_scene::hit(&self.doc.editor, page, self.active(), cx, cy)
+        {
             self.doc.editor.selection_mut().toggle(node);
             self.field = 0;
         }
@@ -91,6 +100,16 @@ impl State {
         })
         .map(|r| r.node)
         .collect();
+        // **Never an ancestor of something else it caught.** A sweep inside a
+        // frame crosses the frame too -- it contains everything under the
+        // pointer by definition -- so without this, dragging across two rows
+        // selected the two rows *and* the artboard holding them, and the next
+        // keystroke moved all three.
+        let caught: Vec<crdt::NodeId> = caught
+            .iter()
+            .filter(|node| !caught.iter().any(|other| self.is_ancestor(**node, *other)))
+            .copied()
+            .collect();
         self.doc.editor.selection_mut().set(caught);
         self.field = 0;
     }

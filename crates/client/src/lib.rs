@@ -42,6 +42,7 @@ pub mod editor;
 pub mod history;
 pub mod layout;
 pub mod live;
+pub mod page;
 pub mod paint;
 pub mod selection;
 pub mod theme;

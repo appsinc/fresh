@@ -577,17 +577,8 @@ fn duplicate_puts_the_copy_beside_the_original() {
         .placement(frame)
         .map(|(p, _)| p)
         .expect("the frame has a parent");
-    // The theme is a child of the root too (0036), so count the frames rather
-    // than the children.
-    let siblings: Vec<crdt::NodeId> = s
-        .doc
-        .editor
-        .children(parent)
-        .into_iter()
-        .filter(|node| {
-            s.doc.editor.document().get(*node, client::tree::TAG) != Some(doc::Theme::NODE_TAG)
-        })
-        .collect();
+    // The frame's parent is the page (D-100), whose children are all layers.
+    let siblings = s.doc.editor.children(parent);
     assert_eq!(siblings.len(), 2, "two frames, side by side: {siblings:?}");
     assert_eq!(
         s.doc.editor.children(frame),

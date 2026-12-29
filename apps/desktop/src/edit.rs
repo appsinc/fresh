@@ -47,7 +47,12 @@ impl State {
         {
             self.agent.record(&applied.ops);
         }
-        let parent = crate::document::page(&self.doc.editor).unwrap_or(client::ROOT);
+        // **The page being shown**, not the document's first: drawing on the
+        // second page must not quietly add to the first.
+        let parent = self
+            .active_page()
+            .or_else(|| crate::document::page(&self.doc.editor))
+            .unwrap_or(client::ROOT);
         let props = vec![
             (client::tree::NAME.to_string(), "Frame".to_owned()),
             (client::tree::TAG.to_string(), "div".to_owned()),
@@ -123,7 +128,10 @@ impl State {
         // anything: pick Text on a new file, click the canvas, nothing. The
         // root is always there, so a document with nothing in it inserts into
         // it and the result becomes the page.
-        let fallback = crate::document::page(&self.doc.editor).unwrap_or(client::ROOT);
+        let fallback = self
+            .active_page()
+            .or_else(|| crate::document::page(&self.doc.editor))
+            .unwrap_or(client::ROOT);
         let parent = self
             .doc
             .editor
@@ -370,14 +378,11 @@ impl State {
         }
     }
 
-    /// The layer rows that are actually visible, with a collapsed subtree
-    /// hidden.
-    ///
-    /// **Hidden by ancestry, not by depth.** Skipping while the next row is
-    /// deeper looks right and breaks the moment two collapsed siblings sit
-    /// next to each other.
     pub(crate) fn visible_rows(&self) -> Vec<client::tree::Row> {
-        let all = client::tree::rows(&self.doc.editor);
+        let all = match self.active_page() {
+            Some(page) => client::tree::rows_of(&self.doc.editor, page),
+            None => client::tree::rows(&self.doc.editor),
+        };
         let mut out: Vec<client::tree::Row> = Vec::with_capacity(all.len());
         // The depth at which everything below is hidden, if any.
         let mut hide_below: Option<u8> = None;
@@ -456,9 +461,12 @@ impl State {
             // A handle resizes; anything else over a node moves it. The order
             // matters: a handle sits on its node's edge, so testing the node
             // first would mean the handles could never be grabbed.
+            let page = self.active_page();
             grip.or_else(|| {
-                crate::document_scene::hit(&self.doc.editor, self.active(), cx, cy)
-                    .map(|node| Drag::Move { node, at: (cx, cy) })
+                page.and_then(|page| {
+                    crate::document_scene::hit(&self.doc.editor, page, self.active(), cx, cy)
+                })
+                .map(|node| Drag::Move { node, at: (cx, cy) })
             })
             // Nothing under the press: sweep a marquee from it.
             .or(Some(Drag::Marquee { from: (cx, cy) }))
@@ -510,16 +518,24 @@ impl State {
                 // **The reach is a screen distance**, like the handles': a
                 // snap that got harder to hit as you zoomed out is one nobody
                 // could rely on.
-                let snapped = self.doc.editor.selection().key().map(|node| {
-                    crate::document_scene::snap_size(
-                        &self.doc.editor,
-                        self.active(),
-                        node,
-                        (w, h),
-                        grip,
-                        crate::document_scene::SNAP_REACH / self.view.zoom.max(0.01),
-                    )
-                });
+                let page = self.active_page();
+                let snapped = self
+                    .doc
+                    .editor
+                    .selection()
+                    .key()
+                    .zip(page)
+                    .map(|(node, page)| {
+                        crate::document_scene::snap_size(
+                            &self.doc.editor,
+                            page,
+                            self.active(),
+                            node,
+                            (w, h),
+                            grip,
+                            crate::document_scene::SNAP_REACH / self.view.zoom.max(0.01),
+                        )
+                    });
                 let (w, h) = snapped.map_or((w, h), |s| (s.w, s.h));
                 self.guides = snapped.map_or((None, None), |s| (s.guide_x, s.guide_y));
                 self.resize_selection((grip.x != 0).then_some(w), (grip.y != 0).then_some(h));
@@ -636,8 +652,11 @@ impl State {
         // Which parent, and **where among its children**: every frame is auto
         // layout (D-033), so a drop that always appended would make dragging
         // useless for putting a row above the row already there.
+        let Some(page) = self.active_page() else {
+            return;
+        };
         let Some((parent, place)) =
-            crate::document_scene::drop_target(&self.doc.editor, self.active(), x, y, node)
+            crate::document_scene::drop_target(&self.doc.editor, page, self.active(), x, y, node)
         else {
             return;
         };
@@ -671,16 +690,21 @@ impl State {
     }
 
     /// The node whose child this is.
+    ///
+    /// **The document's own placement**, not a scan of the layer rows. Rows
+    /// are rooted at the page being shown (D-100), so a scan could not see the
+    /// page itself and every top-level frame looked parentless: duplicating
+    /// one did nothing at all.
     pub(crate) fn parent_of(&self, node: crdt::NodeId) -> Option<crdt::NodeId> {
-        client::tree::rows(&self.doc.editor)
-            .iter()
-            .map(|row| row.node)
-            .chain(core::iter::once(client::ROOT))
-            .find(|candidate| self.doc.editor.children(*candidate).contains(&node))
+        self.doc
+            .editor
+            .document()
+            .placement(node)
+            .map(|(parent, _)| parent)
     }
 
     /// Whether `ancestor` is above `node` in the tree.
-    fn is_ancestor(&self, ancestor: crdt::NodeId, mut node: crdt::NodeId) -> bool {
+    pub(crate) fn is_ancestor(&self, ancestor: crdt::NodeId, mut node: crdt::NodeId) -> bool {
         while let Some(parent) = self.parent_of(node) {
             if parent == ancestor {
                 return true;

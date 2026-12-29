@@ -179,6 +179,33 @@ pub fn all() -> Vec<Tool> {
             }),
         },
         Tool {
+            name: "list_pages",
+            mutates: false,
+            scope: Scope::Document,
+            description: "The document's pages, in order. A page is the level a layer \
+                          tree is rooted at, and each one writes its own JSX file.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "create_page",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Add a page. Its layers are its children, and it serialises to \
+                          a file of its own.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "default": "Page" },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
             name: "set_token",
             mutates: true,
             scope: Scope::Document,
@@ -256,6 +283,8 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         "get_document" => get_document(host),
         "get_node" => get_node(host, args),
         "get_tokens" => super::theme::get_tokens(host),
+        "list_pages" => super::pages::list_pages(host),
+        "create_page" => super::pages::create_page(host, args),
         "set_properties" => set_properties(host, args),
         "create_frame" => create_frame(host, args),
         "create_text" => create_text(host, args),

@@ -165,7 +165,9 @@ fn saved_label(s: &State) -> &'static str {
 /// tab bar names the file and the status bar reports its state, and both are
 /// drawn below.
 pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
-    let selected = crate::document_scene::selected_size(&s.doc.editor, s.active());
+    let selected = s
+        .active_page()
+        .and_then(|page| crate::document_scene::selected_size(&s.doc.editor, page, s.active()));
     let size = selected.map_or_else(
         || "No selection".to_owned(),
         |(w, h)| format!("{} \u{00D7} {}", w.round() as i64, h.round() as i64),
@@ -194,6 +196,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             collapsed: &s.collapsed,
             folded: &s.folded,
             renaming: s.renaming.map(|node| (node, &s.rename_field)),
+            pages: s.page_rows(),
         }))
         // **Over the editor, the way it goes over the dashboard.** `⌘/` is
         // meant to answer "what was that key" at any moment; a reference that
@@ -223,14 +226,19 @@ pub(crate) mod fixture {
     /// already has a page, which is how six defects reached a person's hands
     /// through a green suite.
     pub(crate) fn empty_file() -> State {
-        State {
+        let mut s = State {
             doc: client::Live::new(
                 client::Editor::new(1),
                 sync::NativeSocket::offline(),
                 "offline",
             ),
             ..State::default()
-        }
+        };
+        // **With a page in it**, because every real file has one the moment it
+        // is opened (D-100). A fixture shaped unlike a real document is how
+        // six defects reached a person's hands through a green suite.
+        s.migrate_pages();
+        s
     }
 }
 
@@ -245,6 +253,10 @@ mod drag_tests;
 #[cfg(test)]
 #[path = "picker_tests.rs"]
 mod picker_tests;
+
+#[cfg(test)]
+#[path = "page_tests.rs"]
+mod page_tests;
 
 #[cfg(test)]
 #[path = "layer_tests.rs"]

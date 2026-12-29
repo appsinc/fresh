@@ -17,7 +17,7 @@ use client::layout::Space;
 use crdt::NodeId;
 use doc::resolve::Active;
 
-use crate::document::{PAGE, page, theme};
+use crate::document::{PAGE, theme};
 
 /// The inset between the canvas slot's corner and the page's.
 ///
@@ -33,10 +33,7 @@ pub(crate) const INSET: f32 = 48.0;
 /// need the same rectangles, and three copies of the call is three chances for
 /// one of them to be laid out into a different box than the canvas was.
 #[must_use]
-pub(crate) fn rects(editor: &Editor, active: Active) -> Vec<client::layout::Rect> {
-    let Some(page) = page(editor) else {
-        return Vec::new();
-    };
+pub(crate) fn rects(editor: &Editor, page: NodeId, active: Active) -> Vec<client::layout::Rect> {
     let theme = theme(editor);
     let library = client::component::library(editor);
     client::layout::solve_with(
@@ -56,8 +53,8 @@ pub(crate) fn rects(editor: &Editor, active: Active) -> Vec<client::layout::Rect
 /// contains it. Taking the first would select the page every time, since the
 /// page contains everything.
 #[must_use]
-pub(crate) fn hit(editor: &Editor, active: Active, x: f32, y: f32) -> Option<NodeId> {
-    hit_excluding_inner(editor, active, x, y, None)
+pub(crate) fn hit(editor: &Editor, page: NodeId, active: Active, x: f32, y: f32) -> Option<NodeId> {
+    hit_excluding_inner(editor, page, active, x, y, None)
 }
 
 /// [`hit`], ignoring one node and everything inside it.
@@ -68,22 +65,24 @@ pub(crate) fn hit(editor: &Editor, active: Active, x: f32, y: f32) -> Option<Nod
 #[must_use]
 pub(crate) fn hit_excluding(
     editor: &Editor,
+    page: NodeId,
     active: Active,
     x: f32,
     y: f32,
     skip: NodeId,
 ) -> Option<NodeId> {
-    hit_excluding_inner(editor, active, x, y, Some(skip))
+    hit_excluding_inner(editor, page, active, x, y, Some(skip))
 }
 
 fn hit_excluding_inner(
     editor: &Editor,
+    page: NodeId,
     active: Active,
     x: f32,
     y: f32,
     skip: Option<NodeId>,
 ) -> Option<NodeId> {
-    rects(editor, active)
+    rects(editor, page, active)
         .into_iter()
         .rfind(|rect| {
             if skip == Some(rect.node) {
@@ -115,13 +114,14 @@ fn hit_excluding_inner(
 #[must_use]
 pub(crate) fn drop_target(
     editor: &Editor,
+    page: NodeId,
     active: Active,
     x: f32,
     y: f32,
     skip: NodeId,
 ) -> Option<(NodeId, client::Place)> {
-    let target = hit_excluding(editor, active, x, y, skip)?;
-    let boxes = rects(editor, active);
+    let target = hit_excluding(editor, page, active, x, y, skip)?;
+    let boxes = rects(editor, page, active);
     let theme = theme(editor);
     let at = |node: NodeId| boxes.iter().find(|rect| rect.node == node).copied();
 
@@ -211,9 +211,9 @@ fn is_column(editor: &Editor, node: NodeId, active: Active, theme: &doc::Theme) 
 /// person can plainly see a number of pixels on the canvas. This runs the same
 /// layout the canvas runs, so the two cannot disagree.
 #[must_use]
-pub(crate) fn selected_size(editor: &Editor, active: Active) -> Option<(f32, f32)> {
+pub(crate) fn selected_size(editor: &Editor, page: NodeId, active: Active) -> Option<(f32, f32)> {
     let node = editor.selection().key()?;
-    rects(editor, active)
+    rects(editor, page, active)
         .into_iter()
         .find(|rect| rect.node == node)
         .map(|rect| (rect.w, rect.h))
@@ -251,6 +251,7 @@ pub(crate) fn breakpoint_of(width: f32) -> usize {
 #[must_use]
 pub(crate) fn scene(
     editor: &Editor,
+    page: NodeId,
     active: Active,
     chrome_line: [f32; 4],
     atlas: &mut typeset::atlas::Atlas,
@@ -258,9 +259,6 @@ pub(crate) fn scene(
 ) -> Scene {
     let theme = theme(editor);
     let mut scene = Scene::new();
-    let Some(page) = page(editor) else {
-        return scene;
-    };
 
     let library = client::component::library(editor);
     let single = editor.selection().len() == 1;
@@ -385,13 +383,14 @@ pub(crate) struct Overlay {
 #[must_use]
 pub(crate) fn insertion_line(
     editor: &Editor,
+    page: NodeId,
     active: Active,
     x: f32,
     y: f32,
     dragged: NodeId,
 ) -> Option<(f32, f32, f32, f32)> {
-    let (parent, place) = drop_target(editor, active, x, y, dragged)?;
-    let boxes = rects(editor, active);
+    let (parent, place) = drop_target(editor, page, active, x, y, dragged)?;
+    let boxes = rects(editor, page, active);
     let at = |node: NodeId| boxes.iter().find(|rect| rect.node == node).copied();
     let theme = theme(editor);
     let column = is_column(editor, parent, active, &theme);
@@ -620,6 +619,7 @@ const SNAP_GUIDE: [f32; 4] = [0.914, 0.118, 0.388, 1.0];
 #[must_use]
 pub(crate) fn snap_size(
     editor: &Editor,
+    page: NodeId,
     active: Active,
     node: NodeId,
     size: (f32, f32),
@@ -627,7 +627,7 @@ pub(crate) fn snap_size(
     tolerance: f32,
 ) -> Snapped {
     let (w, h) = size;
-    let boxes = rects(editor, active);
+    let boxes = rects(editor, page, active);
     let Some(own) = boxes.iter().find(|rect| rect.node == node).copied() else {
         return Snapped::none(w, h);
     };

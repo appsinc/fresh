@@ -14,7 +14,7 @@
 
 use client::layout::CLASS;
 use client::tree::{NAME, TAG};
-use client::{Command, Editor, Place, ROOT};
+use client::{Command, Editor, Place};
 use crdt::{NodeId, Op};
 use doc::layout::{Align, Axis, Sizing};
 use doc::resolve::Active;
@@ -238,6 +238,20 @@ fn build_with_ops(select: bool) -> (Editor, Vec<Op>) {
             .expect("a component must be expressible as a command");
     }
 
+    // The page the layers go in (D-100). A fixture without one is a document
+    // shaped unlike every real file, which is how six defects reached a
+    // person's hands through a green suite.
+    let page = editor
+        .run(client::page::create(client::page::UNTITLED))
+        .expect("a page must be expressible as a command")
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            Op::InsertNode { node, .. } => Some(*node),
+            _ => None,
+        })
+        .expect("the insert makes a node");
+
     // `stack[d]` is the node currently open at depth `d`, so a seed row attaches
     // to whatever is above it. A flat list with depths is how the design file
     // reads, and turning it into a tree here keeps the table readable.
@@ -247,7 +261,7 @@ fn build_with_ops(select: bool) -> (Editor, Vec<Op>) {
     for layer in LAYERS {
         let depth = usize::from(layer.depth);
         stack.truncate(depth);
-        let parent = stack.last().copied().unwrap_or(ROOT);
+        let parent = stack.last().copied().unwrap_or(page);
 
         let mut props = vec![
             (NAME.to_string(), layer.name.to_string()),
@@ -459,15 +473,19 @@ export default function LineItem({ tone = "plain" }) {
     ),
 ];
 
-/// The page — the document's first **layer**.
+/// The page a new layer goes into, and the node the canvas lays out.
 ///
-/// Not `children(ROOT)[0]`: the theme node is inserted first and is a child of
-/// the root too, so that index is the theme. `tree::rows` already filters it
-/// out, which makes this the one place the question is answered and the reason
-/// it is a function rather than an index anyone can retype.
+/// **The document's first `#page`** (D-100), falling back to its first layer
+/// for a document that has not been through `client::page::ensure` yet. The
+/// fallback is not decoration: a document arrives over the socket before
+/// anything has had a chance to migrate it, and a canvas that drew nothing
+/// until a command round-tripped would flash empty on every open.
 #[must_use]
 pub(crate) fn page(editor: &Editor) -> Option<NodeId> {
-    client::tree::rows(editor).first().map(|row| row.node)
+    client::page::all(editor)
+        .first()
+        .copied()
+        .or_else(|| client::tree::rows(editor).first().map(|row| row.node))
 }
 
 /// The colour variables the token panel lists, in the mode in force.
@@ -599,16 +617,22 @@ mod tests {
     }
 
     #[test]
-    fn the_page_is_the_first_layer_and_not_the_first_child() {
-        // `children(ROOT)[0]` is the theme now. Anything reading the page by
-        // index silently got the theme instead, which is why `page` exists.
+    fn the_page_is_a_page_node_and_not_the_first_child() {
+        // `children(ROOT)[0]` is the theme. Anything reading the page by index
+        // silently got the theme instead, which is why `page` exists -- and
+        // since D-100 the answer is a `#page` node rather than a layer.
         let editor = seeded();
         let page = page(&editor).expect("a page");
         assert_eq!(
-            editor.document().get(page, tree::NAME),
-            Some(LAYERS[0].name)
+            editor.document().get(page, tree::TAG),
+            Some(client::page::TAG_VALUE),
         );
         assert_ne!(Some(page), client::theme::node(&editor));
+        assert_eq!(
+            editor.document().get(editor.children(page)[0], tree::NAME),
+            Some(LAYERS[0].name),
+            "and the first layer is inside it",
+        );
     }
 
     #[test]
@@ -640,7 +664,9 @@ mod tests {
     fn the_mode_changes_what_the_page_paints() {
         let editor = seeded();
         let theme = theme(&editor);
-        let page = page(&editor).expect("a page");
+        // The first *layer*, not the page: a `#page` carries no class of its
+        // own (D-100), so it paints nothing in either mode.
+        let page = editor.children(page(&editor).expect("a page"))[0];
         let library = client::component::library(&editor);
         assert_ne!(
             client::paint::fill_with(&editor, page, Active::light(), &library, &theme),

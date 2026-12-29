@@ -32,6 +32,7 @@ mod mcp_workspace;
 mod menu_bar;
 mod menus;
 mod optimistic;
+mod pages;
 mod picker;
 mod rail;
 mod scenes;
@@ -334,6 +335,11 @@ struct State {
     clipboard: Vec<layers::Clipped>,
     /// What the pointer is doing, between press and release.
     drag: Option<edit::Drag>,
+    /// Which page the rail and the canvas are showing (D-100).
+    ///
+    /// An id rather than an index: a collaborator reordering the pages must
+    /// not move which one this shell is looking at.
+    page: Option<crdt::NodeId>,
     /// The layer being renamed in place, if one is.
     ///
     /// **In place, not in a dialog.** The row is the only place a layer's name
@@ -471,6 +477,7 @@ impl Default for State {
             picker: None,
             drag_start: (0.0, 0.0),
             guides: (None, None),
+            page: None,
             renaming: None,
             rename_field: rune::TextEdit::default(),
             picker_hex: rune::TextEdit::default(),

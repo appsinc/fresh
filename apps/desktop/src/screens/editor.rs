@@ -33,7 +33,17 @@ pub(super) fn left_rail(
     folded: &std::collections::HashSet<crate::Section>,
     file: &str,
 ) -> El {
-    left_rail_renaming(p, rows, collapsed, folded, file, None)
+    left_rail_renaming(p, rows, collapsed, folded, file, None, &[])
+}
+
+/// One row of the pages list.
+///
+/// A name and an id rather than a node, because `crates/ui` draws it and the
+/// rail that builds it is the only thing that should be reading a document.
+pub(crate) struct PageRow {
+    pub node: crdt::NodeId,
+    pub name: String,
+    pub active: bool,
 }
 
 /// [`left_rail`], with one row's name being edited in place.
@@ -44,6 +54,7 @@ pub(super) fn left_rail_renaming(
     folded: &std::collections::HashSet<crate::Section>,
     file: &str,
     renaming: Option<(crdt::NodeId, &rune::TextEdit)>,
+    pages: &[PageRow],
 ) -> El {
     let mut layers = col().key("layers").w_full().px(space::S2);
     for (i, row) in rows.iter().enumerate() {
@@ -134,23 +145,33 @@ pub(super) fn left_rail_renaming(
                 "Pages",
                 Some(&ui::icon::PAGE),
                 Some(!folded.contains(&crate::Section::Pages)),
-                None,
+                // **The only way to make one.** A section header with an `+`
+                // is where every tool with pages puts it, and the alternative
+                // was a list you could look at and not add to.
+                Some(
+                    ui::control::icon_cell("pg-add", &ui::icon::ADD, false, p)
+                        .on_press(|st: &mut crate::State| st.new_page()),
+                ),
                 p,
             )
             .on_press(|st: &mut crate::State| st.toggle_section(crate::Section::Pages)),
-            // **One page, because the document has one.** D-16's artboard
-            // lists Desktop, Mobile and Components, which is a file with three
-            // of them; ours has a single page and says so. Pages as a real
-            // level of the tree are D-25, and three invented rows here would
-            // be two controls that select nothing.
+            // **The document's pages** (D-100), one row each. A page is a
+            // node under the root, so this list is the document rather than a
+            // picture of one: the row that is lit is the page the layer tree
+            // below it is showing.
             if folded.contains(&crate::Section::Pages) {
                 col().key("pages")
             } else {
-                col()
-                    .key("pages")
-                    .w_full()
-                    .px(space::S2)
-                    .child(ui::chrome::unbuilt(page_row("pg0", file, true, p)))
+                let mut list = col().key("pages").w_full().px(space::S2);
+                for (index, page) in pages.iter().enumerate() {
+                    let node = page.node;
+                    list = list.child(
+                        page_row(&format!("pg{index}"), &page.name, page.active, p)
+                            .on_press(move |st: &mut crate::State| st.choose_page(node))
+                            .on_double_press(move |st: &mut crate::State| st.begin_rename(node)),
+                    );
+                }
+                list
             },
             el().key("rule").w_full().h(1.0).fill(c(p.line)),
             section_row(
@@ -656,6 +677,8 @@ pub(crate) struct Live<'a> {
     pub folded: &'a std::collections::HashSet<crate::Section>,
     /// The layer being renamed in place, and the field holding the new name.
     pub renaming: Option<(crdt::NodeId, &'a rune::TextEdit)>,
+    /// The document's pages, and which one is being shown.
+    pub pages: Vec<PageRow>,
 }
 
 pub(crate) fn live(v: Live<'_>) -> El {
@@ -673,6 +696,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         collapsed,
         folded,
         renaming,
+        pages,
     } = v;
     col()
         .key("live")
@@ -715,7 +739,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
                 .grow(1.0)
                 .children(if rail {
                     vec![left_rail_renaming(
-                        p, &rows, collapsed, folded, file, renaming,
+                        p, &rows, collapsed, folded, file, renaming, &pages,
                     )]
                 } else {
                     vec![]

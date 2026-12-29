@@ -401,7 +401,8 @@ fn dragging_a_row_above_another_puts_it_above() {
     assert_eq!(s.doc.editor.children(column), vec![first, second, third]);
 
     // The third row, dragged onto the top half of the first.
-    let boxes = crate::document_scene::rects(&s.doc.editor, s.active());
+    let boxes =
+        crate::document_scene::rects(&s.doc.editor, s.active_page().expect("a page"), s.active());
     let top = boxes
         .iter()
         .find(|r| r.node == first)
@@ -428,7 +429,8 @@ fn dragging_onto_the_lower_half_drops_below() {
     let second = insert(&mut s, column, "w-[400px] h-[80px] bg-muted");
     let third = insert(&mut s, column, "w-[400px] h-[80px] bg-ink");
 
-    let boxes = crate::document_scene::rects(&s.doc.editor, s.active());
+    let boxes =
+        crate::document_scene::rects(&s.doc.editor, s.active_page().expect("a page"), s.active());
     let top = boxes.iter().find(|r| r.node == first).expect("laid out");
     let inset = crate::document_scene::INSET;
     s.doc.editor.selection_mut().select(third);
@@ -452,7 +454,8 @@ fn a_row_reorders_on_x() {
     let middle = insert(&mut s, bar, "w-[100px] h-[80px] bg-muted");
     let right = insert(&mut s, bar, "w-[100px] h-[80px] bg-ink");
 
-    let boxes = crate::document_scene::rects(&s.doc.editor, s.active());
+    let boxes =
+        crate::document_scene::rects(&s.doc.editor, s.active_page().expect("a page"), s.active());
     let first = boxes.iter().find(|r| r.node == left).expect("laid out");
     let inset = crate::document_scene::INSET;
     s.doc.editor.selection_mut().select(right);
@@ -506,13 +509,21 @@ fn the_insertion_line_is_where_the_drop_goes() {
     let second = insert(&mut s, column, "w-[400px] h-[80px] bg-muted");
     let third = insert(&mut s, column, "w-[400px] h-[80px] bg-ink");
 
-    let boxes = crate::document_scene::rects(&s.doc.editor, s.active());
+    let boxes =
+        crate::document_scene::rects(&s.doc.editor, s.active_page().expect("a page"), s.active());
     let top = boxes.iter().find(|r| r.node == first).expect("laid out");
     let inset = crate::document_scene::INSET;
     let (x, y) = (top.x + inset + top.w / 2.0, top.y + inset + top.h * 0.12);
 
-    let line = crate::document_scene::insertion_line(&s.doc.editor, s.active(), x, y, third)
-        .expect("a line, because the drop has somewhere to go");
+    let line = crate::document_scene::insertion_line(
+        &s.doc.editor,
+        s.active_page().expect("a page"),
+        s.active(),
+        x,
+        y,
+        third,
+    )
+    .expect("a line, because the drop has somewhere to go");
     assert!(
         (line.1 - (top.y + inset)).abs() < 2.0,
         "the line sits on the first row's top edge: {line:?}",
@@ -536,7 +547,14 @@ fn a_drag_over_nothing_draws_no_line() {
     let page = crate::document::page(&s.doc.editor).expect("a page");
     let node = insert(&mut s, page, "w-[40px] h-[40px] bg-ink");
     assert_eq!(
-        crate::document_scene::insertion_line(&s.doc.editor, s.active(), -500.0, -500.0, node),
+        crate::document_scene::insertion_line(
+            &s.doc.editor,
+            s.active_page().expect("a page"),
+            s.active(),
+            -500.0,
+            -500.0,
+            node
+        ),
         None,
     );
 }
@@ -561,7 +579,8 @@ fn a_drag_is_one_edit_and_one_undo() {
     let third = insert(&mut s, column, "w-[400px] h-[80px] bg-ink");
     let before = s.doc.editor.children(column);
 
-    let boxes = crate::document_scene::rects(&s.doc.editor, s.active());
+    let boxes =
+        crate::document_scene::rects(&s.doc.editor, s.active_page().expect("a page"), s.active());
     let inset = crate::document_scene::INSET;
     let at = |node| {
         let rect = boxes
@@ -624,6 +643,7 @@ fn a_resize_snaps_to_a_siblings_edge() {
     s.doc.editor.selection_mut().select(narrow);
     let snapped = crate::document_scene::snap_size(
         &s.doc.editor,
+        s.active_page().expect("a page"),
         s.active(),
         narrow,
         (296.0, 40.0),
@@ -639,6 +659,7 @@ fn a_resize_snaps_to_a_siblings_edge() {
     // Far from anything, nothing snaps and no guide is drawn.
     let free = crate::document_scene::snap_size(
         &s.doc.editor,
+        s.active_page().expect("a page"),
         s.active(),
         narrow,
         (180.0, 40.0),
@@ -702,6 +723,7 @@ fn an_edge_handle_guides_one_axis_only() {
     // Both sides are near a sibling's edge; only the horizontal grip moves.
     let snapped = crate::document_scene::snap_size(
         &s.doc.editor,
+        s.active_page().expect("a page"),
         s.active(),
         narrow,
         (296.0, 40.0),

@@ -35,7 +35,10 @@ fn scene_dragging(s: &mut State) {
     let Some(node) = s.doc.editor.selection().key() else {
         return;
     };
-    let rects = crate::document_scene::rects(&s.doc.editor, s.active());
+    let Some(page) = s.active_page() else {
+        return;
+    };
+    let rects = crate::document_scene::rects(&s.doc.editor, page, s.active());
     let Some(from) = rects.iter().find(|r| r.node == node).copied() else {
         return;
     };
@@ -62,6 +65,28 @@ fn scene_dragging(s: &mut State) {
     s.pointer = Some(press);
     s.begin_drag(press.0, press.1);
     s.drag_by(target.0 - press.0, target.1 - press.1);
+}
+
+/// Scene setup: a document with two pages, showing the second.
+///
+/// **D-25's list, with a document behind it.** It was one dimmed row for as
+/// long as the editor existed, because the model had no page in it (D-100).
+fn scene_pages(s: &mut State) {
+    scene_live(s);
+    if let Some(first) = s.active_page() {
+        let _ = s
+            .doc
+            .run(client::page::rename(first, "Desktop"))
+            .map(|applied| s.agent.record(&applied.ops));
+    }
+    s.new_page();
+    s.insert_frame(390.0, 844.0);
+    if let Some(page) = s.active_page() {
+        let _ = s
+            .doc
+            .run(client::page::rename(page, "Mobile"))
+            .map(|applied| s.agent.record(&applied.ops));
+    }
 }
 
 /// Scene setup: the shortcuts sheet, over the editor.
@@ -99,7 +124,10 @@ fn scene_snapping(s: &mut State) {
     // width snap needs: its right edge has somewhere to land. Picked by shape
     // rather than by name, because the seed is a real document and a name
     // would break the moment it changed.
-    let rects = crate::document_scene::rects(&s.doc.editor, s.active());
+    let Some(page) = s.active_page() else {
+        return;
+    };
+    let rects = crate::document_scene::rects(&s.doc.editor, page, s.active());
     let Some((node, gap)) = rects.iter().find_map(|rect| {
         let (parent, _) = s.doc.editor.document().placement(rect.node)?;
         let widest = s
@@ -723,6 +751,7 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "live-snapping" => scene_snapping,
     "live-renaming" => scene_renaming,
     "live-shortcuts" => scene_shortcuts,
+    "live-pages" => scene_pages,
     "live-mode" => scene_mode,
     "live-variable" => scene_variable,
     "live-overridden" => scene_overridden,
@@ -754,4 +783,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 76;
+pub(crate) const EXTRA_SCENES: usize = 78;

@@ -13,6 +13,7 @@
 //! and in the direction of allowing writes.
 
 pub mod document;
+mod pages;
 mod structure;
 mod theme;
 pub mod workspace;
@@ -155,7 +156,7 @@ mod tests {
     /// is the plan rather than only the score.
     #[test]
     fn every_editor_action_has_a_tool() {
-        const ACTIONS: [(&str, &str); 13] = [
+        const ACTIONS: [(&str, &str); 15] = [
             ("read the document", "get_document"),
             ("inspect a node", "get_node"),
             ("read the theme", "get_tokens"),
@@ -168,6 +169,8 @@ mod tests {
             // any other. A tool of its own would be a second way to say the
             // same thing, and a tool surface is a token budget.
             ("rename a layer", "set_properties"),
+            ("see the pages", "list_pages"),
+            ("add a page", "create_page"),
             ("duplicate a layer", "duplicate_node"),
             ("group a selection", "group_nodes"),
             ("set a theme variable", "set_token"),

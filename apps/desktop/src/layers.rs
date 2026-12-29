@@ -242,7 +242,7 @@ impl State {
                     self.parent_of(node)
                 }
             })
-            .or_else(|| crate::document::page(&self.doc.editor))
+            .or_else(|| self.active_page())
             .unwrap_or(client::ROOT);
 
         let clipped = core::mem::take(&mut self.clipboard);

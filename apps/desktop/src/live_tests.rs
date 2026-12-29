@@ -363,7 +363,12 @@ fn m_flips_the_documents_mode_and_leaves_the_chrome_alone() {
 #[test]
 fn the_mode_repaints_without_touching_the_document() {
     let mut s = live();
-    let page = crate::document::page(&s.doc.editor).expect("a page");
+    // The first *layer*, not the page: a `#page` carries no fill of its own
+    // (D-100), so a mode switch would change nothing about it.
+    let page = s
+        .doc
+        .editor
+        .children(crate::document::page(&s.doc.editor).expect("a page"))[0];
     let before = s
         .doc
         .editor
@@ -449,7 +454,11 @@ fn the_mode_scene_differs_from_the_plain_one_in_paint_and_not_in_chrome() {
 
     assert_eq!(plain.theme, moded.theme, "the chrome is identical");
     assert_ne!(plain.mode_dark, moded.mode_dark);
-    let page = crate::document::page(&plain.doc.editor).expect("a page");
+    // The first *layer*, not the page: a `#page` carries no fill (D-100).
+    let page = plain
+        .doc
+        .editor
+        .children(crate::document::page(&plain.doc.editor).expect("a page"))[0];
     let theme = crate::document::theme(&plain.doc.editor);
     assert_ne!(
         client::paint::fill(&plain.doc.editor, page, plain.active(), &theme),

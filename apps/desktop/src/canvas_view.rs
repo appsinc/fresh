@@ -32,7 +32,14 @@ impl State {
         let edit::Drag::Move { node, at } = self.drag? else {
             return None;
         };
-        document_scene::insertion_line(&self.doc.editor, self.active(), at.0, at.1, node)
+        document_scene::insertion_line(
+            &self.doc.editor,
+            self.active_page()?,
+            self.active(),
+            at.0,
+            at.1,
+            node,
+        )
     }
 
     /// [`State::insertion`], for a test that drives a whole gesture.
@@ -95,12 +102,19 @@ impl canvas_host::HasView for State {
 
     fn build_scene(&self, dark: bool) -> canvas::Scene {
         if self.live {
+            // The page the rail is showing (D-100), which is what the canvas
+            // draws: a scene rooted at the document would lay every page's
+            // artboards on top of one another.
+            let Some(page) = self.active_page() else {
+                return canvas::Scene::new();
+            };
             // The palette is the *editor's*, which is why it is read here and
             // not inside `document`: the artwork's colours come from the
             // document and only its edge comes from the chrome.
             let line = ui::tokens::Palette::new(dark).line_strong;
             document_scene::scene(
                 &self.doc.editor,
+                page,
                 self.active(),
                 [
                     f32::from(line.r) / 255.0,

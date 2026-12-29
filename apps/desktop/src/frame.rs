@@ -81,6 +81,11 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         let arrived = s.doc.drain_arrived();
         s.agent.record(&arrived);
         s.edits += 1;
+        // **A document that arrived without a page gets one** (D-100). Here
+        // rather than at open, because a document arrives over the socket
+        // some frames after the file does, and running it at open would
+        // migrate an empty editor and then do nothing to the real one.
+        changed |= s.live && s.migrate_pages();
     }
     // **The falling edge of "syncing" is what "saved" means.** Watching for
     // the word alone would restamp the time on every idle frame, so the strip

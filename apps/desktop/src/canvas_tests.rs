@@ -130,6 +130,7 @@ fn a_selection_draws_eight_handles_on_its_corners_and_edges() {
     let mut atlas = typeset::atlas::Atlas::new();
     let scene = crate::document_scene::scene(
         &s.doc.editor,
+        s.active_page().expect("a page"),
         active,
         [0.0, 0.0, 0.0, 0.0],
         &mut atlas,
@@ -554,6 +555,7 @@ fn a_text_node_becomes_glyph_quads_inside_its_box() {
     let mut atlas = typeset::atlas::Atlas::new();
     let scene = crate::document_scene::scene(
         &s.doc.editor,
+        s.active_page().expect("a page"),
         s.active(),
         [0.0; 4],
         &mut atlas,

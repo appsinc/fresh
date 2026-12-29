@@ -80,8 +80,30 @@ pub struct Row {
 ///
 /// Depth-first, because that is the order a layer panel reads in and the order
 /// `children` already gives within a parent.
+///
+/// **Rooted at the document's first page when it has one** (D-100). A tree
+/// rooted at the document would list every page's layers at once, which is
+/// what a layer panel is for exactly not doing.
 #[must_use]
 pub fn rows(editor: &Editor) -> Vec<Row> {
+    match crate::page::all(editor).first() {
+        Some(page) => rows_of(editor, *page),
+        None => rows_of_root(editor),
+    }
+}
+
+/// The tree under one page.
+#[must_use]
+pub fn rows_of(editor: &Editor, page: NodeId) -> Vec<Row> {
+    let mut out = Vec::new();
+    for child in editor.children(page) {
+        walk(editor, child, 0, &mut out);
+    }
+    out
+}
+
+/// The tree of a document that has not been through `page::ensure` yet.
+fn rows_of_root(editor: &Editor) -> Vec<Row> {
     let mut out = Vec::new();
     for child in editor.children(ROOT) {
         // The theme is a node (`0036-variables-and-modes.md`) and it is not a
