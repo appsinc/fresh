@@ -11,6 +11,8 @@ publish.workspace = true
 rune-gpu.workspace = true
 rune-paint.workspace = true
 bytemuck.workspace = true
+# Glyph coverage, for the atlas this renderer uploads. Rune-free, like the rest.
+typeset.workspace = true
 
 
 [lints]

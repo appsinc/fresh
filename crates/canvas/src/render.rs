@@ -43,6 +43,9 @@ pub struct Renderer {
     pipelines: Vec<(gpu::TextureFormat, gpu::RenderPipeline)>,
     uniform: gpu::Buffer,
     bind: gpu::BindGroup,
+    /// The glyph atlas on the GPU, and the revision it was uploaded at.
+    atlas: gpu::Texture,
+    atlas_revision: u64,
     instances: gpu::Buffer,
     capacity: u64,
     count: u32,
@@ -73,16 +76,38 @@ impl Renderer {
         });
         let bind_layout = device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
             label: Some("canvas view"),
-            entries: &[gpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: gpu::ShaderStages::VERTEX_FRAGMENT,
-                count: None,
-                ty: gpu::BindingType::Buffer {
-                    ty: gpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                gpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: gpu::ShaderStages::VERTEX_FRAGMENT,
+                    count: None,
+                    ty: gpu::BindingType::Buffer {
+                        ty: gpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
                 },
-            }],
+                // **Bound whether or not the scene has text.** A pipeline's
+                // bind group layout is fixed, so a conditional binding would
+                // mean a second pipeline and a second draw call for text that
+                // has to interleave with the boxes it sits in.
+                gpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: gpu::ShaderStages::FRAGMENT,
+                    count: None,
+                    ty: gpu::BindingType::Texture {
+                        sample_type: gpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: gpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                },
+                gpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: gpu::ShaderStages::FRAGMENT,
+                    count: None,
+                    ty: gpu::BindingType::Sampler(gpu::SamplerBindingType::Filtering),
+                },
+            ],
         });
         let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
             label: Some("canvas"),
@@ -95,13 +120,49 @@ impl Renderer {
             usage: gpu::BufferUsages::UNIFORM | gpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // One channel, because coverage is one channel. `R8Unorm` arrives in
+        // the shader as `.r` in 0..1, which is exactly the alpha a glyph is.
+        let atlas = device.create_texture(&gpu::TextureDescriptor {
+            label: Some("canvas glyphs"),
+            size: gpu::Extent3d {
+                width: typeset::atlas::SIDE,
+                height: typeset::atlas::SIDE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: gpu::TextureDimension::D2,
+            format: gpu::TextureFormat::R8Unorm,
+            usage: gpu::TextureUsages::TEXTURE_BINDING | gpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let atlas_view = atlas.create_view(&gpu::TextureViewDescriptor::default());
+        let sampler = device.create_sampler(&gpu::SamplerDescriptor {
+            label: Some("canvas glyphs"),
+            // Linear, so a glyph drawn between texels does not shimmer as the
+            // canvas pans. The one-pixel gutter in the atlas is what keeps this
+            // from bleeding a neighbour in.
+            mag_filter: gpu::FilterMode::Linear,
+            min_filter: gpu::FilterMode::Linear,
+            ..gpu::SamplerDescriptor::default()
+        });
         let bind = device.create_bind_group(&gpu::BindGroupDescriptor {
             label: Some("canvas view"),
             layout: &bind_layout,
-            entries: &[gpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            }],
+            entries: &[
+                gpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                gpu::BindGroupEntry {
+                    binding: 1,
+                    resource: gpu::BindingResource::TextureView(&atlas_view),
+                },
+                gpu::BindGroupEntry {
+                    binding: 2,
+                    resource: gpu::BindingResource::Sampler(&sampler),
+                },
+            ],
         });
         let instances = Self::instance_buffer(device, INITIAL_CAPACITY);
         Self {
@@ -111,6 +172,8 @@ impl Renderer {
             pipelines: Vec::new(),
             uniform,
             bind,
+            atlas,
+            atlas_revision: 0,
             instances,
             capacity: INITIAL_CAPACITY,
             count: 0,
@@ -148,6 +211,39 @@ impl Renderer {
     }
 
     /// Write the view uniform. **Stage five, and the whole of a pan.**
+    /// Push the glyph atlas to the GPU, if it has changed since last time.
+    ///
+    /// **Guarded by the revision, because this is a megabyte.** Uploading
+    /// every frame would spend more bandwidth on text that has not changed
+    /// than on everything that has; the atlas only moves when a glyph is seen
+    /// for the first time, which after the first second is almost never.
+    pub fn upload_glyphs(&mut self, queue: &gpu::Queue, atlas: &typeset::atlas::Atlas) {
+        if atlas.revision() == self.atlas_revision {
+            return;
+        }
+        self.atlas_revision = atlas.revision();
+        queue.write_texture(
+            gpu::TexelCopyTextureInfo {
+                texture: &self.atlas,
+                mip_level: 0,
+                origin: gpu::Origin3d::ZERO,
+                aspect: gpu::TextureAspect::All,
+            },
+            atlas.pixels(),
+            gpu::TexelCopyBufferLayout {
+                offset: 0,
+                // One byte per pixel, so the row stride is the side.
+                bytes_per_row: Some(typeset::atlas::SIDE),
+                rows_per_image: Some(typeset::atlas::SIDE),
+            },
+            gpu::Extent3d {
+                width: typeset::atlas::SIDE,
+                height: typeset::atlas::SIDE,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
     pub fn set_view(&mut self, queue: &gpu::Queue, view: &View, at: Placement) {
         let uniform = view.uniform(at);
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
@@ -295,6 +391,7 @@ mod tests {
                 fill: [0.0; 4],
                 border_width: 0.0,
                 border: [0.0; 4],
+                glyph: None,
             });
         }
         assert!(

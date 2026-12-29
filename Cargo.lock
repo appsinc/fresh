@@ -228,6 +228,7 @@ dependencies = [
  "bytemuck",
  "rune-gpu",
  "rune-paint",
+ "typeset",
 ]
 
 [[package]]

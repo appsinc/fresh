@@ -74,6 +74,7 @@ impl Case {
                 fill: srgb_to_rgba(r.fill),
                 border_width: r.border_width,
                 border: srgb_to_rgba(r.border),
+                glyph: None,
             });
         }
         scene

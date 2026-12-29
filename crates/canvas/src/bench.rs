@@ -103,6 +103,7 @@ pub fn scene_of(count: usize) -> Scene {
             fill: [0.09, 0.09, 0.11, 1.0],
             border_width: 1.0,
             border: [0.2, 0.2, 0.24, 1.0],
+            glyph: None,
         });
     }
     scene

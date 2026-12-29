@@ -151,6 +151,7 @@ pub(crate) fn scene(editor: &Editor, active: Active, chrome_line: [f32; 4]) -> S
             } else {
                 chrome_line
             },
+            glyph: None,
         });
         if selected {
             handles(&mut scene, rect.x + INSET, rect.y + INSET, rect.w, rect.h);
@@ -193,6 +194,7 @@ fn handles(scene: &mut Scene, x: f32, y: f32, w: f32, h: f32) {
             fill: HANDLE_FILL,
             border_width: 1.0,
             border: SELECTION_RING,
+            glyph: None,
         });
     }
 }

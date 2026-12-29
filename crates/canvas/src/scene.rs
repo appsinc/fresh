@@ -14,6 +14,13 @@ use alloc::vec::Vec;
 
 use rune_paint::Instance;
 
+/// The `params[1]` values our shader branches on, from `rune_paint`'s ABI.
+///
+/// Taken from the shared constants rather than written as numbers, so a change
+/// on Rune's side is a compile error here instead of glyphs rendering as
+/// rectangles.
+use rune_paint::{KIND_GLYPH, KIND_RECT};
+
 use crate::view::{Placement, View};
 
 /// One canvas node. Rounded rectangle, optional border — which is most of what
@@ -29,6 +36,14 @@ pub struct Node {
     /// Border width in canvas units. Zero draws no border.
     pub border_width: f32,
     pub border: [f32; 4],
+    /// An atlas rectangle, `[u0, v0, u1, v1]`, when this node is a glyph.
+    ///
+    /// **`None` is a rounded rect, which is what almost everything is.** A
+    /// glyph is the same quad with its coverage sampled out of the atlas
+    /// instead of computed from a distance field, so it rides the same
+    /// instance buffer and the same draw call: text that needed its own pass
+    /// would be text that cannot interleave with the boxes it sits in.
+    pub glyph: Option<[f32; 4]>,
 }
 
 impl Node {
@@ -56,8 +71,17 @@ impl Node {
             fill: self.fill,
             border: self.border,
             // border width, kind, shadow sigma, glyph coverage exponent
-            params: [self.border_width, 0.0, 0.0, 0.0],
-            uv: [0.0; 4],
+            params: [
+                self.border_width,
+                if self.glyph.is_some() {
+                    KIND_GLYPH
+                } else {
+                    KIND_RECT
+                },
+                0.0,
+                0.0,
+            ],
+            uv: self.glyph.unwrap_or([0.0; 4]),
             clip: [0.0; 4],
             fade: [0; 4],
         }
@@ -150,6 +174,7 @@ mod tests {
             fill: [1.0, 0.0, 0.0, 1.0],
             border_width: 1.0,
             border: [0.0, 0.0, 0.0, 1.0],
+            glyph: None,
         }
     }
 
@@ -232,5 +257,52 @@ mod tests {
         let scene = Scene::new();
         assert!(scene.is_empty());
         assert!(scene.visible_instances(&View::default(), AT).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod glyph_tests {
+    use super::*;
+
+    fn glyph_node() -> Node {
+        Node {
+            rect: [10.0, 20.0, 8.0, 12.0],
+            radius: 0.0,
+            fill: [0.1, 0.1, 0.1, 1.0],
+            border_width: 0.0,
+            border: [0.0; 4],
+            glyph: Some([0.25, 0.5, 0.3, 0.6]),
+        }
+    }
+
+    /// A glyph node carries the atlas rect and the glyph kind.
+    ///
+    /// **The kind is how the shader tells them apart**, and it comes from
+    /// `rune_paint`'s constants rather than a number written here: a change on
+    /// Rune's side should be a compile error, not glyphs quietly rendering as
+    /// rectangles.
+    #[test]
+    fn a_glyph_instance_carries_its_atlas_rect_and_kind() {
+        let i = glyph_node().instance();
+        assert_eq!(i.uv, [0.25, 0.5, 0.3, 0.6], "the atlas rect rides in uv");
+        assert_eq!(i.params[1], rune_paint::KIND_GLYPH, "and the kind says so");
+    }
+
+    /// A plain node is still a rect, and its uv stays zero.
+    #[test]
+    fn a_rect_instance_is_unchanged() {
+        let i = Node {
+            glyph: None,
+            ..glyph_node()
+        }
+        .instance();
+        assert_eq!(i.uv, [0.0; 4]);
+        assert_eq!(i.params[1], rune_paint::KIND_RECT);
+    }
+
+    /// The two kinds are actually different, which is the whole premise.
+    #[test]
+    fn the_two_kinds_differ() {
+        assert_ne!(rune_paint::KIND_RECT, rune_paint::KIND_GLYPH);
     }
 }

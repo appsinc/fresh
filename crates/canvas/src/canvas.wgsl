@@ -17,6 +17,11 @@ struct View {
 }
 
 @group(0) @binding(0) var<uniform> view: View;
+// The glyph atlas: one byte of coverage per pixel. Bound always, even when the
+// scene has no text, because a pipeline's bind group layout is fixed and a
+// conditional binding would mean two pipelines.
+@group(0) @binding(1) var atlas: texture_2d<f32>;
+@group(0) @binding(2) var atlas_sampler: sampler;
 
 struct In {
     @location(0) rect: vec4<f32>,
@@ -38,6 +43,9 @@ struct Out {
     @location(3) border_width: f32,
     @location(4) fill: vec4<f32>,
     @location(5) border: vec4<f32>,
+    // Where in the atlas this quad samples from, and whether it does at all.
+    @location(6) uv: vec2<f32>,
+    @location(7) kind: f32,
 }
 
 @vertex
@@ -64,6 +72,9 @@ fn vs(@builtin(vertex_index) i: u32, in: In) -> Out {
     out.border_width = in.params.x * scale.x;
     out.fill = in.fill;
     out.border = in.border;
+    // The atlas rect spans the quad, so the corner picks the texel.
+    out.uv = mix(in.uv.xy, in.uv.zw, corner);
+    out.kind = in.params.y;
     return out;
 }
 
@@ -75,6 +86,24 @@ fn rounded_box(local: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
 
 @fragment
 fn fs(in: Out) -> @location(0) vec4<f32> {
+    // **A glyph is the same quad with its coverage sampled rather than
+    // computed.** Text on its own pass would be text that cannot interleave
+    // with the boxes it sits inside, so it rides this pipeline and branches
+    // here. `KIND_GLYPH` is 2.0 in rune-paint's ABI; the comparison is a range
+    // because these arrive as floats.
+    if in.kind > 1.5 && in.kind < 2.5 {
+        let coverage = textureSample(atlas, atlas_sampler, in.uv).r;
+        if coverage <= 0.0 {
+            discard;
+        }
+        let glyph_rgb = select(
+            in.fill.rgb,
+            pow(in.fill.rgb, vec3<f32>(2.2)),
+            view.flags.x > 0.5,
+        );
+        return vec4<f32>(glyph_rgb, in.fill.a * coverage);
+    }
+
     let d = rounded_box(in.local, in.half_size, in.radius);
 
     // One pixel of analytic coverage at the outer edge. Without this a zoomed
