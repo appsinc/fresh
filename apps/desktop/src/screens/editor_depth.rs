@@ -239,7 +239,13 @@ pub(super) fn zoomed_out(p: Palette) -> El {
                 .key("b")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(p, &crate::document::seeded(), "Checkout flow"))
+                .child(left_rail(
+                    p,
+                    &client::tree::rows(&crate::document::seeded()),
+                    &std::collections::HashSet::new(),
+                    &std::collections::HashSet::new(),
+                    "Checkout flow",
+                ))
                 .child(canvas)
                 .child(inspector(p, vec![section_header("h", "DESIGN", p)])),
         )

@@ -36,8 +36,19 @@ pub(crate) fn grid(s: &State, files: &[&api::FileRow], p: Palette) -> El {
             cell = cell.border(1.0, c(p.accent));
         }
         let menu_id = file.id.clone();
+        let open_id = file.id.clone();
         grid = grid.child(
+            // **Single press chooses, double press opens.** A card could be
+            // selected and never opened: the grid had no path into a file at
+            // all, so the only way in was the tab, and a double click on the
+            // thing you want to open did nothing. Selection stays on the
+            // single press because D-06b's selection bar depends on it.
             cell.on_press(move |st: &mut State| st.choose(&id))
+                .on_double_press(move |st: &mut State| {
+                    if let Some(file) = st.file_by_id(&open_id) {
+                        st.activate(&file);
+                    }
+                })
                 .on_secondary_press(move |st: &mut State, at, _| {
                     st.open_context(crate::menus::row_menu(
                         st,

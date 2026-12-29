@@ -541,7 +541,7 @@ fn auto_layout_group(
 /// Nothing at all for a node that is not an instance: an empty INSTANCE header
 /// over a frame would be a panel describing something that is not there.
 fn variants_panel(p: Palette, editor: &Editor, field: usize) -> El {
-    use ui::control::{NumField, num_field};
+    use ui::control::NumField;
     let library = client::component::library(editor);
     let Some(node) = editor.selection().key() else {
         return col().key("no-inst");

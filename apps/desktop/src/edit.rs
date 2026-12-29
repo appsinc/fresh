@@ -192,23 +192,6 @@ impl State {
             None => self.doc.editor.selection_mut().clear(),
         }
     }
-
-    /// Select the nth row of the layers tree.
-    ///
-    /// By index rather than by [`crdt::NodeId`] because the panel is drawn
-    /// from `tree::rows` and the handler has to close over something `'static`
-    /// and because the index is what the row *is*, so a click cannot select
-    /// a node that is not on screen.
-    pub(crate) fn select_nth(&mut self, index: usize) {
-        let rows = client::tree::rows(&self.doc.editor);
-        if let Some(row) = rows.get(index) {
-            self.doc.editor.selection_mut().select(row.node);
-            // The inspector's focused field belongs to the old selection; a
-            // new node has its own rows and keeping the index would land the
-            // caret on whatever happened to sit at that position.
-            self.field = 0;
-        }
-    }
 }
 
 impl State {
@@ -367,5 +350,99 @@ impl State {
             sw / 2.0,
             sh / 2.0,
         );
+    }
+}
+
+impl State {
+    /// Find an open file by id, across whichever shelf is showing.
+    ///
+    /// **All three lists, because a card can be in any of them.** Searching
+    /// only the workspace's files meant a double press on a search result or
+    /// an archived card found nothing and silently did nothing, which is the
+    /// same dead control one layer down.
+    pub(crate) fn file_by_id(&self, id: &str) -> Option<crate::api::FileRow> {
+        self.workspace
+            .files
+            .iter()
+            .chain(self.archive.iter())
+            .chain(self.found.iter().flat_map(|(_, rows)| rows.iter()))
+            .find(|f| f.id == id)
+            .cloned()
+    }
+}
+
+impl State {
+    /// Select the nth *visible* layer row.
+    ///
+    /// **Visible, not absolute.** The rail draws folded subtrees away, so the
+    /// index a row carries is its position in what is on screen; selecting by
+    /// the full tree's index picks a different node the moment anything is
+    /// folded.
+    pub(crate) fn select_visible(&mut self, index: usize) {
+        if let Some(row) = self.visible_rows().get(index) {
+            self.doc.editor.selection_mut().select(row.node);
+            self.field = 0;
+        }
+    }
+
+    /// Close the open file and go back to the dashboard.
+    ///
+    /// **The tab's own close control.** It was drawn from the artboard and
+    /// did nothing, so the only way out of a file was the Dashboard tab beside
+    /// it, which does not close anything.
+    pub(crate) fn close_file(&mut self) {
+        self.file = None;
+        self.live = false;
+        self.place = crate::Place::Dashboard;
+        // A document nobody is looking at should not keep a socket open, and
+        // the agent should not be answering about a file that is not open.
+        self.doc = client::Live::new(
+            client::Editor::new(sync::LOCAL_ACTOR),
+            sync::NativeSocket::offline(),
+            "offline",
+        );
+        self.agent.reset(&[]);
+        self.edits += 1;
+    }
+
+    /// Fold or unfold a layer in the tree.
+    pub(crate) fn toggle_layer(&mut self, node: crdt::NodeId) {
+        if !self.collapsed.remove(&node) {
+            self.collapsed.insert(node);
+        }
+    }
+
+    /// Fold or unfold one of the rail's sections.
+    pub(crate) fn toggle_section(&mut self, section: crate::Section) {
+        if !self.folded.remove(&section) {
+            self.folded.insert(section);
+        }
+    }
+
+    /// The layer rows that are actually visible, with a collapsed subtree
+    /// hidden.
+    ///
+    /// **Hidden by ancestry, not by depth.** Skipping while the next row is
+    /// deeper looks right and breaks the moment two collapsed siblings sit
+    /// next to each other.
+    pub(crate) fn visible_rows(&self) -> Vec<client::tree::Row> {
+        let all = client::tree::rows(&self.doc.editor);
+        let mut out: Vec<client::tree::Row> = Vec::with_capacity(all.len());
+        // The depth at which everything below is hidden, if any.
+        let mut hide_below: Option<u8> = None;
+        for row in all {
+            if let Some(depth) = hide_below {
+                if row.depth > depth {
+                    continue;
+                }
+                hide_below = None;
+            }
+            let collapsed = self.collapsed.contains(&row.node);
+            out.push(row.clone());
+            if collapsed && row.expandable {
+                hide_below = Some(row.depth);
+            }
+        }
+        out
     }
 }

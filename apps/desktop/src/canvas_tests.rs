@@ -460,3 +460,86 @@ fn zoom_to_fit_puts_everything_in_the_slot() {
         s.view.zoom,
     );
 }
+
+/// Folding a layer hides its subtree, and only its subtree.
+///
+/// **Hidden by ancestry, not by depth.** Skipping rows while the next is
+/// deeper looks right and breaks as soon as two folded siblings sit together.
+#[test]
+fn folding_a_layer_hides_exactly_its_own_subtree() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+
+    let all = client::tree::rows(&s.doc.editor);
+    let parent = all
+        .iter()
+        .find(|r| r.expandable && r.depth > 0)
+        .expect("a layer with children");
+    // Its subtree is every following row deeper than it, up to the next row at
+    // its own depth or shallower.
+    let at = all.iter().position(|r| r.node == parent.node).unwrap();
+    let subtree = all[at + 1..]
+        .iter()
+        .take_while(|r| r.depth > parent.depth)
+        .count();
+    assert!(subtree > 0, "the fixture's parent has children");
+
+    let before = s.visible_rows().len();
+    s.toggle_layer(parent.node);
+    let after = s.visible_rows().len();
+    assert_eq!(
+        before - after,
+        subtree,
+        "folding hid {} rows, not the {subtree} in its subtree",
+        before - after,
+    );
+    assert!(
+        s.visible_rows().iter().any(|r| r.node == parent.node),
+        "the folded row itself stays",
+    );
+
+    s.toggle_layer(parent.node);
+    assert_eq!(s.visible_rows().len(), before, "unfolding restores them");
+}
+
+/// Selecting by row index follows what is on screen, not the whole tree.
+#[test]
+fn selecting_a_row_follows_the_visible_tree() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let parent = client::tree::rows(&s.doc.editor)
+        .into_iter()
+        .find(|r| r.expandable && r.depth > 0)
+        .expect("a layer with children");
+    s.toggle_layer(parent.node);
+
+    let visible = s.visible_rows();
+    let last = visible.len() - 1;
+    s.select_visible(last);
+    assert_eq!(
+        s.doc.editor.selection().key(),
+        Some(visible[last].node),
+        "the last visible row is what the last row selects",
+    );
+}
+
+/// Closing the file leaves the dashboard with nothing open.
+#[test]
+fn closing_the_tab_closes_the_file() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    s.file = Some(crate::api::FileRow {
+        id: "f1".to_owned(),
+        name: "Open".to_owned(),
+        project: None,
+        updated_at: 0,
+    });
+    s.live = true;
+    s.place = crate::Place::Editor;
+
+    s.close_file();
+
+    assert!(s.file.is_none(), "no file is open");
+    assert!(!s.live, "and the editor is not showing");
+    assert_eq!(s.place, crate::Place::Dashboard);
+}

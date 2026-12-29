@@ -9,7 +9,7 @@ use ui::chrome::{
     TabKind, artwork_frame, field_row, inspector, rail, rail_header, rail_tabs, section_header,
     section_row, tab, tab_bar,
 };
-use ui::control::{Emphasis, Layer, LayerKind, body_style, button, layer_row, page_row, ui_style};
+use ui::control::{Emphasis, Layer, LayerKind, body_style, button, page_row, ui_style};
 use ui::tokens::{Palette, radius, space};
 
 use super::inspector_panel::NO_FOCUS;
@@ -26,14 +26,23 @@ const fn layer_kind(kind: Kind) -> LayerKind {
     }
 }
 
-pub(super) fn left_rail(p: Palette, editor: &Editor, file: &str) -> El {
+pub(super) fn left_rail(
+    p: Palette,
+    rows: &[client::tree::Row],
+    collapsed: &std::collections::HashSet<crdt::NodeId>,
+    folded: &std::collections::HashSet<crate::Section>,
+    file: &str,
+) -> El {
     let mut layers = col().key("layers").w_full().px(space::S2);
-    for (i, row) in tree::rows(editor).into_iter().enumerate() {
+    for (i, row) in rows.iter().enumerate() {
+        // Only an expandable row gets a fold control; a leaf keeps the spacer
+        // that holds its glyph in the same lane as its siblings'.
+        let node = row.expandable.then_some(row.node);
         layers = layers.child(
-            layer_row(
+            ui::control::layer_row_with(
                 &format!("l{i}"),
                 &Layer {
-                    label: &row.label,
+                    label: row.label.as_str(),
                     depth: row.depth,
                     kind: layer_kind(row.kind),
                     selected: row.selected,
@@ -41,14 +50,21 @@ pub(super) fn left_rail(p: Palette, editor: &Editor, file: &str) -> El {
                     // open one. Collapsing is D-24's, and a triangle that
                     // pointed right while its children were plainly listed
                     // under it would be a control lying about its own state.
-                    open: row.expandable.then_some(true),
+                    open: row.expandable.then(|| !collapsed.contains(&row.node)),
                     count: None,
                 },
+                node.map(|node| {
+                    ui::chrome::fold_control(!collapsed.contains(&node), p)
+                        .on_press(move |st: &mut crate::State| st.toggle_layer(node))
+                }),
                 p,
             )
             // The layers panel is a way to select, not only a way to look.
             // This is the one interaction the shell itself implies.
-            .on_press(move |st: &mut crate::State| st.select_nth(i)),
+            // The row selects; its triangle folds. Two controls in one row,
+            // which is why the triangle carries its own handler rather than
+            // the row deciding from where the press landed.
+            .on_press(move |st: &mut crate::State| st.select_visible(i)),
         );
     }
 
@@ -67,30 +83,40 @@ pub(super) fn left_rail(p: Palette, editor: &Editor, file: &str) -> El {
                 "pages-h",
                 "Pages",
                 Some(&ui::icon::PAGE),
-                Some(true),
+                Some(!folded.contains(&crate::Section::Pages)),
                 None,
                 p,
-            ),
+            )
+            .on_press(|st: &mut crate::State| st.toggle_section(crate::Section::Pages)),
             // **One page, because the document has one.** D-16's artboard
             // lists Desktop, Mobile and Components, which is a file with three
             // of them; ours has a single page and says so. Pages as a real
             // level of the tree are D-25, and three invented rows here would
             // be two controls that select nothing.
-            col()
-                .key("pages")
-                .w_full()
-                .px(space::S2)
-                .child(page_row("pg0", file, true, p)),
+            if folded.contains(&crate::Section::Pages) {
+                col().key("pages")
+            } else {
+                col()
+                    .key("pages")
+                    .w_full()
+                    .px(space::S2)
+                    .child(page_row("pg0", file, true, p))
+            },
             el().key("rule").w_full().h(1.0).fill(c(p.line)),
             section_row(
                 "layers-h",
                 "Layers",
                 Some(&ui::icon::LAYERS),
-                Some(true),
+                Some(!folded.contains(&crate::Section::Layers)),
                 None,
                 p,
-            ),
-            layers,
+            )
+            .on_press(|st: &mut crate::State| st.toggle_section(crate::Section::Layers)),
+            if folded.contains(&crate::Section::Layers) {
+                col().key("layers-folded")
+            } else {
+                layers
+            },
         ],
     )
 }
@@ -264,7 +290,13 @@ pub(super) fn node_selected(p: Palette) -> El {
                 .key("body")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(p, &crate::document::seeded(), "Checkout flow"))
+                .child(left_rail(
+                    p,
+                    &client::tree::rows(&crate::document::seeded()),
+                    &std::collections::HashSet::new(),
+                    &std::collections::HashSet::new(),
+                    "Checkout flow",
+                ))
                 .child(canvas(p, true))
                 .child(super::inspector_panel::live_inspector(
                     p,
@@ -295,7 +327,9 @@ pub(super) fn nothing_selected(p: Palette) -> El {
                 .grow(1.0)
                 .child(left_rail(
                     p,
-                    &crate::document::seeded_unselected(),
+                    &client::tree::rows(&crate::document::seeded_unselected()),
+                    &std::collections::HashSet::new(),
+                    &std::collections::HashSet::new(),
                     "Checkout flow",
                 ))
                 .child(canvas(p, false))
@@ -334,10 +368,15 @@ pub(super) fn with_panels(
         .key("body")
         .w_full()
         .grow(1.0)
-        .child(
-            rail_override
-                .unwrap_or_else(|| left_rail(p, &crate::document::seeded(), "Checkout flow")),
-        )
+        .child(rail_override.unwrap_or_else(|| {
+            left_rail(
+                p,
+                &client::tree::rows(&crate::document::seeded()),
+                &std::collections::HashSet::new(),
+                &std::collections::HashSet::new(),
+                "Checkout flow",
+            )
+        }))
         .child(canvas(p, true))
         .child(inspector_override.unwrap_or_else(|| {
             super::inspector_panel::live_inspector(
@@ -536,6 +575,9 @@ pub(crate) fn live(
     dock: El,
     rail: bool,
     zoom: f32,
+    rows: Vec<client::tree::Row>,
+    collapsed: &std::collections::HashSet<crdt::NodeId>,
+    folded: &std::collections::HashSet<crate::Section>,
 ) -> El {
     col()
         .key("live")
@@ -553,7 +595,17 @@ pub(crate) fn live(
                 // reached from the editor, not a gate in front of it (D-086).
                 tab("t0", "Dashboard", TabKind::Dashboard, false, p)
                     .on_press(|st: &mut crate::State| st.place = crate::Place::Dashboard),
-                tab("t1", file, TabKind::File, true, p),
+                ui::chrome::tab_with(
+                    "t1",
+                    file,
+                    TabKind::File,
+                    true,
+                    Some(
+                        ui::chrome::tab_close("t1-x", p)
+                            .on_press(|st: &mut crate::State| st.close_file()),
+                    ),
+                    p,
+                ),
                 // D-16 ends its bar with this, and it does the one thing the
                 // glyph promises: makes a file and opens it. A `+` that opened
                 // nothing would be the dead control this shell exists to stop
@@ -567,7 +619,7 @@ pub(crate) fn live(
                 .w_full()
                 .grow(1.0)
                 .children(if rail {
-                    vec![left_rail(p, editor, file)]
+                    vec![left_rail(p, &rows, collapsed, folded, file)]
                 } else {
                     vec![]
                 })

@@ -254,6 +254,9 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             crate::tools::dock(s.tool, p),
             s.rail_open,
             s.view.zoom,
+            s.visible_rows(),
+            &s.collapsed,
+            &s.folded,
         ))
 }
 

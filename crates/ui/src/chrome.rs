@@ -54,13 +54,38 @@ pub enum TabKind {
 /// as "slightly off" without anyone being able to name it.
 #[must_use]
 pub fn tab(key: &str, label: &str, kind: TabKind, active: bool, p: Palette) -> El {
+    tab_with(key, label, kind, active, None, p)
+}
+
+/// A tab, with the close control as its own element so it can carry a handler
+/// of its own.
+///
+/// **Separate, because closing is not opening.** Drawn inside the tab's own
+/// press area, a click on the cross selected the tab instead of closing it,
+/// which is why the control did nothing for as long as it existed.
+#[must_use]
+pub fn tab_with(
+    key: &str,
+    label: &str,
+    kind: TabKind,
+    active: bool,
+    close: Option<El>,
+    p: Palette,
+) -> El {
+    let t = tab_body(key, label, kind, active, close.is_some(), p);
+    match close {
+        Some(close) => t.child(close),
+        None => t,
+    }
+}
+
+fn tab_body(key: &str, label: &str, kind: TabKind, active: bool, closes: bool, p: Palette) -> El {
     let fg = if active { p.text } else { p.text_faint };
-    let closes = active && kind == TabKind::File;
     let glyph = match kind {
         TabKind::Dashboard => &crate::icon::DASHBOARD,
         TabKind::File => &crate::icon::FRAME,
     };
-    let mut t = row()
+    row()
         .key(key)
         .center_y()
         .gap(space::S3)
@@ -70,11 +95,38 @@ pub fn tab(key: &str, label: &str, kind: TabKind, active: bool, p: Palette) -> E
         .radius(radius::CONTROL)
         .fill(if active { c(p.panel) } else { clear() })
         .child(rune::icon(glyph, 14.0).color(c(fg)))
-        .child(text(label).font(body_style()).color(c(fg)));
-    if closes {
-        t = t.child(rune::icon(&crate::icon::CLOSE, 12.0).color(c(p.text_faint)));
-    }
-    t
+        .child(text(label).font(body_style()).color(c(fg)))
+}
+
+/// A layer row's disclosure triangle, as a pressable box.
+///
+/// **It takes `open`, because the glyph is the state.** Handed a fixed
+/// chevron, a folded row still pointed down: the control said the subtree was
+/// open while its children were plainly gone.
+#[must_use]
+pub fn fold_control(open: bool, p: Palette) -> El {
+    row().key("fold").center().size(15.0, 15.0).child(
+        rune::icon(
+            if open {
+                &crate::icon::CHEVRON
+            } else {
+                &crate::icon::CHEVRON_RIGHT
+            },
+            9.0,
+        )
+        .color(c(p.text_faint)),
+    )
+}
+
+/// The cross on an open file's tab.
+#[must_use]
+pub fn tab_close(key: &str, p: Palette) -> El {
+    row()
+        .key(key)
+        .center()
+        .size(18.0, 18.0)
+        .radius(radius::CONTROL)
+        .child(rune::icon(&crate::icon::CLOSE, 12.0).color(c(p.text_faint)))
 }
 
 /// The control that opens another file, at the end of the tab bar.

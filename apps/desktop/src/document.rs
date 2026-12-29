@@ -504,7 +504,6 @@ pub(crate) fn brand_token(theme: &Theme, active: Active) -> Option<(Namespace, S
 ///
 /// A short ring of real brand colours rather than a random walk, so the key is
 /// repeatable and a capture of it is reproducible.
-#[must_use]
 /// The next value for any colour variable, for clicking its swatch.
 ///
 /// **A ring rather than a picker.** A real colour picker is its own screen

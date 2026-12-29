@@ -483,6 +483,12 @@ pub struct Layer<'a> {
 
 #[must_use]
 pub fn layer_row(key: &str, layer: &Layer<'_>, p: Palette) -> El {
+    layer_row_with(key, layer, None, p)
+}
+
+/// A layer row whose disclosure triangle carries a handler.
+#[must_use]
+pub fn layer_row_with(key: &str, layer: &Layer<'_>, fold: Option<El>, p: Palette) -> El {
     // An instance keeps its colour whether or not it is selected, so the one
     // row you are looking at is not the one row that stops telling you what it
     // is. **Since D-090 the accent is ink, so this is no longer a hue
@@ -519,10 +525,27 @@ pub fn layer_row(key: &str, layer: &Layer<'_>, p: Palette) -> El {
         LayerKind::Instance => &crate::icon::INSTANCE,
     };
 
+    // **Its own element, so it can carry its own handler.** Drawn inside the
+    // row's press area a click on the triangle selected the layer instead of
+    // folding it, which is why the triangle did nothing for as long as it
+    // existed. The caller attaches the fold.
     let disclosure = match layer.open {
-        Some(true) => rune::icon(&crate::icon::CHEVRON, DISCLOSURE).color(c(p.text_faint)),
-        Some(false) => rune::icon(&crate::icon::CHEVRON_RIGHT, DISCLOSURE).color(c(p.text_faint)),
-        None => el().key("leaf").size(DISCLOSURE, 1.0),
+        Some(open) => row()
+            .key("fold")
+            .center()
+            .size(DISCLOSURE + 6.0, DISCLOSURE + 6.0)
+            .child(
+                rune::icon(
+                    if open {
+                        &crate::icon::CHEVRON
+                    } else {
+                        &crate::icon::CHEVRON_RIGHT
+                    },
+                    DISCLOSURE,
+                )
+                .color(c(p.text_faint)),
+            ),
+        None => el().key("leaf").size(DISCLOSURE + 6.0, 1.0),
     };
 
     let mut r = row()
@@ -541,7 +564,10 @@ pub fn layer_row(key: &str, layer: &Layer<'_>, p: Palette) -> El {
         .pr(space::S4)
         .radius(radius::CONTROL)
         .fill(fill)
-        .child(disclosure)
+        .child(match (fold, layer.open) {
+            (Some(fold), Some(_)) => fold,
+            _ => disclosure,
+        })
         .child(rune::icon(icon, GLYPH).color(c(glyph)))
         .child(text(layer.label).font(body_style()).color(c(fg)).grow(1.0));
     if let Some(count) = layer.count {

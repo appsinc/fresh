@@ -246,7 +246,13 @@ pub(super) fn comments_sidebar(p: Palette) -> El {
                 .key("b")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(p, &crate::document::seeded(), "Checkout flow"))
+                .child(left_rail(
+                    p,
+                    &client::tree::rows(&crate::document::seeded()),
+                    &std::collections::HashSet::new(),
+                    &std::collections::HashSet::new(),
+                    "Checkout flow",
+                ))
                 .child(canvas(p, true))
                 .child(side),
         )

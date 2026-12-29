@@ -39,6 +39,13 @@ mod team;
 mod theme;
 mod tools;
 
+/// A foldable section of the rail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Section {
+    Pages,
+    Layers,
+}
+
 pub(crate) use input::{navigate, on_key};
 
 use rune::{App, AppSpec, Cx, El, col, row};
@@ -308,6 +315,10 @@ struct State {
     view: canvas::View,
     /// Which canvas tool is in force.
     tool: crate::tools::Tool,
+    /// Layers folded in the tree, by node.
+    collapsed: std::collections::HashSet<crdt::NodeId>,
+    /// Rail sections folded by their chevron.
+    folded: std::collections::HashSet<Section>,
     /// Whether the left rail is showing. The header's control hides it, which
     /// is what that control has always promised and until now did not do.
     rail_open: bool,
@@ -409,6 +420,8 @@ impl Default for State {
             canvas: false,
             view: canvas::View::default(),
             tool: crate::tools::Tool::default(),
+            collapsed: std::collections::HashSet::new(),
+            folded: std::collections::HashSet::new(),
             rail_open: true,
             canvas_slot: (936.0, 834.0),
             pointer: None,
