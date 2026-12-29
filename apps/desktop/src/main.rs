@@ -181,7 +181,12 @@ struct State {
     /// Invitations sent and not yet accepted.
     invitations: Vec<team::Invitation>,
     /// Whether this caller may change the team, from the server.
-    team_permission: team::TeamPermission,
+    ///
+    /// **`None` until the server has said.** It used to default to "cannot",
+    /// which is indistinguishable on screen from a workspace you really
+    /// cannot administer — so a section that had simply not loaded told the
+    /// owner they were not allowed to invite anybody.
+    team_permission: Option<team::TeamPermission>,
     /// The plan, once Plan & billing has been opened.
     billing: Option<team::Billing>,
     /// The workspace's live channel (D-098).
@@ -349,7 +354,7 @@ impl Default for State {
             invite_draft: rune::TextEdit::default(),
             invite_role: "member".to_owned(),
             invitations: Vec::new(),
-            team_permission: team::TeamPermission::default(),
+            team_permission: None,
             billing: None,
             feed: sync::WorkspaceFeed::idle(),
             clock: 0.0,

@@ -600,7 +600,7 @@ fn collect_task(s: &mut State) -> bool {
                 Task::Memberships(list) => s.memberships = list,
                 Task::Invitations(list, can, emailed) => {
                     s.invitations = list;
-                    s.team_permission = can;
+                    s.team_permission = Some(can);
                     if !emailed {
                         s.trouble = Some(
                             "Invited, and the email could not be sent. Send them the link \

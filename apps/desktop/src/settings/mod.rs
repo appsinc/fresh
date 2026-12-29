@@ -86,10 +86,17 @@ impl Tab {
         }
     }
 
-    /// What a section needs fetched the first time it is opened.
+    /// What a section needs fetched when it is opened.
     ///
     /// Here rather than in the click handler so that arriving by any route —
-    /// the nav, a shortcut, a deep link later — loads the same thing.
+    /// the nav, a shortcut, a deep link later — loads the same thing. Public
+    /// because it is also run when the workspace arrives: a section opened
+    /// before `/me` answered has nothing to fetch *with*, and without a
+    /// second attempt it stays empty for the rest of the session.
+    pub(crate) fn load(s: &mut State, tab: Self) {
+        tab.on_open(s);
+    }
+
     fn on_open(self, s: &mut State) {
         match self {
             Self::Team => {

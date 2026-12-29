@@ -333,6 +333,14 @@ pub(crate) fn workspace(s: &mut State) -> bool {
             // calling it there was a silent no-op and `Shared with` stayed
             // empty on every row.
             s.load_members();
+            // **And whatever Settings is showing, for the same reason.**
+            // Opening Team before this landed meant `load_invitations` found
+            // no workspace id, returned, and never ran again: the section sat
+            // in its read-only state forever and read as "you are not allowed
+            // to invite people" rather than "this has not loaded".
+            if s.place == crate::Place::Settings {
+                crate::settings::Tab::load(s, s.settings_tab);
+            }
             true
         }
         // A dashboard nobody has asked for yet: worth a line in the log and

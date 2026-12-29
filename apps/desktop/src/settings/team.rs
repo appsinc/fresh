@@ -27,21 +27,24 @@ use crate::settings::{group, heading, note, rule};
 use crate::{State, team};
 
 pub(crate) fn view(s: &State, p: Palette) -> El {
-    let manage = s.team_permission.manage;
+    let manage = s.team_permission.as_ref().is_some_and(|t| t.manage);
     let mut page = col()
         .key("team")
         .w_full()
         .gap(space::S7)
         .child(heading("tm-h", "Team", p));
 
-    page = page.child(if manage {
-        invite_row(s, p)
-    } else {
-        note(
+    // **Three states, not two.** Until the server has answered we know
+    // nothing, and saying "you cannot invite people" to somebody who can is
+    // worse than saying nothing at all.
+    page = page.child(match s.team_permission.as_ref() {
+        Some(permission) if permission.manage => invite_row(s, p),
+        Some(_) => note(
             "tm-readonly",
             "Only an owner or an admin can invite people or change roles.",
             p,
-        )
+        ),
+        None => note("tm-loading", "Reading your team…", p),
     });
 
     page = page.child(rule("tm-r1", p)).child(group(
@@ -74,7 +77,7 @@ fn invite_row(s: &State, p: Palette) -> El {
         .padding(space::S1)
         .radius(radius::CONTROL)
         .fill(c(p.well));
-    for role in &s.team_permission.grantable {
+    for role in grantable(s) {
         let on = s.invite_role == role.id;
         let chosen = role.id.clone();
         roles = roles.child(
@@ -181,9 +184,16 @@ fn members(s: &State, manage: bool, p: Palette) -> Vec<El> {
         .collect()
 }
 
+/// The roles this caller may grant, or none while we are still asking.
+fn grantable(s: &State) -> &[team::Role] {
+    s.team_permission
+        .as_ref()
+        .map_or(&[], |permission| permission.grantable.as_slice())
+}
+
 fn member_actions(s: &State, m: &team::Member, p: Palette) -> El {
     let mut strip = row().key("act").center_y().gap(space::S2);
-    for role in &s.team_permission.grantable {
+    for role in grantable(s) {
         if m.role == role.id {
             continue;
         }
@@ -224,7 +234,7 @@ fn pending(i: &team::Invitation, manage: bool, p: Palette) -> El {
 
 /// One person: avatar, name, address, their role, and what you can do.
 fn person(key: &str, name: &str, detail: &str, role: &str, p: Palette, actions: Option<El>) -> El {
-    let mut line = row()
+    let line = row()
         .key(key)
         .w_full()
         .center_y()
@@ -267,11 +277,26 @@ fn person(key: &str, name: &str, detail: &str, role: &str, p: Palette, actions: 
                     .color(c(p.text_dim)),
             ),
         );
-    if let Some(actions) = actions {
-        line = line.child(actions);
-    }
-    line
+    // **Every row reserves the action lane, with or without an action.**
+    // Without it the owner's "Owner" sits hard against the right edge while
+    // an invited row's "Waiting" stops a button's width short, and the two
+    // lists read as two different tables.
+    line.child(
+        row()
+            .key("do")
+            .min_w(ACTION_LANE)
+            .justify_end()
+            .center_y()
+            .child(actions.unwrap_or_else(|| rune::el().key("none"))),
+    )
 }
+
+/// What the trailing control column is worth, in points.
+///
+/// Wide enough for `Withdraw`, which is the widest single action a row
+/// carries. A member row being managed holds more than that and simply grows
+/// past it — the lane is a floor so the common rows line up, not a cage.
+const ACTION_LANE: f32 = 96.0;
 
 #[cfg(test)]
 mod tests {
