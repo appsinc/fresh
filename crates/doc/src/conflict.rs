@@ -27,6 +27,7 @@ use alloc::vec::Vec;
 
 use crate::class::Class;
 use crate::family::{self, Match};
+use crate::theme::{Namespace, Theme};
 
 /// Bare utilities that write the same property, so the last one wins.
 ///
@@ -292,13 +293,43 @@ impl Group {
 /// guess.
 #[must_use]
 pub fn group_of(class: &Class) -> Option<Group> {
+    group_of_with(class, None)
+}
+
+/// [`group_of`], with the theme that splits the overloaded stems.
+///
+/// **`text-` and `font-` are several properties wearing one stem**, and which
+/// property a class writes depends on what its value resolves to: `text-xl`
+/// is a size, `text-ink` a colour, `text-center` an alignment, and only the
+/// theme can say which is which. Without it the group is the stem, and the
+/// Typography panel's first write deleted the node's size and colour.
+#[must_use]
+pub fn group_of_with(class: &Class, theme: Option<&Theme>) -> Option<Group> {
     let variants = {
         let mut v: Vec<String> = class.variants.iter().map(|x| x.text.clone()).collect();
         v.sort();
         v
     };
     let name = match family::lookup(&class.utility)? {
-        Match::Stem { stem, .. } => stem.name.to_string(),
+        Match::Stem { stem, value, .. } => match (stem.name, theme) {
+            ("text", Some(theme)) => {
+                if matches!(value.as_str(), "left" | "center" | "right" | "justify") {
+                    "text:align".to_string()
+                } else if theme.get(Namespace::Text, &value).is_some() {
+                    "text:size".to_string()
+                } else {
+                    "text:color".to_string()
+                }
+            }
+            ("font", Some(theme)) => {
+                if theme.get(Namespace::Font, &value).is_some() {
+                    "font:family".to_string()
+                } else {
+                    "font:weight".to_string()
+                }
+            }
+            _ => stem.name.to_string(),
+        },
         Match::Bare { name, .. } => BARE_GROUPS
             .iter()
             .find(|(_, members)| members.contains(&name))
@@ -322,11 +353,24 @@ pub fn group_of(class: &Class) -> Option<Group> {
 /// (D-055).
 #[must_use]
 pub fn merge(base: &[Class], over: &[Class]) -> Vec<Class> {
-    let over_groups: Vec<Option<Group>> = over.iter().map(group_of).collect();
+    merge_inner(base, over, None)
+}
+
+/// [`merge`], splitting the overloaded stems against `theme`.
+#[must_use]
+pub fn merge_with(base: &[Class], over: &[Class], theme: &Theme) -> Vec<Class> {
+    merge_inner(base, over, Some(theme))
+}
+
+fn merge_inner(base: &[Class], over: &[Class], theme: Option<&Theme>) -> Vec<Class> {
+    let over_groups: Vec<Option<Group>> = over
+        .iter()
+        .map(|class| group_of_with(class, theme))
+        .collect();
 
     let mut out: Vec<Class> = Vec::with_capacity(base.len() + over.len());
     for class in base {
-        let replaced = group_of(class).is_some_and(|mine| {
+        let replaced = group_of_with(class, theme).is_some_and(|mine| {
             over_groups
                 .iter()
                 .flatten()
@@ -470,5 +514,71 @@ mod tests {
         };
         assert!(!a.overrides(&b));
         assert!(!b.overrides(&a));
+    }
+}
+
+#[cfg(test)]
+mod typography_groups {
+    use super::*;
+    use crate::class::parse;
+
+    fn theme() -> crate::Theme {
+        crate::Theme::parse(
+            r#"@theme {
+                --color-ink: #111;
+                --text-xl: 20px;
+                --text-sm: 14px;
+                --font-sans: "Inter";
+                --font-mono: "Mono";
+                --font-weight-medium: 500;
+            }"#,
+        )
+    }
+
+    fn classes(s: &str) -> Vec<Class> {
+        parse(s, &theme()).0.accepted().to_vec()
+    }
+
+    fn text(merged: &[Class]) -> Vec<String> {
+        merged.iter().map(Class::text).collect()
+    }
+
+    /// A size, a colour and an alignment share the `text-` stem and three
+    /// different properties, so none of them may clobber another.
+    ///
+    /// **The Typography panel trips this immediately**: writing `text-center`
+    /// deleted the node's size and colour, because the group was the stem.
+    #[test]
+    fn text_size_colour_and_alignment_coexist() {
+        let merged = merge_with(
+            &classes("text-xl text-ink"),
+            &classes("text-center"),
+            &theme(),
+        );
+        let mut got = text(&merged);
+        got.sort();
+        assert_eq!(got, ["text-center", "text-ink", "text-xl"]);
+
+        // And like replaces like.
+        let merged = merge_with(&classes("text-center"), &classes("text-right"), &theme());
+        assert_eq!(text(&merged), ["text-right"]);
+        let merged = merge_with(&classes("text-xl text-ink"), &classes("text-sm"), &theme());
+        let mut got = text(&merged);
+        got.sort();
+        assert_eq!(got, ["text-ink", "text-sm"]);
+    }
+
+    /// A family and a weight share the `font-` stem and two properties.
+    #[test]
+    fn font_family_and_weight_coexist() {
+        let merged = merge_with(&classes("font-mono"), &classes("font-medium"), &theme());
+        let mut got = text(&merged);
+        got.sort();
+        assert_eq!(got, ["font-medium", "font-mono"]);
+
+        let merged = merge_with(&classes("font-mono"), &classes("font-sans"), &theme());
+        assert_eq!(text(&merged), ["font-sans"]);
+        let merged = merge_with(&classes("font-medium"), &classes("font-700"), &theme());
+        assert_eq!(text(&merged), ["font-700"]);
     }
 }

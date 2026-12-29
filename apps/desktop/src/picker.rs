@@ -338,9 +338,17 @@ impl State {
 
     /// Write a variable's value.
     pub(crate) fn set_token_value(&mut self, token: &str, value: &str) {
-        let Some(command) =
-            client::theme::set(&self.doc.editor, doc::theme::Namespace::Color, token, value)
-        else {
+        self.set_token_value_ns(doc::theme::Namespace::Color, token, value);
+    }
+
+    /// The same, in any namespace.
+    pub(crate) fn set_token_value_ns(
+        &mut self,
+        ns: doc::theme::Namespace,
+        token: &str,
+        value: &str,
+    ) {
+        let Some(command) = client::theme::set(&self.doc.editor, ns, token, value) else {
             return;
         };
         if let Ok(applied) = self.doc.run(command) {

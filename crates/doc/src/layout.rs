@@ -16,7 +16,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::class::{Class, ClassList, parse};
-use crate::conflict::merge;
+use crate::conflict::merge_with;
 use crate::theme::{Namespace, Theme};
 
 /// Main-axis direction. `flex-row` is CSS's default and therefore ours.
@@ -457,7 +457,7 @@ pub fn apply(classes: &ClassList, utilities: &[&str], theme: &Theme) -> ClassLis
         "the write path must only produce classes in the subset: {joined} -> {:?}",
         report.rejects()
     );
-    let merged: Vec<Class> = merge(classes.accepted(), over.accepted());
+    let merged: Vec<Class> = merge_with(classes.accepted(), over.accepted(), theme);
     ClassList::from_parts(merged, classes.inert().to_vec())
 }
 

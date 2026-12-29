@@ -524,6 +524,9 @@ pub(crate) struct Live<'a> {
     pub search_body: Vec<El>,
     /// The in-file search field, when it is open.
     pub find: Option<rune::TextEdit>,
+    /// D-30's Typography section, prebuilt. Empty unless a text node is
+    /// selected.
+    pub typography: Vec<El>,
 }
 
 pub(crate) fn live(v: Live<'_>) -> El {
@@ -549,6 +552,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         theme_body,
         search_body,
         find,
+        typography,
     } = v;
     col()
         .key("live")
@@ -612,8 +616,8 @@ pub(crate) fn live(v: Live<'_>) -> El {
                     vec![]
                 })
                 .child(live_canvas(p, dock, tree::rows(editor).is_empty()))
-                .child(super::inspector_panel::live_inspector_renaming(
-                    p, editor, field, active, zoom, renaming,
+                .child(super::inspector_panel::live_inspector_full(
+                    p, editor, field, active, zoom, renaming, typography,
                 )),
         )
         .child(ui::chrome::status_bar(p, status))

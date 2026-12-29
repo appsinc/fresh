@@ -306,6 +306,7 @@ pub(crate) fn scene(
                 &run,
                 rect.x + INSET,
                 rect.y + INSET,
+                rect.w,
                 client::paint::text_colour(editor, rect.node, active, &library, &theme),
             );
         }
@@ -473,6 +474,7 @@ fn glyphs(
     run: &client::layout::TextRun,
     x: f32,
     y: f32,
+    width: f32,
     fill: [f32; 4],
 ) {
     let Some(font) = typeset::face_of(run.face) else {
@@ -482,7 +484,16 @@ fn glyphs(
     // The baseline sits an ascent below the box's top, which is what makes a
     // line of text align with the box the layout gave it.
     let baseline = y + typeset::ascent(run.face, run.size);
-    let mut pen = x;
+    // Alignment positions the pen's start inside the box the layout gave the
+    // node: the run's measured width against the box's. `text-left` is zero
+    // offset and the absence.
+    let measured =
+        typeset::measure(&run.text, run.face, run.size).map_or(0.0, |extent| extent.width);
+    let mut pen = x + match run.align {
+        client::layout::TextAlign::Left => 0.0,
+        client::layout::TextAlign::Center => ((width - measured) / 2.0).max(0.0),
+        client::layout::TextAlign::Right => (width - measured).max(0.0),
+    };
     for ch in run.text.chars() {
         let Some(gid) = cmap.map_codepoint(ch as u32) else {
             continue;

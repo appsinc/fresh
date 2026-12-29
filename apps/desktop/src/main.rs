@@ -49,6 +49,7 @@ mod team;
 mod theme;
 mod theme_panel;
 mod tools;
+mod typography;
 
 /// Which of the rail's three panels is showing.
 ///

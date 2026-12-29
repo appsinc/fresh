@@ -28,6 +28,7 @@ pub(crate) mod search_panel;
 pub(crate) mod settings_screens;
 pub(crate) mod shell;
 pub(crate) mod theme_panel;
+pub(crate) mod typography_panel;
 
 /// One designed screen: its scene key, its caption, and how to draw it.
 ///

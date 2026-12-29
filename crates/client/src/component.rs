@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 
 use crdt::NodeId;
 use doc::class::parse as parse_classes;
-use doc::conflict::merge;
+use doc::conflict::merge_with;
 use doc::jsx::{Cva, Library, PropType, Tree, parse_frame};
 use doc::theme::Theme;
 
@@ -195,7 +195,7 @@ pub fn classes(editor: &Editor, node: NodeId, library: &Library, theme: &Theme) 
 
     let (base, _) = parse_classes(&resolved, theme);
     let (over, _) = parse_classes(own, theme);
-    let kept = merge(base.accepted(), over.accepted());
+    let kept = merge_with(base.accepted(), over.accepted(), theme);
 
     let mut parts: Vec<String> = kept.iter().map(doc::class::Class::text).collect();
     // Inert classes from both sides, in order. We do not know what they set, so

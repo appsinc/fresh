@@ -63,6 +63,23 @@ pub(crate) const NEW_FILE_TOKENS: &[(Namespace, &str, &str)] = &[
     (Namespace::Color, "ink", "#18181B"),
     (Namespace::Color, "line", "#E4E4E7"),
     (Namespace::Color, "muted", "#A1A1AA"),
+    // The type scale, Tailwind's own numbers. Without these every `text-*`
+    // and `font-*` class is rejected by the subset — a theme resolves them or
+    // nothing does — and the canvas drew all text at 16/regular.
+    (Namespace::Text, "xs", "12px"),
+    (Namespace::Text, "sm", "14px"),
+    (Namespace::Text, "base", "16px"),
+    (Namespace::Text, "lg", "18px"),
+    (Namespace::Text, "xl", "20px"),
+    (Namespace::Text, "2xl", "24px"),
+    (Namespace::Text, "3xl", "30px"),
+    (Namespace::Text, "4xl", "36px"),
+    (Namespace::FontWeight, "normal", "400"),
+    (Namespace::FontWeight, "medium", "500"),
+    (Namespace::FontWeight, "semibold", "600"),
+    (Namespace::FontWeight, "bold", "700"),
+    (Namespace::Font, "sans", "\"Inter\""),
+    (Namespace::Font, "mono", "\"JetBrains Mono\""),
 ];
 
 pub(crate) const TOKENS: &[(Namespace, &str, &str)] = &[
@@ -93,6 +110,23 @@ pub(crate) const TOKENS: &[(Namespace, &str, &str)] = &[
     (Namespace::Spacing, "16", "64px"),
     (Namespace::Spacing, "20", "80px"),
     (Namespace::Spacing, "24", "96px"),
+    // The type scale, Tailwind's own numbers. Without these every `text-*`
+    // and `font-*` class is rejected by the subset — a theme resolves them or
+    // nothing does — and the canvas drew all text at 16/regular.
+    (Namespace::Text, "xs", "12px"),
+    (Namespace::Text, "sm", "14px"),
+    (Namespace::Text, "base", "16px"),
+    (Namespace::Text, "lg", "18px"),
+    (Namespace::Text, "xl", "20px"),
+    (Namespace::Text, "2xl", "24px"),
+    (Namespace::Text, "3xl", "30px"),
+    (Namespace::Text, "4xl", "36px"),
+    (Namespace::FontWeight, "normal", "400"),
+    (Namespace::FontWeight, "medium", "500"),
+    (Namespace::FontWeight, "semibold", "600"),
+    (Namespace::FontWeight, "bold", "700"),
+    (Namespace::Font, "sans", "\"Inter\""),
+    (Namespace::Font, "mono", "\"JetBrains Mono\""),
 ];
 
 /// The seeded document's theme, read back out of the document.

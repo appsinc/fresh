@@ -359,3 +359,48 @@ fn malformed_input_does_not_panic() {
         assert_eq!(classes.len(), input.split_whitespace().count(), "{input:?}");
     }
 }
+
+/// `font-` is two families wearing one stem, the way `0004-tailwind-subset.md`
+/// §3 tables it: a `--font-*` family, or a `--font-weight-*` weight (plus the
+/// bare hundreds).
+///
+/// The code only checked the weight namespace, so `font-mono` was rejected in
+/// any document — and D-30's family control had nothing it could write.
+#[test]
+fn font_resolves_family_and_weight() {
+    let theme = doc::Theme::parse(
+        r#"@theme {
+            --font-sans: "Inter";
+            --font-mono: "JetBrains Mono";
+            --font-weight-medium: 500;
+        }"#,
+    );
+    for ok in ["font-mono", "font-sans", "font-medium", "font-500"] {
+        let (classes, rejected) = doc::class::parse(ok, &theme);
+        assert_eq!(
+            classes.accepted().len(),
+            1,
+            "`{ok}` must parse: {rejected:?}",
+        );
+    }
+    let (_, rejected) = doc::class::parse("font-cursive", &theme);
+    assert_eq!(
+        rejected.rejects().len(),
+        1,
+        "an undeclared family is still refused"
+    );
+}
+
+/// `text-` alignment keywords, which the same table lists.
+#[test]
+fn text_alignment_keywords_parse() {
+    let theme = doc::Theme::parse("@theme { --color-ink: #111; }");
+    for ok in ["text-left", "text-center", "text-right", "text-justify"] {
+        let (classes, rejected) = doc::class::parse(ok, &theme);
+        assert_eq!(
+            classes.accepted().len(),
+            1,
+            "`{ok}` must parse: {rejected:?}",
+        );
+    }
+}

@@ -48,6 +48,22 @@ pub(super) fn live_inspector_renaming(
     zoom: f32,
     renaming: Option<(crdt::NodeId, &rune::TextEdit)>,
 ) -> El {
+    live_inspector_full(p, editor, field, active, zoom, renaming, Vec::new())
+}
+
+/// The full inspector, with the Typography section prebuilt by the caller.
+///
+/// Prebuilt because D-30's rows read half the `State` — the resolved run,
+/// the theme's scale — and this function deliberately sees only the editor.
+pub(super) fn live_inspector_full(
+    p: Palette,
+    editor: &Editor,
+    field: usize,
+    active: doc::Active,
+    zoom: f32,
+    renaming: Option<(crdt::NodeId, &rune::TextEdit)>,
+    typography: Vec<El>,
+) -> El {
     let Some(node) = editor.selection().key() else {
         return page_inspector(p, editor, active, zoom);
     };
@@ -122,6 +138,14 @@ pub(super) fn live_inspector_renaming(
     // rather than empty when the selection is a frame.
     if node_kind == Kind::Instance {
         sections.insert(3, variants_panel(p, editor, field));
+    }
+    // Typography belongs to a text node and nothing else, in the artboard's
+    // position: after the node header and alignment, before Position.
+    if node_kind == Kind::Text && !typography.is_empty() {
+        let at = sections.len().min(3);
+        for (offset, section) in typography.into_iter().enumerate() {
+            sections.insert(at + offset, section);
+        }
     }
     inspector(p, sections)
 }

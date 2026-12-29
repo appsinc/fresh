@@ -481,6 +481,25 @@ fn check_value(
                 })
             }
         }
+        ValueSpec::FontStem => {
+            // A `--font-*` family, a `--font-weight-*` weight, or a bare
+            // hundred (100–900), per the subset spec's §3 table.
+            let hundred = value
+                .parse::<u16>()
+                .is_ok_and(|n| (100..=900).contains(&n) && n % 100 == 0);
+            if hundred
+                || theme.get(Namespace::Font, value).is_some()
+                || theme.get(Namespace::FontWeight, value).is_some()
+            {
+                Ok(())
+            } else {
+                Err(Reject::UnknownToken {
+                    class: raw.to_string(),
+                    name: value.to_string(),
+                    near: theme.near(Namespace::FontWeight, value),
+                })
+            }
+        }
         ValueSpec::Angle | ValueSpec::Duration => {
             value
                 .parse::<u32>()

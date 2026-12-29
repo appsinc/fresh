@@ -54,6 +54,11 @@ pub enum ValueSpec {
     /// `--color-*` colour, or an alignment keyword. Tailwind resolves it by what
     /// the theme defines, and so do we.
     TextStem,
+    /// `font-` is two: a `--font-*` family, or a `--font-weight-*` weight
+    /// (plus the bare hundreds). The subset spec's §3 table has always said
+    /// so; the code checked only the weight half, which rejected `font-mono`
+    /// in every document.
+    FontStem,
     Angle,
     Duration,
 }

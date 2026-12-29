@@ -212,6 +212,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
                 Vec::new()
             },
             find: s.find_open.then(|| s.find_field.clone()),
+            typography: screens::typography_panel::section(s, p),
         }))
         // **Over the editor, the way it goes over the dashboard.** `⌘/` is
         // meant to answer "what was that key" at any moment; a reference that
@@ -288,6 +289,10 @@ mod theme_panel_tests;
 #[cfg(test)]
 #[path = "search_tests.rs"]
 mod search_tests;
+
+#[cfg(test)]
+#[path = "typography_tests.rs"]
+mod typography_tests;
 
 #[cfg(test)]
 #[path = "layer_tests.rs"]

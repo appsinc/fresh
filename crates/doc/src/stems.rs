@@ -656,12 +656,7 @@ pub const STEMS: &[Stem] = &[
         Section::Typography,
         false,
     ),
-    stem(
-        "font",
-        Length(Namespace::FontWeight, &[]),
-        Section::Typography,
-        false,
-    ),
+    stem("font", ValueSpec::FontStem, Section::Typography, false),
     stem("text", ValueSpec::TextStem, Section::Typography, false),
     // --- Overflow ---------------------------------------------------------
     stem(

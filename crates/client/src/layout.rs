@@ -136,7 +136,7 @@ pub fn solve_with(
         .iter()
         .map(|flat| {
             let classes = classes_with(editor, flat.node, active, library, theme);
-            text_run(editor, flat.node, &classes)
+            text_run(editor, flat.node, &classes, theme)
         })
         .collect();
 
@@ -258,6 +258,16 @@ pub struct TextRun {
     pub text: String,
     pub face: typeset::Face,
     pub size: f32,
+    pub align: TextAlign,
+}
+
+/// Where a run sits in its box. `text-left` is the default and the absence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
 }
 
 /// The text a node is, if it is a text node at all.
@@ -270,6 +280,7 @@ pub(crate) fn text_run(
     editor: &Editor,
     node: NodeId,
     classes: &doc::class::ClassList,
+    theme: &Theme,
 ) -> Option<TextRun> {
     if editor.document().get(node, crate::tree::TAG)? != doc::jsx::node::TEXT_TAG {
         return None;
@@ -282,17 +293,33 @@ pub(crate) fn text_run(
     let mut size = DEFAULT_TEXT_SIZE;
     let mut weight = 400u16;
     let mut mono = false;
+    let mut align = TextAlign::default();
     for class in classes.accepted() {
         if let Some(step) = class.utility.strip_prefix("text-") {
-            if let Some(found) = text_size(step) {
+            // **The theme is the scale**, not a table here: `--text-xl: 20px`
+            // is what `text-xl` means in this document, and a hardcoded copy
+            // of Tailwind's numbers would be wrong the moment a designer
+            // retyped one in the Theme panel.
+            if let Some(found) = theme.get(doc::Namespace::Text, step).and_then(px) {
                 size = found;
             }
-        } else if let Some(step) = class.utility.strip_prefix("font-") {
             match step {
-                "medium" => weight = 500,
-                "semibold" | "bold" => weight = 600,
-                "mono" => mono = true,
+                "center" => align = TextAlign::Center,
+                "right" => align = TextAlign::Right,
+                "left" => align = TextAlign::Left,
                 _ => {}
+            }
+        } else if let Some(step) = class.utility.strip_prefix("font-") {
+            // A family first: `--font-mono` names a monospace face. Then a
+            // weight, from the theme or a bare hundred.
+            if let Some(family) = theme.get(doc::Namespace::Font, step) {
+                mono = family.to_lowercase().contains("mono");
+            } else if let Some(found) = theme
+                .get(doc::Namespace::FontWeight, step)
+                .and_then(|v| v.trim().parse::<u16>().ok())
+                .or_else(|| step.parse::<u16>().ok())
+            {
+                weight = found;
             }
         }
     }
@@ -304,24 +331,16 @@ pub(crate) fn text_run(
             typeset::Face::from_weight(weight)
         },
         size,
+        align,
     })
+}
+
+/// `20px` to `20.0`, or nothing for a value this renderer cannot read.
+fn px(value: &str) -> Option<f32> {
+    value.trim().strip_suffix("px")?.trim().parse().ok()
 }
 
 /// Tailwind's type scale, as the subset fixes it.
-fn text_size(step: &str) -> Option<f32> {
-    Some(match step {
-        "xs" => 12.0,
-        "sm" => 14.0,
-        "base" => 16.0,
-        "lg" => 18.0,
-        "xl" => 20.0,
-        "2xl" => 24.0,
-        "3xl" => 30.0,
-        "4xl" => 36.0,
-        _ => return None,
-    })
-}
-
 /// What a text node is set at when its class string says nothing.
 const DEFAULT_TEXT_SIZE: f32 = 16.0;
 
@@ -673,5 +692,5 @@ pub fn text_of(
     theme: &Theme,
 ) -> Option<TextRun> {
     let classes = classes_with(editor, node, active, library, theme);
-    text_run(editor, node, &classes)
+    text_run(editor, node, &classes, theme)
 }

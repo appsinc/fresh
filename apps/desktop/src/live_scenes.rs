@@ -187,3 +187,32 @@ pub(crate) fn scene_search(s: &mut State) {
     s.open_search();
     s.find_field.text = "button".to_owned();
 }
+
+/// Scene setup: the Typography section, on a styled text node.
+///
+/// Driven through `set_type`, so the capture proves the writes and the merge
+/// rather than a posed class string.
+pub(crate) fn scene_typography(s: &mut State) {
+    scene_live(s);
+    // Into the artboard, not beside it: the seed selects a Button instance,
+    // which takes no children, and the fallback is the page — where ink on
+    // the dark canvas is a correct and unreadable pose.
+    if let Some(frame) = crate::document::page(&s.doc.editor)
+        .map(|page| s.doc.editor.children(page))
+        .and_then(|layers| layers.first().copied())
+    {
+        s.doc.editor.selection_mut().select(frame);
+    }
+    s.choose_tool(crate::tools::Tool::Text);
+    s.insert_here();
+    if let Some(node) = s.doc.editor.selection().key() {
+        let _ = s.doc.run(client::Command::Set {
+            node,
+            key: doc::jsx::node::key::TEXT.to_string(),
+            value: "Order summary".to_owned(),
+        });
+    }
+    s.set_type("text-2xl");
+    s.set_type("font-semibold");
+    s.set_type("text-center");
+}
