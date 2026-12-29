@@ -254,8 +254,7 @@ pub(crate) fn scene(
     active: Active,
     chrome_line: [f32; 4],
     atlas: &mut typeset::atlas::Atlas,
-    marquee: Option<(f32, f32, f32, f32)>,
-    insertion: Option<(f32, f32, f32, f32)>,
+    overlay: Overlay,
 ) -> Scene {
     let theme = theme(editor);
     let mut scene = Scene::new();
@@ -320,7 +319,7 @@ pub(crate) fn scene(
             handles(&mut scene, rect.x + INSET, rect.y + INSET, rect.w, rect.h);
         }
     }
-    if let Some((x, y, w, h)) = marquee {
+    if let Some((x, y, w, h)) = overlay.marquee {
         scene.push(Node {
             rect: [x, y, w, h],
             radius: 0.0,
@@ -337,10 +336,19 @@ pub(crate) fn scene(
             glyph: None,
         });
     }
+    // **What the resize snapped to.** A size that jumped without saying why
+    // reads as the drag being imprecise; the line is the whole difference
+    // between a snap and a glitch.
+    if let Some(x) = overlay.guides.0 {
+        scene.push(guide([x + INSET - GUIDE / 2.0, INSET, GUIDE, PAGE.1]));
+    }
+    if let Some(y) = overlay.guides.1 {
+        scene.push(guide([INSET, y + INSET - GUIDE / 2.0, PAGE.0, GUIDE]));
+    }
     // **Where the drop will land.** A reorder a person cannot see coming is
     // one they have to try and undo; the line is what makes dragging a list
     // into an edit rather than a guess.
-    if let Some((x, y, w, h)) = insertion {
+    if let Some((x, y, w, h)) = overlay.insertion {
         scene.push(Node {
             rect: [x, y, w, h],
             radius: h.min(w) / 2.0,
@@ -351,6 +359,21 @@ pub(crate) fn scene(
         });
     }
     scene
+}
+
+/// What a gesture in progress draws over the document.
+///
+/// **One argument rather than three**, because the list only grows: a scene
+/// taking seven positionals is one where a caller swaps two of them and
+/// nothing complains.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Overlay {
+    /// The selection rectangle being swept, if one is.
+    pub marquee: Option<(f32, f32, f32, f32)>,
+    /// Where a drop would land, if something is being dragged.
+    pub insertion: Option<(f32, f32, f32, f32)>,
+    /// The edges a resize has snapped to.
+    pub guides: (Option<f32>, Option<f32>),
 }
 
 /// The line that says where a drop will land, in canvas space.
@@ -423,6 +446,22 @@ pub(crate) fn insertion_line(
 
 /// How thick the insertion line is drawn.
 const LINE: f32 = 2.0;
+
+/// And a snap guide, which is a hairline rather than a bar: it says where an
+/// edge landed, it is not something you can grab.
+const GUIDE: f32 = 1.0;
+
+/// One snap guide.
+fn guide(rect: [f32; 4]) -> Node {
+    Node {
+        rect,
+        radius: 0.0,
+        fill: SNAP_GUIDE,
+        border_width: 0.0,
+        border: SNAP_GUIDE,
+        glyph: None,
+    }
+}
 
 /// Lay one run of text out as glyph quads, left to right along the baseline.
 ///
@@ -555,3 +594,116 @@ const HANDLE_FILL: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 /// A literal because artwork does not follow the app theme, and this is drawn
 /// into the artwork's own space. It is the editor's accent at both themes.
 const SELECTION_RING: [f32; 4] = [0.145, 0.388, 0.922, 1.0];
+
+/// The colour a snap guide is drawn in.
+///
+/// **Not the selection's blue.** A guide and a selection ring mean different
+/// things, and at a hairline against artwork the eye needs the difference to
+/// be a hue rather than a weight. Magenta is the convention every tool that
+/// draws guides has settled on, for the same reason: almost nothing a person
+/// designs is that colour.
+const SNAP_GUIDE: [f32; 4] = [0.914, 0.118, 0.388, 1.0];
+
+/// A width and height snapped to the edges around them, with the guides to
+/// draw for whichever snapped.
+///
+/// **What snapping means in an auto-layout document.** D-033 gives a node no
+/// free position, so there is nothing to snap a *move* to: the position is the
+/// order. What a person is actually trying to line up is a *size* -- this card
+/// as wide as that one, this panel filling its parent's content box -- so that
+/// is what snaps. The candidates are the siblings' edges and the parent's own
+/// content box, which are the only edges on screen that mean anything.
+///
+/// The tolerance arrives in canvas units, so the caller divides a screen
+/// distance by the zoom: a snap that got harder to hit as you zoomed out would
+/// be a snap nobody could rely on.
+#[must_use]
+pub(crate) fn snap_size(
+    editor: &Editor,
+    active: Active,
+    node: NodeId,
+    size: (f32, f32),
+    grip: Grip,
+    tolerance: f32,
+) -> Snapped {
+    let (w, h) = size;
+    let boxes = rects(editor, active);
+    let Some(own) = boxes.iter().find(|rect| rect.node == node).copied() else {
+        return Snapped::none(w, h);
+    };
+    let Some((parent, _)) = editor.document().placement(node) else {
+        return Snapped::none(w, h);
+    };
+
+    // Every edge worth lining up with: each sibling's two, and the parent's
+    // content box, which is where its padding ends.
+    let mut vertical = Vec::new();
+    let mut horizontal = Vec::new();
+    if let Some(frame) = boxes.iter().find(|rect| rect.node == parent) {
+        vertical.extend([frame.x, frame.x + frame.w]);
+        horizontal.extend([frame.y, frame.y + frame.h]);
+    }
+    for sibling in editor.children(parent) {
+        if sibling == node {
+            continue;
+        }
+        if let Some(rect) = boxes.iter().find(|r| r.node == sibling) {
+            vertical.extend([rect.x, rect.x + rect.w]);
+            horizontal.extend([rect.y, rect.y + rect.h]);
+        }
+    }
+
+    // The edge a resize moves is the trailing one: this shell writes `w` and
+    // `h`, and auto layout decides where the node starts.
+    let snap = |edge: f32, candidates: &[f32]| -> Option<f32> {
+        candidates
+            .iter()
+            .copied()
+            .filter(|candidate| (candidate - edge).abs() <= tolerance)
+            .min_by(|a, b| {
+                (a - edge)
+                    .abs()
+                    .partial_cmp(&(b - edge).abs())
+                    .unwrap_or(core::cmp::Ordering::Equal)
+            })
+    };
+    // **Only the axes the grip moves.** An edge handle changes one side, and
+    // a guide for the side that is standing still is a line pointing at
+    // something the drag is not doing.
+    let right = (grip.x != 0).then(|| snap(own.x + w, &vertical)).flatten();
+    let bottom = (grip.y != 0)
+        .then(|| snap(own.y + h, &horizontal))
+        .flatten();
+    Snapped {
+        w: right.map_or(w, |edge| (edge - own.x).max(1.0)),
+        h: bottom.map_or(h, |edge| (edge - own.y).max(1.0)),
+        guide_x: right,
+        guide_y: bottom,
+    }
+}
+
+/// What [`snap_size`] decided.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Snapped {
+    pub w: f32,
+    pub h: f32,
+    /// Where to draw the vertical guide, in document space, when the width
+    /// snapped.
+    pub guide_x: Option<f32>,
+    /// And the horizontal one, when the height did.
+    pub guide_y: Option<f32>,
+}
+
+impl Snapped {
+    const fn none(w: f32, h: f32) -> Self {
+        Self {
+            w,
+            h,
+            guide_x: None,
+            guide_y: None,
+        }
+    }
+}
+
+/// How close an edge has to come, on screen, before it snaps.
+pub(crate) const SNAP_REACH: f32 = 6.0;

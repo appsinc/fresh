@@ -507,6 +507,21 @@ impl State {
                 let (dx, dy) = (dx / self.view.zoom, dy / self.view.zoom);
                 let w = f32::from(grip.x).mul_add(dx, rect.2).max(MIN_SIDE);
                 let h = f32::from(grip.y).mul_add(dy, rect.3).max(MIN_SIDE);
+                // **The reach is a screen distance**, like the handles': a
+                // snap that got harder to hit as you zoomed out is one nobody
+                // could rely on.
+                let snapped = self.doc.editor.selection().key().map(|node| {
+                    crate::document_scene::snap_size(
+                        &self.doc.editor,
+                        self.active(),
+                        node,
+                        (w, h),
+                        grip,
+                        crate::document_scene::SNAP_REACH / self.view.zoom.max(0.01),
+                    )
+                });
+                let (w, h) = snapped.map_or((w, h), |s| (s.w, s.h));
+                self.guides = snapped.map_or((None, None), |s| (s.guide_x, s.guide_y));
                 self.resize_selection((grip.x != 0).then_some(w), (grip.y != 0).then_some(h));
             }
             None => {}
@@ -518,6 +533,8 @@ impl State {
     /// **Where a move is actually applied**: one command, one undo step, for a
     /// gesture a person experienced as one movement.
     pub(crate) fn end_drag(&mut self) {
+        // The guides belong to the gesture, not to the document.
+        self.guides = (None, None);
         if let Some(Drag::Move { node, at }) = self.drag {
             self.doc.editor.selection_mut().select(node);
             self.move_selection_to(at.0, at.1);

@@ -603,3 +603,114 @@ fn a_drag_is_one_edit_and_one_undo() {
         "one undo, for one gesture",
     );
 }
+
+/// A resize snaps its edge to a sibling's, and says which one it caught.
+///
+/// **What snapping means in an auto-layout document.** D-033 gives a node no
+/// free position, so there is nothing to snap a *move* to: the position is
+/// the order. What a person is lining up is a size, so that is what snaps.
+#[test]
+fn a_resize_snaps_to_a_siblings_edge() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    s.view.zoom = 1.0;
+    s.view.pan = [0.0, 0.0];
+    let page = crate::document::page(&s.doc.editor).expect("a page");
+    let column = insert(&mut s, page, "flex flex-col w-[400px] h-[300px]");
+    let wide = insert(&mut s, column, "w-[300px] h-[40px] bg-line");
+    let narrow = insert(&mut s, column, "w-[260px] h-[40px] bg-muted");
+
+    // 296 is four points short of the wide row, well inside the reach.
+    s.doc.editor.selection_mut().select(narrow);
+    let snapped = crate::document_scene::snap_size(
+        &s.doc.editor,
+        s.active(),
+        narrow,
+        (296.0, 40.0),
+        crate::document_scene::Grip { x: 1, y: 0 },
+        crate::document_scene::SNAP_REACH,
+    );
+    assert!(
+        (snapped.w - 300.0).abs() < 0.5,
+        "it caught the wide row's edge: {snapped:?}",
+    );
+    assert!(snapped.guide_x.is_some(), "and says so with a guide");
+
+    // Far from anything, nothing snaps and no guide is drawn.
+    let free = crate::document_scene::snap_size(
+        &s.doc.editor,
+        s.active(),
+        narrow,
+        (180.0, 40.0),
+        crate::document_scene::Grip { x: 1, y: 0 },
+        crate::document_scene::SNAP_REACH,
+    );
+    assert!((free.w - 180.0).abs() < f32::EPSILON, "{free:?}");
+    assert_eq!(free.guide_x, None);
+    assert_eq!(wide, s.doc.editor.children(column)[0], "arrangement intact");
+}
+
+/// A whole resize gesture snaps, and the guide goes when the mouse comes up.
+#[test]
+fn a_resize_gesture_snaps_and_clears_its_guide() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    s.view.zoom = 1.0;
+    s.view.pan = [0.0, 0.0];
+    let page = crate::document::page(&s.doc.editor).expect("a page");
+    let column = insert(&mut s, page, "flex flex-col w-[400px] h-[300px]");
+    insert(&mut s, column, "w-[300px] h-[40px] bg-line");
+    let narrow = insert(&mut s, column, "w-[260px] h-[40px] bg-muted");
+
+    s.doc.editor.selection_mut().select(narrow);
+    let rect = s.selection_rect().expect("a selection");
+    // The right edge's midpoint, dragged to four points short of 300.
+    s.begin_drag(rect.0 + rect.2, rect.1 + rect.3 / 2.0);
+    s.drag_by(36.0, 0.0);
+
+    let class = s
+        .doc
+        .editor
+        .document()
+        .get(narrow, client::layout::CLASS)
+        .unwrap_or_default();
+    assert!(
+        class.contains("w-[300px]"),
+        "the drag landed on the sibling's edge: {class}",
+    );
+    assert!(s.guides.0.is_some(), "and a guide says which edge");
+
+    s.end_drag();
+    assert_eq!(s.guides, (None, None), "a guide outlives nothing");
+}
+
+/// A guide is only drawn for the axis the grip moves.
+///
+/// **The defect this replaces was visible in one screenshot**: dragging a
+/// node's right edge drew a horizontal line across the page, because the
+/// height happened to sit near a sibling's bottom edge. A guide for the side
+/// that is standing still points at something the drag is not doing.
+#[test]
+fn an_edge_handle_guides_one_axis_only() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = crate::document::page(&s.doc.editor).expect("a page");
+    let column = insert(&mut s, page, "flex flex-col w-[400px] h-[300px]");
+    insert(&mut s, column, "w-[300px] h-[40px] bg-line");
+    let narrow = insert(&mut s, column, "w-[260px] h-[40px] bg-muted");
+
+    // Both sides are near a sibling's edge; only the horizontal grip moves.
+    let snapped = crate::document_scene::snap_size(
+        &s.doc.editor,
+        s.active(),
+        narrow,
+        (296.0, 40.0),
+        crate::document_scene::Grip { x: 1, y: 0 },
+        crate::document_scene::SNAP_REACH,
+    );
+    assert!(
+        snapped.guide_x.is_some(),
+        "the axis being dragged: {snapped:?}"
+    );
+    assert_eq!(snapped.guide_y, None, "and only that one: {snapped:?}");
+}

@@ -64,6 +64,47 @@ fn scene_dragging(s: &mut State) {
     s.drag_by(target.0 - press.0, target.1 - press.1);
 }
 
+/// Scene setup: a resize that has caught a sibling's edge, with its guide.
+///
+/// Driven through `begin_drag` and `drag_by`, like the drag scene: the snap
+/// has to be the one the gesture produces, not one written into the state.
+fn scene_snapping(s: &mut State) {
+    scene_live(s);
+    s.view.zoom = 1.0;
+    s.view.pan = [0.0, 0.0];
+    s.canvas_slot = (936.0, 850.0);
+
+    // A node sharing a left edge with a wider sibling, which is the pair a
+    // width snap needs: its right edge has somewhere to land. Picked by shape
+    // rather than by name, because the seed is a real document and a name
+    // would break the moment it changed.
+    let rects = crate::document_scene::rects(&s.doc.editor, s.active());
+    let Some((node, gap)) = rects.iter().find_map(|rect| {
+        let (parent, _) = s.doc.editor.document().placement(rect.node)?;
+        let widest = s
+            .doc
+            .editor
+            .children(parent)
+            .into_iter()
+            .filter(|child| *child != rect.node)
+            .filter_map(|child| rects.iter().find(|r| r.node == child))
+            .filter(|other| (other.x - rect.x).abs() < 1.0)
+            .map(|other| other.w)
+            .fold(0.0_f32, f32::max);
+        (widest > rect.w + 8.0).then_some((rect.node, widest - rect.w))
+    }) else {
+        return;
+    };
+
+    s.doc.editor.selection_mut().select(node);
+    let Some(rect) = s.selection_rect() else {
+        return;
+    };
+    // Stop four points short of the sibling's edge, so the snap closes the gap.
+    s.begin_drag(rect.0 + rect.2, rect.1 + rect.3 / 2.0);
+    s.drag_by(gap - 4.0, 0.0);
+}
+
 /// Scene setup: the live editor after an edit that reflows the page.
 ///
 /// Drives [`crate::navigate`] with the same keys a person would press rather
@@ -658,6 +699,7 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "live" => scene_live,
     "live-edited" => scene_edited,
     "live-dragging" => scene_dragging,
+    "live-snapping" => scene_snapping,
     "live-mode" => scene_mode,
     "live-variable" => scene_variable,
     "live-overridden" => scene_overridden,
@@ -689,4 +731,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 70;
+pub(crate) const EXTRA_SCENES: usize = 72;
