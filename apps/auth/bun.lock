@@ -8,6 +8,7 @@
         "@better-auth/mcp": "^1.7.31",
         "@better-auth/stripe": "^1.7.31",
         "@react-email/components": "^1.0.12",
+        "@react-email/render": "^2.0.6",
         "better-auth": "^1.7.31",
         "hono": "^5.0.5",
         "kysely": "^0.29.10",

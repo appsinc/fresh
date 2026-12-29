@@ -264,3 +264,67 @@ pub(crate) fn check_no_em_dash(root: &Path) -> Result<(), Vec<String>> {
         Err(problems)
     }
 }
+
+/// **`render` comes from `@react-email/render`, never from the components
+/// package** (D-099).
+///
+/// `@react-email/render` declares a `workerd` export condition and ships an
+/// edge build. `@react-email/components` re-exports the same function with no
+/// such condition, so a Workers bundle takes its browser build and `render`
+/// arrives as something that is not a function. Production answered
+/// `TypeError: render2 is not a function` for every email it ever tried to
+/// send — invitations, address verification, password resets — and the only
+/// visible symptom was mail that never arrived.
+///
+/// **No test can catch this.** `vitest` runs in Node, where the browser build
+/// works; `apps/api`'s live suite runs against `workerd` but cannot
+/// authenticate to this app. The import is the thing that differs, so the
+/// import is what is checked.
+pub(crate) fn check_email_render_import(root: &Path) -> Result<(), Vec<String>> {
+    let dir = root.join("apps/auth/src/email");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Err(vec![format!("{} is unreadable", dir.display())]);
+    };
+
+    let mut problems = Vec::new();
+    let mut checked = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "tsx" && e != "ts") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for (number, line) in text.lines().enumerate() {
+            if !line.contains("render") || !line.trim_start().starts_with("import") {
+                continue;
+            }
+            checked += 1;
+            if line.contains("@react-email/components") {
+                problems.push(format!(
+                    "{}:{} imports `render` from `@react-email/components`, which has no \
+                     `workerd` build — use `@react-email/render` or no email will send",
+                    path.display(),
+                    number + 1,
+                ));
+            }
+        }
+    }
+
+    // **The absence of a violation is not the same as having looked.** If the
+    // import disappears entirely — renamed file, restructured module — this
+    // check would pass forever while guarding nothing.
+    if checked == 0 && problems.is_empty() {
+        problems.push(format!(
+            "{} imports `render` nowhere; this guard is no longer looking at anything",
+            dir.display(),
+        ));
+    }
+
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}

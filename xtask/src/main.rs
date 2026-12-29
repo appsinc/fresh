@@ -94,7 +94,7 @@ type Check = (&'static str, fn(&Path) -> Result<(), Vec<String>>);
 
 fn run_checks() -> ExitCode {
     let root = repo_root();
-    let checks: [Check; 20] = [
+    let checks: [Check; 21] = [
         ("renderer does not depend on rune", check_renderer_rune),
         ("portable crates stay portable", check_portable),
         ("apps/auth is the only JS package", check_single_js_package),
@@ -114,6 +114,10 @@ fn run_checks() -> ExitCode {
         ),
         ("every text input is bound", pooling::check_inputs_are_bound),
         ("no em-dash reaches a person", pooling::check_no_em_dash),
+        (
+            "email renders in a Worker",
+            pooling::check_email_render_import,
+        ),
         ("local MCP counts nothing", check_local_mcp_uncounted),
         (
             "diagnostics reach stderr",
