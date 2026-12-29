@@ -20,6 +20,7 @@ pub(crate) mod dashboard_more;
 pub(crate) mod editor;
 pub(crate) mod editor_depth;
 pub(crate) mod foundations;
+pub(crate) mod inspector_panel;
 pub(crate) mod public;
 pub(crate) mod settings_screens;
 pub(crate) mod shell;
