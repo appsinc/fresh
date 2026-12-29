@@ -129,6 +129,50 @@ pub(super) fn left_rail_with(v: &Rail<'_>, theme_body: Vec<El>, search_body: Vec
                 .h(20.0)
             });
         let editing = field.is_some();
+        // **The eye and the lock, where D-24's rows imply them.** Drawn when
+        // the state is on, or when the row is selected — a control on every
+        // row is sixty glyphs of noise, and one on none is a state you can
+        // see but not change.
+        let target = row.node;
+        let mut trailing: Vec<El> = Vec::new();
+        if row.locked || row.selected {
+            trailing.push(
+                rune::el()
+                    .key("lk")
+                    .center()
+                    .size(18.0, 18.0)
+                    .child(rune::icon(&ui::icon::LOCK, 11.0).color(c(if row.locked {
+                        p.text
+                    } else {
+                        p.text_faint
+                    })))
+                    .on_press(move |st: &mut crate::State| st.toggle_locked(target)),
+            );
+        }
+        if row.hidden || row.selected {
+            trailing.push(
+                rune::el()
+                    .key("eye")
+                    .center()
+                    .size(18.0, 18.0)
+                    .child(
+                        rune::icon(
+                            if row.hidden {
+                                &ui::icon::HIDE
+                            } else {
+                                &ui::icon::SHOW
+                            },
+                            11.0,
+                        )
+                        .color(c(if row.hidden {
+                            p.text
+                        } else {
+                            p.text_faint
+                        })),
+                    )
+                    .on_press(move |st: &mut crate::State| st.toggle_hidden(target)),
+            );
+        }
         layers = layers.child(
             ui::control::layer_row_named(
                 &format!("l{i}"),
@@ -151,6 +195,7 @@ pub(super) fn left_rail_with(v: &Rail<'_>, theme_body: Vec<El>, search_body: Vec
                 field,
                 p,
             )
+            .children(trailing)
             // The layers panel is a way to select, not only a way to look.
             // This is the one interaction the shell itself implies.
             // The row selects; its triangle folds. Two controls in one row,

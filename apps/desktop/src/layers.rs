@@ -492,3 +492,87 @@ impl State {
             .collect()
     }
 }
+
+impl State {
+    /// Clear the selection's overrides, so it draws purely from its component.
+    ///
+    /// **The override is the class** (`0038`): a variant choice is a `prop:`
+    /// and survives, which is Figma's rule too — resetting overrides does not
+    /// change which variant you picked.
+    pub(crate) fn reset_overrides(&mut self) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        if client::component::overrides(&self.doc.editor, node).is_empty() {
+            return;
+        }
+        let command = client::Command::Set {
+            node,
+            key: client::layout::CLASS.to_string(),
+            value: String::new(),
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+}
+
+impl State {
+    /// Hide or show a layer: toggle the bare `hidden` in its class.
+    ///
+    /// **A class, so it serialises.** `hidden` is Tailwind's own
+    /// `display: none`; the canvas, the hit test and the exported JSX all
+    /// agree because they all read the same string.
+    pub(crate) fn toggle_hidden(&mut self, node: crdt::NodeId) {
+        let current = self
+            .doc
+            .editor
+            .document()
+            .get(node, client::layout::CLASS)
+            .unwrap_or_default();
+        let hidden = current.split_whitespace().any(|part| part == "hidden");
+        let value = if hidden {
+            current
+                .split_whitespace()
+                .filter(|part| *part != "hidden")
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else if current.is_empty() {
+            "hidden".to_owned()
+        } else {
+            format!("{current} hidden")
+        };
+        let command = client::Command::Set {
+            node,
+            key: client::layout::CLASS.to_string(),
+            value,
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
+    /// Lock or unlock a layer.
+    ///
+    /// A locked layer cannot be hit on the canvas — the rail is the way to
+    /// select it, which is Figma's rule and the reason locking exists: the
+    /// background stops swallowing every click meant for what is on it.
+    pub(crate) fn toggle_locked(&mut self, node: crdt::NodeId) {
+        let locked = self.doc.editor.document().get(node, client::tree::LOCKED) == Some("true");
+        let command = client::Command::Set {
+            node,
+            key: client::tree::LOCKED.to_string(),
+            value: if locked {
+                String::new()
+            } else {
+                "true".to_owned()
+            },
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+}

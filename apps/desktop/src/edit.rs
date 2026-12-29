@@ -228,8 +228,22 @@ impl State {
             return;
         };
         let next = crate::inspector::cycle_value(&found.values, &found.selected, forward);
+        drop(library);
+        self.set_variant(axis, &next);
+    }
+
+    /// Select a variant value on the selected instance, by name.
+    ///
+    /// The write behind both paths: the dropdown picks it directly, `[` and
+    /// `]` cycle to it. One function, so a menu pick and a keystroke cannot
+    /// come to mean different things.
+    pub(crate) fn set_variant(&mut self, axis: &str, value: &str) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let library = client::component::library(&self.doc.editor);
         let Some(command) =
-            client::component::set_variant(&self.doc.editor, node, &library, axis, &next)
+            client::component::set_variant(&self.doc.editor, node, &library, axis, value)
         else {
             return;
         };

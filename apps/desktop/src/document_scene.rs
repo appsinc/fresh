@@ -88,6 +88,12 @@ fn hit_excluding_inner(
             if skip == Some(rect.node) {
                 return false;
             }
+            // A locked layer is not clickable: the rail is the way to select
+            // it, which is what locking is *for* — the background stops
+            // swallowing every click meant for what sits on it.
+            if editor.document().get(rect.node, client::tree::LOCKED) == Some("true") {
+                return false;
+            }
             let (left, top) = (rect.x + INSET, rect.y + INSET);
             x >= left && x <= left + rect.w && y >= top && y <= top + rect.h
         })

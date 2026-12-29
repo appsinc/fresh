@@ -61,6 +61,9 @@ impl Kind {
 pub const NAME: &str = "prop:name";
 /// The property a node's kind lives under.
 pub const TAG: &str = "tag";
+/// The property marking a locked layer. `"true"` or absent — a lock is
+/// document state (it syncs, it survives a restart), not an editor whim.
+pub const LOCKED: &str = "prop:locked";
 
 /// One row of the layer tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +77,10 @@ pub struct Row {
     /// Whether this node has children at all, so a panel knows to draw a
     /// disclosure control rather than a blank.
     pub expandable: bool,
+    /// Whether the node's own class carries `hidden`.
+    pub hidden: bool,
+    /// Whether the node carries `prop:locked`.
+    pub locked: bool,
 }
 
 /// The whole tree, flattened in document order.
@@ -139,6 +146,14 @@ fn walk(editor: &Editor, node: NodeId, depth: u8, out: &mut Vec<Row>) {
         kind: Kind::from_tag(editor.document().get(node, TAG).unwrap_or_default()),
         selected: editor.selection().contains(node),
         expandable: !children.is_empty(),
+        // The node's *own* class, not the resolved list: the eye reflects
+        // what this layer says, and a parent's `hidden` already removes the
+        // whole subtree from the rail's canvas twin.
+        hidden: editor
+            .document()
+            .get(node, crate::layout::CLASS)
+            .is_some_and(|class| class.split_whitespace().any(|part| part == "hidden")),
+        locked: editor.document().get(node, LOCKED) == Some("true"),
     });
     // Saturating, so a pathological document indents flat rather than wrapping
     // to zero and drawing a child at the root.

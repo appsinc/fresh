@@ -105,6 +105,7 @@ pub(super) fn live_inspector_full(
             renaming
                 .filter(|(target, _)| *target == node)
                 .map(|(_, edit)| edit),
+            node_kind == Kind::Instance && !client::component::overrides(editor, node).is_empty(),
         ),
         align_row(p),
         prop_header("pos-h", "Position", None, p),
@@ -184,10 +185,37 @@ fn page_inspector(p: Palette, editor: &Editor, active: doc::Active, zoom: f32) -
 }
 
 /// A variant field that cycles its axis when you press it.
-fn variant_field(axis: &str, field: &ui::control::NumField<'_>, p: Palette) -> El {
+fn variant_field(
+    axis: &str,
+    values: &[String],
+    field: &ui::control::NumField<'_>,
+    p: Palette,
+) -> El {
     let axis = axis.to_owned();
-    ui::control::num_field("v", field, p)
-        .on_press(move |st: &mut crate::State| st.step_variant(&axis, true))
+    let values = values.to_vec();
+    let selected = field.value.to_owned();
+    let anchor = format!("v-{axis}");
+    let open_at = anchor.clone();
+    // **A dropdown, not a cycle** (D-33). The field used to step one notch
+    // per click, which is a control pretending to be the menu it draws a
+    // caret for; it opens the real one now, with the current value checked.
+    // `[` and `]` still cycle the focused field, so the keyboard path stays.
+    ui::control::num_field(&anchor, field, p).on_press(
+        move |_st: &mut crate::State, tx: &mut rune::Tx| {
+            let axis = axis.clone();
+            let menu =
+                rune::PopupMenu::picker(values.iter().map(|v| (v.as_str(), v.as_str())), &selected);
+            tx.popup_menu(
+                menu,
+                open_at.as_str(),
+                move |st: &mut crate::State, picked, _| {
+                    if let Some(value) = picked {
+                        st.set_variant(&axis, value);
+                    }
+                },
+            );
+        },
+    )
 }
 
 /// A layout field that changes the document when you press it.
@@ -250,7 +278,13 @@ fn inspector_top(p: Palette, zoom: f32) -> El {
 }
 
 /// The selected node's name, with its kind's glyph.
-fn node_header(p: Palette, name: &str, kind: Kind, renaming: Option<&rune::TextEdit>) -> El {
+fn node_header(
+    p: Palette,
+    name: &str,
+    kind: Kind,
+    renaming: Option<&rune::TextEdit>,
+    resettable: bool,
+) -> El {
     row()
         .key("node")
         .w_full()
@@ -290,9 +324,21 @@ fn node_header(p: Palette, name: &str, kind: Kind, renaming: Option<&rune::TextE
                 .h(22.0)
             },
         ))
-        .child(ui::chrome::unbuilt(
-            rune::icon(&ui::icon::RESET, 14.0).color(c(p.text_faint)),
-        ))
+        // **Reset overrides, on an instance that has some.** Live only then:
+        // on a frame there is nothing to reset to, and on a clean instance
+        // the press would be a no-op pretending otherwise.
+        .child(if resettable {
+            ui::control::icon_cell("reset-ov", &ui::icon::RESET, false, p)
+                .on_press(|st: &mut crate::State| st.reset_overrides())
+        } else {
+            ui::chrome::unbuilt(
+                row()
+                    .key("reset-ov")
+                    .center()
+                    .size(24.0, 24.0)
+                    .child(rune::icon(&ui::icon::RESET, 14.0).color(c(p.text_faint))),
+            )
+        })
 }
 
 /// Align and distribute, as D-16 draws them: six cells, a gap, then two more.
@@ -691,6 +737,7 @@ fn variants_panel(p: Palette, editor: &Editor, field: usize) -> El {
                 )
                 .child(variant_field(
                     &axis.name,
+                    &axis.values,
                     &NumField {
                         value: &axis.selected,
                         dropdown: true,

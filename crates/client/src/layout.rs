@@ -366,11 +366,21 @@ fn flatten(
     theme: &Theme,
     out: &mut Vec<Flat>,
 ) {
-    let layout = Layout::read(
-        &classes_with(editor, node, active, library, theme),
-        parent_axis,
-        theme,
-    );
+    let classes = classes_with(editor, node, active, library, theme);
+    // **`hidden` is `display: none`**: the node and its whole subtree leave
+    // the flow, siblings close over the gap, and — because the hit test runs
+    // this same solve — it stops being clickable too. The root is exempt: a
+    // hidden page would be a document that renders as nothing with no way to
+    // click it back.
+    if parent != usize::MAX
+        && classes
+            .accepted()
+            .iter()
+            .any(|class| class.utility == "hidden" && class.variants.is_empty())
+    {
+        return;
+    }
+    let layout = Layout::read(&classes, parent_axis, theme);
     let axis = layout.axis;
     let index = out.len();
     out.push(Flat {

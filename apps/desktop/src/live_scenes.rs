@@ -216,3 +216,16 @@ pub(crate) fn scene_typography(s: &mut State) {
     s.set_type("font-semibold");
     s.set_type("text-center");
 }
+
+/// Scene setup: one layer hidden, one locked, with their rows saying so.
+pub(crate) fn scene_hidden(s: &mut State) {
+    scene_live(s);
+    let rows = s.visible_rows();
+    if let Some(first) = rows.first().map(|row| row.node) {
+        s.toggle_locked(first);
+    }
+    if let Some(text) = rows.iter().find(|row| row.kind == client::tree::Kind::Text) {
+        let node = text.node;
+        s.toggle_hidden(node);
+    }
+}

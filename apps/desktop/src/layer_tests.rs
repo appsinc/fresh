@@ -624,3 +624,99 @@ fn duplicating_a_text_layer_does_not_nest_it() {
         "it landed beside it, in the frame they share",
     );
 }
+
+/// Hiding a layer takes it off the canvas and out of the hit test, and the
+/// rail still lists it — or there would be no way back.
+#[test]
+fn a_hidden_layer_leaves_the_canvas_but_not_the_rail() {
+    let mut s = crate::live::fixture::empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("the frame");
+    let child = {
+        let applied = s
+            .doc
+            .run(client::Command::Insert {
+                parent: frame,
+                place: client::Place::Last,
+                props: vec![
+                    (client::tree::NAME.to_string(), "Banner".to_owned()),
+                    (client::tree::TAG.to_string(), "div".to_owned()),
+                    (
+                        client::layout::CLASS.to_string(),
+                        "w-[100px] h-[50px] bg-ink".to_owned(),
+                    ),
+                ],
+            })
+            .expect("a child");
+        applied
+            .ops
+            .iter()
+            .find_map(|op| match op {
+                crdt::Op::InsertNode { node, .. } => Some(*node),
+                _ => None,
+            })
+            .expect("an id")
+    };
+    let page = s.active_page().expect("a page");
+    let on_canvas = |s: &crate::State| {
+        crate::document_scene::rects(&s.doc.editor, page, s.active())
+            .iter()
+            .any(|rect| rect.node == child)
+    };
+    assert!(on_canvas(&s));
+
+    s.toggle_hidden(child);
+    assert!(!on_canvas(&s), "hidden is display:none, not a veil");
+    let rows = s.visible_rows();
+    let row = rows
+        .iter()
+        .find(|row| row.node == child)
+        .expect("the rail still lists it, or there is no way back");
+    assert!(row.hidden, "and the row knows, so the eye draws lit");
+
+    s.toggle_hidden(child);
+    assert!(on_canvas(&s), "the toggle is its own inverse");
+    assert!(
+        !s.doc
+            .editor
+            .document()
+            .get(child, client::layout::CLASS)
+            .unwrap_or_default()
+            .contains("hidden"),
+        "and the class is clean, not hidden-less-hidden",
+    );
+}
+
+/// A locked layer cannot be hit on the canvas; the rail still selects it.
+#[test]
+fn a_locked_layer_is_not_clickable() {
+    let mut s = crate::live::fixture::empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("the frame");
+    let page = s.active_page().expect("a page");
+    let rect = crate::document_scene::rects(&s.doc.editor, page, s.active())
+        .into_iter()
+        .find(|r| r.node == frame)
+        .expect("laid out");
+    let inset = crate::document_scene::INSET;
+    let (x, y) = (rect.x + inset + rect.w / 2.0, rect.y + inset + rect.h / 2.0);
+
+    assert_eq!(
+        crate::document_scene::hit(&s.doc.editor, page, s.active(), x, y),
+        Some(frame),
+    );
+    s.toggle_locked(frame);
+    assert_ne!(
+        crate::document_scene::hit(&s.doc.editor, page, s.active(), x, y),
+        Some(frame),
+        "the click falls through to what is behind the locked layer",
+    );
+    let rows = s.visible_rows();
+    assert!(rows.iter().any(|row| row.node == frame && row.locked));
+
+    s.toggle_locked(frame);
+    assert_eq!(
+        crate::document_scene::hit(&s.doc.editor, page, s.active(), x, y),
+        Some(frame),
+    );
+}
