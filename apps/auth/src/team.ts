@@ -110,7 +110,10 @@ export async function listInvitations(pool: Pool, organizationId: string): Promi
 }
 
 export type InviteOutcome =
-  | { ok: true; invitation: Invitation }
+  // `emailed` is false when the row was written and the mail was not sent.
+  // Surfaced rather than hidden: the person who invited somebody is the only
+  // one who can tell them another way, and they can only do that if we say so.
+  | { ok: true; emailed: boolean; invitation: Invitation }
   | { ok: false; status: 400 | 403 | 409; error: string };
 
 /**
@@ -183,19 +186,34 @@ export async function invite(
   // **The same template and sender the plugin uses.** An invitation from the
   // app and one from the web have to be the same invitation, down to the
   // link, or accepting one of them works and the other does not.
-  await sendQuietly(
-    send,
-    await workspaceInvitationEmail(email, {
-      url: `${appUrl}/invite/${id}`,
-      workspaceName: args.workspaceName,
-      inviterName: args.inviterName,
-      roleLabel: roleLabel(args.role),
-    }),
-    "workspace-invitation",
-  );
+  //
+  // **The row is already committed, so nothing here may fail the request.**
+  // `sendQuietly` swallows a *send* failure, but rendering the template is a
+  // separate step and it was outside the net: it threw in the Workers
+  // runtime, the route answered 500, and the invitation existed anyway. The
+  // caller then retried and was told the person already had one. An
+  // invitation that exists and was not announced is a resend; an invitation
+  // that exists behind an error is a bug nobody can act on.
+  let emailed = false;
+  try {
+    const result = await sendQuietly(
+      send,
+      await workspaceInvitationEmail(email, {
+        url: `${appUrl}/invite/${id}`,
+        workspaceName: args.workspaceName,
+        inviterName: args.inviterName,
+        roleLabel: roleLabel(args.role),
+      }),
+      "workspace-invitation",
+    );
+    emailed = result.ok;
+  } catch (error) {
+    console.error(`invitation email could not be built: ${String(error)}`);
+  }
 
   return {
     ok: true,
+    emailed,
     invitation: {
       id,
       email,

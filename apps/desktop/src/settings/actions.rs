@@ -24,7 +24,7 @@ impl State {
             return;
         };
         self.auth_task(move |token| {
-            team::invitations(&token, &id).map(|(list, can)| Task::Invitations(list, can))
+            team::invitations(&token, &id).map(|(list, can)| Task::Invitations(list, can, true))
         });
     }
 
@@ -47,8 +47,12 @@ impl State {
         };
         self.invite_draft.clear();
         self.auth_task(move |token| {
-            team::invite(&token, &id, &email, &role)?;
-            team::invitations(&token, &id).map(|(list, can)| Task::Invitations(list, can))
+            // **The list is refetched whether or not the mail went.** The row
+            // is committed by then, and reporting a failure without showing
+            // the row is how the invitation came to appear only after
+            // navigating away and back.
+            let (_, emailed) = team::invite(&token, &id, &email, &role)?;
+            team::invitations(&token, &id).map(|(list, can)| Task::Invitations(list, can, emailed))
         });
     }
 
@@ -58,7 +62,7 @@ impl State {
         };
         self.auth_task(move |token| {
             team::withdraw(&token, &id, &invitation)?;
-            team::invitations(&token, &id).map(|(list, can)| Task::Invitations(list, can))
+            team::invitations(&token, &id).map(|(list, can)| Task::Invitations(list, can, true))
         });
     }
 

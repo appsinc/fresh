@@ -12,7 +12,15 @@
  * so no call site had to change when the set grew from four to eighteen.
  */
 
-import { render } from "@react-email/components";
+// **`render` comes from its own package, not from `@react-email/components`.**
+//
+// `@react-email/render` declares a `workerd` export condition and ships an
+// edge build; `@react-email/components` re-exports it with no such condition,
+// so the bundle took the browser build and `render` arrived as something that
+// is not a function. Production logged `TypeError: render2 is not a function`
+// on every email it ever tried to send — invitations, verification, password
+// resets — and the only visible symptom was mail that never arrived.
+import { render } from "@react-email/render";
 import type { Email, Sender } from "./send";
 import { sendQuietly } from "./send";
 

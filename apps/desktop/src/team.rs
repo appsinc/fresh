@@ -118,14 +118,22 @@ pub(crate) fn invite(
     workspace: &str,
     email: &str,
     role: &str,
-) -> Result<Invitation, AuthError> {
+) -> Result<(Invitation, bool), AuthError> {
     let json = post(
         &format!("{}/workspaces/{workspace}/invitations", base_url()),
         token,
         &serde_json::json!({ "email": email, "role": role }),
     )?;
+    // **`emailed` comes back separately from success.** The invitation is
+    // committed either way; whether the person was told is a different fact,
+    // and the only one who can tell them another way is whoever invited them.
+    let emailed = json
+        .get("emailed")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
     json.get("invitation")
         .and_then(invitation)
+        .map(|i| (i, emailed))
         .ok_or_else(|| AuthError::Server("the server did not describe the invitation".to_owned()))
 }
 

@@ -107,6 +107,7 @@ describe("invite", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.to).toBe("new@example.test");
     expect(sent[0]!.html).toContain(`https://app.test/invite/${pending[0]!.id}`);
+    expect(outcome).toMatchObject({ ok: true, emailed: true });
   });
 
   /** An `@` is not an address. `puru+test@dahal` has one and bounces. */
@@ -118,6 +119,32 @@ describe("invite", () => {
       expect(outcome, bad).toMatchObject({ ok: false, status: 400 });
     }
     expect(sent).toHaveLength(0);
+  });
+
+  /** **A broken mailer must not break the invitation.** The row is committed
+   * before the email is built, so a throw anywhere in rendering or sending
+   * used to answer 500 while leaving the invitation in place — and the
+   * retry then reported "they already have an invitation waiting". */
+  it("still succeeds when the email cannot be sent", async () => {
+    const { userId, orgId } = await seedWorkspace(db.pool);
+    const exploding: Sender = async () => {
+      throw new Error("the mailer is down");
+    };
+
+    const outcome = await invite(db.pool, exploding, "https://app.test", args(orgId, userId));
+    expect(outcome.ok).toBe(true);
+    // And it says so, rather than implying the person was told.
+    expect(outcome).toMatchObject({ ok: true, emailed: false });
+    expect(await listInvitations(db.pool, orgId)).toHaveLength(1);
+  });
+
+  /** A send that is merely refused is reported the same way. */
+  it("reports a refused send without failing", async () => {
+    const { userId, orgId } = await seedWorkspace(db.pool);
+    const refusing: Sender = async () => ({ ok: false, error: "no such domain" });
+
+    const outcome = await invite(db.pool, refusing, "https://app.test", args(orgId, userId));
+    expect(outcome).toMatchObject({ ok: true, emailed: false });
   });
 
   it("lower-cases the address, so one person cannot be invited twice", async () => {

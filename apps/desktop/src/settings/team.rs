@@ -210,8 +210,13 @@ fn pending(i: &team::Invitation, manage: bool, p: Palette) -> El {
         // and the thing a person wants to know is whether to chase them.
         "Waiting",
         p,
+        // **Secondary, not ghost.** A ghost button is a word floating next to
+        // the status, which is what made "Waiting   Withdraw" read as two
+        // labels rather than a state and an action. A bordered control is
+        // visibly a thing you press, and it sits on the same baseline as the
+        // role chips on a member row, so the two kinds of row line up.
         manage.then(|| {
-            button("withdraw", "Withdraw", Emphasis::Ghost, p)
+            button("withdraw", "Withdraw", Emphasis::Secondary, p)
                 .on_press(move |st: &mut State| st.withdraw(id.clone()))
         }),
     )
@@ -251,10 +256,16 @@ fn person(key: &str, name: &str, detail: &str, role: &str, p: Palette, actions: 
                         .color(c(p.text_faint)),
                 ),
         )
+        // **A fixed lane for the status.** "Owner", "Can edit" and "Waiting"
+        // are different widths, and without a lane every row's trailing
+        // control starts somewhere else — which is what made the Invited row
+        // look unaligned against the Members row above it.
         .child(
-            text(role.to_owned())
-                .font(label_style())
-                .color(c(p.text_dim)),
+            row().key("status").w(96.0).justify_end().child(
+                text(role.to_owned())
+                    .font(label_style())
+                    .color(c(p.text_dim)),
+            ),
         );
     if let Some(actions) = actions {
         line = line.child(actions);

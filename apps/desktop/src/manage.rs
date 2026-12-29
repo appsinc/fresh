@@ -43,7 +43,13 @@ pub(crate) enum Task {
     /// A new token, for a workspace that is now the active one.
     Switched(Box<auth::Session>),
     /// Invitations waiting to be accepted, and what this caller may do.
-    Invitations(Vec<team::Invitation>, team::TeamPermission),
+    ///
+    /// The flag is whether the *last* invitation's email actually went. It
+    /// rides with the list rather than being its own task because the list
+    /// has to refresh either way: an invitation that exists but is reported
+    /// as a failure is the bug this replaced, where the row only appeared
+    /// after navigating away and back.
+    Invitations(Vec<team::Invitation>, team::TeamPermission, bool),
     /// The plan, the seats and the price.
     Billing(Box<team::Billing>),
     /// A Stripe-hosted page to open in the browser.
@@ -592,9 +598,16 @@ fn collect_task(s: &mut State) -> bool {
                 Task::Archive(files) => s.archive = files,
                 Task::Found(term, files) => s.found = Some((term, files)),
                 Task::Memberships(list) => s.memberships = list,
-                Task::Invitations(list, can) => {
+                Task::Invitations(list, can, emailed) => {
                     s.invitations = list;
                     s.team_permission = can;
+                    if !emailed {
+                        s.trouble = Some(
+                            "Invited, and the email could not be sent. Send them the link \
+                             yourself, or withdraw and try again."
+                                .to_owned(),
+                        );
+                    }
                 }
                 Task::Billing(state) => s.billing = Some(*state),
                 // **Opened here, on the UI thread, after the call returned.**

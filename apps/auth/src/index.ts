@@ -419,7 +419,10 @@ app.post("/workspaces/:id/invitations", async (c) => {
   });
   if (!outcome.ok) return c.json({ error: outcome.error }, outcome.status);
   await changed(c.env, ctx.workspaceId, "team");
-  return c.json({ invitation: outcome.invitation }, 201);
+  // `emailed` travels with the invitation: the row exists either way, and
+  // the person who invited somebody is the only one who can tell them by
+  // another route if the mail did not go.
+  return c.json({ invitation: outcome.invitation, emailed: outcome.emailed }, 201);
 });
 
 app.delete("/workspaces/:id/invitations/:invitationId", async (c) => {
