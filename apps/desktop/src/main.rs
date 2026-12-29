@@ -14,6 +14,7 @@ mod auth;
 mod brand;
 mod canvas_host;
 mod document;
+mod frame;
 mod home;
 mod input;
 mod inspector;
@@ -37,7 +38,7 @@ mod theme;
 
 pub(crate) use input::{navigate, on_key};
 
-use rune::{App, AppSpec, Cx, El, Tx, col, row, text};
+use rune::{App, AppSpec, Cx, El, col, row, text};
 use sync::NativeSocket;
 use ui::c;
 use ui::control::{body_style, label_style};
@@ -183,6 +184,12 @@ struct State {
     team_permission: team::TeamPermission,
     /// The plan, once Plan & billing has been opened.
     billing: Option<team::Billing>,
+    /// The workspace's live channel (D-098).
+    ///
+    /// **Idle until sign-in**, rather than an `Option` every caller unwraps.
+    /// A dashboard with no feed is not broken, it is merely back to the
+    /// manual refresh it had before this existed.
+    feed: sync::WorkspaceFeed,
     /// The frame clock, in seconds since the app started.
     ///
     /// Parked here by `poll` because a handler has no other way to know what
@@ -344,6 +351,7 @@ impl Default for State {
             invitations: Vec::new(),
             team_permission: team::TeamPermission::default(),
             billing: None,
+            feed: sync::WorkspaceFeed::idle(),
             clock: 0.0,
             copied: None,
             agent_remote: false,
@@ -635,7 +643,7 @@ pub(crate) struct Flight {
 }
 
 /// Run `job` off the UI thread and wake the shell when it answers.
-fn spawn<T: Send + 'static>(
+pub(crate) fn spawn<T: Send + 'static>(
     waker: Option<rune::Waker>,
     // `FnOnce`, not a bare `fn` pointer: the caller chooses a provider before
     // the thread starts, and that choice has to travel with the job.
@@ -654,116 +662,6 @@ fn spawn<T: Send + 'static>(
     rx
 }
 
-/// Keep the waker, and try to resume a session without showing a browser.
-///
-/// Somebody who signed in yesterday should find the app already signed in.
-fn setup(s: &mut State, waker: rune::Waker) {
-    s.waker = Some(waker.clone());
-    if !s.auth_auto {
-        return;
-    }
-    s.auth = signin::SignIn::Waiting;
-    s.auth_rx = Some(spawn(Some(waker), || {
-        // `resume` answers `Ok(None)` when nobody has ever signed in here,
-        // which is not an error and must not be shown as one.
-        match auth::resume() {
-            Ok(Some(session)) => Ok(session),
-            Ok(None) => Err(auth::AuthError::Abandoned),
-            Err(e) => Err(e),
-        }
-    }));
-}
-
-/// Collect whatever the auth thread has finished.
-///
-/// Returns `true` only when something changed, so an idle app still draws
-/// nothing — `poll` runs every frame and committing on every one of them would
-/// rebuild the tree sixty times a second for no reason.
-fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    use std::sync::mpsc::TryRecvError;
-
-    s.clock = now;
-    // A confirmation that never expires is a label.
-    //
-    // **The app has to stay awake for the whole window, not just the frame
-    // that clears it.** Rune stops polling an idle app, so returning `true`
-    // only on expiry means the expiry is never reached: the button said
-    // "Copied" until something unrelated caused a redraw.
-    let confirming = s.copied.is_some();
-    if s.copied
-        .as_ref()
-        .is_some_and(|(_, at)| now - at > ui::control::COPIED_FOR)
-    {
-        s.copied = None;
-    }
-
-    // The splash first, because it is the only thing on screen while it runs
-    // and it has to keep drawing whether or not the auth thread has anything
-    // to say.
-    let animating = splash::poll(s, now, tx) || confirming;
-
-    // A field asked for the keyboard; this is the first frame with a `Tx` to
-    // ask through.
-    if let Some(key) = s.focus_field.take() {
-        tx.focus(key, false);
-    }
-
-    // The search box, every frame. Rune owns the field now and gives no
-    // change hook, so this is where a new term is noticed (`manage::keys`).
-    let searched = s.live_search();
-
-    // The document, every frame: a message that arrived on the socket thread
-    // is only in the document once this runs, and a reconnect only happens
-    // because a tick noticed the socket had gone.
-    let mut changed = searched || s.doc.tick(now) > 0;
-    if changed {
-        // A collaborator's op is an edit to the same document an agent reads
-        // over local MCP, so the mount hears about it too (D-020).
-        let arrived = s.doc.drain_arrived();
-        s.agent.record(&arrived);
-        s.edits += 1;
-    }
-    changed |= session::landing(s);
-    changed |= session::workspace(s);
-    changed |= manage::poll(s);
-
-    // **The agent's half of the dashboard** (D-094). Commands it staged are
-    // carried out through the same actions the buttons call, so an agent's
-    // rename is optimistic on exactly the same terms as a person's; then the
-    // fold is republished so the agent's next read sees what it just did.
-    changed |= mcp_workspace::agent_commands(s);
-
-    let Some(rx) = s.auth_rx.as_ref() else {
-        return animating || changed;
-    };
-    match rx.try_recv() {
-        Ok(Ok(session)) => {
-            s.signed_in(&session);
-            s.auth = signin::SignIn::Done(session);
-            s.auth_rx = None;
-            true
-        }
-        // A resume that found nothing lands here as `Abandoned`, and the
-        // honest screen for that is the idle one, not an error.
-        Ok(Err(auth::AuthError::Abandoned)) if matches!(s.auth, signin::SignIn::Waiting) => {
-            s.auth = signin::SignIn::Idle;
-            s.auth_rx = None;
-            true
-        }
-        Ok(Err(e)) => {
-            s.auth = signin::SignIn::describe(&e);
-            s.auth_rx = None;
-            true
-        }
-        Err(TryRecvError::Empty) => animating || changed,
-        Err(TryRecvError::Disconnected) => {
-            s.auth = signin::SignIn::Failed("Sign-in stopped unexpectedly.".to_owned());
-            s.auth_rx = None;
-            true
-        }
-    }
-}
-
 fn main() {
     // `App::new(..).compositor(..)` rather than `rune::run(..)`: the compositor is
     // how our own GPU draw gets into Rune's pass, and `rune::run` has no seam for
@@ -772,8 +670,8 @@ fn main() {
         min_size: Some(FLOOR),
         scenes: scenes::SCENES,
         on_key: Some(on_key),
-        setup: Some(setup),
-        poll: Some(poll),
+        setup: Some(frame::setup),
+        poll: Some(frame::poll),
         // The stage at its designed size, plus the caption stacked above it.
         ..AppSpec::new(
             "Fresh",

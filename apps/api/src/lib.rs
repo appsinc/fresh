@@ -20,11 +20,13 @@ mod access;
 mod auth;
 mod db;
 mod limit;
+mod live;
 mod manage;
 mod mcp_workspace;
 mod routes;
 
 mod doc_room;
+mod workspace_room;
 
 pub use doc_room::DocRoom;
 
@@ -127,6 +129,17 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         // and workspaces are rows and belong to no document. Both return the
         // whole tool list, so an agent learns one vocabulary.
         .post_async("/mcp", mcp_workspace::workspace_mcp)
+        // **The dashboard's live channel** (D-098). A socket per open
+        // dashboard, a Durable Object per workspace, and a message that says
+        // only which slice changed.
+        // **No id in the path.** The room is the workspace the token was
+        // minted for, so an id here would be a parameter the handler ignores
+        // and a caller could reasonably expect to work.
+        .get_async("/events", live::events)
+        // Rung by `apps/auth` over a service binding when members,
+        // invitations or the plan change: those are its tables (D-027), so it
+        // is the only app that knows.
+        .post_async("/internal/workspace/:id/changed", live::internal_changed)
         .run(req, env)
         .await
 }

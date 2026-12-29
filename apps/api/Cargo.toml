@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 # Wired as code lands: crdt, doc, mcp, platform
 apiauth.workspace = true
 authz.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 getrandom.workspace = true
 crdt.workspace = true
@@ -53,6 +54,11 @@ wasm-opt = false
 [[test]]
 name = "live"
 path = "tests/live.rs"
+test = false
+
+[[test]]
+name = "feed"
+path = "tests/feed.rs"
 test = false
 
 [[test]]

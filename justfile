@@ -89,7 +89,7 @@ test-live: dev-up
     # run still reports `ok`, just with fewer tests. Splitting `live.rs` once
     # silently dropped eight. `cargo xtask check` now fails when a suite in
     # that directory is missing from this line.
-    cargo test -p api --test live --test manage --test transports
+    cargo test -p api --test live --test manage --test transports --test feed
 
 fmt-check:
     cargo fmt --all -- --check

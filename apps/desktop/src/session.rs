@@ -52,6 +52,10 @@ impl State {
             let api = api.clone();
             move || api.workspace()
         }));
+        // **Listen before the first fetch finishes.** A colleague's change
+        // between the two would otherwise be missed by exactly the window
+        // the fetch takes, and nothing would ever correct it (D-098).
+        self.listen(&api);
         self.api = Some(api);
         // The switcher needs the list before it is opened, or the first click
         // on the workspace name shows an empty menu and fills in afterwards.
@@ -90,6 +94,52 @@ impl State {
         // heading another.
         self.refresh();
         self.load_memberships();
+    }
+
+    /// Open the workspace's live channel.
+    ///
+    /// Replacing the feed drops the old one, which asks its thread to stop:
+    /// switching workspace must not leave an ear on the one you left.
+    pub(crate) fn listen(&mut self, api: &api::Api) {
+        let waker = self.waker.clone();
+        self.feed = sync::WorkspaceFeed::connect(&api.events_url(), Some(api.token()), move || {
+            if let Some(wake) = waker.as_ref() {
+                wake();
+            }
+        });
+    }
+
+    /// Act on whatever the workspace's channel has said.
+    ///
+    /// Returns whether anything was asked for, so the frame is drawn.
+    pub(crate) fn live(&mut self) -> bool {
+        let slices = self.feed.drain();
+        if slices.is_empty() {
+            return false;
+        }
+        for slice in slices {
+            match slice {
+                sync::workspace::Slice::Files => {
+                    self.refresh();
+                    // The trash is a separate list and goes stale with the
+                    // rest of it, but only when somebody is looking at it.
+                    if self.shelf == crate::manage::Shelf::Archive {
+                        self.load_archive();
+                    }
+                }
+                sync::workspace::Slice::Team => {
+                    self.load_members();
+                    self.load_invitations();
+                }
+                sync::workspace::Slice::Billing => {
+                    self.load_billing();
+                    // A plan change moves the rail's chip too, and that comes
+                    // from `/me` rather than from the billing endpoint.
+                    self.load_memberships();
+                }
+            }
+        }
+        true
     }
 
     /// Ask again for what the dashboard draws.

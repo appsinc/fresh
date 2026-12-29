@@ -25,6 +25,7 @@
 //! hold a second list of which tool needs what, and that list would be wrong
 //! the first time a tool was added.
 
+use crate::workspace_room::Kind as Slice;
 use mcp::workspace::{Command, FileQuery, Kind, Page, ProjectRow, Workspace, WorkspaceRow, plan};
 use mcp::{FileRow, HostError, LogHost, Scope, Server};
 use serde_json::{Value, json};
@@ -267,6 +268,11 @@ async fn carry_out(
     authed: &Authenticated,
     staged: Vec<Command>,
 ) -> std::result::Result<(), Response> {
+    // **An agent's write rings the same bell as a person's.** A teammate
+    // watching the dashboard should not be able to tell which of the two
+    // made a file appear, and MCP does not go through the routes that
+    // notify (D-098).
+    let ringing = !staged.is_empty();
     let owner = owner_of(authed);
     for command in staged {
         let outcome = match command {
@@ -284,6 +290,9 @@ async fn carry_out(
             Command::RenameProject { id, name } => rename_project(ctx, &owner, id, name).await,
         };
         outcome?;
+    }
+    if ringing {
+        crate::live::notify_caller(ctx, authed, Slice::Files).await;
     }
     Ok(())
 }

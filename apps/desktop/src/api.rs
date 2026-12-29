@@ -242,6 +242,20 @@ impl Api {
         format!("{base}/files/{file}/document")
     }
 
+    /// The workspace's live channel (D-098).
+    ///
+    /// **The workspace is not in the URL.** The room is the one this token
+    /// was minted for, so there is nothing here for a caller to guess at and
+    /// nothing for the client to get wrong when somebody switches workspace:
+    /// a new token means a new room.
+    pub(crate) fn events_url(&self) -> String {
+        let base = self
+            .base
+            .replacen("https://", "wss://", 1)
+            .replacen("http://", "ws://", 1);
+        format!("{base}/events")
+    }
+
     pub(crate) fn token(&self) -> &str {
         &self.token
     }

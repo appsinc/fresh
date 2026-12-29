@@ -34,6 +34,16 @@ export type Env = {
   APP_URL: string;
   /** apps/api's origin. The RFC 8707 resource indicator agent tokens are bound to. */
   API_URL: string;
+
+  /**
+   * apps/api over a service binding, never over public HTTPS (D-031).
+   *
+   * Optional on the type because the local stack runs the two Workers
+   * separately and a binding between them is not always configured. The one
+   * thing it carries is a notification, so its absence costs a colleague a
+   * refresh rather than breaking a write (D-098).
+   */
+  FRESH_API?: { fetch: (request: Request) => Promise<Response> };
 };
 
 /** Every key that must be present and non-empty for the Worker to serve. */

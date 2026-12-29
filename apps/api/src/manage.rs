@@ -14,6 +14,7 @@
 
 use crate::access::Route;
 use crate::routes::{error_response, file_json, owner_of, query, ready};
+use crate::workspace_room::Kind;
 use worker::{Request, Response, Result, RouteContext};
 
 /// The longest a name may be.
@@ -88,7 +89,10 @@ pub(crate) async fn rename_file(mut req: Request, ctx: RouteContext<()>) -> Resu
     })
     .await
     {
-        Ok(file) => Response::from_json(&file_json(&file)),
+        Ok(file) => {
+            crate::live::notify_caller(&ctx, &authed, Kind::Files).await;
+            Response::from_json(&file_json(&file))
+        }
         Err(response) => Ok(response),
     }
 }
@@ -115,7 +119,10 @@ pub(crate) async fn restore_file(req: Request, ctx: RouteContext<()>) -> Result<
     })
     .await
     {
-        Ok(file) => Response::from_json(&file_json(&file)),
+        Ok(file) => {
+            crate::live::notify_caller(&ctx, &authed, Kind::Files).await;
+            Response::from_json(&file_json(&file))
+        }
         Err(response) => Ok(response),
     }
 }
@@ -170,7 +177,10 @@ pub(crate) async fn rename_folder(mut req: Request, ctx: RouteContext<()>) -> Re
     })
     .await
     {
-        Ok(folder) => Response::from_json(&folder_json(&folder)),
+        Ok(folder) => {
+            crate::live::notify_caller(&ctx, &authed, Kind::Files).await;
+            Response::from_json(&folder_json(&folder))
+        }
         Err(response) => Ok(response),
     }
 }
@@ -199,12 +209,15 @@ pub(crate) async fn delete_folder(req: Request, ctx: RouteContext<()>) -> Result
     })
     .await
     {
-        Ok(()) => Response::from_json(&serde_json::json!({
-            "deleted": id,
-            // Said out loud because it is the surprising half, and a client
-            // that redraws on this answer should not have to guess.
-            "filesKept": true,
-        })),
+        Ok(()) => {
+            crate::live::notify_caller(&ctx, &authed, Kind::Files).await;
+            Response::from_json(&serde_json::json!({
+                "deleted": id,
+                // Said out loud because it is the surprising half, and a
+                // client that redraws on this answer should not have to guess.
+                "filesKept": true,
+            }))
+        }
         Err(response) => Ok(response),
     }
 }

@@ -30,6 +30,7 @@ import {
   sendQuietly,
 } from "./email/mail";
 import { resendSender, type Sender } from "./email/send";
+import { changed } from "./live";
 import { insertWorkspace, personalWorkspaceName } from "./workspace";
 import { grantFor } from "./grant";
 
@@ -320,6 +321,14 @@ export function createAuth(env: Env, deps: AuthDeps = {}) {
           // the function and says nothing about whether anything invokes it.
           const outcome = await handleStripeEvent(pool, event);
           if (!outcome.applied) return;
+
+          // **The plan changed, so every open dashboard in that workspace is
+          // now wrong** (D-098). This is the one place that knows: a
+          // subscription goes active, or lapses, hours after anybody clicked
+          // anything, and until now the only way to find out was to restart.
+          if (outcome.workspaceId) {
+            await changed(env, outcome.workspaceId, "billing");
+          }
 
           if (event.type === "invoice.payment_failed") {
             await onPaymentFailed(pool, send, env, event);

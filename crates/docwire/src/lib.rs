@@ -523,3 +523,71 @@ mod presence_tests {
         assert!(serde_json::from_str::<ServerMessage>(unknown).is_err());
     }
 }
+
+// ---- the dashboard's channel (D-098) --------------------------------------
+//
+// Not the document's protocol, but the same reason for living here: two
+// crates that never see each other have to agree on a handful of bytes, and
+// the only way that holds is for there to be one definition.
+
+/// Which part of the dashboard a change touched.
+///
+/// **Coarse on purpose.** The message is a doorbell: it says a slice is no
+/// longer what you have, and the client refetches that slice. Finer kinds
+/// would save a request nobody is counting and give four more things to keep
+/// in step between the Worker and the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Slice {
+    /// A file or a project: created, renamed, moved, archived, restored.
+    Files,
+    /// Members, roles, invitations.
+    Team,
+    /// The plan, the seat count, a payment that failed or recovered.
+    Billing,
+}
+
+/// What a dashboard hears from its workspace's room.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum WorkspaceMessage {
+    /// Refetch this slice; it is no longer what you have.
+    #[serde(rename_all = "camelCase")]
+    Changed { kind: Slice },
+}
+
+#[cfg(test)]
+mod workspace_wire_tests {
+    use super::{Slice, WorkspaceMessage};
+
+    /// **The bytes, written down.** `apps/api` builds this message and
+    /// `crates/sync` reads it, and neither can see the other's tests. This is
+    /// the only place the two agree, so the exact JSON is the assertion
+    /// rather than a round trip through our own serialiser.
+    #[test]
+    fn the_wire_format_is_exactly_this() {
+        let text = serde_json::to_string(&WorkspaceMessage::Changed { kind: Slice::Files })
+            .expect("serialises");
+        assert_eq!(text, r#"{"type":"changed","kind":"files"}"#);
+
+        for (json, kind) in [
+            (r#"{"type":"changed","kind":"files"}"#, Slice::Files),
+            (r#"{"type":"changed","kind":"team"}"#, Slice::Team),
+            (r#"{"type":"changed","kind":"billing"}"#, Slice::Billing),
+        ] {
+            let parsed: WorkspaceMessage = serde_json::from_str(json).expect(json);
+            assert_eq!(parsed, WorkspaceMessage::Changed { kind });
+        }
+    }
+
+    /// A kind this build does not know is refused rather than guessed at. A
+    /// newer Worker adding one must not make an older app refetch the wrong
+    /// thing.
+    #[test]
+    fn an_unknown_slice_is_refused() {
+        assert!(
+            serde_json::from_str::<WorkspaceMessage>(r#"{"type":"changed","kind":"sauce"}"#)
+                .is_err()
+        );
+    }
+}

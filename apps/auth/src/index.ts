@@ -48,6 +48,7 @@ import {
 } from "./team";
 import { billingState, checkoutUrl, portalUrl } from "./billing/checkout";
 import { resendSender } from "./email/send";
+import { changed } from "./live";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -416,9 +417,9 @@ app.post("/workspaces/:id/invitations", async (c) => {
     // web live exactly as long as each other.
     expiresInSeconds: 60 * 60 * 24 * 7,
   });
-  return outcome.ok
-    ? c.json({ invitation: outcome.invitation }, 201)
-    : c.json({ error: outcome.error }, outcome.status);
+  if (!outcome.ok) return c.json({ error: outcome.error }, outcome.status);
+  await changed(c.env, ctx.workspaceId, "team");
+  return c.json({ invitation: outcome.invitation }, 201);
 });
 
 app.delete("/workspaces/:id/invitations/:invitationId", async (c) => {
@@ -428,7 +429,9 @@ app.delete("/workspaces/:id/invitations/:invitationId", async (c) => {
     return c.json({ error: "only an owner or an admin can withdraw an invitation" }, 403);
   }
   const removed = await cancelInvitation(ctx.pool, ctx.workspaceId, c.req.param("invitationId") ?? "");
-  return removed ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);
+  if (!removed) return c.json({ error: "not found" }, 404);
+  await changed(c.env, ctx.workspaceId, "team");
+  return c.json({ ok: true });
 });
 
 app.patch("/workspaces/:id/members/:userId", async (c) => {
@@ -443,7 +446,9 @@ app.patch("/workspaces/:id/members/:userId", async (c) => {
     role: body.role,
     callerRole: ctx.membership.role,
   });
-  return outcome.ok ? c.json({ ok: true }) : c.json({ error: outcome.error }, outcome.status);
+  if (!outcome.ok) return c.json({ error: outcome.error }, outcome.status);
+  await changed(c.env, ctx.workspaceId, "team");
+  return c.json({ ok: true });
 });
 
 app.delete("/workspaces/:id/members/:userId", async (c) => {
@@ -463,6 +468,9 @@ app.delete("/workspaces/:id/members/:userId", async (c) => {
   await syncSeats(ctx.pool, stripeFor(c.env), ctx.workspaceId).catch((error: unknown) => {
     console.error(`seat sync after removal failed: ${String(error)}`);
   });
+  // Two slices: one fewer person, and one fewer seat on the invoice.
+  await changed(c.env, ctx.workspaceId, "team");
+  await changed(c.env, ctx.workspaceId, "billing");
   return c.json({ ok: true });
 });
 

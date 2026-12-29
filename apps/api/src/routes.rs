@@ -10,6 +10,7 @@ use crate::access::Route;
 use crate::auth::{Authenticated, authenticate, refusal};
 use crate::db;
 use crate::limit;
+use crate::workspace_room::Kind;
 use apiauth::{Denied, authorize};
 use store::{Owner, StoreError};
 use worker::{Method, Request, RequestInit, Response, Result, RouteContext};
@@ -224,7 +225,10 @@ pub(crate) async fn create(mut req: Request, ctx: RouteContext<()>) -> Result<Re
     })
     .await
     {
-        Ok(file) => Response::from_json(&file_json(&file)).map(|r| r.with_status(201)),
+        Ok(file) => {
+            crate::live::notify_caller(&ctx, &authed, Kind::Files).await;
+            Response::from_json(&file_json(&file)).map(|r| r.with_status(201))
+        }
         Err(response) => Ok(response),
     }
 }
@@ -353,7 +357,10 @@ pub(crate) async fn delete(req: Request, ctx: RouteContext<()>) -> Result<Respon
     })
     .await
     {
-        Ok(()) => Response::from_json(&serde_json::json!({ "deleted": id, "restorable": true })),
+        Ok(()) => {
+            crate::live::notify_caller(&ctx, &authed, Kind::Files).await;
+            Response::from_json(&serde_json::json!({ "deleted": id, "restorable": true }))
+        }
         Err(response) => Ok(response),
     }
 }
@@ -644,12 +651,15 @@ pub(crate) async fn create_folder(mut req: Request, ctx: RouteContext<()>) -> Re
     })
     .await
     {
-        Ok(folder) => Response::from_json(&serde_json::json!({
-            "id": folder.id,
-            "name": folder.name,
-            "parentId": folder.parent_id,
-        }))
-        .map(|r| r.with_status(201)),
+        Ok(folder) => {
+            crate::live::notify_caller(&ctx, &authed, Kind::Files).await;
+            Response::from_json(&serde_json::json!({
+                "id": folder.id,
+                "name": folder.name,
+                "parentId": folder.parent_id,
+            }))
+            .map(|r| r.with_status(201))
+        }
         Err(response) => Ok(response),
     }
 }
@@ -689,7 +699,10 @@ pub(crate) async fn move_file(mut req: Request, ctx: RouteContext<()>) -> Result
     })
     .await
     {
-        Ok(file) => Response::from_json(&file_json(&file)),
+        Ok(file) => {
+            crate::live::notify_caller(&ctx, &authed, Kind::Files).await;
+            Response::from_json(&file_json(&file))
+        }
         Err(response) => Ok(response),
     }
 }
