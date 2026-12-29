@@ -507,7 +507,7 @@ impl State {
     ///
     /// By index rather than by [`crdt::NodeId`] because the panel is drawn
     /// from `tree::rows` and the handler has to close over something `'static`
-    /// — and because the index is what the row *is*, so a click cannot select
+    /// and because the index is what the row *is*, so a click cannot select
     /// a node that is not on screen.
     pub(crate) fn select_nth(&mut self, index: usize) {
         let rows = client::tree::rows(&self.doc.editor);

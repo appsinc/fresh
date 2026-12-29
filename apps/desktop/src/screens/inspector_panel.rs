@@ -277,7 +277,7 @@ fn appearance_group(p: Palette, opacity: &str, radius: &str) -> El {
 /// The node's resolved fill: a swatch, its hex, and its alpha.
 ///
 /// Resolved through the component library and the document's theme, which is
-/// the same path the canvas takes — so the swatch and the rectangle on screen
+/// the same path the canvas takes, so the swatch and the rectangle on screen
 /// cannot disagree.
 fn fill_group(p: Palette, editor: &Editor, node: crdt::NodeId, active: doc::Active) -> El {
     let library = client::component::library(editor);
@@ -440,12 +440,12 @@ fn auto_layout_group(
 
 /// D-19's variant panel, from the component the instance names.
 ///
-/// `0013-v1-screens.md` D-19 is *"Editor — component instance selected"* with a
+/// `0013-v1-screens.md` D-19 is the editor with a component instance selected,
 /// *"Variant props panel (CVA-backed)"*. The axes, their values and their order
 /// all come from the component's own `export const props`, so a component with
 /// a third variant grows a third row here without anything being told about it.
 ///
-/// Nothing at all for a node that is not an instance — an empty INSTANCE header
+/// Nothing at all for a node that is not an instance: an empty INSTANCE header
 /// over a frame would be a panel describing something that is not there.
 fn variants_panel(p: Palette, editor: &Editor, field: usize) -> El {
     use ui::control::{NumField, num_field};
@@ -460,7 +460,7 @@ fn variants_panel(p: Palette, editor: &Editor, field: usize) -> El {
 
     // **One header style per panel.** These were `section_header`, which is
     // the rail's 9px uppercase heading, sitting directly above `prop_header`'s
-    // 10px title case — two vocabularies in one 264px column, which reads as a
+    // 10px title case: two vocabularies in one 264px column, which reads as a
     // panel assembled from two different products.
     let mut list = col()
         .key("vr")
@@ -528,7 +528,7 @@ const VARIANT_KEYS: &[&str] = &["vr0", "vr1", "vr2", "vr3"];
 
 /// D-27's swatch list, from the **document's** variables.
 ///
-/// `0013-v1-screens.md` D-27 is *"Theme / tokens panel — the `@theme` editor"*.
+/// `0013-v1-screens.md` D-27 is the theme and tokens panel: the `@theme` editor.
 /// It drew `p.accent` and the rest of the editor's own palette, which is the
 /// same defect the layer rail had before #26 one panel along: a panel showing
 /// values nothing in the document holds.
@@ -543,7 +543,7 @@ fn theme_swatches(p: Palette, editor: &Editor, active: doc::Active) -> El {
         .enumerate()
     {
         // `srgb_u8` rather than a float constructor, because it names the
-        // colour space — and the document's values are sRGB hex (D-065). The
+        // colour space, and the document's values are sRGB hex (D-065). The
         // round-trip through f32 is exact for anything that came from a byte.
         let swatch = client::paint::rgba(&value).unwrap_or(client::paint::NONE);
         let byte = |v: f32| (v * 255.0).round() as u8;

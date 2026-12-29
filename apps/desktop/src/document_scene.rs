@@ -106,7 +106,7 @@ pub(crate) fn breakpoint_of(width: f32) -> usize {
 /// faked, which is what makes a mode switch in a screenshot evidence rather
 /// than a claim.
 ///
-/// Canvas content is **not Rune elements** (D-005) — these are instances in one
+/// Canvas content is **not Rune elements** (D-005): these are instances in one
 /// Rune element owning a custom draw.
 #[must_use]
 pub(crate) fn scene(editor: &Editor, active: Active, chrome_line: [f32; 4]) -> Scene {
