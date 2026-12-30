@@ -79,7 +79,7 @@ pub(crate) fn view(s: &State, p: Palette) -> El {
     // here, so clicking a file opens the file's menu and clicking past the
     // last one opens this. Only where something can be made — the trash
     // offers nothing to create.
-    if s.shelf == Shelf::Files && s.place == Place::Dashboard {
+    if s.shelf != Shelf::Archive && s.place == Place::Dashboard {
         content = content.on_secondary_press(|st: &mut State, at, _| {
             st.open_context(crate::manage::Menu::Background(crate::menus::at(
                 at.x, at.y,
@@ -259,7 +259,7 @@ fn heading(s: &State, p: Palette) -> El {
         .child(view_toggle(s, p));
 
     // Nothing is created from inside the trash.
-    if s.shelf == Shelf::Files {
+    if s.shelf != Shelf::Archive {
         heading = heading
             .child(
                 button_icon(
@@ -322,12 +322,13 @@ fn crumbs(s: &State, p: Palette) -> El {
         (Place::Settings, _, _) => "Account".to_owned(),
         (Place::Invite, _, _) => "Members".to_owned(),
         (_, Shelf::Archive, _) => "Archive".to_owned(),
+        (Place::Dashboard, Shelf::Recents, None) => "Recents".to_owned(),
         (_, _, Some((term, _))) => format!("Results for “{term}”"),
         _ => s
             .project
             .as_ref()
             .and_then(|id| s.workspace.projects.iter().find(|pr| &pr.id == id))
-            .map_or_else(|| "Recents".to_owned(), |pr| pr.name.clone()),
+            .map_or_else(|| "Files".to_owned(), |pr| pr.name.clone()),
     };
 
     let mut trail = row().key("crumbs").center_y().gap(space::S4).grow(1.0);
@@ -516,14 +517,6 @@ fn modal(s: &State, prompt: &Prompt, p: Palette) -> El {
 
 // --- what is on screen ---------------------------------------------------
 
-/// The name of the project a file is in, for its meta line.
-pub(crate) fn project_of(s: &State, file: &api::FileRow) -> String {
-    file.project
-        .as_ref()
-        .and_then(|id| s.workspace.projects.iter().find(|pr| &pr.id == id))
-        .map_or_else(|| "No project".to_owned(), |pr| pr.name.clone())
-}
-
 /// What the dashboard is showing: the trash, a search, or the files.
 ///
 /// One function, because three call sites deciding this separately is how a
@@ -543,6 +536,14 @@ pub(crate) fn visible(s: &State) -> Vec<&api::FileRow> {
             })
             .collect()
     };
+
+    // Recents is what it says (D-06): newest edit first, whatever the sort
+    // control on the Files shelf is set to.
+    if s.shelf == Shelf::Recents && s.found.is_none() {
+        files.sort_by_key(|f| f.updated_at);
+        files.reverse();
+        return files;
+    }
 
     // Ordered here, so the heading, the grid, the table and the keyboard all
     // walk the same sequence. Arrows moving through a different order than the

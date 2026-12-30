@@ -47,7 +47,7 @@ pub(crate) fn open(s: &State, p: Palette) -> Option<El> {
     let menu = s.menu.clone()?;
     let body = match &menu {
         Menu::Workspace => workspace(s, p).anchored("team", Side::Bottom, Align::Start, GAP),
-        Menu::Account => account(s, p).anchored("acct", Side::Top, Align::Start, GAP),
+        Menu::Account => account(s, p).anchored("acct", Side::Bottom, Align::Start, GAP),
         Menu::File(id, at) => at.place(render("m-file", id, &plan(s, &menu), p)),
         Menu::Project(id, at) => at.place(render("m-project", id, &plan(s, &menu), p)),
         Menu::Background(at) => at.place(render("m-bg", "", &plan(s, &menu), p)),

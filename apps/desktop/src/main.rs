@@ -539,7 +539,7 @@ impl Default for State {
             agent_remote: false,
             mcp_http: false,
             now: 0,
-            shelf: manage::Shelf::Files,
+            shelf: manage::Shelf::Recents,
             sort: manage::Sort::Edited,
             sort_desc: true,
             list: false,

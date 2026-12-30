@@ -406,9 +406,11 @@ fn the_list_is_ordered_by_the_column_the_header_says() {
         at("c", "Cherry", 200),
     ];
 
-    // Default: newest first, which is what `Recents` means.
+    // The landing shelf is Recents: newest first, whatever the sort says.
     assert_eq!(names(&s), vec!["Banana", "Cherry", "apple"]);
 
+    // The sort control belongs to the Files shelf (D-08).
+    s.shelf = crate::manage::Shelf::Files;
     s.sort_by(Sort::Name);
     assert_eq!(
         names(&s),
@@ -441,6 +443,7 @@ fn the_arrows_follow_the_sorted_order() {
         at("b", "apple", 100),
         at("c", "Cherry", 200),
     ];
+    s.shelf = crate::manage::Shelf::Files;
     s.sort_by(Sort::Name);
 
     let order: Vec<String> = home::visible(&s).iter().map(|f| f.id.clone()).collect();

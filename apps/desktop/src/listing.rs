@@ -25,13 +25,13 @@ pub(crate) fn grid(s: &State, files: &[&api::FileRow], p: Palette) -> El {
         // is there to vary the fixtures, and using it for selection drew the
         // app's state into the user's drawing, which is the one place it must
         // never appear (`0013-design-conventions.md`).
-        let mut cell = dashboard::card(
-            format!("f{i}"),
-            &file.name,
-            &crate::home::project_of(s, file),
-            false,
-            p,
-        );
+        // The artboard's caption is when, not where: "Edited 2 hours ago".
+        let caption = if file.updated_at == 0 {
+            "New file".to_owned()
+        } else {
+            format!("Edited {}", edited(file.updated_at, s.now))
+        };
+        let mut cell = dashboard::card(format!("f{i}"), &file.name, &caption, false, p);
         if chosen {
             cell = cell.border(1.0, c(p.accent));
         }
@@ -250,8 +250,9 @@ const EDITED_LANE: f32 = 180.0;
 /// to know it was seventeen weeks.
 fn edited(updated_at: u64, now: u64) -> String {
     if updated_at == 0 {
-        // A server too old to send a time. `—` rather than a guess.
-        return "\u{2014}".to_owned();
+        // A server too old to send a time. The word, not a dash the reader
+        // has to interpret (AGENTS.md, Writing).
+        return "Never".to_owned();
     }
     let seconds = now.saturating_sub(updated_at);
     let plural = |n: u64, unit: &str| {

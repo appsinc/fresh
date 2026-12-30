@@ -80,7 +80,7 @@ impl State {
         self.archive.clear();
         self.selection = None;
         self.menu = None;
-        self.shelf = crate::manage::Shelf::Files;
+        self.shelf = crate::manage::Shelf::Recents;
         self.trouble = None;
 
         if self.file.take().is_some() {

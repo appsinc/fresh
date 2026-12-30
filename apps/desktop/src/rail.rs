@@ -43,10 +43,10 @@ const LEARN_URL: &str = "https://freshdesign.ai";
 /// The rail: the person, search, where you are, and the workspace.
 pub(crate) fn side(s: &State, person: &str, workspace: &str, p: Palette) -> El {
     let mut sections = vec![
-        // **The workspace first.** It is the thing every other row is scoped
-        // to, and a rail that named the person first put the one global fact
-        // above the one that changes what the list below it contains.
-        switcher_trigger(s, workspace, p),
+        // **The person first, as D-06 draws the rail**: the account opens
+        // from the top row, and the workspace heads its own section below,
+        // over the lists it scopes.
+        account(s, person, p),
         search_row(s, p),
     ];
 
@@ -61,14 +61,13 @@ pub(crate) fn side(s: &State, person: &str, workspace: &str, p: Palette) -> El {
                     "Recents",
                     &ui::icon::RECENT,
                     s.place == Place::Dashboard
-                        && s.shelf == Shelf::Files
-                        && s.project.is_none()
+                        && s.shelf == Shelf::Recents
                         && s.found.is_none(),
                     p,
                 )
                 .on_press(|st: &mut State| {
                     st.place = Place::Dashboard;
-                    st.shelf = Shelf::Files;
+                    st.shelf = Shelf::Recents;
                     st.project = None;
                     st.found = None;
                     st.selection = None;
@@ -85,6 +84,7 @@ pub(crate) fn side(s: &State, person: &str, workspace: &str, p: Palette) -> El {
             .mx(space::S2)
             .fill(c(p.line)),
     );
+    sections.push(switcher_trigger(s, workspace, p));
     sections.push(projects(s, p));
     sections.push(
         nav_row(
@@ -104,6 +104,22 @@ pub(crate) fn side(s: &State, person: &str, workspace: &str, p: Palette) -> El {
             st.load_archive();
         }),
     );
+    // D-06's team section closes with Settings: the row that reaches the
+    // account and workspace pages without a trip through the menu.
+    sections.push(
+        nav_row(
+            "n-settings",
+            "Settings",
+            &ui::icon::SETTINGS,
+            s.place == Place::Settings,
+            p,
+        )
+        .on_press(|st: &mut State| {
+            st.place = Place::Settings;
+            st.menu = None;
+            st.selection = None;
+        }),
+    );
     // **The foot is a second list, not the tail of this one.** Everything
     // above scrolls when the window is short or the workspace is large;
     // nothing below it ever does. See `chrome::rail_docked` — a spacer here
@@ -112,16 +128,12 @@ pub(crate) fn side(s: &State, person: &str, workspace: &str, p: Palette) -> El {
     if s.invite_card {
         foot.push(invite_card(p));
     }
-    // **The person last.** Settings and signing out are the two things you do
-    // least often, and macOS puts the account at the bottom of a sidebar for
-    // the same reason every other tool does.
-    foot.push(account(s, person, p));
     foot.push(footer(p));
 
     rail_docked(p, sections, foot)
 }
 
-/// The person, at the foot of the rail. Opens [`Menu::Account`] above itself.
+/// The person, at the head of the rail. Opens [`Menu::Account`] below itself.
 fn account(s: &State, person: &str, p: Palette) -> El {
     let open = matches!(s.menu, Some(Menu::Account));
     row()
@@ -131,7 +143,6 @@ fn account(s: &State, person: &str, p: Palette) -> El {
         .center_y()
         .gap(space::S4)
         .px(space::S3)
-        .mt(space::S4)
         .radius(radius::CARD)
         .fill(if open { c(p.raised) } else { ui::clear() })
         .child(
@@ -153,10 +164,9 @@ fn account(s: &State, person: &str, p: Palette) -> El {
                 .color(c(p.text))
                 .grow(1.0),
         )
-        // Points the way the menu opens. A chevron that pointed down at a
-        // menu which rises is a small lie the eye catches before the mind.
+        // Points the way the menu opens: down, from the top of the rail.
         .child(row().key("chev").center().size(10.0, 10.0).child(
-            rune::icon(&ui::icon::CHEVRON_UP, 10.0).color(c(if open {
+            rune::icon(&ui::icon::CHEVRON, 10.0).color(c(if open {
                 p.text
             } else {
                 p.text_faint
