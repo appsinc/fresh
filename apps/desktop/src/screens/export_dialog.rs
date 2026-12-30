@@ -1,8 +1,8 @@
-//! D-56 — the export dialog, copied from the Paper artboard.
+//! D-56: the export dialog, copied from the Paper artboard.
 //!
 //! Two panes on a 640×560 card: the page's frames on the left, each with a
-//! tick, a plate and its measured size; the settings on the right — scale,
-//! format, suffix, colour profile, destination — with a summary card and
+//! tick, a plate and its measured size; the settings on the right: scale,
+//! format, suffix, colour profile, destination: with a summary card and
 //! the Export button carrying its own chord. Format and colour profile are
 //! drawn dimmed: PNG and sRGB are the only answers v1 renders, and a
 //! dropdown with one entry is a dead control dressed as a setting.

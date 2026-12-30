@@ -230,7 +230,7 @@ pub(crate) async fn update_share(mut req: Request, ctx: RouteContext<()>) -> Res
     }
 }
 
-/// `DELETE /share-links/:id` — turn the link off (D-52's "Only invited
+/// `DELETE /share-links/:id`: turn the link off (D-52's "Only invited
 /// people"). The tombstone stays so the token can never be re-minted; a
 /// file made public again gets a fresh link with a fresh token.
 pub(crate) async fn revoke_share(req: Request, ctx: RouteContext<()>) -> Result<Response> {

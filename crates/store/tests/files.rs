@@ -564,7 +564,7 @@ async fn deleting_a_file_takes_its_comments_and_links_with_it() {
     delete_file(&db.client, &file, &Owner::Workspace(org.clone()))
         .await
         .expect("delete");
-    // The trash hides the comments from every caller, but the rows stay —
+    // The trash hides the comments from every caller, but the rows stay :
     // which is what makes restore whole rather than partial. Raw SQL,
     // because the API's own list rightly refuses a trashed file.
     assert!(

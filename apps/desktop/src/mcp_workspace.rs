@@ -211,7 +211,7 @@ impl LocalWorkspace {
         };
         // **Comments are read from the server, not from a published copy.**
         // This runs on the transport thread, where a blocking call is what
-        // the thread is for — and it is outside the lock, so a slow network
+        // the thread is for: and it is outside the lock, so a slow network
         // cannot stall the UI thread's next publish.
         if let (Some(file), Some(api)) = (want.comments.as_ref(), api)
             && let Ok(rows) = api.list_comments(file)

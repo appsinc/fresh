@@ -1,4 +1,4 @@
-//! D-55 — quick insert: the component browser, copied from the artboard.
+//! D-55: quick insert: the component browser, copied from the artboard.
 //!
 //! A panel anchored by the left rail rather than a centred modal: a search
 //! header with the ⇧I hint, a scope control, a wrapping grid of component
@@ -110,7 +110,7 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
         );
 
     // Anchored where the artboard anchors it: past the rail, under the top
-    // bar, rather than centred — insert is a tool at hand, not an event.
+    // bar, rather than centred: insert is a tool at hand, not an event.
     Some(
         col()
             .key("insert-overlay")
@@ -198,7 +198,7 @@ fn card(index: usize, name: &str, variants: usize, lit: bool, p: Palette) -> El 
         )
 }
 
-/// Micro at regular weight — the artboard's caption weight.
+/// Micro at regular weight: the artboard's caption weight.
 fn micro_regular() -> rune::TextStyle {
     rune::TextStyle::new(size::MICRO, 400.0).lh(leading::MICRO)
 }

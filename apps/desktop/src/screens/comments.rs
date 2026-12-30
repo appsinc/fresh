@@ -1,4 +1,4 @@
-//! D-49 / D-50 — the comment pins, the thread popover, and the sidebar,
+//! D-49 / D-50: the comment pins, the thread popover, and the sidebar,
 //! copied from the Paper artboards.
 //!
 //! One divergence, recorded: the artboard's pin is a teardrop (three round

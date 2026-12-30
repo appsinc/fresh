@@ -91,7 +91,7 @@ pub fn initials(name: &str) -> String {
     out
 }
 
-/// One cursor: the pointer glyph, with the name tag below-right — **D-47**.
+/// One cursor: the pointer glyph, with the name tag below-right: **D-47**.
 ///
 /// `SELECT` at 16 in the peer's colour, then the artboard's tag: 19 high,
 /// `radius 4`, 7px of padding, nudged 12px right of the pointer's tip, with

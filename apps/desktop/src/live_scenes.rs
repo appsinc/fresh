@@ -356,7 +356,7 @@ pub(crate) fn scene_toasts(s: &mut State) {
     );
 }
 
-/// D-49 / D-50 — the sidebar, the pins and one open thread, from rows the
+/// D-49 / D-50: the sidebar, the pins and one open thread, from rows the
 /// scene seeds directly: the fetch is a spawn the headless runner cannot
 /// answer, and what these capture is the fold and the drawing, not HTTP.
 pub(crate) fn scene_comments(s: &mut State) {
@@ -424,7 +424,7 @@ pub(crate) fn scene_comments(s: &mut State) {
     s.open_thread = Some("cmnt_1".to_owned());
 }
 
-/// D-51 — the share modal while the file is invite-only: the member list
+/// D-51: the share modal while the file is invite-only: the member list
 /// and the access dropdown, no link minted yet.
 pub(crate) fn scene_share_invite(s: &mut State) {
     crate::scenes::scene_live(s);
@@ -444,7 +444,7 @@ pub(crate) fn scene_share_invite(s: &mut State) {
     s.share_open = true;
 }
 
-/// D-52 — the share modal with a minted link up.
+/// D-52: the share modal with a minted link up.
 pub(crate) fn scene_share(s: &mut State) {
     crate::scenes::scene_live(s);
     s.file = Some(crate::api::FileRow {

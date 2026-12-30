@@ -101,7 +101,7 @@ fn the_guards_hold_without_a_server() {
     assert_eq!(s.comment_field.text, "kept", "a failed post eats nothing");
 }
 
-/// Escape closes the popover first and the sidebar second — two gestures,
+/// Escape closes the popover first and the sidebar second: two gestures,
 /// matching how far each one opened.
 #[test]
 fn escape_unwinds_comments_in_two_steps() {

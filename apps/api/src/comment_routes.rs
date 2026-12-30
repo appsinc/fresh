@@ -31,7 +31,7 @@ fn comment_json(comment: &store::Comment) -> serde_json::Value {
     })
 }
 
-/// `GET /files/:id/comments` — every live comment, oldest first.
+/// `GET /files/:id/comments`: every live comment, oldest first.
 pub(crate) async fn list_comments(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     let authed = match ready(&req, &ctx, Route::ListComments).await {
         Ok(authed) => authed,
@@ -58,7 +58,7 @@ pub(crate) async fn list_comments(req: Request, ctx: RouteContext<()>) -> Result
     }
 }
 
-/// `POST /files/:id/comments` — a new thread, or a reply when `parentId`
+/// `POST /files/:id/comments`: a new thread, or a reply when `parentId`
 /// names one. `viaAgent` is set by the MCP transports, never by an agent's
 /// own argument: attribution is the transport's fact, not the caller's claim.
 pub(crate) async fn create_comment(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
@@ -126,7 +126,7 @@ pub(crate) async fn create_comment(mut req: Request, ctx: RouteContext<()>) -> R
     }
 }
 
-/// `POST /comments/:id/resolve` — close a thread (D-49's Resolve).
+/// `POST /comments/:id/resolve`: close a thread (D-49's Resolve).
 pub(crate) async fn resolve_comment(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     let authed = match ready(&req, &ctx, Route::ResolveComment).await {
         Ok(authed) => authed,

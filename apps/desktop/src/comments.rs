@@ -1,4 +1,4 @@
-//! D-49 / D-50 — comments: threads pinned to nodes, and the sidebar.
+//! D-49 / D-50: comments: threads pinned to nodes, and the sidebar.
 //!
 //! The rows live in Postgres behind `apps/api`; this file is the desktop's
 //! half: load off the UI thread, fold the flat rows into threads, post,

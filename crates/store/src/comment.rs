@@ -132,12 +132,12 @@ pub async fn list_comments(
     Ok(rows.iter().map(map).collect())
 }
 
-/// Resolve one comment — in practice a thread's root, though any member
+/// Resolve one comment: in practice a thread's root, though any member
 /// answers to it.
 ///
 /// # Errors
 /// [`StoreError::NotFound`] when the comment is not on a file the caller's
-/// workspace owns, or does not exist — one answer, deliberately.
+/// workspace owns, or does not exist: one answer, deliberately.
 pub async fn resolve_comment(
     client: &Client,
     id: &str,

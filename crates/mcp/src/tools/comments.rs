@@ -2,7 +2,7 @@
 //!
 //! The inventory is the screens': read the threads, start or answer one,
 //! close one. Every comment staged here is attributed `via MCP` by the
-//! transports — attribution is the transport's fact, never an argument an
+//! transports: attribution is the transport's fact, never an argument an
 //! agent could set or omit (D-49).
 
 use crate::tool::{Scope, Tool, ToolError, ToolResult};

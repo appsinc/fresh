@@ -192,7 +192,7 @@ pub async fn update_share_link(
 ///
 /// # Errors
 /// [`StoreError::NotFound`] when the link is not the caller's, not live,
-/// or not a link at all — one answer, deliberately.
+/// or not a link at all: one answer, deliberately.
 pub async fn revoke_share_link(client: &Client, id: &str, owner: &crate::Owner) -> Result<()> {
     let affected = client
         .execute_typed(

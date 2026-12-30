@@ -159,7 +159,7 @@ struct State {
     /// D-54: whether the command palette is up, and what is typed in it.
     palette_open: bool,
     palette_field: rune::TextEdit,
-    /// The lit row's flattened index, and the query it was lit under —
+    /// The lit row's flattened index, and the query it was lit under :
     /// typing re-arms the first match.
     palette_index: usize,
     palette_last_query: String,

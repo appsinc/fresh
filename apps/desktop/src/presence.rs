@@ -168,7 +168,7 @@ impl State {
     }
 }
 
-/// D-48's pill: who is being followed, and the way out — the artboard's
+/// D-48's pill: who is being followed, and the way out: the artboard's
 /// shape: the peer's colour fills the pill, their avatar inverts it, and
 /// the Exit chip names the key that also works.
 #[must_use]

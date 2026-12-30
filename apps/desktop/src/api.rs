@@ -397,7 +397,7 @@ impl Api {
         ))
     }
 
-    /// `DELETE /share-links/:id` — turn the public link off (D-52's "Only
+    /// `DELETE /share-links/:id`: turn the public link off (D-52's "Only
     /// invited people"). A later re-share mints a fresh token.
     pub(crate) fn revoke_share_link(&self, id: &str) -> Result<(), ApiError> {
         self.request("DELETE", &format!("/share-links/{id}"), None)?;

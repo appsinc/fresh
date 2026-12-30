@@ -1,7 +1,7 @@
-//! D-54 — the command palette, copied from the Paper artboard.
+//! D-54: the command palette, copied from the Paper artboard.
 //!
-//! One card near the top of the window, three sections — ACTIONS,
-//! COMPONENTS, FRAMES — a 3px accent bar on the lit row, and a footer that
+//! One card near the top of the window, three sections: ACTIONS,
+//! COMPONENTS, FRAMES: a 3px accent bar on the lit row, and a footer that
 //! says what the keys do and how many rows matched. The rows come from the
 //! same tables the menus and the library hold; Enter runs the lit one.
 
@@ -96,7 +96,7 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
                 .px(space::S6)
                 .gap(11.0)
                 .child(icon(&ui::icon::SEARCH, 15.0).color(c(p.text_faint)))
-                // Bare text on the card, as the artboard draws the query —
+                // Bare text on the card, as the artboard draws the query :
                 // the card itself is the field's box.
                 .child(
                     row().key("palette-shell").grow(1.0).center_y().child(
@@ -296,7 +296,7 @@ fn footer(total: usize, p: Palette) -> El {
         )
 }
 
-/// Micro text at regular weight — the artboard's hint weight, where the
+/// Micro text at regular weight: the artboard's hint weight, where the
 /// kit's `micro_style` is the semibold avatars use.
 fn micro_style_regular() -> rune::TextStyle {
     rune::TextStyle::new(size::MICRO, 400.0).lh(ui::tokens::leading::MICRO)
@@ -307,7 +307,7 @@ fn query_style() -> rune::TextStyle {
     rune::TextStyle::new(size::HEADING, 400.0).lh(ui::tokens::leading::HEADING)
 }
 
-/// A result row's label: ui size, regular — the artboard sets no weight.
+/// A result row's label: ui size, regular: the artboard sets no weight.
 fn row_label_style() -> rune::TextStyle {
     rune::TextStyle::new(size::UI, 400.0).lh(ui::tokens::leading::UI)
 }

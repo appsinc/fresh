@@ -1,4 +1,4 @@
-//! D-59 — the toast stack, copied from the Paper artboard.
+//! D-59: the toast stack, copied from the Paper artboard.
 //!
 //! Bottom-right, above the status strip, newest at the bottom: 360-wide
 //! cards with the tone's glyph, a title, the detail, an action link when

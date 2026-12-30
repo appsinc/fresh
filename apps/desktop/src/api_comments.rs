@@ -21,7 +21,7 @@ pub(crate) struct CommentRow {
 }
 
 impl Api {
-    /// `GET /files/:id/comments` — every live comment, oldest first (D-50).
+    /// `GET /files/:id/comments`: every live comment, oldest first (D-50).
     pub(crate) fn list_comments(&self, file: &str) -> Result<Vec<CommentRow>, ApiError> {
         let reply = self.request("GET", &format!("/files/{file}/comments"), None)?;
         Ok(reply
@@ -31,7 +31,7 @@ impl Api {
             .unwrap_or_default())
     }
 
-    /// `POST /files/:id/comments` — a thread, or a reply when `parent`
+    /// `POST /files/:id/comments`: a thread, or a reply when `parent`
     /// names one (D-49). `via_agent` is the transport's fact: the UI always
     /// sends false, the local MCP mount always sends true.
     pub(crate) fn create_comment(
@@ -68,7 +68,7 @@ impl Api {
             .ok_or_else(|| ApiError::Unreadable("a comment without an id".to_owned()))
     }
 
-    /// `POST /comments/:id/resolve` — close a thread (D-49).
+    /// `POST /comments/:id/resolve`: close a thread (D-49).
     pub(crate) fn resolve_comment(&self, id: &str) -> Result<CommentRow, ApiError> {
         let reply = self.request("POST", &format!("/comments/{id}/resolve"), None)?;
         comment_row(&reply)

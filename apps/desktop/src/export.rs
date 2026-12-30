@@ -268,7 +268,7 @@ impl State {
             .collect()
     }
 
-    /// The targets still ticked — what Export will actually write.
+    /// The targets still ticked: what Export will actually write.
     #[must_use]
     pub(crate) fn export_included(&self) -> Vec<ExportTarget> {
         self.export_targets()

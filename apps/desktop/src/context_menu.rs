@@ -48,8 +48,8 @@ pub(crate) fn layer_secondary(s: &mut State, node: crdt::NodeId, e: &PointerEven
 
 /// D-58's menu, as the artboard groups it: edit verbs, the component
 /// verbs, the copies, then lock and hide. What the artboard draws and the
-/// product does not do yet — wrap in auto layout, z-order, the copy-as
-/// formats beyond JSX — is absent rather than dead (D-088).
+/// product does not do yet: wrap in auto layout, z-order, the copy-as
+/// formats beyond JSX: is absent rather than dead (D-088).
 fn layer_menu(at: rune::PointerPress, tx: &mut Tx) {
     let chord = |text: &str| {
         text.parse::<rune::Shortcut>()

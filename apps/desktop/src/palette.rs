@@ -1,4 +1,4 @@
-//! D-54 — the command palette: actions, components and frames, one search.
+//! D-54: the command palette: actions, components and frames, one search.
 //!
 //! The artboard sections the results: ACTIONS from the same tables the
 //! menus print (`keys::Edit`), COMPONENTS from the document's library,
@@ -43,7 +43,7 @@ impl PaletteCommand {
     }
 }
 
-/// Anything the lit row can be — the flattened order the artboard draws:
+/// Anything the lit row can be: the flattened order the artboard draws:
 /// actions, then components, then frames.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PaletteHit {
@@ -124,7 +124,7 @@ impl State {
     }
 
     /// The FRAMES section: the page's top-level frames, with the path the
-    /// artboard's hint prints — file / page.
+    /// artboard's hint prints: file / page.
     #[must_use]
     pub(crate) fn palette_frames(&self) -> Vec<(crdt::NodeId, String, String)> {
         if self.place != Place::Editor {
@@ -150,7 +150,7 @@ impl State {
             .collect()
     }
 
-    /// How many rows the three sections hold — the footer's count.
+    /// How many rows the three sections hold: the footer's count.
     #[must_use]
     pub(crate) fn palette_total(&self) -> usize {
         self.palette_commands().len()
@@ -223,7 +223,7 @@ impl State {
             .or_else(|| self.palette_nth(0))
     }
 
-    /// Run whatever is lit — Enter's meaning.
+    /// Run whatever is lit: Enter's meaning.
     pub(crate) fn run_palette_first(&mut self, tx: &mut Tx) {
         match self.palette_enter_target() {
             Some(hit) => self.run_palette_hit(&hit, tx),
@@ -265,7 +265,7 @@ impl State {
         self.place_component(name);
     }
 
-    /// What Enter inserts: the lit card, once something is typed — the
+    /// What Enter inserts: the lit card, once something is typed: the
     /// same rule the palette keeps, for predictability.
     #[must_use]
     pub(crate) fn insert_enter_target(&self) -> Option<String> {

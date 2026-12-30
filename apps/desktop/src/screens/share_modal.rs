@@ -1,4 +1,4 @@
-//! D-51 / D-52 — the share modal, copied from the Paper artboards.
+//! D-51 / D-52: the share modal, copied from the Paper artboards.
 //!
 //! One card, two states, both drawn on `05 · Collaboration`: D-51 while the
 //! file is invite-only, D-52 once "Anyone with the link" has minted a public
@@ -106,7 +106,7 @@ fn header(name: &str, p: Palette) -> El {
         )
 }
 
-/// The email field, the role picker and the Invite button — drawn from the
+/// The email field, the role picker and the Invite button: drawn from the
 /// artboard, dimmed until invites exist (Settings → Team owns them).
 fn invite_row(p: Palette) -> El {
     row()

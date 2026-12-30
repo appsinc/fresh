@@ -37,7 +37,7 @@ pub(crate) struct Toast {
     pub(crate) body: String,
     pub(crate) tone: Tone,
     pub(crate) at: f64,
-    /// The artboard's action link — "Open folder" under an export.
+    /// The artboard's action link: "Open folder" under an export.
     pub(crate) action: Option<(String, Action)>,
 }
 
@@ -70,7 +70,7 @@ impl State {
         self.edits += 1;
     }
 
-    /// Put one toast away by hand — the artboard's close glyph.
+    /// Put one toast away by hand: the artboard's close glyph.
     pub(crate) fn dismiss_toast(&mut self, index: usize) {
         if index < self.toasts.len() {
             self.toasts.remove(index);
@@ -96,7 +96,7 @@ impl State {
         (self.toasts.len() != before, !self.toasts.is_empty())
     }
 
-    /// The selection's resolved class string onto the clipboard — D-58's
+    /// The selection's resolved class string onto the clipboard: D-58's
     /// "Copy class string", the serialisation an agent or a teammate can
     /// paste into code.
     pub(crate) fn copy_class_string(&mut self, tx: &mut rune::Tx) {

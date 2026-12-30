@@ -1,4 +1,4 @@
-//! D-37 — the Code tab: the live source of the selection.
+//! D-37: the Code tab: the live source of the selection.
 //!
 //! The thing no other tool has, because in this product the file *is* JSX:
 //! what this panel shows is `doc::jsx::print`'s own output for the selected

@@ -20,7 +20,7 @@ fn mcp_call(token: &str, id: u64, name: &str, args: Value) -> Value {
 
 /// The whole conversation: a person opens a thread over REST, an agent
 /// reads it, replies and resolves it over MCP, and both halves read the
-/// same rows back — attribution intact in both directions.
+/// same rows back: attribution intact in both directions.
 #[test]
 fn a_thread_crosses_the_surface_and_back() {
     let person = account("comments-live");

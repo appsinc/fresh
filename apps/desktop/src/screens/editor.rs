@@ -666,7 +666,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
                 .child(live_canvas(p, dock, states, tree::rows(editor).is_empty()))
                 .child(match comments_panel {
                     // D-50: comments take the inspector's slot, not a new
-                    // column — the artboard draws them where the inspector
+                    // column: the artboard draws them where the inspector
                     // was, and the canvas does not resize.
                     Some(panel) => panel,
                     None => super::inspector_panel::live_inspector_full(
