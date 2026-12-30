@@ -53,14 +53,20 @@ pub struct Node {
 
 impl Node {
     /// `[x0, y0, x1, y1]` — the node's bounds, for culling.
+    ///
+    /// **The AABB of the rotated corners**, not the rect itself: a turned node
+    /// reaches past its unrotated box, and a cull that used the box would drop
+    /// a node whose corner is plainly on screen. The half-extents of a rect
+    /// rotated about its centre are `|hw cos| + |hh sin|` by `|hw sin| +
+    /// |hh cos|`, which collapses to the rect exactly when the angle is zero.
     #[must_use]
-    pub const fn bounds(&self) -> [f32; 4] {
-        [
-            self.rect[0],
-            self.rect[1],
-            self.rect[0] + self.rect[2],
-            self.rect[1] + self.rect[3],
-        ]
+    pub fn bounds(&self) -> [f32; 4] {
+        let (hw, hh) = (self.rect[2] / 2.0, self.rect[3] / 2.0);
+        let (cx, cy) = (self.rect[0] + hw, self.rect[1] + hh);
+        let (sin, cos) = (self.angle.sin().abs(), self.angle.cos().abs());
+        let ex = hw.mul_add(cos, hh * sin);
+        let ey = hw.mul_add(sin, hh * cos);
+        [cx - ex, cy - ey, cx + ex, cy + ey]
     }
 
     /// This node as a Rune instance.
@@ -274,6 +280,47 @@ mod tests {
             scene.visible_instances(&View::default(), AT).len(),
             0,
             "a node starting exactly at the right edge is out"
+        );
+    }
+
+    /// Zero rotation must leave the bounds bit-identical to the rect, so an
+    /// unrotated document culls exactly as it did before angles existed.
+    #[test]
+    fn an_unrotated_nodes_bounds_are_its_rect() {
+        let n = node(3.0, 7.0);
+        assert_eq!(n.bounds(), [3.0, 7.0, 13.0, 17.0]);
+    }
+
+    /// A rotated node's cull bounds are the AABB of its rotated corners.
+    ///
+    /// The regression this guards: a tall thin bar standing just off the
+    /// view's right edge swings into view when it turns flat, and a cull that
+    /// still used the unrotated rect would drop it while it is plainly
+    /// visible.
+    #[test]
+    fn a_rotated_node_near_the_viewport_edge_is_not_dropped() {
+        let bar = Node {
+            // Centred at (110, 50): 4 wide, 40 tall, wholly right of the
+            // 100-wide view while unrotated.
+            rect: [108.0, 30.0, 4.0, 40.0],
+            ..node(0.0, 0.0)
+        };
+        let mut flat = Scene::new();
+        flat.push(bar);
+        assert!(
+            flat.visible_instances(&View::default(), AT).is_empty(),
+            "unrotated, the bar is past the right edge",
+        );
+
+        let mut turned = Scene::new();
+        turned.push(Node {
+            angle: core::f32::consts::FRAC_PI_2,
+            ..bar
+        });
+        assert_eq!(
+            turned.visible_instances(&View::default(), AT).len(),
+            1,
+            "a quarter turn swings its ends into the view",
         );
     }
 
