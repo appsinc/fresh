@@ -164,3 +164,57 @@ pub fn stroke_with(
     let colour = colour.unwrap_or_else(|| text_colour(editor, node, active, library, theme));
     Some((colour, 1.0))
 }
+
+/// Whether a node cuts its content to its own box.
+///
+/// `overflow-hidden`, and `overflow-clip` with it: the difference between the
+/// two is scrolling, which a canvas node does not do, so they paint the same.
+/// The axis forms (`overflow-x-*`) are in the subset but not here: a one-axis
+/// clip is not a rectangle, and drawing it as one would clip the axis the
+/// class left alone.
+#[must_use]
+pub fn clips_content(classes: &ClassList) -> bool {
+    classes
+        .accepted()
+        .iter()
+        .any(|class| matches!(class.utility.as_str(), "overflow-hidden" | "overflow-clip"))
+}
+
+/// [`clips_content`], from a node in the mode in force.
+#[must_use]
+pub fn clips_content_with(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> bool {
+    clips_content(&crate::layout::classes_with(
+        editor, node, active, library, theme,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn classes(input: &str) -> ClassList {
+        let (list, _) = doc::class::parse(input, &Theme::default());
+        list
+    }
+
+    #[test]
+    fn overflow_hidden_and_clip_both_cut_content() {
+        assert!(clips_content(&classes("flex overflow-hidden")));
+        assert!(clips_content(&classes("overflow-clip")));
+    }
+
+    #[test]
+    fn other_overflows_do_not() {
+        assert!(!clips_content(&classes("flex w-full")));
+        assert!(!clips_content(&classes("overflow-visible")));
+        assert!(!clips_content(&classes("overflow-scroll")));
+        // One axis is not a rectangle; see `clips_content`.
+        assert!(!clips_content(&classes("overflow-x-hidden")));
+    }
+}

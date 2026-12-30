@@ -163,6 +163,7 @@ impl State {
                 fill,
                 border_width: 0.0,
                 border: [0.0; 4],
+                clip: None,
                 glyph: None,
             });
             if let Some(run) =
@@ -188,6 +189,9 @@ impl State {
                         &library,
                         &theme,
                     ),
+                    // The export path does not clip yet: it draws the subtree
+                    // alone, where an ancestor's overflow is out of frame.
+                    None,
                 );
             }
         }

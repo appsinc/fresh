@@ -243,6 +243,17 @@ pub(crate) fn breakpoint_of(width: f32) -> usize {
     }
 }
 
+/// The overlap of two `[x0, y0, x1, y1]` rectangles. May come out empty
+/// (max <= min), which callers treat as "clipped away" rather than drawing.
+fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ]
+}
+
 /// The seeded document as a canvas scene, in the mode in force.
 ///
 /// The whole pipeline in one function: the document's class strings are
@@ -268,6 +279,12 @@ pub(crate) fn scene(
 
     let library = client::component::library(editor);
     let single = editor.selection().len() == 1;
+    // The clip each node's *content* is cut to, in canvas space. Parents come
+    // out of the solve before their children, so a child's answer is always
+    // one lookup: its parent's content clip, intersected with the parent's own
+    // box when the parent is `overflow-hidden`. `None` is unclipped.
+    let mut clips: std::collections::HashMap<NodeId, Option<[f32; 4]>> =
+        std::collections::HashMap::new();
     for rect in client::layout::solve_with(
         editor,
         page,
@@ -276,6 +293,36 @@ pub(crate) fn scene(
         &library,
         &theme,
     ) {
+        // What this node is cut to: whatever its parent's content is cut to.
+        let clip = editor
+            .document()
+            .placement(rect.node)
+            .and_then(|(parent, _)| clips.get(&parent).copied())
+            .flatten();
+        let own = [
+            rect.x + INSET,
+            rect.y + INSET,
+            rect.x + INSET + rect.w,
+            rect.y + INSET + rect.h,
+        ];
+        let content_clip = if client::paint::clips_content_with(
+            editor,
+            rect.node,
+            rect.active,
+            &library,
+            &theme,
+        ) {
+            Some(clip.map_or(own, |outer| intersect(outer, own)))
+        } else {
+            clip
+        };
+        clips.insert(rect.node, content_clip);
+        // A node whose clip has no area is entirely cut away, and so is
+        // everything under it: the shader's "no clip" encoding is the empty
+        // word, so an empty rect must never reach it.
+        if clip.is_some_and(|c| c[2] <= c[0] || c[3] <= c[1]) {
+            continue;
+        }
         let selected = editor.selection().contains(rect.node);
         // **The page gets an edge from the chrome, not from the artwork.**
         // `AGENTS.md` records this one: a dark page on a dark canvas is within
@@ -311,9 +358,12 @@ pub(crate) fn scene(
             } else {
                 stroke.map_or(chrome_line, |(colour, _)| colour)
             },
+            clip,
             glyph: None,
         });
-        // The node's text, laid out along its own box.
+        // The node's text, laid out along its own box. Cut by the node's own
+        // content clip rather than the inherited one: text is this node's
+        // content, so its own `overflow-hidden` applies to it.
         if let Some(run) = client::layout::text_of(editor, rect.node, rect.active, &library, &theme)
         {
             glyphs(
@@ -324,6 +374,7 @@ pub(crate) fn scene(
                 rect.y + INSET,
                 rect.w,
                 client::paint::text_colour(editor, rect.node, rect.active, &library, &theme),
+                content_clip,
             );
         }
         // **Handles on one selection only.** Eight grips around each of five
@@ -348,6 +399,7 @@ pub(crate) fn scene(
             ],
             border_width: 1.0,
             border: SELECTION_RING,
+            clip: None,
             glyph: None,
         });
     }
@@ -370,6 +422,7 @@ pub(crate) fn scene(
             fill: SELECTION_RING,
             border_width: 0.0,
             border: SELECTION_RING,
+            clip: None,
             glyph: None,
         });
     }
@@ -475,6 +528,7 @@ fn guide(rect: [f32; 4]) -> Node {
         fill: SNAP_GUIDE,
         border_width: 0.0,
         border: SNAP_GUIDE,
+        clip: None,
         glyph: None,
     }
 }
@@ -492,7 +546,13 @@ pub(crate) fn glyphs(
     y: f32,
     width: f32,
     fill: [f32; 4],
+    clip: Option<[f32; 4]>,
 ) {
+    // An empty clip means the text is entirely cut away; it must not reach the
+    // GPU, whose "no clip" encoding an empty word would collide with.
+    if clip.is_some_and(|c| c[2] <= c[0] || c[3] <= c[1]) {
+        return;
+    }
     let Some(font) = typeset::face_of(run.face) else {
         return;
     };
@@ -526,6 +586,7 @@ pub(crate) fn glyphs(
                 fill,
                 border_width: 0.0,
                 border: [0.0; 4],
+                clip,
                 glyph: Some(placed.uv),
             });
         }
@@ -605,6 +666,7 @@ fn handles(scene: &mut Scene, x: f32, y: f32, w: f32, h: f32) {
             fill: HANDLE_FILL,
             border_width: 1.0,
             border: SELECTION_RING,
+            clip: None,
             glyph: None,
         });
     }

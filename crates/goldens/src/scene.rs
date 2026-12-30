@@ -23,6 +23,9 @@ pub struct Rect {
     pub fill: u32,
     pub border_width: f32,
     pub border: u32,
+    /// The rectangle this one is cut to, `[x0, y0, x1, y1]`, when an
+    /// overflow-hidden ancestor clips it.
+    pub clip: Option<[f32; 4]>,
 }
 
 impl Rect {
@@ -37,6 +40,7 @@ impl Rect {
             fill,
             border_width: 0.0,
             border: 0,
+            clip: None,
         }
     }
 
@@ -57,6 +61,13 @@ impl Rect {
     pub const fn bordered(mut self, width: f32, colour: u32) -> Self {
         self.border_width = width;
         self.border = colour;
+        self
+    }
+
+    /// Cut to a rectangle, the way an `overflow-hidden` ancestor would.
+    #[must_use]
+    pub const fn clipped_to(mut self, x0: f32, y0: f32, x1: f32, y1: f32) -> Self {
+        self.clip = Some([x0, y0, x1, y1]);
         self
     }
 }
@@ -83,6 +94,7 @@ impl Case {
                 fill: srgb_to_rgba(r.fill),
                 border_width: r.border_width,
                 border: srgb_to_rgba(r.border),
+                clip: r.clip,
                 glyph: None,
             });
         }
@@ -107,11 +119,14 @@ impl Case {
             } else {
                 String::new()
             };
-            body.push_str(&format!(
+            // A clipped rect nests inside an overflow:hidden wrapper at the
+            // clip rect, repositioned relative to it: exactly the structure
+            // the canvas's flatten derived the clip from.
+            let div = format!(
                 "<div style=\"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;\
                  background:{};border-radius:{}px {}px {}px {}px;{border}\"></div>",
-                r.x,
-                r.y,
+                r.clip.map_or(r.x, |c| r.x - c[0]),
+                r.clip.map_or(r.y, |c| r.y - c[1]),
                 r.w,
                 r.h,
                 hex(r.fill),
@@ -119,7 +134,16 @@ impl Case {
                 r.radii[1],
                 r.radii[2],
                 r.radii[3],
-            ));
+            );
+            match r.clip {
+                Some([x0, y0, x1, y1]) => body.push_str(&format!(
+                    "<div style=\"position:absolute;left:{x0}px;top:{y0}px;width:{}px;\
+                     height:{}px;overflow:hidden;\">{div}</div>",
+                    x1 - x0,
+                    y1 - y0,
+                )),
+                None => body.push_str(&div),
+            }
         }
         format!(
             "<!doctype html><html><head><meta charset=\"utf-8\"><style>\
@@ -198,6 +222,20 @@ pub fn cases() -> Vec<Case> {
                 Rect::solid(144.0, 16.0, 96.0, 96.0, 0xF5A524).corners([0.0, 48.0, 0.0, 48.0]),
             ],
         },
+        // A child overflowing an overflow-hidden parent is visibly cut. The
+        // child sticks out of the parent on the right and the bottom; the
+        // overhang must not paint.
+        Case {
+            name: "clip",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(32.0, 24.0, 80.0, 80.0, 0x11181C),
+                Rect::solid(72.0, 48.0, 120.0, 100.0, 0xF31260)
+                    .clipped_to(32.0, 24.0, 112.0, 104.0),
+            ],
+        },
         Case {
             name: "rounded-and-bordered",
             width: 256,
@@ -247,6 +285,7 @@ pub fn text_case() -> (Scene, typeset::atlas::Atlas, u32, u32) {
                 fill: srgb_to_rgba(0x11181C),
                 border_width: 0.0,
                 border: [0.0; 4],
+                clip: None,
                 glyph: Some(p.uv),
             });
         }

@@ -101,3 +101,93 @@ fn an_unrounded_node_draws_square() {
     let drawn = node_of(&scene, &s, node).expect("the node is drawn");
     assert_eq!(drawn.radii, [0.0; 4]);
 }
+
+/// An `overflow-hidden` parent cuts its children to its own box, and the clip
+/// rides down the subtree intersecting as it goes.
+#[test]
+fn overflow_hidden_clips_children_and_nested_clips_intersect() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let parent = add(
+        &mut s,
+        frame,
+        "flex flex-col w-[40px] h-[40px] overflow-hidden",
+    );
+    let inner = add(
+        &mut s,
+        parent,
+        "flex flex-col w-[60px] h-[20px] overflow-hidden",
+    );
+    let grand = add(&mut s, inner, "w-[100px] h-[10px]");
+
+    let scene = scene_of(&mut s);
+    let page = s.active_page().expect("a page");
+    let boxes = crate::document_scene::rects(&s.doc.editor, page, s.active());
+    let at = |node| {
+        let r = boxes.iter().find(|r| r.node == node).expect("solved");
+        [
+            r.x + crate::document_scene::INSET,
+            r.y + crate::document_scene::INSET,
+            r.x + crate::document_scene::INSET + r.w,
+            r.y + crate::document_scene::INSET + r.h,
+        ]
+    };
+    let parent_box = at(parent);
+
+    assert_eq!(
+        node_of(&scene, &s, parent).expect("drawn").clip,
+        None,
+        "the clipping node is not itself clipped",
+    );
+    assert_eq!(
+        node_of(&scene, &s, inner).expect("drawn").clip,
+        Some(parent_box),
+        "a child is cut to its overflow-hidden parent's box",
+    );
+    // The grandchild's clip is the parent's box intersected with the inner
+    // clipping node's own: full width of the parent, but only the inner box's
+    // 20px of height.
+    let inner_box = at(inner);
+    assert_eq!(
+        node_of(&scene, &s, grand).expect("drawn").clip,
+        Some([parent_box[0], parent_box[1], parent_box[2], inner_box[3]]),
+        "nested clips intersect",
+    );
+}
+
+/// A subtree whose clip intersects away to nothing is not emitted at all.
+///
+/// The GPU encodes "no clip" as the all-zero word, so an empty rectangle must
+/// never reach it: the flatten skips the node instead, which is also one less
+/// instance per invisible node.
+#[test]
+fn a_subtree_clipped_to_nothing_is_skipped() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let outer = add(
+        &mut s,
+        frame,
+        "flex flex-col w-[40px] h-[40px] overflow-hidden",
+    );
+    // The filler pushes the second child wholly below the outer box.
+    add(&mut s, outer, "w-[40px] h-[40px]");
+    let below = add(
+        &mut s,
+        outer,
+        "flex flex-col w-[40px] h-[40px] overflow-hidden",
+    );
+    let hidden = add(&mut s, below, "w-[13px] h-[7px]");
+
+    let scene = scene_of(&mut s);
+    assert!(
+        node_of(&scene, &s, below).is_some(),
+        "the out-of-view child still draws; the GPU cuts it",
+    );
+    assert_eq!(
+        node_of(&scene, &s, hidden),
+        None,
+        "its subtree's clip is empty, so nothing is emitted for it",
+    );
+}

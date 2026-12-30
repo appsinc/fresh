@@ -1,8 +1,10 @@
 // The canvas pipeline: one instanced rounded rectangle per node.
 //
 // Reads the words of rune-paint's 128-byte Instance that we currently own —
-// rect, radii, fill, border and params[0] as the border width. uv, clip and fade
-// arrive as attributes because the ABI is fixed, and are deliberately unread.
+// rect, radii, fill, border, params[0] as the border width, and clip as the
+// rectangle an overflow-hidden ancestor cuts this node to (all zeroes is "no
+// clip", the ABI's own encoding). fade arrives as an attribute because the ABI
+// is fixed, and is deliberately unread.
 //
 // Pan and zoom are entirely in `view.transform`, so a viewport change is one
 // uniform write and never a vertex-buffer rebuild.
@@ -48,6 +50,9 @@ struct Out {
     // Where in the atlas this quad samples from, and whether it does at all.
     @location(6) uv: vec2<f32>,
     @location(7) kind: f32,
+    // The clip rect in target pixels, so the fragment can test its own
+    // position against it. Zero extent means unclipped.
+    @location(8) clip: vec4<f32>,
 }
 
 @vertex
@@ -78,6 +83,9 @@ fn vs(@builtin(vertex_index) i: u32, in: In) -> Out {
     // The atlas rect spans the quad, so the corner picks the texel.
     out.uv = mix(in.uv.xy, in.uv.zw, corner);
     out.kind = in.params.y;
+    // The clip arrives in canvas units and the fragment compares against its
+    // own pixel position, so it goes through the same transform the quad did.
+    out.clip = vec4<f32>(in.clip.xy * scale + translate, in.clip.zw * scale + translate);
     return out;
 }
 
@@ -95,6 +103,18 @@ fn rounded_box(local: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
 }
 
+// Coverage against the clip rect: one antialiased pixel at its edge, the same
+// treatment the box's own rim gets, so a cut edge does not stair-step where
+// the box edge beside it would not. A zero-extent rect is "no clip"; the
+// flatten never emits an empty one, it skips the node instead.
+fn clip_coverage(clip: vec4<f32>, at: vec2<f32>) -> f32 {
+    if clip.z <= clip.x || clip.w <= clip.y {
+        return 1.0;
+    }
+    let d = max(max(clip.x - at.x, at.x - clip.z), max(clip.y - at.y, at.y - clip.w));
+    return 1.0 - smoothstep(-0.5, 0.5, d);
+}
+
 // The exact piecewise sRGB EOTF, not `pow(2.2)`.
 //
 // The approximation was wrong by up to 9/255, and worst in the dark end:
@@ -109,6 +129,13 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs(in: Out) -> @location(0) vec4<f32> {
+    // The clip cuts glyphs and boxes alike: text inside an overflow-hidden
+    // frame is content like any other.
+    let clipped = clip_coverage(in.clip, in.position.xy);
+    if clipped <= 0.0 {
+        discard;
+    }
+
     // **A glyph is the same quad with its coverage sampled rather than
     // computed.** Text on its own pass would be text that cannot interleave
     // with the boxes it sits inside, so it rides this pipeline and branches
@@ -124,7 +151,7 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
             srgb_to_linear(in.fill.rgb),
             view.flags.x > 0.5,
         );
-        return vec4<f32>(glyph_rgb, in.fill.a * coverage);
+        return vec4<f32>(glyph_rgb, in.fill.a * coverage * clipped);
     }
 
     let d = rounded_box(in.local, in.half_size, in.radii);
@@ -157,5 +184,5 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     // `#2563EB` came back `#0420D5` in a `--snap` capture, while Rune's own
     // chrome in the same image was pixel-exact.
     let rgb = select(colour.rgb, srgb_to_linear(colour.rgb), view.flags.x > 0.5);
-    return vec4<f32>(rgb, colour.a * coverage);
+    return vec4<f32>(rgb, colour.a * coverage * clipped);
 }

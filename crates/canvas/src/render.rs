@@ -391,6 +391,7 @@ mod tests {
                 fill: [0.0; 4],
                 border_width: 0.0,
                 border: [0.0; 4],
+                clip: None,
                 glyph: None,
             });
         }
