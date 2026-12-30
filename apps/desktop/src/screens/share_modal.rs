@@ -21,7 +21,8 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
     let name = s.file.as_ref().map_or("this file", |f| f.name.as_str());
 
     let link_row: El = match (&s.share_link, s.share_rx.is_some()) {
-        (Some(url), _) => {
+        (Some(link), _) => {
+            let url = &link.url;
             let copied = s.copied.as_ref().is_some_and(|(k, _)| k == "share");
             let copy = url.clone();
             row()
@@ -90,7 +91,9 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
                 .child(button("sh-i", "Invite", Emphasis::Primary, p)),
         ))
         .child(section_header("sh-lh", "LINK ACCESS", p))
-        // D-52's dropdowns wait on API update routes for a link.
+        // Who the link admits is the link itself: anyone holding it, read
+        // only. Role dropdowns belong to invites, which live in Settings →
+        // Team — so these are a statement, not a control.
         .child(ui::chrome::unbuilt(
             row()
                 .key("sh-la")
@@ -100,6 +103,7 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
                 .child(field_static("sh-l2", "Can view", "", false, p)),
         ))
         .child(link_row)
+        .children(settings_rows(s, p))
         .child(
             text("Public links render as a real web page.")
                 .font(label_style())
@@ -115,5 +119,87 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
             .on_press(|st: &mut crate::State| st.close_share())
             .child(card)
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
+    )
+}
+
+/// D-52's two live settings, shown once there is a link to set them on.
+///
+/// The password row is deliberately absent rather than dimmed: the API has
+/// no password routes yet because the KDF decision belongs to the change
+/// that writes the hash, and a visible control for it would promise a date.
+fn settings_rows(s: &crate::State, p: Palette) -> Option<El> {
+    let link = s.share_link.as_ref()?;
+    let busy = s.share_patch_rx.is_some();
+    let expiry = s.share_expiry.unwrap_or("Never");
+    Some(
+        rune::col()
+            .key("sh-set")
+            .w_full()
+            .gap(space::S3)
+            .child(
+                row()
+                    .key("sh-copying")
+                    .w_full()
+                    .h(32.0)
+                    .center_y()
+                    .child(
+                        text("Allow copying from the page")
+                            .font(ui::control::body_style())
+                            .color(c(p.text))
+                            .grow(1.0),
+                    )
+                    .child(
+                        ui::control::toggle("sh-copy-t", link.allow_copy, "Allow copying", p)
+                            .on_press(move |st: &mut crate::State| {
+                                if !busy {
+                                    st.toggle_allow_copy();
+                                }
+                            }),
+                    ),
+            )
+            .child(
+                row()
+                    .key("sh-expiry")
+                    .w_full()
+                    .h(32.0)
+                    .center_y()
+                    .child(
+                        text("Expires")
+                            .font(ui::control::body_style())
+                            .color(c(p.text))
+                            .grow(1.0),
+                    )
+                    .child(
+                        ui::control::num_field(
+                            "sh-exp",
+                            &ui::control::NumField {
+                                value: expiry,
+                                dropdown: true,
+                                ..ui::control::NumField::default()
+                            },
+                            p,
+                        )
+                        .on_press(|_st: &mut crate::State, tx: &mut Tx| {
+                            let menu = rune::PopupMenu::picker(
+                                [
+                                    ("never", "Never"),
+                                    ("1", "In 1 hour"),
+                                    ("24", "In 24 hours"),
+                                    ("168", "In 7 days"),
+                                ],
+                                "",
+                            );
+                            tx.popup_menu(menu, "sh-exp", |st: &mut crate::State, picked, _| {
+                                match picked {
+                                    Some("never") => st.set_share_expiry(None, "Never"),
+                                    Some("1") => st.set_share_expiry(Some(1), "In 1 hour"),
+                                    Some("24") => st.set_share_expiry(Some(24), "In 24 hours"),
+                                    Some("168") => st.set_share_expiry(Some(168), "In 7 days"),
+                                    _ => {}
+                                }
+                            });
+                        }),
+                    ),
+            ),
     )
 }

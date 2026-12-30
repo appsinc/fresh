@@ -57,6 +57,11 @@ path = "tests/live.rs"
 test = false
 
 [[test]]
+name = "share_live"
+path = "tests/share_live.rs"
+test = false
+
+[[test]]
 name = "feed"
 path = "tests/feed.rs"
 test = false

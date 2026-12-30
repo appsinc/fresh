@@ -155,6 +155,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.follow_viewport();
 
     changed |= s.poll_share();
+    changed |= s.poll_share_patch();
     let (expired, _) = s.tick_toasts(now);
     changed |= expired;
     // **A toast's countdown needs a wake the frame loop will not give it.**

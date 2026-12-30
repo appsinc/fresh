@@ -200,10 +200,15 @@ struct State {
     toasts: Vec<toast::Toast>,
     /// The sync label last frame, for the edges that raise a toast.
     last_sync: &'static str,
-    /// D-51: the share modal, the mint in flight, and the minted URL.
+    /// D-51: the share modal, the mint in flight, and the minted link.
     share_open: bool,
-    share_rx: Option<std::sync::mpsc::Receiver<Result<String, api::ApiError>>>,
-    share_link: Option<String>,
+    share_rx: Option<std::sync::mpsc::Receiver<Result<api::ShareLink, api::ApiError>>>,
+    share_link: Option<api::ShareLink>,
+    /// D-52: a settings change in flight, and the expiry the person chose
+    /// (a label, because the server stores an instant and the person chose
+    /// a duration).
+    share_patch_rx: Option<std::sync::mpsc::Receiver<Result<bool, api::ApiError>>>,
+    share_expiry: Option<&'static str>,
     /// The landing, and the dashboard fetch, in flight.
     landing_rx: Option<std::sync::mpsc::Receiver<Result<api::Landing, api::ApiError>>>,
     workspace_rx: Option<std::sync::mpsc::Receiver<Result<api::Workspace, api::ApiError>>>,
@@ -508,6 +513,8 @@ impl Default for State {
             share_open: false,
             share_rx: None,
             share_link: None,
+            share_patch_rx: None,
+            share_expiry: None,
             landing_rx: None,
             workspace_rx: None,
             trouble: None,

@@ -106,6 +106,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .get_async("/view/:token", share_routes::view)
         .get_async("/view/:token/source", share_routes::view_source)
         .post_async("/view/:token/unlock", share_routes::view_unlock)
+        .patch_async("/share-links/:id", share_routes::update_share)
         .get_async("/files/:id/move", routes::move_file)
         .post_async("/files/:id/move", routes::move_file)
         .patch_async("/files/:id", manage::rename_file)

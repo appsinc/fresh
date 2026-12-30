@@ -128,6 +128,62 @@ pub async fn resolve_share_link(client: &Client, token: &str) -> Result<ShareLin
     Ok(map(&row))
 }
 
+/// Change a link's settings: who may copy, and when it stops working.
+///
+/// **Ownership is a predicate inside the `UPDATE`** (D-091), exactly as it
+/// is inside the `INSERT` that minted the link: changing somebody else's
+/// link is the escalation this check exists to stop, and it is inseparable
+/// from the write. `expires_hours` is `Some(None)` to clear an expiry,
+/// `Some(Some(h))` to set one `h` hours out, `None` to leave it alone —
+/// the same three-state shape `allow_copy` has with two.
+///
+/// # Errors
+/// [`StoreError::NotFound`] when the link is not the caller's (or not a
+/// link at all) — one answer, deliberately.
+pub async fn update_share_link(
+    client: &Client,
+    id: &str,
+    owner: &crate::Owner,
+    allow_copy: Option<bool>,
+    expires_hours: Option<Option<i64>>,
+) -> Result<ShareLink> {
+    let (set_expiry, hours) = match expires_hours {
+        None => (false, 0),
+        Some(None) => (true, -1),
+        Some(Some(h)) => (true, h),
+    };
+    let row = client
+        .query_typed_opt(
+            &format!(
+                r#"UPDATE share_link s
+                      SET "allowCopy" = COALESCE($2, s."allowCopy"),
+                          "expiresAt" = CASE
+                              WHEN NOT $3 THEN s."expiresAt"
+                              WHEN $4 < 0 THEN NULL
+                              ELSE now() + make_interval(hours => $4::int)
+                          END
+                    WHERE s.id = $1
+                      AND EXISTS (
+                          SELECT 1 FROM file f
+                           WHERE f.id = s."fileId" AND f."deletedAt" IS NULL
+                             AND ($5::text IS NULL OR f."workspaceId" = $5)
+                             AND ($6::text IS NULL OR f."ownerId" = $6))
+                   RETURNING {COLUMNS}"#
+            ),
+            &[
+                text(&id),
+                crate::sql::flag(&allow_copy),
+                crate::sql::flag(&set_expiry),
+                crate::sql::int8(&hours),
+                text(&owner.workspace_id()),
+                text(&owner.owner_id()),
+            ],
+        )
+        .await?
+        .ok_or(StoreError::NotFound)?;
+    Ok(map(&row))
+}
+
 /// # Errors
 /// [`StoreError::NotFound`].
 pub async fn revoke_share_link(client: &Client, id: &str) -> Result<()> {

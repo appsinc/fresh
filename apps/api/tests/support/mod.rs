@@ -260,7 +260,7 @@ pub(crate) fn fresh_id(prefix: &str) -> String {
     let n = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock")
-        .as_nanos() as u128
+        .as_nanos()
         + u128::from(COUNTER.fetch_add(1, Ordering::Relaxed));
     let body: String = (0..26)
         .map(|i| ALPHABET[((n >> (i * 5)) & 0x1f) as usize] as char)

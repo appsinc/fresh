@@ -167,3 +167,54 @@ async fn source_reply(ctx: &RouteContext<()>, document_id: &str, name: &str) -> 
     let source = reply.text().await?;
     Response::from_json(&serde_json::json!({ "name": name, "source": source }))
 }
+
+/// `PATCH /share-links/:id` — change a link's settings (D-52).
+///
+/// The two settings the store carries today: who may copy, and when the
+/// link stops working. The password is deliberately not here yet — the KDF
+/// decision belongs to the change that writes the hash, and a weak default
+/// chosen in passing would outlive this comment.
+pub(crate) async fn update_share(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    let authed = match ready(&req, &ctx, Route::ShareFile).await {
+        Ok(authed) => authed,
+        Err(response) => return Ok(response),
+    };
+    let Some(link_id) = ctx.param("id") else {
+        return Ok(error_response(400, "missing link id"));
+    };
+    let body: serde_json::Value = match req.json().await {
+        Ok(body) => body,
+        Err(e) => return Ok(error_response(400, &format!("expected JSON: {e}"))),
+    };
+    let allow_copy = body.get("allowCopy").and_then(serde_json::Value::as_bool);
+    // Three states on the wire, matching the store's: absent leaves the
+    // expiry alone, null clears it, a number sets it that many hours out.
+    let expires_hours = match body.get("expiresInHours") {
+        None => None,
+        Some(serde_json::Value::Null) => Some(None),
+        Some(value) => match value.as_i64() {
+            Some(hours) if hours > 0 => Some(Some(hours)),
+            _ => {
+                return Ok(error_response(
+                    400,
+                    "expiresInHours must be positive or null",
+                ));
+            }
+        },
+    };
+
+    let link_id = link_id.clone();
+    let owner = owner_of(&authed);
+    match query(&ctx, |client| async move {
+        store::update_share_link(&client, &link_id, &owner, allow_copy, expires_hours).await
+    })
+    .await
+    {
+        Ok(link) => Response::from_json(&serde_json::json!({
+            "id": link.id,
+            "allowCopy": link.allow_copy,
+            "showComments": link.show_comments,
+        })),
+        Err(response) => Ok(response),
+    }
+}

@@ -32,6 +32,7 @@ pub use folder::{
 pub use page::{FilePage, Paged, page_files};
 pub use share::{
     ShareLink, create_share_link, resolve_share_link, resolve_share_target, revoke_share_link,
+    update_share_link,
 };
 
 /// Anything that can go wrong talking to the database, plus the two product

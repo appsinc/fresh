@@ -39,14 +39,82 @@ impl State {
         self.edits += 1;
     }
 
+    /// Change who may copy from the published page (D-52).
+    pub(crate) fn toggle_allow_copy(&mut self) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let Some(link) = self.share_link.as_ref() else {
+            return;
+        };
+        if self.share_patch_rx.is_some() {
+            return;
+        }
+        let id = link.id.clone();
+        let next = !link.allow_copy;
+        self.share_patch_rx = Some(spawn(self.waker.clone(), move || {
+            api.update_share_link(&id, Some(next), None)
+        }));
+        self.edits += 1;
+    }
+
+    /// Set or clear the link's expiry (D-52). `None` clears.
+    pub(crate) fn set_share_expiry(&mut self, hours: Option<i64>, label: &'static str) {
+        let Some(api) = self.api.clone() else {
+            return;
+        };
+        let Some(link) = self.share_link.as_ref() else {
+            return;
+        };
+        if self.share_patch_rx.is_some() {
+            return;
+        }
+        let id = link.id.clone();
+        self.share_expiry = Some(label);
+        self.share_patch_rx = Some(spawn(self.waker.clone(), move || {
+            api.update_share_link(&id, None, Some(hours))
+        }));
+        self.edits += 1;
+    }
+
+    /// Collect a settings change, if the thread has answered.
+    pub(crate) fn poll_share_patch(&mut self) -> bool {
+        let Some(rx) = self.share_patch_rx.as_ref() else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(Ok(allow_copy)) => {
+                if let Some(link) = self.share_link.as_mut() {
+                    link.allow_copy = allow_copy;
+                }
+                self.share_patch_rx = None;
+                true
+            }
+            Ok(Err(e)) => {
+                self.share_patch_rx = None;
+                self.toast(
+                    crate::toast::Tone::Reject,
+                    "Couldn't change the link",
+                    e.to_string(),
+                );
+                true
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.share_patch_rx = None;
+                true
+            }
+        }
+    }
+
     /// Collect the minted link, if the thread has answered. Frame-loop seam.
     pub(crate) fn poll_share(&mut self) -> bool {
         let Some(rx) = self.share_rx.as_ref() else {
             return false;
         };
         match rx.try_recv() {
-            Ok(Ok(url)) => {
-                self.share_link = Some(url);
+            Ok(Ok(link)) => {
+                self.share_link = Some(link);
                 self.share_rx = None;
                 true
             }

@@ -49,6 +49,14 @@ impl core::fmt::Display for ApiError {
     }
 }
 
+/// A minted public link (D-51), and the setting D-52 can change.
+#[derive(Debug, Clone)]
+pub(crate) struct ShareLink {
+    pub(crate) id: String,
+    pub(crate) url: String,
+    pub(crate) allow_copy: bool,
+}
+
 /// One file, as the dashboard and the editor need it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FileRow {
@@ -316,13 +324,58 @@ impl Api {
     /// The token comes back exactly once; the server never returns it again
     /// (D-058). The URL built here is the one thing a person needs, so the
     /// token never travels anywhere else.
-    pub(crate) fn share_file(&self, id: &str) -> Result<String, ApiError> {
+    pub(crate) fn share_file(&self, id: &str) -> Result<ShareLink, ApiError> {
         let reply = self.request("POST", &format!("/files/{id}/share"), None)?;
         let token = reply
             .get("token")
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| ApiError::Unreadable("a share reply without a token".to_owned()))?;
-        Ok(format!("{}/{token}", view_base_url()))
+        let link_id = reply
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| ApiError::Unreadable("a share reply without an id".to_owned()))?;
+        Ok(ShareLink {
+            id: link_id.to_owned(),
+            url: format!("{}/{token}", view_base_url()),
+            allow_copy: reply
+                .get("allowCopy")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        })
+    }
+
+    /// `PATCH /share-links/:id` — change a link's settings (D-52).
+    ///
+    /// `expires_hours`: absent leaves the expiry alone, `Some(None)` clears
+    /// it, `Some(Some(h))` sets it `h` hours out — the wire's three states.
+    pub(crate) fn update_share_link(
+        &self,
+        id: &str,
+        allow_copy: Option<bool>,
+        expires_hours: Option<Option<i64>>,
+    ) -> Result<bool, ApiError> {
+        let mut body = serde_json::Map::new();
+        if let Some(allow) = allow_copy {
+            body.insert("allowCopy".to_owned(), serde_json::json!(allow));
+        }
+        match expires_hours {
+            None => {}
+            Some(None) => {
+                body.insert("expiresInHours".to_owned(), serde_json::Value::Null);
+            }
+            Some(Some(hours)) => {
+                body.insert("expiresInHours".to_owned(), serde_json::json!(hours));
+            }
+        }
+        let reply = self.request(
+            "PATCH",
+            &format!("/share-links/{id}"),
+            Some(&serde_json::Value::Object(body)),
+        )?;
+        Ok(reply
+            .get("allowCopy")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false))
     }
 
     /// `DELETE /files/:id` — to the trash, never destroyed.

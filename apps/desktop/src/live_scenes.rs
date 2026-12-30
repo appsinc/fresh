@@ -365,5 +365,9 @@ pub(crate) fn scene_share(s: &mut State) {
         updated_at: 0,
     });
     s.share_open = true;
-    s.share_link = Some("https://view.freshdesign.ai/9MKQ2XV7NPR4ST8WY1ZB3CJNHD".to_owned());
+    s.share_link = Some(crate::api::ShareLink {
+        id: "share_scene".to_owned(),
+        url: "https://view.freshdesign.ai/9MKQ2XV7NPR4ST8WY1ZB3CJNHD".to_owned(),
+        allow_copy: false,
+    });
 }
