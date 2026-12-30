@@ -231,6 +231,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
         // lifted — z-order is sibling order, and the first cut of this sat
         // behind the editor and never showed.
         .children(crate::screens::palette::overlay(s, p))
+        .children(crate::screens::export_dialog::overlay(s, p))
         // **Over the editor, the way it goes over the dashboard.** `⌘/` is
         // meant to answer "what was that key" at any moment; a reference that
         // only one of the product's two surfaces can show is one half of the

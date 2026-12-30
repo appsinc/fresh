@@ -277,6 +277,12 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
         }
     }
 
+    // The export dialog: Escape puts it away (D-56).
+    if s.export_open && matches!(k.key, Key::Escape) {
+        s.close_export();
+        return Some(true);
+    }
+
     // An open search: Escape puts it away. Enter is the field's own
     // `on_submit`, which selects the first hit.
     if s.find_open && matches!(k.key, Key::Escape) {
@@ -344,6 +350,12 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
         // which is why Make component sits on `⌥⌘K` now.
         if k.is_command('k') && !k.mods.alt {
             s.open_palette();
+            return Some(true);
+        }
+        // D-56, on Figma's own chord. A menu item too, because the native
+        // menu owns key equivalents in a real window.
+        if k.is_command('e') && k.mods.shift {
+            s.open_export();
             return Some(true);
         }
         // D-55, on Figma's own chord. A bare chord rather than a menu item:

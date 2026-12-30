@@ -209,3 +209,100 @@ fn acquire() -> Result<canvas::offscreen::Gpu, String> {
         info,
     })
 }
+
+impl State {
+    /// The frames D-56's dialog would export: the page's top level, named.
+    #[must_use]
+    pub(crate) fn export_targets(&self) -> Vec<(NodeId, String)> {
+        let Some(page) = self.active_page() else {
+            return Vec::new();
+        };
+        self.doc
+            .editor
+            .children(page)
+            .into_iter()
+            .map(|frame| {
+                (
+                    frame,
+                    self.doc
+                        .editor
+                        .document()
+                        .get(frame, client::tree::NAME)
+                        .unwrap_or("Frame")
+                        .to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn open_export(&mut self) {
+        if !self.export_targets().is_empty() {
+            self.export_open = true;
+            self.edits += 1;
+        }
+    }
+
+    pub(crate) fn close_export(&mut self) {
+        self.export_open = false;
+        self.edits += 1;
+    }
+
+    /// Ask for a folder, then write every frame into it at the chosen scale.
+    ///
+    /// One dialog for the set: a save panel per frame would ask the person
+    /// the same question N times, and the artboard's own button says
+    /// "Export 3 frames", not "start three exports".
+    pub(crate) fn export_frames(&mut self, tx: &mut Tx) {
+        let targets = self.export_targets();
+        if targets.is_empty() {
+            self.close_export();
+            return;
+        }
+        let scale = self.export_scale;
+        self.close_export();
+        let options = rune::FileDialogOptions {
+            title: "Export frames".to_owned(),
+            ..rune::FileDialogOptions::default()
+        }
+        .confirm_label("Export");
+        tx.open_folder(options, move |st: &mut State, result, _tx| {
+            let folder = match result {
+                Ok(Some(path)) => path,
+                Ok(None) => return,
+                Err(error) => {
+                    st.export_status = Some(format!("Export failed: {error}"));
+                    st.edits += 1;
+                    return;
+                }
+            };
+            let suffix = if scale > 1 {
+                format!("@{scale}x")
+            } else {
+                String::new()
+            };
+            let mut written = 0usize;
+            let mut failed: Option<String> = None;
+            for (frame, name) in targets {
+                let path = folder.join(format!("{name}{suffix}.png"));
+                match st.write_png(frame, scale, &path) {
+                    Ok(_) => written += 1,
+                    Err(why) => failed = Some(why),
+                }
+            }
+            st.export_status = Some(match failed {
+                // A partial export must not read as a full one: the failure
+                // wins the status line even when some frames landed.
+                Some(why) => format!("Export failed: {why}"),
+                None => format!(
+                    "Exported {written} frame{} \u{00B7} {}",
+                    if written == 1 { "" } else { "s" },
+                    folder
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                ),
+            });
+            st.edits += 1;
+        });
+    }
+}

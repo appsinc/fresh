@@ -24,6 +24,14 @@ pub(crate) fn items() -> Vec<MenuItem<State>> {
             .menu("File")
             .id("file.new")
             .key_equivalent(accel("mod+n")),
+        MenuItem::new("Export frames…", |s: &mut State, _: &mut Tx| {
+            if s.place == crate::Place::Editor {
+                s.open_export();
+            }
+        })
+        .menu("File")
+        .id("file.export")
+        .key_equivalent(accel("mod+shift+e")),
         MenuItem::new("Close file", |s: &mut State, _: &mut Tx| s.close_file())
             .menu("File")
             .id("file.close")

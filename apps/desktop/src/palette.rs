@@ -18,6 +18,8 @@ pub(crate) enum PaletteCommand {
     CopyJsx,
     /// The selection to a PNG on disk (D-34).
     ExportSelection,
+    /// Every frame on the page to a folder (D-56).
+    ExportFrames,
 }
 
 impl PaletteCommand {
@@ -26,6 +28,7 @@ impl PaletteCommand {
             Self::Edit(edit) => edit.label(),
             Self::CopyJsx => "Copy as JSX",
             Self::ExportSelection => "Export selection",
+            Self::ExportFrames => "Export frames…",
         }
     }
 
@@ -34,6 +37,7 @@ impl PaletteCommand {
         match self {
             Self::Edit(edit) => edit.chord(),
             Self::CopyJsx | Self::ExportSelection => "",
+            Self::ExportFrames => "⇧⌘E",
         }
     }
 }
@@ -73,6 +77,7 @@ impl State {
             .collect();
         out.push(PaletteCommand::CopyJsx);
         out.push(PaletteCommand::ExportSelection);
+        out.push(PaletteCommand::ExportFrames);
         if query.is_empty() {
             return out;
         }
@@ -92,6 +97,7 @@ impl State {
                 }
             }
             PaletteCommand::ExportSelection => self.export_selection(tx),
+            PaletteCommand::ExportFrames => self.open_export(),
         }
     }
 

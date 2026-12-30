@@ -327,3 +327,9 @@ pub(crate) fn scene_insert(s: &mut State) {
     crate::scenes::scene_live(s);
     s.open_insert();
 }
+
+/// D-56 — the export dialog over the live editor.
+pub(crate) fn scene_export(s: &mut State) {
+    crate::scenes::scene_live(s);
+    s.open_export();
+}

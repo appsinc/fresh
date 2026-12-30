@@ -189,6 +189,8 @@ struct State {
     palette_field: rune::TextEdit,
     /// D-55: whether quick insert is up. Shares the palette's field.
     insert_open: bool,
+    /// D-56: whether the export dialog is up.
+    export_open: bool,
     /// The landing, and the dashboard fetch, in flight.
     landing_rx: Option<std::sync::mpsc::Receiver<Result<api::Landing, api::ApiError>>>,
     workspace_rx: Option<std::sync::mpsc::Receiver<Result<api::Workspace, api::ApiError>>>,
@@ -487,6 +489,7 @@ impl Default for State {
             palette_open: false,
             palette_field: rune::TextEdit::default(),
             insert_open: false,
+            export_open: false,
             landing_rx: None,
             workspace_rx: None,
             trouble: None,
