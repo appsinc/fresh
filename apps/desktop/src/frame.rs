@@ -134,6 +134,21 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.last_sync = sync_now;
         changed = true;
     }
+    // D-47: a peer arrived, moved, left or expired — the repaint edge ops
+    // already have and presence did not, which left cursors frozen until
+    // something else caused a frame.
+    changed |= s.doc.take_presence_dirty();
+    // **An idle editor must keep announcing.** Rune stops polling an app at
+    // rest, which starved the heartbeat and expired this editor from every
+    // other screen within ten seconds of its person stopping. One timed
+    // wake per heartbeat while the room is live; the same cure the toasts
+    // needed, for the same reason.
+    if s.doc.status_label() != "offline" && s.place == crate::Place::Editor {
+        tx.wake_after(std::time::Duration::from_secs_f64(
+            sync::presence::HEARTBEAT,
+        ));
+    }
+
     // D-48: a followed editor's pointer pulls the viewport, one eased step
     // a frame. Live-state only — the tree does not change — but the canvas
     // must redraw, which `changed` buys.

@@ -206,6 +206,12 @@ impl<T: Transport + Reopen> Live<T> {
         self.announcer.following()
     }
 
+    /// Whether presence changed since the last ask — the repaint edge for
+    /// cursors and the avatar stack. Taking it clears it.
+    pub const fn take_presence_dirty(&mut self) -> bool {
+        self.link.take_presence_dirty()
+    }
+
     /// Who else is in the file.
     #[must_use]
     pub const fn peers(&self) -> &Presence {

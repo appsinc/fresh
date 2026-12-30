@@ -600,26 +600,67 @@ pub(crate) fn sign_in(provider: Provider) -> Result<Session, AuthError> {
 /// server rejects is **discarded**, not retried: a revoked session that keeps
 /// failing at launch is worse than one that asks you to sign in again.
 pub(crate) fn resume() -> Result<Option<Session>, AuthError> {
-    let Some(token) = platform::secret::load(ACCOUNT_REFRESH).map_err(local)? else {
-        return Ok(None);
+    // Two rounds, because two instances race this. Both read the same
+    // refresh token; the first to refresh rotates it, and the loser's
+    // attempt comes back as a server refusal. Deleting on that refusal —
+    // which the first version did — destroyed the token the winner had
+    // just stored, and the *next* launch of either instance hit the
+    // sign-in gate with a healthy session in the room next door. So a
+    // refusal re-reads the store: a token that changed under us is the
+    // race (retry with the new one), and only a token that is still the
+    // one that failed is a dead session.
+    let mut token = match platform::secret::load(ACCOUNT_REFRESH).map_err(local)? {
+        Some(token) => token,
+        None => return Ok(None),
     };
     let base = base_url();
     let client_id = registered_client(&base)?;
 
-    match refresh(&base, &client_id, &token) {
-        Ok(session) => {
-            // Rotated tokens must replace the stored one, or the next launch
-            // presents a token the server has already retired.
-            if let Some(rotated) = session.refresh_token.as_deref().filter(|r| *r != token) {
-                platform::secret::store(ACCOUNT_REFRESH, rotated).map_err(local)?;
+    for _ in 0..2 {
+        match refresh(&base, &client_id, &token) {
+            Ok(session) => {
+                // Rotated tokens must replace the stored one, or the next
+                // launch presents a token the server has already retired.
+                if let Some(rotated) = session.refresh_token.as_deref().filter(|r| *r != token) {
+                    platform::secret::store(ACCOUNT_REFRESH, rotated).map_err(local)?;
+                }
+                return Ok(Some(session));
             }
-            Ok(Some(session))
+            Err(AuthError::Server(_)) => {
+                match after_refusal(
+                    &token,
+                    platform::secret::load(ACCOUNT_REFRESH).map_err(local)?,
+                ) {
+                    Refusal::RetryWith(current) => token = current,
+                    Refusal::Dead => {
+                        let _ = platform::secret::delete(ACCOUNT_REFRESH);
+                        return Ok(None);
+                    }
+                }
+            }
+            Err(other) => return Err(other),
         }
-        Err(AuthError::Server(_)) => {
-            let _ = platform::secret::delete(ACCOUNT_REFRESH);
-            Ok(None)
-        }
-        Err(other) => Err(other),
+    }
+    Ok(None)
+}
+
+/// What a refresh refusal means, given what the store holds now.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// Another instance rotated the token between our read and our refresh:
+    /// the race, not a dead session. Try again with theirs.
+    RetryWith(String),
+    /// The stored token is the one that failed (or is gone): the session is
+    /// over, and keeping the corpse would present it on every launch.
+    Dead,
+}
+
+/// Decide what a server's refusal of `attempted` means. Pure, so the race
+/// the two-instance test found stays pinned without a keychain in the test.
+pub(crate) fn after_refusal(attempted: &str, stored: Option<String>) -> Refusal {
+    match stored {
+        Some(current) if current != attempted => Refusal::RetryWith(current),
+        _ => Refusal::Dead,
     }
 }
 
@@ -646,6 +687,21 @@ fn membership(value: &serde_json::Value) -> Option<Membership> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two instances race `resume`: both read one refresh token, the first
+    /// rotates it, the loser's refresh is refused. The refusal must read as
+    /// the race while the store holds a different token, and as a dead
+    /// session only when it holds the failed one — deleting on every
+    /// refusal is how the first version destroyed the winner's token.
+    #[test]
+    fn a_refusal_is_the_race_unless_the_store_agrees() {
+        assert_eq!(
+            after_refusal("r1", Some("r2".to_owned())),
+            Refusal::RetryWith("r2".to_owned()),
+        );
+        assert_eq!(after_refusal("r1", Some("r1".to_owned())), Refusal::Dead);
+        assert_eq!(after_refusal("r1", None), Refusal::Dead);
+    }
 
     #[test]
     fn a_verifier_and_its_challenge_are_not_the_same_value() {

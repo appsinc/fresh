@@ -222,3 +222,25 @@ fn reconnecting_announces_without_waiting_for_a_heartbeat() {
         "said hello straight away: {sent:?}"
     );
 }
+
+/// Presence has its own repaint edge: ops return from `receive` and repaint
+/// that way; peers do not, and a cursor that only moved when something else
+/// caused a frame looked frozen in the first built-app test.
+#[test]
+fn presence_marks_the_frame_dirty_once() {
+    let mut live = open();
+    assert!(!live.take_presence_dirty(), "clean until somebody arrives");
+    live.pump([docwire::ServerMessage::Presence {
+        peer: docwire::Peer {
+            actor: 9,
+            name: "Mira".into(),
+            cursor: Some(Cursor::new(10, 10)),
+            following: None,
+        },
+    }]);
+    assert!(live.take_presence_dirty(), "an arrival is a repaint");
+    assert!(!live.take_presence_dirty(), "taking it clears it");
+
+    live.pump([docwire::ServerMessage::PresenceLeft { actor: 9 }]);
+    assert!(live.take_presence_dirty(), "a leave is a repaint too");
+}
