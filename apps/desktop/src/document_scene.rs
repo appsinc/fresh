@@ -243,6 +243,17 @@ pub(crate) fn breakpoint_of(width: f32) -> usize {
     }
 }
 
+/// The overlap of two `[x0, y0, x1, y1]` rectangles. May come out empty
+/// (max <= min), which callers treat as "clipped away" rather than drawing.
+fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ]
+}
+
 /// The seeded document as a canvas scene, in the mode in force.
 ///
 /// The whole pipeline in one function: the document's class strings are
@@ -268,6 +279,13 @@ pub(crate) fn scene(
 
     let library = client::component::library(editor);
     let single = editor.selection().len() == 1;
+    // What each node passes down to its *content*, in canvas space. Parents
+    // come out of the solve before their children, so a child's answer is
+    // always one lookup. The clip is the parent's content clip intersected
+    // with its own box when it is `overflow-hidden` (`None` is unclipped);
+    // the opacity is the product of every `opacity-*` from the page down.
+    let mut inherited: std::collections::HashMap<NodeId, (Option<[f32; 4]>, f32)> =
+        std::collections::HashMap::new();
     for rect in client::layout::solve_with(
         editor,
         page,
@@ -276,6 +294,46 @@ pub(crate) fn scene(
         &library,
         &theme,
     ) {
+        // What this node is cut to and dimmed by: whatever its parent hands
+        // its content.
+        let (clip, outer_alpha) = editor
+            .document()
+            .placement(rect.node)
+            .and_then(|(parent, _)| inherited.get(&parent).copied())
+            .unwrap_or((None, 1.0));
+        let own = [
+            rect.x + INSET,
+            rect.y + INSET,
+            rect.x + INSET + rect.w,
+            rect.y + INSET + rect.h,
+        ];
+        let content_clip = if client::paint::clips_content_with(
+            editor,
+            rect.node,
+            rect.active,
+            &library,
+            &theme,
+        ) {
+            Some(clip.map_or(own, |outer| intersect(outer, own)))
+        } else {
+            clip
+        };
+        // **Group opacity, approximated by multiplication.** The node's own
+        // `opacity-*` multiplies into everything it draws and everything its
+        // subtree draws, which is CSS's answer for a subtree whose children
+        // do not overlap. Where they do overlap, CSS composites the group
+        // offscreen once and fades the *result*, while this double-blends the
+        // overlap. The exact answer needs offscreen compositing; until the
+        // renderer has layers, this is the approximation the fast path ships.
+        let alpha = outer_alpha
+            * client::paint::opacity_with(editor, rect.node, rect.active, &library, &theme);
+        inherited.insert(rect.node, (content_clip, alpha));
+        // A node whose clip has no area is entirely cut away, and so is
+        // everything under it: the shader's "no clip" encoding is the empty
+        // word, so an empty rect must never reach it.
+        if clip.is_some_and(|c| c[2] <= c[0] || c[3] <= c[1]) {
+            continue;
+        }
         let selected = editor.selection().contains(rect.node);
         // **The page gets an edge from the chrome, not from the artwork.**
         // `AGENTS.md` records this one: a dark page on a dark canvas is within
@@ -288,10 +346,14 @@ pub(crate) fn scene(
         // chrome edge outrank it, because both are the editor speaking; the
         // stroke is the document's.
         let stroke = client::paint::stroke_with(editor, rect.node, active, &library, &theme);
+        let fill = client::paint::fill_with(editor, rect.node, rect.active, &library, &theme);
         scene.push(Node {
             rect: [rect.x + INSET, rect.y + INSET, rect.w, rect.h],
-            radius: 4.0,
-            fill: client::paint::fill_with(editor, rect.node, rect.active, &library, &theme),
+            // The document's own corners (0004's `rounded-*` family), resolved
+            // the same way its fill is: through the classes in force and the
+            // file's own theme.
+            radii: client::radius::radii_with(editor, rect.node, rect.active, &library, &theme),
+            fill: [fill[0], fill[1], fill[2], fill[3] * alpha],
             // The selected node gets a ring, which is the only thing on the
             // canvas that follows the *editor* rather than the artwork.
             border_width: if selected {
@@ -301,18 +363,24 @@ pub(crate) fn scene(
             } else {
                 stroke.map_or(0.0, |(_, width)| width)
             },
+            // The opacity fades the document's own stroke and never the
+            // editor's: a selection ring on a faded node still has to read.
             border: if selected {
                 SELECTION_RING
             } else if edge {
                 chrome_line
             } else {
-                stroke.map_or(chrome_line, |(colour, _)| colour)
+                stroke.map_or(chrome_line, |(c, _)| [c[0], c[1], c[2], c[3] * alpha])
             },
+            clip,
             glyph: None,
         });
-        // The node's text, laid out along its own box.
+        // The node's text, laid out along its own box. Cut by the node's own
+        // content clip rather than the inherited one: text is this node's
+        // content, so its own `overflow-hidden` applies to it.
         if let Some(run) = client::layout::text_of(editor, rect.node, rect.active, &library, &theme)
         {
+            let ink = client::paint::text_colour(editor, rect.node, rect.active, &library, &theme);
             glyphs(
                 &mut scene,
                 atlas,
@@ -320,7 +388,8 @@ pub(crate) fn scene(
                 rect.x + INSET,
                 rect.y + INSET,
                 rect.w,
-                client::paint::text_colour(editor, rect.node, rect.active, &library, &theme),
+                [ink[0], ink[1], ink[2], ink[3] * alpha],
+                content_clip,
             );
         }
         // **Handles on one selection only.** Eight grips around each of five
@@ -334,7 +403,7 @@ pub(crate) fn scene(
     if let Some((x, y, w, h)) = overlay.marquee {
         scene.push(Node {
             rect: [x, y, w, h],
-            radius: 0.0,
+            radii: [0.0; 4],
             // A wash rather than a fill: the marquee has to be visible over
             // artwork without hiding what it is about to catch.
             fill: [
@@ -345,6 +414,7 @@ pub(crate) fn scene(
             ],
             border_width: 1.0,
             border: SELECTION_RING,
+            clip: None,
             glyph: None,
         });
     }
@@ -363,10 +433,11 @@ pub(crate) fn scene(
     if let Some((x, y, w, h)) = overlay.insertion {
         scene.push(Node {
             rect: [x, y, w, h],
-            radius: h.min(w) / 2.0,
+            radii: [h.min(w) / 2.0; 4],
             fill: SELECTION_RING,
             border_width: 0.0,
             border: SELECTION_RING,
+            clip: None,
             glyph: None,
         });
     }
@@ -468,10 +539,11 @@ const GUIDE: f32 = 1.0;
 fn guide(rect: [f32; 4]) -> Node {
     Node {
         rect,
-        radius: 0.0,
+        radii: [0.0; 4],
         fill: SNAP_GUIDE,
         border_width: 0.0,
         border: SNAP_GUIDE,
+        clip: None,
         glyph: None,
     }
 }
@@ -489,7 +561,13 @@ pub(crate) fn glyphs(
     y: f32,
     width: f32,
     fill: [f32; 4],
+    clip: Option<[f32; 4]>,
 ) {
+    // An empty clip means the text is entirely cut away; it must not reach the
+    // GPU, whose "no clip" encoding an empty word would collide with.
+    if clip.is_some_and(|c| c[2] <= c[0] || c[3] <= c[1]) {
+        return;
+    }
     let Some(font) = typeset::face_of(run.face) else {
         return;
     };
@@ -519,10 +597,11 @@ pub(crate) fn glyphs(
                     placed.size[0],
                     placed.size[1],
                 ],
-                radius: 0.0,
+                radii: [0.0; 4],
                 fill,
                 border_width: 0.0,
                 border: [0.0; 4],
+                clip,
                 glyph: Some(placed.uv),
             });
         }
@@ -598,10 +677,11 @@ fn handles(scene: &mut Scene, x: f32, y: f32, w: f32, h: f32) {
             rect: [cx - half, cy - half, HANDLE, HANDLE],
             // Barely rounded: a square handle on a rounded ring looks like a
             // mistake, and a round one reads as a rotation grip.
-            radius: 1.5,
+            radii: [1.5; 4],
             fill: HANDLE_FILL,
             border_width: 1.0,
             border: SELECTION_RING,
+            clip: None,
             glyph: None,
         });
     }
@@ -627,107 +707,6 @@ const SELECTION_RING: [f32; 4] = [0.145, 0.388, 0.922, 1.0];
 /// designs is that colour.
 const SNAP_GUIDE: [f32; 4] = [0.914, 0.118, 0.388, 1.0];
 
-/// A width and height snapped to the edges around them, with the guides to
-/// draw for whichever snapped.
-///
-/// **What snapping means in an auto-layout document.** D-033 gives a node no
-/// free position, so there is nothing to snap a *move* to: the position is the
-/// order. What a person is actually trying to line up is a *size* -- this card
-/// as wide as that one, this panel filling its parent's content box -- so that
-/// is what snaps. The candidates are the siblings' edges and the parent's own
-/// content box, which are the only edges on screen that mean anything.
-///
-/// The tolerance arrives in canvas units, so the caller divides a screen
-/// distance by the zoom: a snap that got harder to hit as you zoomed out would
-/// be a snap nobody could rely on.
-#[must_use]
-pub(crate) fn snap_size(
-    editor: &Editor,
-    page: NodeId,
-    active: Active,
-    node: NodeId,
-    size: (f32, f32),
-    grip: Grip,
-    tolerance: f32,
-) -> Snapped {
-    let (w, h) = size;
-    let boxes = rects(editor, page, active);
-    let Some(own) = boxes.iter().find(|rect| rect.node == node).copied() else {
-        return Snapped::none(w, h);
-    };
-    let Some((parent, _)) = editor.document().placement(node) else {
-        return Snapped::none(w, h);
-    };
-
-    // Every edge worth lining up with: each sibling's two, and the parent's
-    // content box, which is where its padding ends.
-    let mut vertical = Vec::new();
-    let mut horizontal = Vec::new();
-    if let Some(frame) = boxes.iter().find(|rect| rect.node == parent) {
-        vertical.extend([frame.x, frame.x + frame.w]);
-        horizontal.extend([frame.y, frame.y + frame.h]);
-    }
-    for sibling in editor.children(parent) {
-        if sibling == node {
-            continue;
-        }
-        if let Some(rect) = boxes.iter().find(|r| r.node == sibling) {
-            vertical.extend([rect.x, rect.x + rect.w]);
-            horizontal.extend([rect.y, rect.y + rect.h]);
-        }
-    }
-
-    // The edge a resize moves is the trailing one: this shell writes `w` and
-    // `h`, and auto layout decides where the node starts.
-    let snap = |edge: f32, candidates: &[f32]| -> Option<f32> {
-        candidates
-            .iter()
-            .copied()
-            .filter(|candidate| (candidate - edge).abs() <= tolerance)
-            .min_by(|a, b| {
-                (a - edge)
-                    .abs()
-                    .partial_cmp(&(b - edge).abs())
-                    .unwrap_or(core::cmp::Ordering::Equal)
-            })
-    };
-    // **Only the axes the grip moves.** An edge handle changes one side, and
-    // a guide for the side that is standing still is a line pointing at
-    // something the drag is not doing.
-    let right = (grip.x != 0).then(|| snap(own.x + w, &vertical)).flatten();
-    let bottom = (grip.y != 0)
-        .then(|| snap(own.y + h, &horizontal))
-        .flatten();
-    Snapped {
-        w: right.map_or(w, |edge| (edge - own.x).max(1.0)),
-        h: bottom.map_or(h, |edge| (edge - own.y).max(1.0)),
-        guide_x: right,
-        guide_y: bottom,
-    }
-}
-
-/// What [`snap_size`] decided.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Snapped {
-    pub w: f32,
-    pub h: f32,
-    /// Where to draw the vertical guide, in document space, when the width
-    /// snapped.
-    pub guide_x: Option<f32>,
-    /// And the horizontal one, when the height did.
-    pub guide_y: Option<f32>,
-}
-
-impl Snapped {
-    const fn none(w: f32, h: f32) -> Self {
-        Self {
-            w,
-            h,
-            guide_x: None,
-            guide_y: None,
-        }
-    }
-}
-
-/// How close an edge has to come, on screen, before it snaps.
-pub(crate) const SNAP_REACH: f32 = 6.0;
+/// A resize's snapping moved to `snap.rs` at the 800-line cap; the names stay
+/// reachable here so geometry keeps one import path.
+pub(crate) use crate::snap::{SNAP_REACH, snap_size};

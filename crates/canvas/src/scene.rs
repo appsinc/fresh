@@ -29,13 +29,23 @@ use crate::view::{Placement, View};
 pub struct Node {
     /// `[x, y, w, h]` in canvas space.
     pub rect: [f32; 4],
-    /// Uniform corner radius in canvas units.
-    pub radius: f32,
+    /// Corner radii in canvas units: top-left, top-right, bottom-right,
+    /// bottom-left. The same order CSS's `border-radius` shorthand and
+    /// rune-paint's own shader read, and the order `canvas.wgsl`'s quadrant
+    /// select depends on.
+    pub radii: [f32; 4],
     /// Straight (non-premultiplied) RGBA, 0..=1.
     pub fill: [f32; 4],
     /// Border width in canvas units. Zero draws no border.
     pub border_width: f32,
     pub border: [f32; 4],
+    /// The rectangle this node is cut to, `[x0, y0, x1, y1]` in canvas space,
+    /// when an `overflow-hidden` ancestor clips it. `None` draws unclipped.
+    ///
+    /// **Never an empty rectangle.** The flatten skips a node whose clip has
+    /// no area rather than emitting one, because the GPU word encodes "no
+    /// clip" as all zeroes and an empty rect would collide with it.
+    pub clip: Option<[f32; 4]>,
     /// An atlas rectangle, `[u0, v0, u1, v1]`, when this node is a glyph.
     ///
     /// **`None` is a rounded rect, which is what almost everything is.** A
@@ -60,14 +70,15 @@ impl Node {
 
     /// This node as a Rune instance.
     ///
-    /// Only the words our shader reads are filled. `uv`, `clip` and `fade` stay
-    /// zero: a layer record may leave them zero, and writing a fade word we do
-    /// not understand would be worse than leaving it blank.
+    /// Only the words our shader reads are filled. `fade` stays zero: a layer
+    /// record may leave it zero, and writing a fade word we do not understand
+    /// would be worse than leaving it blank. `clip` all-zero is the ABI's own
+    /// "no clip", which is why an unclipped node writes exactly that.
     #[must_use]
     pub fn instance(&self) -> Instance {
         Instance {
             rect: self.rect,
-            radii: [self.radius; 4],
+            radii: self.radii,
             fill: self.fill,
             border: self.border,
             // border width, kind, shadow sigma, glyph coverage exponent
@@ -82,7 +93,7 @@ impl Node {
                 0.0,
             ],
             uv: self.glyph.unwrap_or([0.0; 4]),
-            clip: [0.0; 4],
+            clip: self.clip.unwrap_or([0.0; 4]),
             fade: [0; 4],
         }
     }
@@ -170,10 +181,11 @@ mod tests {
     fn node(x: f32, y: f32) -> Node {
         Node {
             rect: [x, y, 10.0, 10.0],
-            radius: 2.0,
+            radii: [2.0; 4],
             fill: [1.0, 0.0, 0.0, 1.0],
             border_width: 1.0,
             border: [0.0, 0.0, 0.0, 1.0],
+            clip: None,
             glyph: None,
         }
     }
@@ -190,12 +202,32 @@ mod tests {
         let i = node(1.0, 2.0).instance();
         assert_eq!(i.rect, [1.0, 2.0, 10.0, 10.0]);
         assert_eq!(i.radii, [2.0; 4]);
+        // Per-corner radii reach the GPU word unreordered: the shader's
+        // quadrant select depends on this order, so a swap here would round
+        // the wrong corner and nothing but a render would say so.
+        let uneven = Node {
+            radii: [1.0, 2.0, 3.0, 4.0],
+            ..node(0.0, 0.0)
+        };
+        assert_eq!(uneven.instance().radii, [1.0, 2.0, 3.0, 4.0]);
         assert_eq!(i.params[0], 1.0, "border width");
         assert_eq!(i.uv, [0.0; 4], "uv is not ours yet");
         assert_eq!(
             i.fade, [0; 4],
             "never write a fade word we do not understand"
         );
+    }
+
+    /// The clip word: all zeroes is the ABI's "no clip", and a clipped node
+    /// writes its rectangle through unchanged.
+    #[test]
+    fn the_clip_word_is_zero_until_a_node_is_clipped() {
+        assert_eq!(node(0.0, 0.0).instance().clip, [0.0; 4]);
+        let clipped = Node {
+            clip: Some([1.0, 2.0, 30.0, 40.0]),
+            ..node(0.0, 0.0)
+        };
+        assert_eq!(clipped.instance().clip, [1.0, 2.0, 30.0, 40.0]);
     }
 
     #[test]
@@ -267,10 +299,11 @@ mod glyph_tests {
     fn glyph_node() -> Node {
         Node {
             rect: [10.0, 20.0, 8.0, 12.0],
-            radius: 0.0,
+            radii: [0.0; 4],
             fill: [0.1, 0.1, 0.1, 1.0],
             border_width: 0.0,
             border: [0.0; 4],
+            clip: None,
             glyph: Some([0.25, 0.5, 0.3, 0.6]),
         }
     }
@@ -292,6 +325,7 @@ mod glyph_tests {
     #[test]
     fn a_rect_instance_is_unchanged() {
         let i = Node {
+            clip: None,
             glyph: None,
             ..glyph_node()
         }

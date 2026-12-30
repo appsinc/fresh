@@ -395,6 +395,10 @@ mod canvas_tests;
 mod drag_tests;
 
 #[cfg(test)]
+#[path = "paint_tests.rs"]
+mod paint_tests;
+
+#[cfg(test)]
 #[path = "palette_tests.rs"]
 mod palette_tests;
 

@@ -99,10 +99,11 @@ pub fn scene_of(count: usize) -> Scene {
         let (x, y) = ((i % side) as f32, (i / side) as f32);
         scene.push(Node {
             rect: [x * 180.0, y * 120.0, 160.0, 100.0],
-            radius: 8.0,
+            radii: [8.0; 4],
             fill: [0.09, 0.09, 0.11, 1.0],
             border_width: 1.0,
             border: [0.2, 0.2, 0.24, 1.0],
+            clip: None,
             glyph: None,
         });
     }

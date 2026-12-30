@@ -283,3 +283,67 @@ fn text_renders_and_keeps_rendering_the_same_way() {
         );
     }
 }
+
+/// A half-opacity fill blends in linear light: `#2563EB` at `opacity-50` over
+/// white reaches the target as **#BDC6F5**.
+///
+/// **The expected bytes are computed, not eyeballed**, through the same exact
+/// piecewise sRGB transform the shader uses, so the de-gamma class of bug
+/// (D-065) cannot hide in a blend the way it hid in a flat fill. No browser
+/// in this one, and deliberately: the target is `Rgba8UnormSrgb`, so the
+/// hardware blends in linear light, while a browser composites on the encoded
+/// values and lands at #92B1F5. That divergence is a real, recorded limit of
+/// the exact path's translucency today; what this test pins is that our half
+/// of it never drifts silently.
+#[test]
+fn a_half_opacity_fill_blends_in_linear_light_to_bdc6f5() {
+    let gpu = offscreen::gpu().expect("a GPU");
+
+    let mut half = scene::Case {
+        name: "opacity",
+        width: 64,
+        height: 64,
+        background: 0xFFFFFF,
+        rects: vec![scene::Rect::solid(0.0, 0.0, 64.0, 64.0, 0x2563EB)],
+    }
+    .scene();
+    for node in half.nodes_mut() {
+        node.fill[3] = 0.5;
+    }
+
+    let image =
+        offscreen::render(&gpu, &half, 64, 64, scene::srgb_to_rgba(0xFFFFFF)).expect("render");
+    let [r, g, b, _] = image.at(32, 32);
+
+    // 0.5 * linear(channel) + 0.5 * linear(white), re-encoded.
+    let srgb_to_linear = |c: f64| {
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let linear_to_srgb = |c: f64| {
+        if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }
+    };
+    let expect = |byte: u32| {
+        let blended = 0.5 * srgb_to_linear(f64::from(byte) / 255.0) + 0.5;
+        (linear_to_srgb(blended) * 255.0).round() as i32
+    };
+    let want = [expect(0x25), expect(0x63), expect(0xEB)];
+    assert_eq!(want, [0xBD, 0xC6, 0xF5], "the arithmetic says #BDC6F5");
+
+    // One step of slack for the GPU's own float rounding; a colour-space bug
+    // is tens of steps.
+    for (got, want) in [r, g, b].into_iter().zip(want) {
+        assert!(
+            (i32::from(got) - want).abs() <= 1,
+            "a #2563EB fill at half opacity over white must blend to #BDC6F5; \
+             got #{r:02X}{g:02X}{b:02X}",
+        );
+    }
+}
