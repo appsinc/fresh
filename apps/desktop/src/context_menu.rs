@@ -46,23 +46,42 @@ pub(crate) fn layer_secondary(s: &mut State, node: crdt::NodeId, e: &PointerEven
     layer_menu(e.window(), tx);
 }
 
-/// D-58's five rows, on the current selection.
+/// D-58's menu, as the artboard groups it: edit verbs, the component
+/// verbs, the copies, then lock and hide. What the artboard draws and the
+/// product does not do yet — wrap in auto layout, z-order, the copy-as
+/// formats beyond JSX — is absent rather than dead (D-088).
 fn layer_menu(at: rune::PointerPress, tx: &mut Tx) {
     let chord = |text: &str| {
         text.parse::<rune::Shortcut>()
             .expect("a chord the table holds")
     };
     let menu = PopupMenu::new()
-        .item(PopupItem::new("copy-jsx", "Copy as JSX"))
+        .item(PopupItem::new("copy", "Copy").key_equivalent(chord("mod+c")))
+        .item(PopupItem::new("paste", "Paste").key_equivalent(chord("mod+v")))
         .item(PopupItem::new("duplicate", "Duplicate").key_equivalent(chord("mod+d")))
-        .item(PopupItem::new("rename", "Rename").key_equivalent(chord("mod+r")))
+        .item(PopupItem::new("delete", "Delete"))
         .separator()
+        .item(PopupItem::new("component", "Create component").key_equivalent(chord("mod+alt+k")))
+        .item(PopupItem::new("detach", "Detach instance"))
+        .item(PopupItem::new("reset", "Reset overrides"))
+        .separator()
+        .item(PopupItem::new("copy-jsx", "Copy as JSX"))
+        .item(PopupItem::new("copy-class", "Copy class string"))
+        .separator()
+        .item(PopupItem::new("rename", "Rename").key_equivalent(chord("mod+r")))
         .item(PopupItem::new("lock", "Lock"))
-        .item(PopupItem::new("delete", "Delete").destructive(true));
+        .item(PopupItem::new("hide", "Hide"));
     tx.popup_menu(menu, at, |st: &mut State, picked, tx| {
         match picked {
-            Some("copy-jsx") => st.copy_jsx(tx),
+            Some("copy") => crate::input::run_edit(st, crate::keys::Edit::Copy),
+            Some("paste") => st.paste(),
             Some("duplicate") => st.duplicate_selection(),
+            Some("delete") => st.delete_selection(),
+            Some("component") => crate::input::run_edit(st, crate::keys::Edit::MakeComponent),
+            Some("detach") => st.detach_selection(),
+            Some("reset") => st.reset_overrides(),
+            Some("copy-jsx") => st.copy_jsx(tx),
+            Some("copy-class") => st.copy_class_string(tx),
             Some("rename") => {
                 if let Some(node) = st.doc.editor.selection().key() {
                     st.begin_rename(node);
@@ -73,7 +92,11 @@ fn layer_menu(at: rune::PointerPress, tx: &mut Tx) {
                     st.toggle_locked(node);
                 }
             }
-            Some("delete") => st.delete_selection(),
+            Some("hide") => {
+                if let Some(node) = st.doc.editor.selection().key() {
+                    st.toggle_hidden(node);
+                }
+            }
             _ => return,
         }
         st.edits += 1;
@@ -90,10 +113,10 @@ fn canvas_menu(at: rune::PointerPress, tx: &mut Tx) {
     let menu = PopupMenu::new()
         .item(PopupItem::new("paste", "Paste here").key_equivalent(chord("mod+v")))
         .separator()
-        .item(PopupItem::new("frame", "Add frame"))
-        .item(PopupItem::new("text", "Add text"))
+        .item(PopupItem::new("frame", "Add frame").key_equivalent(chord("f")))
+        .item(PopupItem::new("text", "Add text").key_equivalent(chord("t")))
         .separator()
-        .item(PopupItem::new("fit", "Zoom to fit"));
+        .item(PopupItem::new("fit", "Zoom to fit").key_equivalent(chord("shift+1")));
     tx.popup_menu(menu, at, |st: &mut State, picked, _| {
         match picked {
             Some("paste") => st.paste(),
@@ -104,4 +127,22 @@ fn canvas_menu(at: rune::PointerPress, tx: &mut Tx) {
         }
         st.edits += 1;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every chord the two menus print must parse, or the menu panics the
+    /// first time somebody right-clicks. The strings live here because the
+    /// builders take a live `Tx`.
+    #[test]
+    fn every_menu_chord_parses() {
+        for chord in [
+            "mod+c", "mod+v", "mod+d", "mod+alt+k", "mod+r", "f", "t", "shift+1",
+        ] {
+            assert!(
+                chord.parse::<rune::Shortcut>().is_ok(),
+                "{chord} does not parse",
+            );
+        }
+    }
 }

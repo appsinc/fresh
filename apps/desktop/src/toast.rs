@@ -96,6 +96,29 @@ impl State {
         (self.toasts.len() != before, !self.toasts.is_empty())
     }
 
+    /// The selection's resolved class string onto the clipboard — D-58's
+    /// "Copy class string", the serialisation an agent or a teammate can
+    /// paste into code.
+    pub(crate) fn copy_class_string(&mut self, tx: &mut rune::Tx) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let library = client::component::library(&self.doc.editor);
+        let theme = crate::document::theme(&self.doc.editor);
+        let class = client::component::classes(&self.doc.editor, node, &library, &theme);
+        if class.is_empty() {
+            self.toast(Tone::Caution, "Nothing to copy", "This layer has no classes.");
+            return;
+        }
+        tx.copy(class.clone());
+        self.copied = Some(("class".to_owned(), self.clock));
+        self.toast(
+            Tone::Accent,
+            "Copied class string",
+            class.chars().take(60).collect::<String>(),
+        );
+    }
+
     /// The selection's source onto the system clipboard, with the toast the
     /// artboard gives it. One seam for the three surfaces that offer it —
     /// the inspector button, the palette and the context menu.
