@@ -27,6 +27,15 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
     use client::tree;
 
     let rows = tree::rows(&s.doc.editor);
+
+    // **A number mid-entry owns the keyboard.** Typing into the focused
+    // field is a mode: digits begin it, every expression character extends
+    // it, Enter evaluates and writes, Escape abandons. While it is open no
+    // bare letter below may fire, or `4*2` would arm the text tool twice.
+    if let Some(handled) = field_entry_key(s, key) {
+        return Some(handled);
+    }
+
     match key {
         Key::Down | Key::Up => {
             let delta = if matches!(key, Key::Down) { 1 } else { -1 };
@@ -40,6 +49,9 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
         // the focused row is the smallest thing that is still *the* inspector
         // driving the document rather than a demo beside it.
         Key::Tab => {
+            // A value mid-entry commits before the focus moves, the way
+            // every inspector a designer knows treats Tab.
+            commit_field_entry(s);
             s.field = (s.field + 1) % focus_len(s);
             Some(Handled::Commit)
         }
@@ -101,6 +113,82 @@ pub(crate) fn live_key(s: &mut State, key: &Key) -> Option<Handled> {
         }
         _ => None,
     }
+}
+
+/// The focused field's number entry, when the key belongs to it.
+///
+/// Returns `None` for any key the entry does not claim, so everything else
+/// falls through to the bindings below exactly as before.
+fn field_entry_key(s: &mut State, key: &Key) -> Option<Handled> {
+    let numeric_focused = matches!(
+        focused(s),
+        Some(Focus::Layout(field)) if field.numeric()
+    );
+    let open = s.field_entry.is_some();
+
+    match key {
+        Key::Text(c) if c.len() == 1 => {
+            let ch = c.chars().next()?;
+            let starts = ch.is_ascii_digit() || ch == '.';
+            let extends = starts || matches!(ch, '+' | '-' | '*' | '/' | '(' | ')');
+            // Digits begin an entry on a numeric field; operators only
+            // extend one already open, so bare `-` stays the zoom key and
+            // `/` stays free.
+            if numeric_focused && (open && extends || !open && starts) {
+                s.field_entry.get_or_insert_with(String::new).push(ch);
+                s.edits += 1;
+                return Some(Handled::Commit);
+            }
+            None
+        }
+        Key::Backspace if open => {
+            if let Some(entry) = s.field_entry.as_mut() {
+                entry.pop();
+                if entry.is_empty() {
+                    s.field_entry = None;
+                }
+            }
+            s.edits += 1;
+            Some(Handled::Commit)
+        }
+        Key::Enter if open => {
+            commit_field_entry(s);
+            Some(Handled::Commit)
+        }
+        Key::Escape if open => {
+            s.field_entry = None;
+            s.edits += 1;
+            Some(Handled::Commit)
+        }
+        _ => None,
+    }
+}
+
+/// Evaluate and write whatever is mid-entry; a non-expression writes
+/// nothing and the entry is simply dropped, the way an unparseable paste is.
+fn commit_field_entry(s: &mut State) {
+    let Some(entry) = s.field_entry.take() else {
+        return;
+    };
+    let Some(value) = crate::inspector::eval(&entry) else {
+        s.edits += 1;
+        return;
+    };
+    let Some(Focus::Layout(field)) = focused(s) else {
+        return;
+    };
+    let Some(node) = s.doc.editor.selection().key() else {
+        return;
+    };
+    let theme = crate::document::theme(&s.doc.editor);
+    let Some(change) = field.set_to(&s.doc.editor, node, value, &theme) else {
+        return;
+    };
+    let command = client::layout::change(&s.doc.editor, node, change, &theme);
+    if let Ok(applied) = s.doc.run(command) {
+        s.agent.record(&applied.ops);
+    }
+    s.edits += 1;
 }
 
 /// The live editor, under the same caption strip as the gallery.
@@ -229,6 +317,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
                 Vec::new()
             },
             inspector_code: s.inspector_code,
+            field_entry: s.field_entry.clone(),
             comments_panel: s
                 .comments_open
                 .then(|| crate::screens::comments::sidebar(s, p)),

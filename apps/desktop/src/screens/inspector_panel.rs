@@ -60,6 +60,7 @@ pub(super) fn live_inspector_renaming(
         false,
         1,
         None,
+        None,
     )
 }
 
@@ -80,6 +81,7 @@ pub(super) fn live_inspector_full(
     code_open: bool,
     export_scale: u8,
     presence: Option<El>,
+    entry: Option<&str>,
 ) -> El {
     let Some(node) = editor.selection().key() else {
         return page_inspector(p, editor, active, zoom, presence);
@@ -145,7 +147,7 @@ pub(super) fn live_inspector_full(
             ),
             p,
         ),
-        auto_layout_group(p, editor, node, active, field, offset),
+        auto_layout_group(p, editor, node, active, field, offset, entry),
         inspector_rule("r-al", p),
         prop_header("ap-h", "Appearance", None, p),
         appearance_group(p, &value_of("Opacity"), &value_of("Radius")),
@@ -555,10 +557,27 @@ fn auto_layout_group(
     active: doc::Active,
     field: usize,
     offset: usize,
+    entry: Option<&str>,
 ) -> El {
     use ui::control::{Lead, NumField, num_field};
     let rows = crate::document::layout_fields(editor, node, active);
+    let focused_now = |index: usize| index + offset == field;
     let get = |label: &str| {
+        // A number mid-entry is what the focused field shows: the person is
+        // typing a value, and reading back the old one would hide the keys
+        // landing. The caret is the trailing underscore the mono font gives
+        // for free.
+        let index = match label {
+            "Direction" => 0,
+            "Gap" => 1,
+            "Padding" => 2,
+            "Align" => 3,
+            "Width" => 4,
+            _ => 5,
+        };
+        if let (Some(entry), true) = (entry, focused_now(index)) {
+            return format!("{entry}_");
+        }
         rows.iter()
             .find(|(l, _)| *l == label)
             .map_or_else(String::new, |(_, v)| v.clone())

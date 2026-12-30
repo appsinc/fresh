@@ -69,9 +69,7 @@ use sync::NativeSocket;
 use ui::c;
 use ui::tokens::{Palette, space};
 
-/// One headless capture: a scene name and the state it puts the app in.
-type Scene = (&'static str, fn(&mut State));
-
+pub(crate) use scenes::Scene;
 pub(crate) use session::Place;
 
 /// The shell's state.
@@ -156,10 +154,13 @@ struct State {
     place: Place,
     /// D-36: the interaction state the canvas previews.
     preview: doc::resolve::Preview,
+    /// What is being typed into the focused inspector field, when a number
+    /// is mid-entry. `None` is the resting state the nudge keys live in.
+    field_entry: Option<String>,
     /// D-54: whether the command palette is up, and what is typed in it.
     palette_open: bool,
     palette_field: rune::TextEdit,
-    /// The lit row's flattened index, and the query it was lit under :
+    /// The lit row's flattened index, and the query it was lit under:
     /// typing re-arms the first match.
     palette_index: usize,
     palette_last_query: String,
@@ -499,6 +500,7 @@ impl Default for State {
             preview: doc::resolve::Preview::default(),
             palette_open: false,
             palette_field: rune::TextEdit::default(),
+            field_entry: None,
             palette_index: 0,
             palette_last_query: String::new(),
             insert_open: false,

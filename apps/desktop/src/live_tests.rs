@@ -694,3 +694,78 @@ fn the_sheet_lists_what_is_really_bound() {
         );
     }
 }
+
+/// Typing a number into a focused field writes it; an expression evaluates;
+/// Escape abandons; Tab commits before moving (D-16's fields, Phase A).
+#[test]
+fn typed_numbers_land_in_the_focused_field() {
+    use rune::Key;
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+
+    // Walk focus to Gap: variants come first on the seed's instance
+    // selection, so pick a plain frame instead.
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    s.field = 0;
+    for _ in 0..crate::inspector::focus_rows(&s.doc.editor).len() {
+        if matches!(
+            crate::inspector::focus_rows(&s.doc.editor).get(s.field),
+            Some(crate::inspector::Focus::Layout(
+                crate::inspector::Field::Gap
+            ))
+        ) {
+            break;
+        }
+        crate::navigate(&mut s, &Key::Tab);
+    }
+
+    // "4*8" then Enter: 32 lands in the class.
+    for ch in ["4", "*", "8"] {
+        crate::navigate(&mut s, &Key::Text(ch.into()));
+    }
+    assert_eq!(s.field_entry.as_deref(), Some("4*8"));
+    crate::navigate(&mut s, &Key::Enter);
+    assert!(s.field_entry.is_none());
+    let theme = crate::document::theme(&s.doc.editor);
+    let layout = client::layout::layout_of_with(
+        &s.doc.editor,
+        frame,
+        doc::layout::Axis::Row,
+        doc::Active::light(),
+        &client::component::library(&s.doc.editor),
+        &theme,
+    );
+    assert_eq!(layout.gap.0, 32.0, "4*8 evaluated and wrote gap-8");
+
+    // Escape abandons without writing.
+    crate::navigate(&mut s, &Key::Text("9".into()));
+    crate::navigate(&mut s, &Key::Escape);
+    assert!(s.field_entry.is_none());
+    let layout = client::layout::layout_of_with(
+        &s.doc.editor,
+        frame,
+        doc::layout::Axis::Row,
+        doc::Active::light(),
+        &client::component::library(&s.doc.editor),
+        &theme,
+    );
+    assert_eq!(layout.gap.0, 32.0, "escape wrote nothing");
+
+    // Tab commits the entry, then moves focus.
+    let before = s.field;
+    crate::navigate(&mut s, &Key::Text("6".into()));
+    crate::navigate(&mut s, &Key::Tab);
+    assert!(s.field_entry.is_none());
+    assert_ne!(s.field, before, "tab moved on after committing");
+    let layout = client::layout::layout_of_with(
+        &s.doc.editor,
+        frame,
+        doc::layout::Axis::Row,
+        doc::Active::light(),
+        &client::component::library(&s.doc.editor),
+        &theme,
+    );
+    assert_eq!(layout.gap.0, 6.0);
+}

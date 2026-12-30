@@ -12,6 +12,9 @@
 use rune::Key;
 
 use crate::State;
+
+/// One headless capture: a scene name and the state it puts the app in.
+pub(crate) type Scene = (&'static str, fn(&mut State));
 use crate::inspector::{Field, Focus, focus_rows};
 
 /// Scene setup: the live editor as it opens.
@@ -427,7 +430,7 @@ pub(crate) fn scene_file(s: &mut State) {
 // the index of them.
 // ---------------------------------------------------------------------------
 
-use crate::{Scene, show_canvas};
+use crate::show_canvas;
 
 /// Expands `(index, key)` into a dark and a light scene per screen.
 ///

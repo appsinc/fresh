@@ -96,7 +96,7 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
                 .px(space::S6)
                 .gap(11.0)
                 .child(icon(&ui::icon::SEARCH, 15.0).color(c(p.text_faint)))
-                // Bare text on the card, as the artboard draws the query :
+                // Bare text on the card, as the artboard draws the query:
                 // the card itself is the field's box.
                 .child(
                     row().key("palette-shell").grow(1.0).center_y().child(
