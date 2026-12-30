@@ -211,7 +211,13 @@ pub(super) fn left_rail_with(v: &Rail<'_>, theme_body: Vec<El>, search_body: Vec
             })
             // **Double-click renames**, which is where every tree in every
             // editor puts it.
-            .on_double_press(move |st: &mut crate::State| st.rename_visible(i)),
+            .on_double_press(move |st: &mut crate::State| st.rename_visible(i))
+            // **Right-click is D-58's menu**, on the row the pointer is over.
+            .on_secondary_press_local(
+                move |st: &mut crate::State, e: rune::PointerEvent, tx: &mut rune::Tx| {
+                    crate::context_menu::layer_secondary(st, target, &e, tx);
+                },
+            ),
         );
     }
 

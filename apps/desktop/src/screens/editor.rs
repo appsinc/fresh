@@ -424,6 +424,12 @@ pub(super) fn live_canvas(p: Palette, dock: El, states: Option<El>, empty: bool)
                     tx.live_only();
                 })
                 .on_press(|st: &mut crate::State| st.press_canvas())
+                // **Right-click: D-57 over nothing, D-58 over a node.**
+                .on_secondary_press_local(
+                    |st: &mut crate::State, e: rune::PointerEvent, tx: &mut rune::Tx| {
+                        crate::context_menu::canvas_secondary(st, &e, tx);
+                    },
+                )
                 // Shift adds to the selection rather than replacing it, which
                 // is the one chord every tool binds the same way.
                 .on_press_with(rune::Mods::SHIFT, |st: &mut crate::State| {

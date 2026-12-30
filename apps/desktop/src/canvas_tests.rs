@@ -748,3 +748,38 @@ fn the_jsx_panel_shows_the_selection_source() {
         "no selection, no source",
     );
 }
+
+/// D-57/D-58: the right-click routes by what is under the pointer — a node
+/// gets the layer menu, empty canvas gets the canvas menu.
+#[test]
+fn a_right_click_routes_by_what_it_lands_on() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    let rects = crate::document_scene::rects(&s.doc.editor, page, s.active());
+    let own = rects.iter().find(|r| r.node == frame).expect("solved");
+
+    // A point inside the frame, back through the viewport transform. The
+    // canvas draws the document inset from its own origin, so the probe
+    // rides the same offset the hit test applies.
+    let inset = crate::document_scene::INSET;
+    let inside = (
+        (own.x + inset + 4.0 - s.view.pan[0]) * s.view.zoom,
+        (own.y + inset + 4.0 - s.view.pan[1]) * s.view.zoom,
+    );
+    assert!(
+        crate::context_menu::target_at(&s, inside.0, inside.1).is_some(),
+        "over a node, the layer menu",
+    );
+    // Far outside every rect: the canvas menu.
+    let outside = (
+        (own.x + own.w + 4000.0 - s.view.pan[0]) * s.view.zoom,
+        (own.y - s.view.pan[1]) * s.view.zoom,
+    );
+    assert_eq!(
+        crate::context_menu::target_at(&s, outside.0, outside.1),
+        None,
+        "over nothing, the canvas menu",
+    );
+}

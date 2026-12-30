@@ -17,6 +17,7 @@ mod breakpoint;
 mod canvas_host;
 #[path = "canvas_view.rs"]
 mod canvas_view;
+mod context_menu;
 mod document;
 mod document_scene;
 mod edit;
