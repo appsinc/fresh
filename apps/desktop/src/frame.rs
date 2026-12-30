@@ -134,6 +134,11 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.last_sync = sync_now;
         changed = true;
     }
+    // D-48: a followed editor's pointer pulls the viewport, one eased step
+    // a frame. Live-state only — the tree does not change — but the canvas
+    // must redraw, which `changed` buys.
+    changed |= s.follow_viewport();
+
     let (expired, _) = s.tick_toasts(now);
     changed |= expired;
     // **A toast's countdown needs a wake the frame loop will not give it.**

@@ -50,6 +50,11 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
     // viewport change, so it never commits.
     if s.canvas {
         let step = 64.0;
+        // A deliberate viewport key breaks a follow (D-48): the canvas must
+        // never fight the person holding it.
+        if matches!(key, Key::Right | Key::Left | Key::Down | Key::Up) {
+            s.break_follow();
+        }
         match key {
             Key::Right => s.view.pan[0] += step,
             Key::Left => s.view.pan[0] -= step,

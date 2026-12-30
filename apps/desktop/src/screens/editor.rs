@@ -415,12 +415,18 @@ pub(super) fn live_canvas(p: Palette, dock: El, states: Option<El>, empty: bool)
                 // **`live_only`, because this runs on every mouse move.**
                 // Committing here would rebuild the whole element tree sixty
                 // times a second to store two floats nothing draws.
+                // Where the canvas sits in the window, so a peer's
+                // document-space cursor can be put back into points (D-47).
+                .on_layout(|st: &mut crate::State, rect| st.doc.measured(rect))
                 .on_pointer_move_local(|st: &mut crate::State, e: rune::PointerEvent, tx| {
                     st.pointer = Some((e.x, e.y));
                     // The event carries the element's own size, which is the
                     // only exact source for it: the view function never sees a
                     // layout result.
                     st.canvas_slot = (e.w, e.h);
+                    // Everyone else learns where this pointer is. The
+                    // announcer throttles; the per-move cost is arithmetic.
+                    st.announce_pointer(e.x, e.y);
                     tx.live_only();
                 })
                 .on_press(|st: &mut crate::State| st.press_canvas())
@@ -547,6 +553,9 @@ pub(crate) struct Live<'a> {
     pub typography: Vec<El>,
     /// D-37's JSX section, prebuilt for the reason Typography is.
     pub jsx: Vec<El>,
+    /// D-47's avatar stack, prebuilt: who else is in the file, or `None`
+    /// while alone.
+    pub presence: Option<El>,
     /// D-36's state switcher, prebuilt by the caller. `None` while the page
     /// has no interaction variant to preview: a switcher over a document
     /// with no states is five chips that all draw the same picture.
@@ -582,6 +591,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         export_scale,
         states,
         jsx,
+        presence,
     } = v;
     col()
         .key("live")
@@ -655,6 +665,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
                     typography,
                     jsx,
                     export_scale,
+                    presence,
                 )),
         )
         .child(ui::chrome::status_bar_with(p, status, {

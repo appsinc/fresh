@@ -58,6 +58,7 @@ pub(super) fn live_inspector_renaming(
         Vec::new(),
         Vec::new(),
         1,
+        None,
     )
 }
 
@@ -76,9 +77,10 @@ pub(super) fn live_inspector_full(
     typography: Vec<El>,
     jsx: Vec<El>,
     export_scale: u8,
+    presence: Option<El>,
 ) -> El {
     let Some(node) = editor.selection().key() else {
-        return page_inspector(p, editor, active, zoom);
+        return page_inspector(p, editor, active, zoom, presence);
     };
     let name = editor
         .document()
@@ -110,7 +112,7 @@ pub(super) fn live_inspector_full(
     };
 
     let mut sections = vec![
-        inspector_top(p, zoom),
+        inspector_top(p, zoom, presence),
         node_header(
             p,
             &name,
@@ -193,9 +195,15 @@ pub(super) fn live_inspector_full(
 /// then shows the *page's* own properties, because with nothing selected the
 /// page is what you are looking at. A panel that went blank would make the
 /// most common state in the editor the one that tells you least.
-fn page_inspector(p: Palette, editor: &Editor, active: doc::Active, zoom: f32) -> El {
+fn page_inspector(
+    p: Palette,
+    editor: &Editor,
+    active: doc::Active,
+    zoom: f32,
+    presence: Option<El>,
+) -> El {
     let mut sections = vec![
-        inspector_top(p, zoom),
+        inspector_top(p, zoom, presence),
         col()
             .key("none")
             .w_full()
@@ -237,8 +245,8 @@ fn inspector_rule(key: &str, p: Palette) -> El {
     el().key(key).w_full().h(1.0).fill(c(p.line))
 }
 
-/// The inspector's top bar: the zoom, Share, and the link.
-fn inspector_top(p: Palette, zoom: f32) -> El {
+/// The inspector's top bar: the zoom, who else is here, Share, and the link.
+fn inspector_top(p: Palette, zoom: f32, presence: Option<El>) -> El {
     row()
         .key("ins-top")
         .w_full()
@@ -246,6 +254,10 @@ fn inspector_top(p: Palette, zoom: f32) -> El {
         .center_y()
         .gap(space::S4)
         .px(space::S5)
+        // D-47's avatar stack, present only when somebody else is — the
+        // top bar is tight enough that an empty strip would still spend
+        // the gap.
+        .children(presence)
         .child(
             row()
                 .key("zoom")

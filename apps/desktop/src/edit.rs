@@ -486,6 +486,8 @@ impl State {
     pub(crate) fn drag_by(&mut self, dx: f32, dy: f32) {
         match self.drag {
             Some(Drag::Pan { from }) => {
+                // A hand on the canvas outranks a follow (D-48).
+                self.break_follow();
                 self.view.pan = [from[0] - dx / self.view.zoom, from[1] - dy / self.view.zoom];
             }
             Some(Drag::Marquee { from }) => {

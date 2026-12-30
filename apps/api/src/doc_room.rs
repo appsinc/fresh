@@ -23,6 +23,17 @@ use worker::*;
 
 /// Where the op log lives in DO storage.
 const LOG_KEY: &str = "ops";
+
+/// What rides on each socket across hibernation: the actor the room
+/// assigned, and the presence the peer last announced — kept here rather
+/// than in memory because memory does not survive hibernation, and rather
+/// than in storage because presence must never be persisted (D-071).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Attachment {
+    actor: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peer: Option<docwire::Peer>,
+}
 /// The next actor id to hand out.
 const ACTOR_KEY: &str = "next-actor";
 
@@ -64,7 +75,7 @@ impl DurableObject for DocRoom {
         // actor is attached to the socket rather than held in memory, because
         // memory does not survive hibernation and the actor must.
         self.state.accept_web_socket(&server);
-        server.serialize_attachment(actor)?;
+        server.serialize_attachment(Attachment { actor, peer: None })?;
 
         let _ = req;
         Response::from_websocket(pair.client)
@@ -86,7 +97,25 @@ impl DurableObject for DocRoom {
             );
         };
 
-        let actor: u32 = ws.deserialize_attachment()?.unwrap_or(0);
+        // Sockets opened before this deploy carry a bare actor id; reading
+        // them as the old shape instead of dropping them to actor 0 is what
+        // lets a deploy land under an open editor without corrupting its
+        // writes' attribution.
+        let attachment: Attachment = ws
+            .deserialize_attachment::<Attachment>()
+            .ok()
+            .flatten()
+            .or_else(|| {
+                ws.deserialize_attachment::<u32>()
+                    .ok()
+                    .flatten()
+                    .map(|actor| Attachment { actor, peer: None })
+            })
+            .unwrap_or(Attachment {
+                actor: 0,
+                peer: None,
+            });
+        let actor = attachment.actor;
 
         let incoming: ClientMessage = match serde_json::from_str(&text) {
             Ok(message) => message,
@@ -104,7 +133,23 @@ impl DurableObject for DocRoom {
             ClientMessage::Mcp { request } => self.mcp(&ws, actor, &request).await,
             ClientMessage::Sync => {
                 let log = self.load_log().await?;
-                send(&ws, &ServerMessage::Snapshot { ops: log })
+                send(&ws, &ServerMessage::Snapshot { ops: log })?;
+                // The document, then who is already in it — the same order
+                // `sync::Room` answers in. A newcomer that learned about
+                // peers only when they next moved would open to an empty
+                // room that filled in as people happened to twitch.
+                for other in self.state.get_websockets() {
+                    let Ok(Some(theirs)) = other.deserialize_attachment::<Attachment>() else {
+                        continue;
+                    };
+                    if theirs.actor == actor {
+                        continue;
+                    }
+                    if let Some(peer) = theirs.peer {
+                        send(&ws, &ServerMessage::Presence { peer })?;
+                    }
+                }
+                Ok(())
             }
             ClientMessage::Ops { ops } => self.apply(&ws, actor, ops).await,
             // **Presence is not implemented here yet, deliberately.**
@@ -117,25 +162,56 @@ impl DurableObject for DocRoom {
             // another track, so the feature is theirs to write, not path C's
             // to take.
             //
-            // **Dropped rather than refused.** An `Error` reply would put the
-            // editor's status strip into `conflict` and leave it there, which
-            // reports a broken document for a missing feature. Presence is
-            // lossy by design, so silence is the one response that degrades
-            // honestly: nobody sees cursors, which is exactly true.
-            //
-            // Nothing reaches `LOG_KEY` from here, and nothing ever should —
-            // see D-071 and the note to path A in `docs/handoff.md`.
-            ClientMessage::Presence { .. } => Ok(()),
+            // **Nothing reaches `LOG_KEY` from here, and nothing ever
+            // should** (D-071): presence is ephemeral and lossy, so it lives
+            // on the socket's attachment — which survives hibernation the way
+            // the actor does — and goes to everyone except the sender, who is
+            // already drawing their own pointer.
+            ClientMessage::Presence {
+                name,
+                cursor,
+                following,
+            } => {
+                let peer = docwire::Peer {
+                    // The connection's actor, never the message's: an editor
+                    // that could name its own actor could put another
+                    // editor's name and colour on its cursor.
+                    actor,
+                    name,
+                    cursor,
+                    following,
+                };
+                ws.serialize_attachment(Attachment {
+                    actor,
+                    peer: Some(peer.clone()),
+                })?;
+                self.tell_others(actor, &ServerMessage::Presence { peer })
+            }
         }
     }
 
     async fn websocket_close(
         &self,
-        _ws: WebSocket,
+        ws: WebSocket,
         _code: usize,
         _reason: String,
         _clean: bool,
     ) -> Result<()> {
+        // The cursor goes at once rather than waiting out the client-side
+        // expiry, which is the difference between a tool that feels alive
+        // and one that feels laggy. A peer who never announced was never
+        // drawn, and telling the room about them would be noise.
+        let Ok(Some(attachment)) = ws.deserialize_attachment::<Attachment>() else {
+            return Ok(());
+        };
+        if attachment.peer.is_some() {
+            self.tell_others(
+                attachment.actor,
+                &ServerMessage::PresenceLeft {
+                    actor: attachment.actor,
+                },
+            )?;
+        }
         Ok(())
     }
 }
@@ -243,6 +319,26 @@ impl DocRoom {
             .map_err(|e| Error::RustError(e.to_string()))?;
         for peer in self.state.get_websockets() {
             let _ = peer.send_with_str(&payload);
+        }
+        Ok(())
+    }
+
+    /// Send one message to every socket except `actor`'s own.
+    ///
+    /// Presence is never echoed: an editor draws every cursor it is told
+    /// about, so its own would be a second cursor chasing the real one.
+    fn tell_others(&self, actor: u32, message: &ServerMessage) -> Result<()> {
+        let payload =
+            serde_json::to_string(message).map_err(|e| Error::RustError(e.to_string()))?;
+        for peer in self.state.get_websockets() {
+            let theirs = peer
+                .deserialize_attachment::<Attachment>()
+                .ok()
+                .flatten()
+                .map_or(0, |a| a.actor);
+            if theirs != actor {
+                let _ = peer.send_with_str(&payload);
+            }
         }
         Ok(())
     }

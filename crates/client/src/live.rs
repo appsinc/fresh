@@ -188,6 +188,24 @@ impl<T: Transport + Reopen> Live<T> {
         self.announcer.point(cursor);
     }
 
+    /// This editor's own pointer, as last given to [`Live::point`].
+    #[must_use]
+    pub const fn cursor(&self) -> Option<Cursor> {
+        self.announcer.cursor()
+    }
+
+    /// Follow another editor, or stop (D-48). Travels with the next
+    /// announcement, so the followed editor can show who is watching.
+    pub const fn follow(&mut self, actor: Option<u32>) {
+        self.announcer.follow(actor);
+    }
+
+    /// Who this editor is following, if anyone.
+    #[must_use]
+    pub const fn following(&self) -> Option<u32> {
+        self.announcer.following()
+    }
+
     /// Who else is in the file.
     #[must_use]
     pub const fn peers(&self) -> &Presence {

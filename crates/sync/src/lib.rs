@@ -28,6 +28,7 @@ pub mod transport;
 pub mod workspace;
 
 pub use client::{LOCAL_ACTOR, Status, SyncClient};
+pub use docwire::{Cursor, Peer, ServerMessage};
 pub use link::{Link, OPTIMISTIC_ACTOR};
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{NativeSocket, NativeWake};

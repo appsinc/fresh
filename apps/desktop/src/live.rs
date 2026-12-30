@@ -224,6 +224,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             find: s.find_open.then(|| s.find_field.clone()),
             states: crate::breakpoint::state_switcher(s, p),
             jsx: crate::screens::jsx_panel::section(s, p),
+            presence: crate::presence::top_bar(s, p),
             typography: screens::typography_panel::section(s, p),
             export_scale: s.export_scale,
         }))
@@ -233,6 +234,8 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
         .children(crate::screens::palette::overlay(s, p))
         .children(crate::screens::export_dialog::overlay(s, p))
         .children(crate::screens::toasts::overlay(s, p))
+        .children(crate::presence::cursors(s, p))
+        .children(crate::presence::follow_pill(s, p))
         // **Over the editor, the way it goes over the dashboard.** `⌘/` is
         // meant to answer "what was that key" at any moment; a reference that
         // only one of the product's two surfaces can show is one half of the
@@ -292,6 +295,10 @@ mod palette_tests;
 #[cfg(test)]
 #[path = "toast_tests.rs"]
 mod toast_tests;
+
+#[cfg(test)]
+#[path = "presence_tests.rs"]
+mod presence_tests;
 
 #[cfg(test)]
 #[path = "picker_tests.rs"]
