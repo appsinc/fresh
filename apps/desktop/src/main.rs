@@ -51,6 +51,7 @@ mod session;
 mod settings;
 mod share;
 mod signin;
+mod snap;
 mod splash;
 mod team;
 mod theme;

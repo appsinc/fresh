@@ -191,3 +191,61 @@ fn a_subtree_clipped_to_nothing_is_skipped() {
         "its subtree's clip is empty, so nothing is emitted for it",
     );
 }
+
+/// Nested `opacity-*` classes multiply down the subtree, and the editor's own
+/// chrome does not fade with them.
+#[test]
+fn nested_opacities_multiply_down_the_subtree() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let outer = add(
+        &mut s,
+        frame,
+        "flex flex-col w-[100px] h-[100px] bg-ink opacity-50",
+    );
+    let inner = add(&mut s, outer, "w-[50px] h-[50px] bg-ink opacity-50");
+    let plain = add(&mut s, inner, "w-[20px] h-[20px] bg-ink");
+
+    let scene = scene_of(&mut s);
+    let fill_alpha = |node| node_of(&scene, &s, node).expect("drawn").fill[3];
+    assert_eq!(fill_alpha(outer), 0.5, "the node's own opacity");
+    assert_eq!(
+        fill_alpha(inner),
+        0.25,
+        "its parent's 0.5 times its own 0.5"
+    );
+    assert_eq!(
+        fill_alpha(plain),
+        0.25,
+        "a child with no opacity class inherits the product unchanged",
+    );
+}
+
+/// `opacity-100` is the identity, exactly like no class at all.
+#[test]
+fn opacity_100_is_identity() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(&mut s, frame, "w-[40px] h-[40px] bg-ink opacity-100");
+
+    let scene = scene_of(&mut s);
+    assert_eq!(node_of(&scene, &s, node).expect("drawn").fill[3], 1.0);
+}
+
+/// The selection ring stays at full alpha on a faded node: the ring is the
+/// editor speaking, and chrome that fades with the artwork stops reading.
+#[test]
+fn the_selection_ring_does_not_fade_with_the_node() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(&mut s, frame, "w-[40px] h-[40px] bg-ink opacity-50");
+    s.doc.editor.selection_mut().select(node);
+
+    let scene = scene_of(&mut s);
+    let drawn = node_of(&scene, &s, node).expect("drawn");
+    assert_eq!(drawn.fill[3], 0.5, "the fill fades");
+    assert_eq!(drawn.border[3], 1.0, "the ring does not");
+}

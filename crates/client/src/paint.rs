@@ -194,6 +194,49 @@ pub fn clips_content_with(
     ))
 }
 
+/// A node's own opacity, 0..=1, from its `opacity-*` class. 1 is the absence.
+///
+/// `opacity-50` is the scale (a bounded integer over 100); `opacity-[37%]`
+/// and `opacity-[0.37]` are the two arbitrary spellings CSS itself accepts.
+/// Clamped because CSS clamps: an `opacity-[1.5]` is 1, not a brightener.
+#[must_use]
+pub fn opacity(classes: &ClassList) -> f32 {
+    classes
+        .accepted()
+        .iter()
+        .filter_map(|class| class.utility.strip_prefix("opacity-"))
+        // Last wins, same as the fill above.
+        .next_back()
+        .and_then(opacity_value)
+        .unwrap_or(1.0)
+}
+
+/// [`opacity`], from a node in the mode in force.
+#[must_use]
+pub fn opacity_with(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> f32 {
+    opacity(&crate::layout::classes_with(
+        editor, node, active, library, theme,
+    ))
+}
+
+fn opacity_value(value: &str) -> Option<f32> {
+    let fraction = if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+        match inner.strip_suffix('%') {
+            Some(percent) => percent.trim().parse::<f32>().ok()? / 100.0,
+            None => inner.trim().parse::<f32>().ok()?,
+        }
+    } else {
+        value.parse::<f32>().ok()? / 100.0
+    };
+    Some(fraction.clamp(0.0, 1.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,6 +244,28 @@ mod tests {
     fn classes(input: &str) -> ClassList {
         let (list, _) = doc::class::parse(input, &Theme::default());
         list
+    }
+
+    #[test]
+    fn opacity_reads_the_scale_and_both_arbitrary_spellings() {
+        assert_eq!(opacity(&classes("opacity-0")), 0.0);
+        assert_eq!(opacity(&classes("opacity-35")), 0.35);
+        assert_eq!(opacity(&classes("flex opacity-50")), 0.5);
+        assert_eq!(opacity(&classes("opacity-100")), 1.0);
+        assert_eq!(opacity(&classes("opacity-[37%]")), 0.37);
+        assert_eq!(opacity(&classes("opacity-[0.37]")), 0.37);
+    }
+
+    #[test]
+    fn no_opacity_class_is_fully_opaque() {
+        assert_eq!(opacity(&classes("flex w-full")), 1.0);
+        assert_eq!(opacity(&classes("")), 1.0);
+    }
+
+    #[test]
+    fn opacity_clamps_the_way_css_does() {
+        assert_eq!(opacity(&classes("opacity-[1.5]")), 1.0);
+        assert_eq!(opacity(&classes("opacity-[150%]")), 1.0);
     }
 
     #[test]

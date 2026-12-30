@@ -16,7 +16,7 @@ pub struct Rect {
     pub y: f32,
     pub w: f32,
     pub h: f32,
-    /// Corner radii: top-left, top-right, bottom-right, bottom-left — the
+    /// Corner radii: top-left, top-right, bottom-right, bottom-left, the
     /// order CSS's shorthand and `canvas::Node::radii` share.
     pub radii: [f32; 4],
     /// sRGB, as a designer writes it.
