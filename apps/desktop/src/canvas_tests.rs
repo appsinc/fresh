@@ -291,49 +291,6 @@ fn the_text_tool_makes_a_text_layer_with_something_in_it() {
     );
 }
 
-/// Every inspector field that reads a layout value can change it.
-///
-/// **The defect this guards is a panel that renders and does nothing.** The
-/// whole inspector was a read-only view of real values: it looked like six
-/// controls and was six labels, and clicking any of them did nothing at all.
-/// This drives each field the way a press does and asserts the document moved.
-#[test]
-fn every_layout_field_changes_the_document_when_pressed() {
-    use crate::inspector::Field;
-
-    for field in Field::ALL {
-        let mut s = State::default();
-        crate::scenes::scene_live(&mut s);
-        // A frame, so there is an auto layout to change.
-        let node = client::tree::rows(&s.doc.editor)
-            .into_iter()
-            .find(|r| r.kind == client::tree::Kind::Frame && r.depth > 0)
-            .expect("a frame in the seed");
-        s.doc.editor.selection_mut().select(node.node);
-
-        let before = s
-            .doc
-            .editor
-            .document()
-            .get(node.node, client::layout::CLASS)
-            .unwrap_or_default()
-            .to_owned();
-        s.step_layout(*field, true);
-        let after = s
-            .doc
-            .editor
-            .document()
-            .get(node.node, client::layout::CLASS)
-            .unwrap_or_default()
-            .to_owned();
-
-        assert_ne!(
-            before, after,
-            "pressing {field:?} left the class string untouched",
-        );
-    }
-}
-
 /// Pressing a theme swatch changes that variable, not another one.
 #[test]
 fn a_theme_swatch_changes_its_own_token() {

@@ -138,3 +138,87 @@ fn appearance_edits_write_the_classes() {
         "37 is the arbitrary form: {classes}",
     );
 }
+
+/// Every inspector field that reads a layout value can change it.
+///
+/// **The defect this guards is a panel that renders and does nothing.** The
+/// whole inspector was a read-only view of real values: it looked like six
+/// controls and was six labels, and clicking any of them did nothing at all.
+/// This drives each field the way a press does and asserts the document moved.
+#[test]
+fn every_layout_field_changes_the_document_when_pressed() {
+    use crate::State;
+    use crate::inspector::Field;
+
+    for field in Field::ALL {
+        let mut s = State::default();
+        crate::scenes::scene_live(&mut s);
+        // A frame, so there is an auto layout to change.
+        let node = client::tree::rows(&s.doc.editor)
+            .into_iter()
+            .find(|r| r.kind == client::tree::Kind::Frame && r.depth > 0)
+            .expect("a frame in the seed");
+        s.doc.editor.selection_mut().select(node.node);
+
+        let before = s
+            .doc
+            .editor
+            .document()
+            .get(node.node, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned();
+        s.step_layout(*field, true);
+        let after = s
+            .doc
+            .editor
+            .document()
+            .get(node.node, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned();
+
+        // X and Y are the artboard's one disabled pair on a flow child:
+        // the position belongs to the parent until the node is absolute.
+        if matches!(
+            field,
+            crate::inspector::Field::X | crate::inspector::Field::Y
+        ) {
+            assert_eq!(
+                before, after,
+                "{field:?} must refuse a flow child, the greyed state D-29 draws",
+            );
+            continue;
+        }
+        assert_ne!(
+            before, after,
+            "pressing {field:?} left the class string untouched",
+        );
+    }
+
+    // And the same pair works the moment the node is absolute.
+    {
+        let mut s = State::default();
+        crate::scenes::scene_live(&mut s);
+        let node = client::tree::rows(&s.doc.editor)
+            .into_iter()
+            .find(|r| r.kind == client::tree::Kind::Frame && r.depth > 0)
+            .expect("a frame in the seed");
+        s.doc.editor.selection_mut().select(node.node);
+        s.toggle_absolute();
+        let before = s
+            .doc
+            .editor
+            .document()
+            .get(node.node, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned();
+        s.step_layout(crate::inspector::Field::X, true);
+        let after = s
+            .doc
+            .editor
+            .document()
+            .get(node.node, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned();
+        assert_ne!(before, after, "X moves an absolute node");
+    }
+}

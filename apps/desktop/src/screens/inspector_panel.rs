@@ -114,14 +114,6 @@ pub(super) fn live_inspector_full(
         .filter(|f| matches!(f, crate::inspector::Focus::Variant(_)))
         .count();
 
-    let props: Vec<(&str, &str, String)> = crate::document::inspector_fields(editor, node);
-    let value_of = |label: &str| {
-        props
-            .iter()
-            .find(|(_, l, _)| *l == label)
-            .map_or_else(|| crate::document::EMPTY.to_owned(), |(_, _, v)| v.clone())
-    };
-
     let mut sections = vec![
         inspector_top(p, zoom, presence),
         inspect_code_tabs(p, false),
@@ -136,7 +128,7 @@ pub(super) fn live_inspector_full(
         ),
         align_row(p),
         prop_header("pos-h", "Position", None, p),
-        position_group(p, &value_of("X"), &value_of("Y")),
+        position_group(p, editor, node, field, offset, entry),
         inspector_rule("r-pos", p),
         prop_header(
             "al-h",
@@ -459,8 +451,23 @@ fn align_row(p: Palette) -> El {
 /// in the subset is auto layout (D-033), so a child's position is its parent's
 /// to decide; a field that accepted a number here would be a control whose
 /// value the next layout pass silently discards.
-fn position_group(p: Palette, x: &str, y: &str) -> El {
+fn position_group(
+    p: Palette,
+    editor: &Editor,
+    node: crdt::NodeId,
+    field: usize,
+    offset: usize,
+    entry: Option<&str>,
+) -> El {
     use ui::control::{Lead, NumField, icon_cell, num_field};
+    let info = crate::position::info(editor, node);
+    let focused_now = |index: usize| index + offset == field;
+    let shown = |index: usize, value: &str| match (entry, focused_now(index)) {
+        (Some(entry), true) => format!("{entry}_"),
+        _ => value.to_owned(),
+    };
+    let x = shown(8, &info.x);
+    let y = shown(9, &info.y);
     ui::chrome::prop_group(
         "pos",
         vec![
@@ -468,24 +475,30 @@ fn position_group(p: Palette, x: &str, y: &str) -> El {
                 .key("xy")
                 .w_full()
                 .gap(space::S3)
-                .child(num_field(
+                .child(stepper(
                     "f-x",
                     &NumField {
                         lead: Lead::Letter("X"),
-                        value: x,
-                        disabled: true,
+                        value: &x,
+                        // The artboard's greyed pair: a flow child's place
+                        // belongs to its parent until Absolute is on.
+                        disabled: !info.editable,
+                        focused: focused_now(8),
                         ..NumField::default()
                     },
+                    Field::X,
                     p,
                 ))
-                .child(num_field(
+                .child(stepper(
                     "f-y",
                     &NumField {
                         lead: Lead::Letter("Y"),
-                        value: y,
-                        disabled: true,
+                        value: &y,
+                        disabled: !info.editable,
+                        focused: focused_now(9),
                         ..NumField::default()
                     },
+                    Field::Y,
                     p,
                 )),
             row()
@@ -707,8 +720,49 @@ fn auto_layout_group(
                     Field::Height,
                     p,
                 )),
+            {
+                let info = crate::position::info(editor, node);
+                check_row("f-abs", "Absolute position", info.absolute, p)
+                    .on_press(|st: &mut crate::State| st.toggle_absolute())
+            },
+            {
+                let clipped = crate::position::info(editor, node).clipped;
+                check_row("f-clip", "Clip content", clipped, p)
+                    .on_press(|st: &mut crate::State| st.toggle_clip())
+            },
         ],
     )
+}
+
+/// D-29's checkbox rows: the 14px tick and its label, one press target.
+fn check_row(key: &'static str, label: &'static str, on: bool, p: Palette) -> El {
+    let mut tick = row()
+        .key("tick")
+        .center()
+        .size(14.0, 14.0)
+        .radius(3.0)
+        .border(1.0, if on { c(p.accent) } else { c(p.line_strong) });
+    if on {
+        tick = tick
+            .fill(c(p.accent))
+            .child(rune::icon(&ui::icon::CONFIRM, 9.0).color(c(p.on_accent)));
+    }
+    row()
+        .key(key)
+        .role("checkbox")
+        .label(label)
+        .checked(on)
+        .focusable(true)
+        .w_full()
+        .h(26.0)
+        .center_y()
+        .gap(space::S4)
+        .child(tick)
+        .child(
+            text(label.to_owned())
+                .font(ui::control::body_style())
+                .color(c(p.text)),
+        )
 }
 
 /// What the 63 static screens pass for focus.

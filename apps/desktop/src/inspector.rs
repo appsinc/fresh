@@ -78,6 +78,8 @@ pub(crate) enum Field {
     Height,
     Opacity,
     Radius,
+    X,
+    Y,
 }
 
 impl Field {
@@ -90,6 +92,8 @@ impl Field {
         Self::Height,
         Self::Opacity,
         Self::Radius,
+        Self::X,
+        Self::Y,
     ];
 
     /// How far one press of `[` or `]` moves a length, in pixels.
@@ -112,6 +116,20 @@ impl Field {
     ) -> Option<client::layout::Change> {
         use client::layout::Change;
         use doc::layout::{Align, Axis, Dim};
+
+        // X and Y nudge an absolute node's insets; a flow child's position
+        // belongs to its parent and the keys answer nothing.
+        if matches!(self, Self::X | Self::Y) {
+            let info = crate::position::info(editor, node);
+            if !info.editable {
+                return None;
+            }
+            let step = if forward { Self::STEP } else { -Self::STEP };
+            return Some(match self {
+                Self::X => Change::InsetX(info.x.parse::<f32>().unwrap_or(0.0) + step),
+                _ => Change::InsetY(info.y.parse::<f32>().unwrap_or(0.0) + step),
+            });
+        }
 
         // Appearance applies to any node; only the layout fields below need
         // a flex container behind them.
@@ -171,7 +189,7 @@ impl Field {
             Self::Width => Change::Size(Dim::Width, size_step(layout.width, forward)),
             Self::Height => Change::Size(Dim::Height, size_step(layout.height, forward)),
             // Answered above, before the flex guard.
-            Self::Opacity | Self::Radius => return None,
+            Self::Opacity | Self::Radius | Self::X | Self::Y => return None,
         })
     }
 }
@@ -225,6 +243,17 @@ impl Field {
         use client::layout::Change;
         use doc::layout::{Dim, Sizing};
 
+        // Insets may be negative: a pinned badge hangs past its parent's
+        // corner on purpose. Everything after this clamps at zero.
+        if matches!(self, Self::X | Self::Y) {
+            if !crate::position::info(editor, node).editable {
+                return None;
+            }
+            return Some(match self {
+                Self::X => Change::InsetX(value),
+                _ => Change::InsetY(value),
+            });
+        }
         let value = value.max(0.0);
         if matches!(self, Self::Opacity | Self::Radius) {
             return Some(match self {
@@ -250,16 +279,15 @@ impl Field {
             Self::Padding => Change::Padding(value),
             Self::Width => Change::Size(Dim::Width, Sizing::Fixed(value)),
             Self::Height => Change::Size(Dim::Height, Sizing::Fixed(value)),
-            Self::Direction | Self::Align | Self::Opacity | Self::Radius => return None,
+            Self::Direction | Self::Align | Self::Opacity | Self::Radius | Self::X | Self::Y => {
+                return None;
+            }
         })
     }
 
     /// Whether typing a number into this field means anything.
     pub(crate) const fn numeric(self) -> bool {
-        matches!(
-            self,
-            Self::Gap | Self::Padding | Self::Width | Self::Height | Self::Opacity | Self::Radius
-        )
+        !matches!(self, Self::Direction | Self::Align)
     }
 }
 

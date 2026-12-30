@@ -479,6 +479,38 @@ fn token_for(value: f32, theme: &Theme) -> Option<String> {
         .map(ToString::to_string)
 }
 
+/// The class list with whole families removed: the clean spelling of
+/// "this property is back to its default".
+///
+/// `drop` names utilities exactly (`absolute`) or stems by trailing dash
+/// (`left-` takes `left-4` and `-left-4` both). Variant-carrying classes
+/// stay: `md:absolute` is another breakpoint's answer and removing the base
+/// must not eat it. Inert classes are untouched, as always (D-055).
+#[must_use]
+pub fn strip(classes: &ClassList, drop: &[&str]) -> ClassList {
+    let keep: Vec<Class> = classes
+        .accepted()
+        .iter()
+        .filter(|class| {
+            if !class.variants.is_empty() {
+                return true;
+            }
+            let utility = class.utility.strip_prefix('-').unwrap_or(&class.utility);
+            !drop.iter().any(|d| match d.strip_suffix('-') {
+                Some(stem) => {
+                    utility == stem
+                        || utility
+                            .strip_prefix(stem)
+                            .is_some_and(|rest| rest.starts_with('-'))
+                }
+                None => utility == *d,
+            })
+        })
+        .cloned()
+        .collect();
+    ClassList::from_parts(keep, classes.inert().to_vec())
+}
+
 /// The radius utility for a pixel value: a `--radius-*` token when one
 /// matches exactly, the arbitrary form otherwise. Zero is the absence of
 /// the class, not `rounded-[0px]`.

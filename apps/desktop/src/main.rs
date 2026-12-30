@@ -41,6 +41,7 @@ mod optimistic;
 mod pages;
 mod palette;
 mod picker;
+mod position;
 mod presence;
 mod rail;
 mod scenes;

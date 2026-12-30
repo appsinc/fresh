@@ -444,30 +444,6 @@ pub(crate) fn appearance_of(editor: &Editor, node: NodeId) -> (f32, f32) {
     (opacity, radius)
 }
 
-/// The other inspector rows: the ones that are genuinely properties.
-#[must_use]
-pub(crate) fn inspector_fields(
-    editor: &Editor,
-    node: NodeId,
-) -> Vec<(&'static str, &'static str, String)> {
-    const ROWS: &[(&str, &str)] = &[
-        ("prop:x", "X"),
-        ("prop:y", "Y"),
-        ("prop:opacity", "Opacity"),
-        ("prop:radius", "Radius"),
-    ];
-    ROWS.iter()
-        .map(|(key, label)| {
-            let value = editor
-                .document()
-                .get(node, key)
-                .unwrap_or(EMPTY)
-                .to_string();
-            (*key, *label, value)
-        })
-        .collect()
-}
-
 const fn direction_word(axis: Axis) -> &'static str {
     match axis {
         Axis::Row => "Horizontal",
@@ -672,24 +648,13 @@ mod tests {
     }
 
     #[test]
-    fn the_selected_node_carries_the_inspectors_properties() {
+    fn the_appearance_reader_resolves_the_classes_the_canvas_paints() {
+        // The panel reads resolved classes now, not node properties: the
+        // seed's selection carries real values the moment it has classes.
         let editor = seeded();
         let node = editor.selection().key().expect("a selection");
-        let fields = inspector_fields(&editor, node);
-        assert_eq!(fields.len(), 4);
-        assert!(
-            fields.iter().all(|(_, _, value)| value != EMPTY),
-            "every field the artboard shows must have a value: {fields:?}"
-        );
-    }
-
-    #[test]
-    fn a_node_without_properties_shows_a_placeholder_rather_than_blank() {
-        let editor = seeded();
-        let rows = tree::rows(&editor);
-        let plain = rows.iter().find(|r| r.label == "Nav").expect("Nav");
-        let fields = inspector_fields(&editor, plain.node);
-        assert!(fields.iter().all(|(_, _, value)| value == EMPTY));
+        let (opacity, _radius) = appearance_of(&editor, node);
+        assert_eq!(opacity, 100.0, "no opacity class means full");
     }
     #[test]
     fn the_seed_carries_its_own_theme_and_the_tree_does_not_show_it() {
