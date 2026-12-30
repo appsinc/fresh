@@ -28,6 +28,17 @@ pub(crate) fn items() -> Vec<MenuItem<State>> {
             .menu("File")
             .id("file.close")
             .key_equivalent(accel("mod+w")),
+        // D-54. A menu item because the native menu owns key equivalents:
+        // a chord that is also a menu key never reaches `on_key` in a real
+        // window, so the menu action is the only handler that fires there.
+        MenuItem::new("Command palette", |s: &mut State, _: &mut Tx| {
+            if s.place == crate::Place::Editor {
+                s.open_palette();
+            }
+        })
+        .menu("View")
+        .id("view.palette")
+        .key_equivalent(accel("mod+k")),
         MenuItem::new("Keyboard shortcuts", |s: &mut State, _: &mut Tx| {
             s.shortcuts_open = true
         })

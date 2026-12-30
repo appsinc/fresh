@@ -1,0 +1,105 @@
+//! D-54: the command palette — what it lists, what it runs, who owns ⌘K.
+
+use super::*;
+
+use crate::keys;
+use rune::{Key, KeyEvent, Mods};
+
+fn live() -> State {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    s
+}
+
+/// The rows are the menu tables, filtered by the query.
+#[test]
+fn the_query_narrows_the_table() {
+    let mut s = live();
+    s.open_palette();
+    let all = s.palette_commands().len();
+    assert!(all > keys::Edit::ALL.len(), "the two extras are in");
+
+    s.palette_field.text = "find".to_owned();
+    let hits = s.palette_commands();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].label(), "Find in file");
+
+    s.palette_field.text = "no such command".to_owned();
+    assert!(s.palette_commands().is_empty());
+}
+
+/// `⌘K` opens it, Escape closes it, and the chord that was on `⌘K`
+/// moved rather than collided.
+#[test]
+fn cmd_k_is_the_palette_and_make_component_moved() {
+    let mut s = live();
+    let k = KeyEvent {
+        key: Key::Command('k'),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    };
+    assert_eq!(crate::input::chords(&mut s, &k), Some(true));
+    assert!(s.palette_open, "cmd+K opens the palette");
+    assert_eq!(s.focus_field, Some("palette-shell"));
+
+    let esc = KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    };
+    assert_eq!(crate::input::chords(&mut s, &esc), Some(true));
+    assert!(!s.palette_open, "Escape closes it");
+
+    assert_eq!(
+        keys::editing(&KeyEvent {
+            key: Key::Command('k'),
+            mods: Mods {
+                cmd: true,
+                alt: true,
+                ..Mods::default()
+            },
+        }),
+        Some(keys::Edit::MakeComponent),
+        "make component answers alt+cmd+K now",
+    );
+}
+
+/// The first match runs: the palette is a faster menu, not a new command set.
+#[test]
+fn enter_runs_the_lit_row() {
+    let mut s = live();
+    s.open_palette();
+    s.palette_field.text = "find".to_owned();
+    let command = s.palette_commands()[0];
+    // `run_palette` needs a `Tx` only for the clipboard and the export
+    // dialog; `Find in file` takes the path every test can take.
+    assert_eq!(command.label(), "Find in file");
+    match command {
+        crate::palette::PaletteCommand::Edit(edit) => {
+            s.close_palette();
+            crate::input::run_edit(&mut s, edit);
+        }
+        _ => unreachable!(),
+    }
+    assert!(s.find_open, "the command ran");
+    assert!(!s.palette_open, "and the palette is away");
+}
+
+/// `⌘K Enter` must not undo anything: an empty query dismisses.
+#[test]
+fn enter_on_an_empty_query_runs_nothing() {
+    let mut s = live();
+    s.open_palette();
+    // The first table row is Undo; running it on bare Enter would quietly
+    // eat the last edit.
+    assert_eq!(s.palette_commands()[0].label(), "Undo");
+    assert_eq!(s.palette_enter_target(), None, "an empty query dismisses");
+
+    s.palette_field.text = "find".to_owned();
+    assert_eq!(
+        s.palette_enter_target().map(|c| c.label()),
+        Some("Find in file"),
+        "a typed query arms the lit row",
+    );
+}

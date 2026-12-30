@@ -315,3 +315,9 @@ pub(crate) fn scene_jsx(s: &mut State) {
     };
     s.doc.editor.selection_mut().select(frame);
 }
+
+/// D-54 — the palette up over the live editor.
+pub(crate) fn scene_palette(s: &mut State) {
+    crate::scenes::scene_live(s);
+    s.open_palette();
+}

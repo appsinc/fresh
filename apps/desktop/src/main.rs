@@ -37,6 +37,7 @@ mod menu_bar;
 mod menus;
 mod optimistic;
 mod pages;
+mod palette;
 mod picker;
 mod rail;
 mod scenes;
@@ -183,6 +184,9 @@ struct State {
     place: Place,
     /// D-36: the interaction state the canvas previews.
     preview: doc::resolve::Preview,
+    /// D-54: whether the command palette is up, and what is typed in it.
+    palette_open: bool,
+    palette_field: rune::TextEdit,
     /// The landing, and the dashboard fetch, in flight.
     landing_rx: Option<std::sync::mpsc::Receiver<Result<api::Landing, api::ApiError>>>,
     workspace_rx: Option<std::sync::mpsc::Receiver<Result<api::Workspace, api::ApiError>>>,
@@ -478,6 +482,8 @@ impl Default for State {
             project: None,
             place: Place::Editor,
             preview: doc::resolve::Preview::default(),
+            palette_open: false,
+            palette_field: rune::TextEdit::default(),
             landing_rx: None,
             workspace_rx: None,
             trouble: None,

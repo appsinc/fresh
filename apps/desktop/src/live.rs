@@ -227,6 +227,10 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             typography: screens::typography_panel::section(s, p),
             export_scale: s.export_scale,
         }))
+        // D-54, after the editor: a pinned overlay is positioned, not
+        // lifted — z-order is sibling order, and the first cut of this sat
+        // behind the editor and never showed.
+        .children(crate::screens::palette::overlay(s, p))
         // **Over the editor, the way it goes over the dashboard.** `⌘/` is
         // meant to answer "what was that key" at any moment; a reference that
         // only one of the product's two surfaces can show is one half of the
@@ -278,6 +282,10 @@ mod canvas_tests;
 #[cfg(test)]
 #[path = "drag_tests.rs"]
 mod drag_tests;
+
+#[cfg(test)]
+#[path = "palette_tests.rs"]
+mod palette_tests;
 
 #[cfg(test)]
 #[path = "picker_tests.rs"]

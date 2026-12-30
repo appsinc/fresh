@@ -25,6 +25,7 @@ pub(crate) mod inspector_panel;
 pub(crate) mod instance_panel;
 pub(crate) mod jsx_panel;
 pub(crate) mod paint_panel;
+pub(crate) mod palette;
 pub(crate) mod public;
 pub(crate) mod rail;
 pub(crate) mod search_panel;

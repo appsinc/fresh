@@ -36,7 +36,11 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
     // belongs to the field, and the branches below would otherwise read `d`
     // as "go to the dashboard" and `t` as "flip the theme" while somebody is
     // typing into it.
-    if s.picker.is_some() || s.renaming.is_some() || s.token_open.is_some() || s.find_field.focused
+    if s.picker.is_some()
+        || s.renaming.is_some()
+        || s.token_open.is_some()
+        || s.find_field.focused
+        || s.palette_open
     {
         return Handled::No;
     }
@@ -312,6 +316,17 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
         }
     }
 
+    // **The palette owns its keys while it is up (D-54).** Typing belongs
+    // to its field; Enter is the field's own submit; Escape here is the way
+    // out, before anything else can read it as a tool change.
+    if s.palette_open {
+        if matches!(k.key, Key::Escape) {
+            s.close_palette();
+            return Some(true);
+        }
+        return None;
+    }
+
     // **The editor's own chords, from the same table the cheat sheet prints.**
     // Resolved here for the reason the dashboard's are: `navigate` takes a
     // bare key on purpose, so anything with a modifier has to be read where
@@ -323,6 +338,12 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
         && s.token_open.is_none()
         && !s.find_field.focused
     {
+        // `⌘K` is the palette's, by D-54's own line in the screen list —
+        // which is why Make component sits on `⌥⌘K` now.
+        if k.is_command('k') && !k.mods.alt {
+            s.open_palette();
+            return Some(true);
+        }
         if let Some(edit) = keys::editing(k) {
             run_edit(s, edit);
             return Some(true);

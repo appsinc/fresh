@@ -306,7 +306,7 @@ impl Edit {
             Self::Group => "⌘G",
             Self::Ungroup => "⇧⌘G",
             Self::Rename => "⌘R",
-            Self::MakeComponent => "⌘K",
+            Self::MakeComponent => "⌥⌘K",
             Self::Detach => "⌥⌘B",
             Self::Find => "⌘F",
             Self::Delete => "⌫",
@@ -339,7 +339,7 @@ impl Edit {
             Self::Group => "mod+g",
             Self::Ungroup => "mod+shift+g",
             Self::Rename => "mod+r",
-            Self::MakeComponent => "mod+k",
+            Self::MakeComponent => "mod+alt+k",
             Self::Detach => "mod+alt+b",
             Self::Find => "mod+f",
             Self::Undo => "mod+z",
@@ -431,7 +431,9 @@ pub(crate) fn editing(k: &KeyEvent) -> Option<Edit> {
     if k.is_command('r') {
         return Some(Edit::Rename);
     }
-    if k.is_command('k') {
+    // `⌘K` belongs to the command palette (D-54's own line in the screen
+    // list), so Make component takes Figma's chord: `⌥⌘K`.
+    if k.is_command('k') && k.mods.alt {
         return Some(Edit::MakeComponent);
     }
     if k.is_command('b') && k.mods.alt {
