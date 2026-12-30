@@ -224,6 +224,8 @@ struct State {
     settings_tab: settings::Tab,
     /// The keyboard reference, which floats over whatever is behind it.
     shortcuts_open: bool,
+    /// D-60: what is typed in the sheet's search field.
+    shortcuts_field: rune::TextEdit,
     /// The address being typed into the invite field.
     invite_draft: rune::TextEdit,
     /// The role the next invitation carries.
@@ -523,6 +525,7 @@ impl Default for State {
             members: Vec::new(),
             settings_tab: settings::Tab::default(),
             shortcuts_open: false,
+            shortcuts_field: rune::TextEdit::default(),
             invite_draft: rune::TextEdit::default(),
             invite_role: "member".to_owned(),
             invitations: Vec::new(),
