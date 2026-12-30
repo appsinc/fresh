@@ -31,6 +31,11 @@ pub struct Node {
     pub rect: [f32; 4],
     /// Uniform corner radius in canvas units.
     pub radius: f32,
+    /// Rotation about the rect's own centre, radians, clockwise positive:
+    /// CSS's `rotate()` in the same y-down space. The *composed* angle: a
+    /// child of a rotated frame arrives here already carrying its ancestors'
+    /// turns, with `rect` centred where the composition put it.
+    pub angle: f32,
     /// Straight (non-premultiplied) RGBA, 0..=1.
     pub fill: [f32; 4],
     /// Border width in canvas units. Zero draws no border.
@@ -70,7 +75,13 @@ impl Node {
             radii: [self.radius; 4],
             fill: self.fill,
             border: self.border,
-            // border width, kind, shadow sigma, glyph coverage exponent
+            // border width, kind, rotation, glyph coverage exponent.
+            //
+            // **`params[2]` is shadow sigma in Rune's ABI** and the rotation
+            // angle in ours: our shader never reads a sigma and our scene
+            // never writes one, so the word is free. If these instances are
+            // ever handed to Rune's own pipeline (the T1 to T3 door), the
+            // angle moves words first.
             params: [
                 self.border_width,
                 if self.glyph.is_some() {
@@ -78,7 +89,7 @@ impl Node {
                 } else {
                     KIND_RECT
                 },
-                0.0,
+                self.angle,
                 0.0,
             ],
             uv: self.glyph.unwrap_or([0.0; 4]),
@@ -171,6 +182,7 @@ mod tests {
         Node {
             rect: [x, y, 10.0, 10.0],
             radius: 2.0,
+            angle: 0.0,
             fill: [1.0, 0.0, 0.0, 1.0],
             border_width: 1.0,
             border: [0.0, 0.0, 0.0, 1.0],
@@ -196,6 +208,19 @@ mod tests {
             i.fade, [0; 4],
             "never write a fade word we do not understand"
         );
+    }
+
+    /// The rotation rides in `params[2]`, which is shadow sigma in Rune's ABI
+    /// and unused by both sides of ours. An unrotated node leaves it zero, so
+    /// a buffer with no rotation in it is byte-identical to what it was.
+    #[test]
+    fn the_rotation_rides_in_the_shadow_sigma_word() {
+        assert_eq!(node(0.0, 0.0).instance().params[2], 0.0);
+        let turned = Node {
+            angle: 0.5,
+            ..node(0.0, 0.0)
+        };
+        assert_eq!(turned.instance().params[2], 0.5);
     }
 
     #[test]
@@ -268,6 +293,7 @@ mod glyph_tests {
         Node {
             rect: [10.0, 20.0, 8.0, 12.0],
             radius: 0.0,
+            angle: 0.0,
             fill: [0.1, 0.1, 0.1, 1.0],
             border_width: 0.0,
             border: [0.0; 4],

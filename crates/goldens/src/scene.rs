@@ -17,6 +17,8 @@ pub struct Rect {
     pub w: f32,
     pub h: f32,
     pub radius: f32,
+    /// Rotation about the rect's own centre, degrees, as CSS writes it.
+    pub angle: f32,
     /// sRGB, as a designer writes it.
     pub fill: u32,
     pub border_width: f32,
@@ -32,6 +34,7 @@ impl Rect {
             w,
             h,
             radius: 0.0,
+            angle: 0.0,
             fill,
             border_width: 0.0,
             border: 0,
@@ -48,6 +51,12 @@ impl Rect {
     pub const fn bordered(mut self, width: f32, colour: u32) -> Self {
         self.border_width = width;
         self.border = colour;
+        self
+    }
+
+    #[must_use]
+    pub const fn rotated(mut self, degrees: f32) -> Self {
+        self.angle = degrees;
         self
     }
 }
@@ -71,6 +80,7 @@ impl Case {
             scene.push(Node {
                 rect: [r.x, r.y, r.w, r.h],
                 radius: r.radius,
+                angle: r.angle.to_radians(),
                 fill: srgb_to_rgba(r.fill),
                 border_width: r.border_width,
                 border: srgb_to_rgba(r.border),
@@ -98,9 +108,16 @@ impl Case {
             } else {
                 String::new()
             };
+            // CSS rotates about the border box's centre by default, which is
+            // exactly the pivot the canvas uses, so the two stay one case.
+            let transform = if r.angle != 0.0 {
+                format!("transform:rotate({}deg);", r.angle)
+            } else {
+                String::new()
+            };
             body.push_str(&format!(
                 "<div style=\"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;\
-                 background:{};border-radius:{}px;{border}\"></div>",
+                 background:{};border-radius:{}px;{border}{transform}\"></div>",
                 r.x,
                 r.y,
                 r.w,
@@ -184,6 +201,22 @@ pub fn cases() -> Vec<Case> {
                     .bordered(4.0, 0x006FEE),
             ],
         },
+        // A rotated, filled, bordered rect against Chrome's transform render
+        // of the same. The pivot convention, the direction of positive and the
+        // border staying inside the turned edge are all only checkable here:
+        // a unit test asserts the matrix we chose, this asserts it is also the
+        // matrix the browser meant.
+        Case {
+            name: "rotated",
+            width: 256,
+            height: 256,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(80.0, 80.0, 96.0, 96.0, 0x2563EB)
+                    .bordered(4.0, 0x17C964)
+                    .rotated(30.0),
+            ],
+        },
     ]
 }
 
@@ -218,6 +251,7 @@ pub fn text_case() -> (Scene, typeset::atlas::Atlas, u32, u32) {
             scene.push(Node {
                 rect: [pen + p.left, AT.1 - p.top, p.size[0], p.size[1]],
                 radius: 0.0,
+                angle: 0.0,
                 fill: srgb_to_rgba(0x11181C),
                 border_width: 0.0,
                 border: [0.0; 4],

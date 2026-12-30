@@ -152,6 +152,7 @@ impl State {
                     rect.h * scale,
                 ],
                 radius: 0.0,
+                angle: 0.0,
                 fill,
                 border_width: 0.0,
                 border: [0.0; 4],
@@ -180,6 +181,10 @@ impl State {
                         &library,
                         &theme,
                     ),
+                    // Exports render the node flat; rotation is the canvas's
+                    // presentation of the page, not part of the node's own
+                    // pixels.
+                    &crate::rotate::Spin::flat([0.0, 0.0]),
                 );
             }
         }

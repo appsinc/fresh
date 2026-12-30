@@ -199,6 +199,19 @@ pub(crate) struct Spin {
     pub map: Rigid,
 }
 
+impl Spin {
+    /// No rotation anywhere above or on the node: the identity every
+    /// unrotated document composes to, and what a caller without a spin table
+    /// (the export path) passes so one glyph routine serves both.
+    pub(crate) const fn flat(centre: [f32; 2]) -> Self {
+        Self {
+            angle: 0.0,
+            centre,
+            map: Rigid::IDENTITY,
+        }
+    }
+}
+
 /// A canvas point in a node's own unrotated frame, relative to its centre.
 ///
 /// The inverse the hit test and the handle test share: undo the spin, then

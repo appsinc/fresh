@@ -268,14 +268,25 @@ pub(crate) fn scene(
 
     let library = client::component::library(editor);
     let single = editor.selection().len() == 1;
-    for rect in client::layout::solve_with(
+    let solved = client::layout::solve_with(
         editor,
         page,
         Space::Fixed(PAGE.0, PAGE.1),
         active,
         &library,
         &theme,
-    ) {
+    );
+    // Rotation is a post-transform over the solve: each node gets the angle
+    // its classes and its ancestors' compose to, and the centre its box is
+    // drawn about once every ancestor has turned (`crate::rotate`).
+    let spins = crate::rotate::spins(editor, &solved, &library, &theme, None);
+    for rect in &solved {
+        let spin = spins.get(&rect.node).copied().unwrap_or_else(|| {
+            crate::rotate::Spin::flat([
+                rect.x + INSET + rect.w / 2.0,
+                rect.y + INSET + rect.h / 2.0,
+            ])
+        });
         let selected = editor.selection().contains(rect.node);
         // **The page gets an edge from the chrome, not from the artwork.**
         // `AGENTS.md` records this one: a dark page on a dark canvas is within
@@ -289,8 +300,16 @@ pub(crate) fn scene(
         // stroke is the document's.
         let stroke = client::paint::stroke_with(editor, rect.node, active, &library, &theme);
         scene.push(Node {
-            rect: [rect.x + INSET, rect.y + INSET, rect.w, rect.h],
+            // Centred where the composition put it; the shader turns the quad
+            // about this very centre, so the two agree by construction.
+            rect: [
+                spin.centre[0] - rect.w / 2.0,
+                spin.centre[1] - rect.h / 2.0,
+                rect.w,
+                rect.h,
+            ],
             radius: 4.0,
+            angle: spin.angle,
             fill: client::paint::fill_with(editor, rect.node, rect.active, &library, &theme),
             // The selected node gets a ring, which is the only thing on the
             // canvas that follows the *editor* rather than the artwork.
@@ -310,7 +329,8 @@ pub(crate) fn scene(
             },
             glyph: None,
         });
-        // The node's text, laid out along its own box.
+        // The node's text, laid out along its own unrotated box; the spin
+        // carries each glyph to where the turned node actually paints.
         if let Some(run) = client::layout::text_of(editor, rect.node, rect.active, &library, &theme)
         {
             glyphs(
@@ -321,6 +341,7 @@ pub(crate) fn scene(
                 rect.y + INSET,
                 rect.w,
                 client::paint::text_colour(editor, rect.node, rect.active, &library, &theme),
+                &spin,
             );
         }
         // **Handles on one selection only.** Eight grips around each of five
@@ -328,13 +349,20 @@ pub(crate) fn scene(
         // multi-selection shows its ring and nothing to grab, which is also
         // the truth, since resizing several at once is not built.
         if selected && single {
-            handles(&mut scene, rect.x + INSET, rect.y + INSET, rect.w, rect.h);
+            handles(
+                &mut scene,
+                spin.centre[0] - rect.w / 2.0,
+                spin.centre[1] - rect.h / 2.0,
+                rect.w,
+                rect.h,
+            );
         }
     }
     if let Some((x, y, w, h)) = overlay.marquee {
         scene.push(Node {
             rect: [x, y, w, h],
             radius: 0.0,
+            angle: 0.0,
             // A wash rather than a fill: the marquee has to be visible over
             // artwork without hiding what it is about to catch.
             fill: [
@@ -364,6 +392,7 @@ pub(crate) fn scene(
         scene.push(Node {
             rect: [x, y, w, h],
             radius: h.min(w) / 2.0,
+            angle: 0.0,
             fill: SELECTION_RING,
             border_width: 0.0,
             border: SELECTION_RING,
@@ -469,6 +498,7 @@ fn guide(rect: [f32; 4]) -> Node {
     Node {
         rect,
         radius: 0.0,
+        angle: 0.0,
         fill: SNAP_GUIDE,
         border_width: 0.0,
         border: SNAP_GUIDE,
@@ -481,6 +511,11 @@ fn guide(rect: [f32; 4]) -> Node {
 /// **The pen advances by the font's advance width**, which is where the next
 /// character starts; stepping by the inked box instead crowds every pair of
 /// letters by a fraction that compounds across a word.
+///
+/// `spin` is the owning node's composed rotation: the run is laid out in the
+/// node's unrotated frame, then each glyph's centre rides the node's world map
+/// to where the turned text actually paints. [`rotate::Spin::flat`] leaves
+/// everything exactly where the layout put it.
 pub(crate) fn glyphs(
     scene: &mut Scene,
     atlas: &mut typeset::atlas::Atlas,
@@ -489,6 +524,7 @@ pub(crate) fn glyphs(
     y: f32,
     width: f32,
     fill: [f32; 4],
+    spin: &crate::rotate::Spin,
 ) {
     let Some(font) = typeset::face_of(run.face) else {
         return;
@@ -512,14 +548,23 @@ pub(crate) fn glyphs(
             continue;
         };
         if let Some(placed) = atlas.glyph(run.face, run.size, gid.0) {
+            // The glyph's own centre is what turns about the node: the quad
+            // rotates about itself in the shader, so moving its centre through
+            // the node's map and giving it the node's angle is the whole
+            // transform, with no matrix on the instance.
+            let centre = spin.map.apply([
+                pen + placed.left + placed.size[0] / 2.0,
+                baseline - placed.top + placed.size[1] / 2.0,
+            ]);
             scene.push(Node {
                 rect: [
-                    pen + placed.left,
-                    baseline - placed.top,
+                    centre[0] - placed.size[0] / 2.0,
+                    centre[1] - placed.size[1] / 2.0,
                     placed.size[0],
                     placed.size[1],
                 ],
                 radius: 0.0,
+                angle: spin.angle,
                 fill,
                 border_width: 0.0,
                 border: [0.0; 4],
@@ -599,6 +644,7 @@ fn handles(scene: &mut Scene, x: f32, y: f32, w: f32, h: f32) {
             // Barely rounded: a square handle on a rounded ring looks like a
             // mistake, and a round one reads as a rotation grip.
             radius: 1.5,
+            angle: 0.0,
             fill: HANDLE_FILL,
             border_width: 1.0,
             border: SELECTION_RING,
