@@ -82,8 +82,15 @@ fn hit_excluding_inner(
     y: f32,
     skip: Option<NodeId>,
 ) -> Option<NodeId> {
-    rects(editor, page, active)
-        .into_iter()
+    let boxes = rects(editor, page, active);
+    let theme = theme(editor);
+    let library = client::component::library(editor);
+    // The same spins the scene draws with: a hit test that undid a different
+    // rotation than the render applied would select the node that *was* under
+    // the pointer before anything turned.
+    let spins = crate::rotate::spins(editor, &boxes, &library, &theme, None);
+    boxes
+        .iter()
         .rfind(|rect| {
             if skip == Some(rect.node) {
                 return false;
@@ -94,8 +101,19 @@ fn hit_excluding_inner(
             if editor.document().get(rect.node, client::tree::LOCKED) == Some("true") {
                 return false;
             }
-            let (left, top) = (rect.x + INSET, rect.y + INSET);
-            x >= left && x <= left + rect.w && y >= top && y <= top + rect.h
+            // Into the node's own unrotated frame, relative to the centre its
+            // box is drawn about; containment is then a plain half-extent test
+            // whether the node turned or not.
+            let local = spins.get(&rect.node).map_or_else(
+                || {
+                    [
+                        x - (rect.x + INSET + rect.w / 2.0),
+                        y - (rect.y + INSET + rect.h / 2.0),
+                    ]
+                },
+                |spin| crate::rotate::to_local(spin, x, y),
+            );
+            local[0].abs() <= rect.w / 2.0 && local[1].abs() <= rect.h / 2.0
         })
         .map(|rect| rect.node)
 }

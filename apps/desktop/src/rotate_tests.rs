@@ -277,3 +277,87 @@ fn a_preview_substitutes_one_nodes_angle_without_touching_the_document() {
         "the document still says 45: a preview is not a write",
     );
 }
+
+// --- the hit test -------------------------------------------------------------
+
+#[test]
+fn a_rotated_node_is_hit_where_it_is_drawn_not_where_it_was_solved() {
+    // A 400 x 300 frame turned a quarter: the picture is 300 wide and 400
+    // tall about the same centre. Both probes sit inside exactly one of the
+    // two boxes, so each click distinguishes "undid the rotation" from
+    // "ignored it".
+    let (s, frame, _) = rotated_pair("rotate-90", "");
+    let page = s.active_page().expect("a page");
+    let active = s.active();
+    let rects = crate::document_scene::rects(&s.doc.editor, page, active);
+    let own = rects.iter().find(|r| r.node == frame).expect("solved");
+    let (cx, cy) = (own.x + INSET + own.w / 2.0, own.y + INSET + own.h / 2.0);
+
+    // The visually vacated corner: inside the unrotated 400-wide box, outside
+    // the turned one. Missing the frame lands on the page behind it.
+    let miss = crate::document_scene::hit(
+        &s.doc.editor,
+        page,
+        active,
+        cx + own.w / 2.0 - 5.0,
+        cy - own.h / 2.0 + 5.0,
+    );
+    assert_eq!(
+        miss,
+        Some(page),
+        "the unrotated corner region is empty canvas once the frame turns",
+    );
+
+    // Inside the turned shape, outside the unrotated box: below the old
+    // bottom edge but within the quarter-turned extent.
+    let hit = crate::document_scene::hit(
+        &s.doc.editor,
+        page,
+        active,
+        cx + 40.0,
+        cy + own.h / 2.0 + 30.0,
+    );
+    assert_eq!(
+        hit,
+        Some(frame),
+        "the turned shape is clickable where it is"
+    );
+}
+
+#[test]
+fn an_unrotated_document_hits_exactly_as_before() {
+    let (s, frame, child) = rotated_pair("", "");
+    let page = s.active_page().expect("a page");
+    let active = s.active();
+    let rects = crate::document_scene::rects(&s.doc.editor, page, active);
+    let at = |node: NodeId| {
+        rects
+            .iter()
+            .find(|r| r.node == node)
+            .copied()
+            .expect("solved")
+    };
+    let (f, c) = (at(frame), at(child));
+    // The child wins where both contain the point; the frame where only it
+    // does.
+    assert_eq!(
+        crate::document_scene::hit(
+            &s.doc.editor,
+            page,
+            active,
+            c.x + INSET + c.w / 2.0,
+            c.y + INSET + c.h / 2.0,
+        ),
+        Some(child),
+    );
+    assert_eq!(
+        crate::document_scene::hit(
+            &s.doc.editor,
+            page,
+            active,
+            f.x + INSET + f.w - 1.0,
+            f.y + INSET + f.h - 1.0,
+        ),
+        Some(frame),
+    );
+}
