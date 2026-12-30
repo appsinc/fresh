@@ -128,6 +128,16 @@ fn share_link_settings_change_and_expire() {
         .send();
     assert_eq!(refused.status, 404, "{}", refused.body);
 
+    // Hide comments on the page, and see the change land (D-52).
+    let quiet = Call::patch(API, format!("/share-links/{link}"))
+        .bearer(&person.token)
+        .json(&serde_json::json!({ "showComments": false }))
+        .send();
+    assert_eq!(quiet.status, 200, "{}", quiet.body);
+    assert_eq!(quiet.json()["showComments"], serde_json::json!(false));
+    let seen = Call::get(API, format!("/view/{token}")).send();
+    assert_eq!(seen.json()["showComments"], serde_json::json!(false));
+
     // An expiry an hour out keeps the link alive; clearing keeps it too.
     for body in [
         serde_json::json!({ "expiresInHours": 1 }),
@@ -141,4 +151,22 @@ fn share_link_settings_change_and_expire() {
         let alive = Call::get(API, format!("/view/{token}/source")).send();
         assert_eq!(alive.status, 200, "{}", alive.body);
     }
+
+    // Revoke: a stranger cannot, the owner can, and the dead token answers
+    // exactly like one that never existed (D-058).
+    let refused = Call::delete(API, format!("/share-links/{link}"))
+        .bearer(&stranger.token)
+        .send();
+    assert_eq!(refused.status, 404, "{}", refused.body);
+    let revoked = Call::delete(API, format!("/share-links/{link}"))
+        .bearer(&person.token)
+        .send();
+    assert_eq!(revoked.status, 200, "{}", revoked.body);
+    let gone = Call::get(API, format!("/view/{token}/source")).send();
+    assert_eq!(gone.status, 404, "{}", gone.body);
+    // And revoking twice is the same 404 as never.
+    let again = Call::delete(API, format!("/share-links/{link}"))
+        .bearer(&person.token)
+        .send();
+    assert_eq!(again.status, 404, "{}", again.body);
 }
