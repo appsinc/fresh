@@ -122,10 +122,10 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
             .mt(space::S6),
     );
     for tool in crate::tools::Tool::BAR.iter().flatten() {
-        if let Some(key) = tool.shortcut() {
-            if hit(&query, tool.label()) {
-                tools = tools.child(pair(tool.label(), tool.label(), key, p));
-            }
+        if let Some(key) = tool.shortcut()
+            && hit(&query, tool.label())
+        {
+            tools = tools.child(pair(tool.label(), tool.label(), key, p));
         }
     }
     let body = row()
