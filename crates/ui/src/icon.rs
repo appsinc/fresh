@@ -475,6 +475,18 @@ pub static LEARN: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M8 4 C6.5 3 4.5 2.75 2 2.75 V12.25 C4.5 12.25 6.5 12.5 8 13.5 C9.5 12.5 11.5 12.25 14 12.25 V2.75 C11.5 2.75 9.5 3 8 4 Z"/>    <line x1="8" y1="4" x2="8" y2="13.5"/>  </g></svg>"##,
 );
 
+/// `generic/circle-check` — a toast that reports something landed (D-59).
+pub static CIRCLE_CONFIRM: Icon = Icon::svg(
+    "circle-check",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="0.833" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="8" cy="8" r="6"/>    <path d="M5.25 8.25 L7.25 10.25 L10.75 6.25"/>  </g></svg>"##,
+);
+
+/// `security/x-circle` — a toast that reports a failure (D-59).
+pub static CIRCLE_REJECT: Icon = Icon::svg(
+    "x-circle",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="0.833" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="8" cy="8" r="6"/>    <line x1="5.75" y1="5.75" x2="10.25" y2="10.25"/>    <line x1="10.25" y1="5.75" x2="5.75" y2="10.25"/>  </g></svg>"##,
+);
+
 /// `symbols/star-4` — a runnable action in the command palette (D-54).
 pub static ACTION: Icon = Icon::svg(
     "star-4",
@@ -484,6 +496,8 @@ pub static ACTION: Icon = Icon::svg(
 /// Every icon in the registry, for the gallery and the coverage tests.
 pub static ALL: &[&Icon] = &[
     &ACTION,
+    &CIRCLE_CONFIRM,
+    &CIRCLE_REJECT,
     &DASHBOARD,
     &AGENT,
     &SELECT,

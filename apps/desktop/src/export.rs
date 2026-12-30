@@ -377,7 +377,7 @@ impl State {
         }
         match &failed {
             Some(why) => self.toast(crate::toast::Tone::Reject, "Export failed", why.clone()),
-            None => self.toast(
+            None => self.toast_with(
                 crate::toast::Tone::Accept,
                 format!(
                     "Exported {written} frame{}",
@@ -390,6 +390,11 @@ impl State {
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default(),
                 ),
+                // The artboard's action link: the export's next step.
+                Some((
+                    "Open folder".to_owned(),
+                    crate::toast::Action::OpenFolder(folder.to_path_buf()),
+                )),
             ),
         }
         self.export_status = Some(match failed {

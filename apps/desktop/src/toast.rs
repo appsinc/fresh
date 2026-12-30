@@ -11,6 +11,13 @@ use crate::State;
 /// How long a toast stays, in seconds of the frame clock.
 pub(crate) const SHOWN_FOR: f64 = 6.0;
 
+/// What a toast's action link does when pressed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Action {
+    /// Reveal the folder an export landed in.
+    OpenFolder(std::path::PathBuf),
+}
+
 /// The artboard's three tones, plus caution for the offline edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tone {
@@ -30,16 +37,30 @@ pub(crate) struct Toast {
     pub(crate) body: String,
     pub(crate) tone: Tone,
     pub(crate) at: f64,
+    /// The artboard's action link — "Open folder" under an export.
+    pub(crate) action: Option<(String, Action)>,
 }
 
 impl State {
     /// Raise one toast.
     pub(crate) fn toast(&mut self, tone: Tone, title: impl Into<String>, body: impl Into<String>) {
+        self.toast_with(tone, title, body, None);
+    }
+
+    /// Raise one toast carrying the artboard's action link.
+    pub(crate) fn toast_with(
+        &mut self,
+        tone: Tone,
+        title: impl Into<String>,
+        body: impl Into<String>,
+        action: Option<(String, Action)>,
+    ) {
         self.toasts.push(Toast {
             title: title.into(),
             body: body.into(),
             tone,
             at: self.clock,
+            action,
         });
         // Three on screen is the artboard's cap; the oldest yields. More
         // than that is a log, and a log belongs somewhere readable.
@@ -47,6 +68,24 @@ impl State {
             self.toasts.remove(0);
         }
         self.edits += 1;
+    }
+
+    /// Put one toast away by hand — the artboard's close glyph.
+    pub(crate) fn dismiss_toast(&mut self, index: usize) {
+        if index < self.toasts.len() {
+            self.toasts.remove(index);
+            self.edits += 1;
+        }
+    }
+
+    /// Run a toast's action link.
+    pub(crate) fn run_toast_action(&mut self, action: &Action, tx: &mut rune::Tx) {
+        match action {
+            Action::OpenFolder(path) => {
+                let url = format!("file://{}", path.display()).replace(' ', "%20");
+                let _ = tx.open_url_redacted(&url);
+            }
+        }
     }
 
     /// Expire what has been seen. Returns whether anything is still up, so

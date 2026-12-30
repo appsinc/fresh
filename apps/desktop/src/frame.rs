@@ -174,7 +174,11 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // window, not a 60fps spin: `wake_after` uses no timer thread.
     if let Some(oldest) = s.toasts.first() {
         let remaining = (crate::toast::SHOWN_FOR - (now - oldest.at)).max(0.0);
-        tx.wake_after(std::time::Duration::from_secs_f64(remaining + 0.05));
+        // A short cadence rather than one wake at expiry: the artboard's
+        // countdown bar drains while the toast is up, and a bar that only
+        // repaints at the end is a static decoration.
+        tx.wake_after(std::time::Duration::from_secs_f64(remaining.min(0.2) + 0.05));
+        changed = true;
     }
 
     changed |= session::landing(s);
