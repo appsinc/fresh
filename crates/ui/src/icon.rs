@@ -475,8 +475,15 @@ pub static LEARN: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M8 4 C6.5 3 4.5 2.75 2 2.75 V12.25 C4.5 12.25 6.5 12.5 8 13.5 C9.5 12.5 11.5 12.25 14 12.25 V2.75 C11.5 2.75 9.5 3 8 4 Z"/>    <line x1="8" y1="4" x2="8" y2="13.5"/>  </g></svg>"##,
 );
 
+/// `symbols/star-4` — a runnable action in the command palette (D-54).
+pub static ACTION: Icon = Icon::svg(
+    "star-4",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="0.833" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M8.465 2.929 L9.688 6.03 C9.739 6.159 9.841 6.261 9.97 6.312 L13.071 7.535 C13.493 7.701 13.493 8.299 13.071 8.465 L9.97 9.688 C9.841 9.739 9.739 9.841 9.688 9.97 L8.465 13.071 C8.299 13.493 7.701 13.493 7.535 13.071 L6.312 9.97 C6.261 9.841 6.159 9.739 6.03 9.688 L2.929 8.465 C2.507 8.299 2.507 7.701 2.929 7.535 L6.03 6.312 C6.159 6.261 6.261 6.159 6.312 6.03 L7.535 2.929 C7.701 2.507 8.299 2.507 8.465 2.929 Z"/>  </g></svg>"##,
+);
+
 /// Every icon in the registry, for the gallery and the coverage tests.
 pub static ALL: &[&Icon] = &[
+    &ACTION,
     &DASHBOARD,
     &AGENT,
     &SELECT,

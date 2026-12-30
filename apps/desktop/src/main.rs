@@ -192,6 +192,10 @@ struct State {
     /// D-54: whether the command palette is up, and what is typed in it.
     palette_open: bool,
     palette_field: rune::TextEdit,
+    /// The lit row's flattened index, and the query it was lit under —
+    /// typing re-arms the first match.
+    palette_index: usize,
+    palette_last_query: String,
     /// D-55: whether quick insert is up. Shares the palette's field.
     insert_open: bool,
     /// D-56: whether the export dialog is up.
@@ -506,6 +510,8 @@ impl Default for State {
             preview: doc::resolve::Preview::default(),
             palette_open: false,
             palette_field: rune::TextEdit::default(),
+            palette_index: 0,
+            palette_last_query: String::new(),
             insert_open: false,
             export_open: false,
             toasts: Vec::new(),

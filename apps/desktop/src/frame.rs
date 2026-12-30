@@ -156,6 +156,15 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
     changed |= s.poll_share();
     changed |= s.poll_share_patch();
+
+    // Typing in the palette re-arms the first match: the lit row is an
+    // answer to the query, and a stale index would light a survivor of the
+    // previous one.
+    if (s.palette_open || s.insert_open) && s.palette_field.text != s.palette_last_query {
+        s.palette_last_query = s.palette_field.text.clone();
+        s.palette_index = 0;
+        changed = true;
+    }
     let (expired, _) = s.tick_toasts(now);
     changed |= expired;
     // **A toast's countdown needs a wake the frame loop will not give it.**

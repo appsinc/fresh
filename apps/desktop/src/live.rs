@@ -232,6 +232,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
         // lifted — z-order is sibling order, and the first cut of this sat
         // behind the editor and never showed.
         .children(crate::screens::palette::overlay(s, p))
+        .children(crate::screens::insert::overlay(s, p))
         .children(crate::screens::export_dialog::overlay(s, p))
         .children(crate::screens::share_modal::overlay(s, p))
         .children(crate::screens::toasts::overlay(s, p))

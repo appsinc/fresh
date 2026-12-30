@@ -98,36 +98,86 @@ fn enter_on_an_empty_query_runs_nothing() {
 
     s.palette_field.text = "find".to_owned();
     assert_eq!(
-        s.palette_enter_target().map(|c| c.label()),
-        Some("Find in file"),
+        s.palette_enter_target(),
+        Some(crate::palette::PaletteHit::Command(
+            crate::palette::PaletteCommand::Edit(keys::Edit::Find)
+        )),
         "a typed query arms the lit row",
     );
 }
 
-/// D-55: quick insert lists the library then the two insert tools, and
-/// placing a component is one undoable edit.
+/// The artboard's footer promises arrows, so arrows move the lit row —
+/// down through the flattened sections, up again, clamped at both ends.
+#[test]
+fn arrows_move_the_lit_row_across_sections() {
+    let mut s = live();
+    s.open_palette();
+    s.palette_field.text = "c".to_owned();
+    let total = s.palette_total();
+    assert!(total > 1, "a one-letter query spans sections: {total}");
+
+    assert_eq!(s.palette_index, 0);
+    s.palette_move(false);
+    assert_eq!(s.palette_index, 0, "up at the top stays put");
+    for _ in 0..total + 3 {
+        s.palette_move(true);
+    }
+    assert_eq!(s.palette_index, total - 1, "down clamps at the last row");
+
+    // The lit row is what Enter runs, wherever it sits.
+    let armed = s.palette_enter_target();
+    assert_eq!(armed, s.palette_nth(total - 1));
+}
+
+/// The palette lists the library and the page frames, as the artboard
+/// sections them, and running a frame row selects that frame.
+#[test]
+fn components_and_frames_are_in_the_palette() {
+    let mut s = live();
+    s.open_palette();
+    assert!(
+        !s.palette_components().is_empty(),
+        "the seed document has components",
+    );
+    let frames = s.palette_frames();
+    assert!(!frames.is_empty(), "the seed document has frames");
+    let (node, _, path) = frames[0].clone();
+    assert!(path.contains('/'), "the hint is a path: {path}");
+
+    s.doc.editor.selection_mut().clear();
+    let mut nothing = rune::Tx::default();
+    s.run_palette_hit(&crate::palette::PaletteHit::Frame(node), &mut nothing);
+    assert_eq!(
+        s.doc.editor.selection().key(),
+        Some(node),
+        "running a frame row selects it",
+    );
+}
+
+/// D-55: quick insert is the component browser the artboard draws —
+/// components only, each with its variant count — and placing one is one
+/// undoable edit.
 #[test]
 fn quick_insert_lists_the_library_and_places() {
     let mut s = live();
     s.open_insert();
     let items = s.insert_items();
+    assert!(!items.is_empty(), "the seed's components: {items:?}");
     assert!(
-        items.len() >= 3,
-        "the seed's components plus Frame and Text: {items:?}",
+        items.iter().all(|(_, variants)| *variants >= 1),
+        "every card counts at least one variant: {items:?}",
     );
-    assert_eq!(items[items.len() - 2].label(), "Frame");
-    assert_eq!(items[items.len() - 1].label(), "Text");
 
     s.palette_field.text = "button".to_owned();
     let hits = s.insert_items();
     assert!(
         hits.iter()
-            .all(|i| i.label().to_lowercase().contains("button")),
+            .all(|(name, _)| name.to_lowercase().contains("button")),
         "{hits:?}",
     );
     let before = s.doc.editor.document().nodes().len();
-    let item = hits[0].clone();
-    s.run_insert(&item);
+    let (name, _) = hits[0].clone();
+    s.run_insert(&name);
     assert!(!s.insert_open, "placing closes the card");
     assert!(
         s.doc.editor.document().nodes().len() > before,
@@ -135,9 +185,9 @@ fn quick_insert_lists_the_library_and_places() {
     );
 }
 
-/// Shift+I opens quick insert; the tool rows arm their tool.
+/// Shift+I opens quick insert.
 #[test]
-fn shift_i_opens_quick_insert_and_tools_arm() {
+fn shift_i_opens_quick_insert() {
     let mut s = live();
     let shift_i = KeyEvent {
         key: Key::Text("I".into()),
@@ -148,7 +198,4 @@ fn shift_i_opens_quick_insert_and_tools_arm() {
     };
     assert_eq!(crate::input::chords(&mut s, &shift_i), Some(true));
     assert!(s.insert_open);
-
-    s.run_insert(&crate::palette::InsertItem::FrameTool);
-    assert_eq!(s.tool, crate::tools::Tool::Frame);
 }

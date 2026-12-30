@@ -332,10 +332,22 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
     // to its field; Enter is the field's own submit; Escape here is the way
     // out, before anything else can read it as a tool change.
     if s.palette_open || s.insert_open {
-        if matches!(k.key, Key::Escape) {
-            s.close_palette();
-            s.close_insert();
-            return Some(true);
+        match k.key {
+            Key::Escape => {
+                s.close_palette();
+                s.close_insert();
+                return Some(true);
+            }
+            // The footer promises arrows, so arrows move the lit row.
+            Key::Down => {
+                s.palette_move(true);
+                return Some(true);
+            }
+            Key::Up => {
+                s.palette_move(false);
+                return Some(true);
+            }
+            _ => {}
         }
         return None;
     }
