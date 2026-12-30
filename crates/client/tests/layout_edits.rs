@@ -222,3 +222,69 @@ fn fill_is_written_against_the_parents_axis() {
         "width fill in a column stretches"
     );
 }
+
+#[test]
+fn wrap_implies_a_horizontal_run_and_clears_cleanly() {
+    use doc::layout::Wrap;
+    let mut editor = Editor::new(1);
+    let row = add(&mut editor, ROOT, "flex flex-col gap-2");
+
+    let command = change(&editor, row, Change::Wrap(Wrap::Wrap), &theme());
+    editor.run(command).expect("wrap");
+    let class = editor.document().get(row, CLASS).expect("a class");
+    assert!(class.contains("flex-wrap"), "{class}");
+    assert!(
+        class.contains("flex-row") && !class.contains("flex-col"),
+        "wrap is a horizontal run, as Figma reads it: {class}",
+    );
+
+    let command = change(&editor, row, Change::Wrap(Wrap::None), &theme());
+    editor.run(command).expect("unwrap");
+    let class = editor.document().get(row, CLASS).expect("a class");
+    assert!(
+        !class.contains("flex-wrap") && !class.contains("flex-nowrap"),
+        "off is absence, not a nowrap left behind: {class}",
+    );
+}
+
+#[test]
+fn choosing_a_direction_ends_wrapping() {
+    use doc::layout::Wrap;
+    let mut editor = Editor::new(1);
+    let row = add(&mut editor, ROOT, "flex flex-row gap-2");
+    let command = change(&editor, row, Change::Wrap(Wrap::Wrap), &theme());
+    editor.run(command).expect("wrap");
+
+    let command = change(&editor, row, Change::Direction(Axis::Column), &theme());
+    editor.run(command).expect("direction");
+    let class = editor.document().get(row, CLASS).expect("a class");
+    assert!(class.contains("flex-col"), "{class}");
+    assert!(
+        !class.contains("flex-wrap"),
+        "a direction choice leaves wrap mode: {class}",
+    );
+}
+
+#[test]
+fn the_anchor_pad_sets_both_axes_in_one_command() {
+    let mut editor = Editor::new(1);
+    let row = add(&mut editor, ROOT, "flex flex-row gap-2 items-start");
+    let command = change(
+        &editor,
+        row,
+        Change::Anchor(Align::Center, Justify::End),
+        &theme(),
+    );
+    editor.run(command).expect("anchor");
+    let class = editor.document().get(row, CLASS).expect("a class");
+    assert!(class.contains("items-center"), "{class}");
+    assert!(class.contains("justify-end"), "{class}");
+    assert!(!class.contains("items-start"), "{class}");
+
+    editor.undo().expect("undo");
+    let class = editor.document().get(row, CLASS).expect("a class");
+    assert!(
+        class.contains("items-start") && !class.contains("justify-end"),
+        "one press is one undo step: {class}",
+    );
+}

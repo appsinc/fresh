@@ -201,6 +201,20 @@ impl State {
         self.focus_layout(field);
     }
 
+    /// Run one layout change on the selection: what a control that is not a
+    /// stepper presses. Same pipe as `step_layout`, minus the step.
+    pub(crate) fn apply_change(&mut self, change: client::layout::Change) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let command = client::layout::change(&self.doc.editor, node, change, &theme);
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
     /// Put the inspector's keyboard focus on a field.
     fn focus_layout(&mut self, field: crate::inspector::Field) {
         let rows = crate::inspector::focus_rows(&self.doc.editor);

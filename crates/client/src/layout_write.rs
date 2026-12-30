@@ -35,6 +35,22 @@ pub fn without(editor: &Editor, node: NodeId, drop: &[&str], theme: &Theme) -> S
     doc::layout::strip(&classes, drop).text()
 }
 
+/// Strip whole families, then merge utilities in: the one shape every
+/// toggle-like write shares, where turning something on must also remove
+/// what it replaces.
+fn reshape(
+    editor: &Editor,
+    node: NodeId,
+    drop: &[&str],
+    utilities: &[&str],
+    theme: &Theme,
+) -> String {
+    let class = editor.document().get(node, CLASS).unwrap_or_default();
+    let (classes, _) = parse(class, theme);
+    let stripped = doc::layout::strip(&classes, drop);
+    doc::layout::apply(&stripped, utilities, theme).text()
+}
+
 /// The class string that puts an absolute node at `x`,`y` in its parent.
 ///
 /// A drag re-anchors to the top-left corner, so the opposite anchors go:
@@ -42,15 +58,15 @@ pub fn without(editor: &Editor, node: NodeId, drop: &[&str], theme: &Theme) -> S
 /// and stretch it instead of moving it.
 #[must_use]
 pub fn place(editor: &Editor, node: NodeId, x: f32, y: f32, theme: &Theme) -> String {
-    let class = editor.document().get(node, CLASS).unwrap_or_default();
-    let (classes, _) = parse(class, theme);
-    let anchored = doc::layout::strip(
-        &classes,
-        &["right-", "bottom-", "inset-", "inset-x-", "inset-y-"],
-    );
     let left = doc::layout::spacing_utility("left", x, theme);
     let top = doc::layout::spacing_utility("top", y, theme);
-    doc::layout::apply(&anchored, &[left.as_str(), top.as_str()], theme).text()
+    reshape(
+        editor,
+        node,
+        &["right-", "bottom-", "inset-", "inset-x-", "inset-y-"],
+        &[left.as_str(), top.as_str()],
+        theme,
+    )
 }
 
 /// One edit the inspector can make.
@@ -69,6 +85,9 @@ pub enum Change {
     Padding(f32),
     Align(Align),
     Justify(Justify),
+    /// D-29's nine-dot pad: one press sets both axes at once, so it is one
+    /// undo step rather than two.
+    Anchor(Align, Justify),
     Size(doc::layout::Dim, Sizing),
     /// Appearance, through the same pipe: a field edit is a class write
     /// whatever section it lives in.
@@ -93,9 +112,41 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
     // matrix's job (D-33), and doing it implicitly here would write overrides
     // nobody asked for.
     let parent = parent_axis(editor, node, theme);
+    // The writes that are not one utility: a direction choice also ends
+    // wrapping, wrap implies a horizontal run (Figma's reading, and the only
+    // one a designer expects), and the pad sets both axes in one step.
+    let wraps: &[&str] = &["flex-wrap", "flex-nowrap", "flex-wrap-reverse"];
+    match change {
+        Change::Direction(axis) => {
+            return set(node, reshape(editor, node, wraps, &[axis.utility()], theme));
+        }
+        Change::Wrap(Wrap::None) => {
+            return set(node, reshape(editor, node, wraps, &[], theme));
+        }
+        Change::Wrap(wrap) => {
+            return set(
+                node,
+                reshape(editor, node, &[], &["flex-row", wrap.utility()], theme),
+            );
+        }
+        Change::Anchor(align, justify) => {
+            return set(
+                node,
+                reshape(
+                    editor,
+                    node,
+                    &[],
+                    &[align.utility(), justify.utility()],
+                    theme,
+                ),
+            );
+        }
+        _ => {}
+    }
     let utility = match change {
-        Change::Direction(axis) => axis.utility().into(),
-        Change::Wrap(wrap) => wrap.utility().into(),
+        Change::Direction(_) | Change::Wrap(_) | Change::Anchor(..) => {
+            unreachable!("handled above")
+        }
         Change::Gap(px) => doc::layout::spacing_utility("gap", px, theme),
         Change::Padding(px) => doc::layout::spacing_utility("p", px, theme),
         Change::Align(align) => align.utility().into(),
@@ -113,9 +164,14 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
         Change::InsetX(px) => doc::layout::spacing_utility("left", px, theme),
         Change::InsetY(px) => doc::layout::spacing_utility("top", px, theme),
     };
+    set(node, rewrite(editor, node, &[utility.as_str()], theme))
+}
+
+/// The one command shape every layout edit lowers to.
+fn set(node: NodeId, value: String) -> crate::Command {
     crate::Command::Set {
         node,
         key: CLASS.into(),
-        value: rewrite(editor, node, &[utility.as_str()], theme),
+        value,
     }
 }

@@ -24,6 +24,7 @@ pub(crate) mod editor_depth;
 pub(crate) mod export_dialog;
 pub(crate) mod foundations;
 pub(crate) mod insert;
+pub(crate) mod inspector_layout;
 pub(crate) mod inspector_panel;
 pub(crate) mod instance_panel;
 pub(crate) mod jsx_panel;

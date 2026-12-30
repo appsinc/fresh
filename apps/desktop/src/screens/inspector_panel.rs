@@ -21,6 +21,7 @@ use ui::control::{Emphasis, body_style, button, ui_style};
 use ui::tokens::{Palette, space};
 
 use super::editor::kind_icon;
+use super::inspector_layout::auto_layout_group;
 use crate::inspector::Field;
 
 /// The inspector, reading the editor's selection.
@@ -258,7 +259,12 @@ fn page_inspector(
 /// mean different things. It is not a text box yet: typing a number into one
 /// is its own piece of work, and a field that took a click and did nothing is
 /// what this replaces.
-fn stepper(key: &str, field: &ui::control::NumField<'_>, which: Field, p: Palette) -> El {
+pub(crate) fn stepper(
+    key: &str,
+    field: &ui::control::NumField<'_>,
+    which: Field,
+    p: Palette,
+) -> El {
     ui::control::num_field(key, field, p)
         .on_press(move |st: &mut crate::State| st.step_layout(which, true))
 }
@@ -576,193 +582,6 @@ fn appearance_group(
                 )),
         ],
     )
-}
-
-/// Direction, gap, padding, alignment and sizing, read from the class string.
-///
-/// Every value here is the node's real layout (0034), so the panel cannot
-/// disagree with the canvas: both read the same class string.
-fn auto_layout_group(
-    p: Palette,
-    editor: &Editor,
-    node: crdt::NodeId,
-    active: doc::Active,
-    field: usize,
-    offset: usize,
-    entry: Option<&str>,
-) -> El {
-    use ui::control::{Lead, NumField, num_field};
-    let rows = crate::document::layout_fields(editor, node, active);
-    let focused_now = |index: usize| index + offset == field;
-    let get = |label: &str| {
-        // A number mid-entry is what the focused field shows: the person is
-        // typing a value, and reading back the old one would hide the keys
-        // landing. The caret is the trailing underscore the mono font gives
-        // for free.
-        let index = match label {
-            "Direction" => 0,
-            "Gap" => 1,
-            "Padding" => 2,
-            "Align" => 3,
-            "Width" => 4,
-            _ => 5,
-        };
-        if let (Some(entry), true) = (entry, focused_now(index)) {
-            return format!("{entry}_");
-        }
-        rows.iter()
-            .find(|(l, _)| *l == label)
-            .map_or_else(String::new, |(_, v)| v.clone())
-    };
-    // A frame that is not auto layout has no direction or gap, and showing
-    // zeroes would invent values it does not have.
-    if rows.len() == 1 {
-        return ui::chrome::prop_group(
-            "al",
-            vec![num_field(
-                "f-none",
-                &NumField {
-                    value: "None",
-                    disabled: true,
-                    ..NumField::default()
-                },
-                p,
-            )],
-        );
-    }
-    let focused = |index: usize| index + offset == field;
-    ui::chrome::prop_group(
-        "al",
-        vec![
-            row()
-                .key("al-dir")
-                .w_full()
-                .gap(space::S3)
-                .child(stepper(
-                    "f-dir",
-                    &NumField {
-                        lead: Lead::Glyph(&ui::icon::AUTO_LAYOUT),
-                        value: &get("Direction"),
-                        dropdown: true,
-                        focused: focused(0),
-                        ..NumField::default()
-                    },
-                    Field::Direction,
-                    p,
-                ))
-                .child(stepper(
-                    "f-align",
-                    &NumField {
-                        value: &get("Align"),
-                        dropdown: true,
-                        focused: focused(3),
-                        ..NumField::default()
-                    },
-                    Field::Align,
-                    p,
-                )),
-            row()
-                .key("al-space")
-                .w_full()
-                .gap(space::S3)
-                .child(stepper(
-                    "f-gap",
-                    &NumField {
-                        lead: Lead::Glyph(&ui::icon::GAP),
-                        value: &get("Gap"),
-                        focused: focused(1),
-                        ..NumField::default()
-                    },
-                    Field::Gap,
-                    p,
-                ))
-                .child(stepper(
-                    "f-pad",
-                    &NumField {
-                        lead: Lead::Glyph(&ui::icon::PADDING),
-                        value: &get("Padding"),
-                        focused: focused(2),
-                        ..NumField::default()
-                    },
-                    Field::Padding,
-                    p,
-                )),
-            row()
-                .key("al-size")
-                .w_full()
-                .gap(space::S3)
-                // `W` and `H` as letters, not glyphs. The artboard draws a
-                // width mark and a height mark; IconMCP has neither, both are
-                // requested, and the design system's own letter prefix is the
-                // right stand-in in the meantime. Substituting a similar icon
-                // is the thing the icon rule exists to stop.
-                .child(stepper(
-                    "f-w",
-                    &NumField {
-                        lead: Lead::Letter("W"),
-                        value: &get("Width"),
-                        dropdown: true,
-                        focused: focused(4),
-                        ..NumField::default()
-                    },
-                    Field::Width,
-                    p,
-                ))
-                .child(stepper(
-                    "f-h",
-                    &NumField {
-                        lead: Lead::Letter("H"),
-                        value: &get("Height"),
-                        dropdown: true,
-                        focused: focused(5),
-                        ..NumField::default()
-                    },
-                    Field::Height,
-                    p,
-                )),
-            {
-                let info = crate::position::info(editor, node);
-                check_row("f-abs", "Absolute position", info.absolute, p)
-                    .on_press(|st: &mut crate::State| st.toggle_absolute())
-            },
-            {
-                let clipped = crate::position::info(editor, node).clipped;
-                check_row("f-clip", "Clip content", clipped, p)
-                    .on_press(|st: &mut crate::State| st.toggle_clip())
-            },
-        ],
-    )
-}
-
-/// D-29's checkbox rows: the 14px tick and its label, one press target.
-fn check_row(key: &'static str, label: &'static str, on: bool, p: Palette) -> El {
-    let mut tick = row()
-        .key("tick")
-        .center()
-        .size(14.0, 14.0)
-        .radius(3.0)
-        .border(1.0, if on { c(p.accent) } else { c(p.line_strong) });
-    if on {
-        tick = tick
-            .fill(c(p.accent))
-            .child(rune::icon(&ui::icon::CONFIRM, 9.0).color(c(p.on_accent)));
-    }
-    row()
-        .key(key)
-        .role("checkbox")
-        .label(label)
-        .checked(on)
-        .focusable(true)
-        .w_full()
-        .h(26.0)
-        .center_y()
-        .gap(space::S4)
-        .child(tick)
-        .child(
-            text(label.to_owned())
-                .font(ui::control::body_style())
-                .color(c(p.text)),
-        )
 }
 
 /// What the 63 static screens pass for focus.

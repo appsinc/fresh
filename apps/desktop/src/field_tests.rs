@@ -222,3 +222,64 @@ fn every_layout_field_changes_the_document_when_pressed() {
         assert_ne!(before, after, "X moves an absolute node");
     }
 }
+
+/// D-29's direction segments and the nine-dot pad write real classes.
+///
+/// **A control that renders and does nothing is the inspector's native
+/// defect**, so this drives the same `apply_change` the presses are bound
+/// to and asserts the class string moved, then walks the rendered view to
+/// prove the controls are actually mounted where a pointer can find them.
+#[test]
+fn the_segments_and_the_pad_write_the_classes() {
+    use client::layout::Change;
+    use doc::layout::{Align, Axis, Justify, Wrap};
+
+    fn count(e: &rune::El, key: &str) -> usize {
+        usize::from(e.key.as_deref() == Some(key))
+            + e.children
+                .iter()
+                .map(|child| count(child, key))
+                .sum::<usize>()
+    }
+
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    let class_of = |s: &crate::State| {
+        s.doc
+            .editor
+            .document()
+            .get(frame, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    s.apply_change(Change::Wrap(Wrap::Wrap));
+    let class = class_of(&s);
+    assert!(
+        class.contains("flex-wrap") && class.contains("flex-row"),
+        "the wrap segment wraps a horizontal run: {class}",
+    );
+
+    s.apply_change(Change::Direction(Axis::Column));
+    let class = class_of(&s);
+    assert!(
+        class.contains("flex-col") && !class.contains("flex-wrap"),
+        "an axis press leaves wrap mode: {class}",
+    );
+
+    s.apply_change(Change::Anchor(Align::Center, Justify::End));
+    let class = class_of(&s);
+    assert!(
+        class.contains("items-center") && class.contains("justify-end"),
+        "one pad press writes both axes: {class}",
+    );
+
+    let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+    for key in ["seg-row", "seg-col", "seg-wrap", "f-align"] {
+        assert_eq!(count(&view, key), 1, "{key} is mounted exactly once");
+    }
+    assert_eq!(count(&view, "pad-11"), 1, "the pad has its centre cell");
+}
