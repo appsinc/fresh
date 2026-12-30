@@ -59,18 +59,16 @@ mod toast;
 mod tools;
 mod typography;
 
-pub(crate) use rail::{RailTab, Section};
-
 pub(crate) use frame::spawn;
 pub(crate) use input::{navigate, on_key};
+pub(crate) use rail::{RailTab, Section};
+pub(crate) use scenes::Scene;
+pub(crate) use session::Place;
 
 use rune::{App, AppSpec, Cx, El, col, row};
 use sync::NativeSocket;
 use ui::c;
 use ui::tokens::{Palette, space};
-
-pub(crate) use scenes::Scene;
-pub(crate) use session::Place;
 
 /// The shell's state.
 ///
