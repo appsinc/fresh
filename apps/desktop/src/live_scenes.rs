@@ -321,3 +321,9 @@ pub(crate) fn scene_palette(s: &mut State) {
     crate::scenes::scene_live(s);
     s.open_palette();
 }
+
+/// D-55 — quick insert over the live editor.
+pub(crate) fn scene_insert(s: &mut State) {
+    crate::scenes::scene_live(s);
+    s.open_insert();
+}

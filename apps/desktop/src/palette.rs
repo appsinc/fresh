@@ -117,3 +117,92 @@ impl State {
         }
     }
 }
+
+/// One row quick insert can place (D-55).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum InsertItem {
+    /// An instance of a library component, by name.
+    Component(String),
+    /// Arm the frame tool — the hint the row prints is the tool's own key.
+    FrameTool,
+    /// Arm the text tool.
+    TextTool,
+}
+
+impl InsertItem {
+    pub(crate) fn label(&self) -> &str {
+        match self {
+            Self::Component(name) => name,
+            Self::FrameTool => "Frame",
+            Self::TextTool => "Text",
+        }
+    }
+
+    pub(crate) const fn hint(&self) -> &'static str {
+        match self {
+            Self::Component(_) => "Component",
+            Self::FrameTool => "F",
+            Self::TextTool => "T",
+        }
+    }
+}
+
+impl State {
+    /// Open quick insert: the same card, a different table.
+    pub(crate) fn open_insert(&mut self) {
+        self.insert_open = true;
+        self.palette_field.text.clear();
+        self.palette_field.focused = true;
+        self.focus_field = Some("palette-shell");
+        self.edits += 1;
+    }
+
+    pub(crate) fn close_insert(&mut self) {
+        self.insert_open = false;
+        self.palette_field.focused = false;
+        self.focus_field = None;
+        self.edits += 1;
+    }
+
+    /// The rows the query matches: the library first, then the two tools.
+    #[must_use]
+    pub(crate) fn insert_items(&self) -> Vec<InsertItem> {
+        if self.place != Place::Editor {
+            return Vec::new();
+        }
+        let query = self.palette_field.text.trim().to_lowercase();
+        let mut out: Vec<InsertItem> = client::component::names(&self.doc.editor)
+            .into_iter()
+            .map(InsertItem::Component)
+            .collect();
+        out.push(InsertItem::FrameTool);
+        out.push(InsertItem::TextTool);
+        if query.is_empty() {
+            return out;
+        }
+        out.retain(|item| item.label().to_lowercase().contains(&query));
+        out
+    }
+
+    /// Place one row and put the card away.
+    pub(crate) fn run_insert(&mut self, item: &InsertItem) {
+        self.close_insert();
+        match item {
+            InsertItem::Component(name) => self.place_component(name),
+            InsertItem::FrameTool => self.choose_tool(crate::tools::Tool::Frame),
+            InsertItem::TextTool => self.choose_tool(crate::tools::Tool::Text),
+        }
+    }
+
+    /// What Enter inserts. Unlike the command palette, an empty query still
+    /// has a safe answer — placing the first component is constructive and
+    /// undoable, not an Undo fired blind — but the same rule is kept for
+    /// predictability: Enter means the row you can see lit.
+    #[must_use]
+    pub(crate) fn insert_enter_target(&self) -> Option<InsertItem> {
+        if self.palette_field.text.trim().is_empty() {
+            return None;
+        }
+        self.insert_items().first().cloned()
+    }
+}

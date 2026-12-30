@@ -34,7 +34,7 @@ fn every_scene_renders_something_different() {
             "signin={} auth={:?} canvas={} live={} place={:?} screen={} dark={:?} shelf={:?} \
              list={} menu={:?} prompt={:?} typed={} selection={:?} \
              found={:?} archive={} members={} file={:?} splash={}/{:?} mode={} \
-             projects={} files={} edits={} field={} selected={:?} sort={:?}/{} scene={} sheet={} renaming={:?} rail={:?}/{} token={:?} find={}/{} palette={} preview={:?}",
+             projects={} files={} edits={} field={} selected={:?} sort={:?}/{} scene={} sheet={} renaming={:?} rail={:?}/{} token={:?} find={}/{} palette={} insert={} preview={:?}",
             s.signin,
             // The splash's status line reads this, so two poses that are
             // otherwise identical still differ on screen.
@@ -85,6 +85,7 @@ fn every_scene_renders_something_different() {
             s.find_field.text.clone(),
             // The overlays and axes Phase 3 and 4 added.
             s.palette_open,
+            s.insert_open,
             s.preview,
         );
 

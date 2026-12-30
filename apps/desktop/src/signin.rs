@@ -396,3 +396,18 @@ fn footnote(s: &State, p: Palette) -> El {
                 .on_press(|st: &mut State| st.begin_sign_in(Provider::Any)),
         )
 }
+
+impl State {
+    /// Open the browser and start listening. Returns immediately: the flow
+    /// blocks on a person, and blocking the UI thread on a person is how an
+    /// app earns a spinning beachball.
+    fn begin_sign_in(&mut self, provider: Provider) {
+        if matches!(self.auth, SignIn::Waiting) {
+            return;
+        }
+        self.auth = SignIn::Waiting;
+        self.auth_rx = Some(crate::spawn(self.waker.clone(), move || {
+            crate::auth::sign_in(provider)
+        }));
+    }
+}

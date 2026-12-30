@@ -187,6 +187,8 @@ struct State {
     /// D-54: whether the command palette is up, and what is typed in it.
     palette_open: bool,
     palette_field: rune::TextEdit,
+    /// D-55: whether quick insert is up. Shares the palette's field.
+    insert_open: bool,
     /// The landing, and the dashboard fetch, in flight.
     landing_rx: Option<std::sync::mpsc::Receiver<Result<api::Landing, api::ApiError>>>,
     workspace_rx: Option<std::sync::mpsc::Receiver<Result<api::Workspace, api::ApiError>>>,
@@ -484,6 +486,7 @@ impl Default for State {
             preview: doc::resolve::Preview::default(),
             palette_open: false,
             palette_field: rune::TextEdit::default(),
+            insert_open: false,
             landing_rx: None,
             workspace_rx: None,
             trouble: None,
@@ -569,17 +572,6 @@ impl State {
             // The interaction preview is canvas-wide, like the mode (D-36).
             state: self.preview,
         }
-    }
-
-    /// Open the browser and start listening. Returns immediately: the flow
-    /// blocks on a person, and blocking the UI thread on a person is how an
-    /// app earns a spinning beachball.
-    fn begin_sign_in(&mut self, provider: signin::Provider) {
-        if matches!(self.auth, signin::SignIn::Waiting) {
-            return;
-        }
-        self.auth = signin::SignIn::Waiting;
-        self.auth_rx = Some(spawn(self.waker.clone(), move || auth::sign_in(provider)));
     }
 
     /// The editor with its local MCP transports running.

@@ -41,6 +41,7 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
         || s.token_open.is_some()
         || s.find_field.focused
         || s.palette_open
+        || s.insert_open
     {
         return Handled::No;
     }
@@ -319,9 +320,10 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
     // **The palette owns its keys while it is up (D-54).** Typing belongs
     // to its field; Enter is the field's own submit; Escape here is the way
     // out, before anything else can read it as a tool change.
-    if s.palette_open {
+    if s.palette_open || s.insert_open {
         if matches!(k.key, Key::Escape) {
             s.close_palette();
+            s.close_insert();
             return Some(true);
         }
         return None;
@@ -342,6 +344,17 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
         // which is why Make component sits on `⌥⌘K` now.
         if k.is_command('k') && !k.mods.alt {
             s.open_palette();
+            return Some(true);
+        }
+        // D-55, on Figma's own chord. A bare chord rather than a menu item:
+        // a shift-only key equivalent would make the native menu eat every
+        // capital I, including the ones typed into fields.
+        if let Key::Text(t) = &k.key
+            && t.eq_ignore_ascii_case("i")
+            && k.mods.shift
+            && !k.mods.cmd
+        {
+            s.open_insert();
             return Some(true);
         }
         if let Some(edit) = keys::editing(k) {
