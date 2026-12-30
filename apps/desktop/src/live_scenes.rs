@@ -303,3 +303,15 @@ pub(crate) fn scene_state(s: &mut State) {
     s.doc.editor.selection_mut().select(node);
     s.preview = doc::resolve::Preview::Hover;
 }
+
+/// D-37 — the JSX panel on a selected subtree.
+pub(crate) fn scene_jsx(s: &mut State) {
+    crate::scenes::scene_live(s);
+    let Some(page) = s.active_page() else {
+        return;
+    };
+    let Some(frame) = s.doc.editor.children(page).first().copied() else {
+        return;
+    };
+    s.doc.editor.selection_mut().select(frame);
+}

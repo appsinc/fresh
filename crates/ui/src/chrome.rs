@@ -436,7 +436,14 @@ pub fn inspector(p: Palette, sections: Vec<El>) -> El {
                 .grow(1.0)
                 .h_full()
                 .fill(c(p.panel))
-                .children(sections),
+                // Scrolls, since D-37 put the selection's source at the
+                // bottom: a copy button below the fold with no way down to
+                // it is a dead control. Same recipe as the rail: `min_h(0)`
+                // so the viewport has something to clip against, one child
+                // so the gesture has one content element to move.
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec::default())
+                .child(col().key("ins-stack").w_full().children(sections)),
         )
 }
 

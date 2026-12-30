@@ -721,3 +721,30 @@ fn the_state_switcher_previews_hover() {
         client::paint::fill_with(&s.doc.editor, node, s.selection_active(), &library, &theme);
     assert_ne!(hovered, rest, "hover resolves a different fill");
 }
+
+/// D-37: the JSX section exists exactly when something is selected, and the
+/// code it shows is the printer's output for that selection.
+#[test]
+fn the_jsx_panel_shows_the_selection_source() {
+    let mut s = State::default();
+    crate::scenes::scene_live(&mut s);
+    let p = ui::tokens::Palette::DARK;
+    assert!(
+        s.doc.editor.selection().key().is_some(),
+        "the live scene selects something",
+    );
+    assert!(!crate::screens::jsx_panel::section(&s, p).is_empty());
+
+    let node = s.doc.editor.selection().key().expect("selection");
+    let source = client::component::jsx_of(&s.doc.editor, node);
+    assert!(
+        source.contains("className="),
+        "the seed's layers carry classes: {source}",
+    );
+
+    s.doc.editor.selection_mut().clear();
+    assert!(
+        crate::screens::jsx_panel::section(&s, p).is_empty(),
+        "no selection, no source",
+    );
+}

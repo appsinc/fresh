@@ -268,6 +268,15 @@ pub fn source_of(editor: &Editor, node: NodeId, name: &str) -> String {
     })
 }
 
+/// The node's subtree as JSX source, bare (D-37).
+///
+/// The same printer the file goes through, so the panel's text is what a
+/// commit would write, not a paraphrase of it.
+#[must_use]
+pub fn jsx_of(editor: &Editor, node: NodeId) -> String {
+    doc::jsx::print_element(&node_of(editor, node))
+}
+
 /// One node of the document, as a node of the printer's tree.
 fn node_of(editor: &Editor, node: NodeId) -> doc::jsx::Node {
     // `div` unless the node says otherwise: a node with no `tag` property is

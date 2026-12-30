@@ -48,13 +48,24 @@ pub(super) fn live_inspector_renaming(
     zoom: f32,
     renaming: Option<(crdt::NodeId, &rune::TextEdit)>,
 ) -> El {
-    live_inspector_full(p, editor, field, active, zoom, renaming, Vec::new(), 1)
+    live_inspector_full(
+        p,
+        editor,
+        field,
+        active,
+        zoom,
+        renaming,
+        Vec::new(),
+        Vec::new(),
+        1,
+    )
 }
 
 /// The full inspector, with the Typography section prebuilt by the caller.
 ///
 /// Prebuilt because D-30's rows read half the `State` — the resolved run,
 /// the theme's scale — and this function deliberately sees only the editor.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn live_inspector_full(
     p: Palette,
     editor: &Editor,
@@ -63,6 +74,7 @@ pub(super) fn live_inspector_full(
     zoom: f32,
     renaming: Option<(crdt::NodeId, &rune::TextEdit)>,
     typography: Vec<El>,
+    jsx: Vec<El>,
     export_scale: u8,
 ) -> El {
     let Some(node) = editor.selection().key() else {
@@ -152,6 +164,13 @@ pub(super) fn live_inspector_full(
         prop_header("ex-h", "Export", None, p),
         super::paint_panel::export_group(p, &name, export_scale),
     ];
+    // D-37: the selection as source, prebuilt by the caller for the same
+    // reason Typography is — it reads state this function deliberately
+    // cannot see (the copy confirmation).
+    if !jsx.is_empty() {
+        sections.push(inspector_rule("r-jsx", p));
+        sections.extend(jsx);
+    }
     // Variants belong to an instance and nothing else, so the section is absent
     // rather than empty when the selection is a frame.
     if node_kind == Kind::Instance {

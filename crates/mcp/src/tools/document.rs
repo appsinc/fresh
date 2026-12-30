@@ -282,6 +282,22 @@ pub fn all() -> Vec<Tool> {
             }),
         },
         Tool {
+            name: "get_jsx",
+            mutates: false,
+            scope: Scope::Document,
+            description: "One node's subtree as JSX source, byte-identical to \
+                          what the client's Copy as JSX copies and what a commit \
+                          would write. For structure, use get_node instead.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "node": { "type": "integer" },
+                },
+                "required": ["node"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
             name: "move_node",
             mutates: true,
             scope: Scope::Document,
@@ -339,6 +355,7 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         "get_node" => super::reads::get_node(host, args),
         "get_tokens" => super::theme::get_tokens(host),
         "search_nodes" => super::reads::search_nodes(host, args),
+        "get_jsx" => super::reads::get_jsx(host, args),
         "list_pages" => super::pages::list_pages(host),
         "create_page" => super::pages::create_page(host, args),
         "create_component" => super::components::create_component(host, args),

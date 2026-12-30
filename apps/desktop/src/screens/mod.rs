@@ -23,6 +23,7 @@ pub(crate) mod editor_depth;
 pub(crate) mod foundations;
 pub(crate) mod inspector_panel;
 pub(crate) mod instance_panel;
+pub(crate) mod jsx_panel;
 pub(crate) mod paint_panel;
 pub(crate) mod public;
 pub(crate) mod rail;

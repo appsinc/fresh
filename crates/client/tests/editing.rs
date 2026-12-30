@@ -556,3 +556,32 @@ fn redo_after_undoing_a_nested_insert_keeps_the_nesting() {
         "the child must be nested again"
     );
 }
+
+/// D-37: the selection as source is the printer's own output, bare.
+#[test]
+fn jsx_of_prints_the_subtree_byte_for_byte() {
+    let mut editor = client::Editor::new(1);
+    let frame = editor
+        .run(client::Command::Insert {
+            parent: client::ROOT,
+            place: client::Place::Last,
+            props: vec![
+                ("tag".to_string(), "section".to_string()),
+                ("class".to_string(), "flex flex-col gap-4".to_string()),
+            ],
+        })
+        .expect("insert")
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            crdt::Op::InsertNode { node, .. } => Some(*node),
+            _ => None,
+        })
+        .expect("a node");
+
+    let source = client::component::jsx_of(&editor, frame);
+    assert_eq!(
+        source, "<section className=\"flex flex-col gap-4\" />\n",
+        "bare, double-quoted, self-closing: the printer's rules, not new ones",
+    );
+}

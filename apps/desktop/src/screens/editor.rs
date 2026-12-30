@@ -539,6 +539,8 @@ pub(crate) struct Live<'a> {
     /// D-30's Typography section, prebuilt. Empty unless a text node is
     /// selected.
     pub typography: Vec<El>,
+    /// D-37's JSX section, prebuilt for the reason Typography is.
+    pub jsx: Vec<El>,
     /// D-36's state switcher, prebuilt by the caller. `None` while the page
     /// has no interaction variant to preview: a switcher over a document
     /// with no states is five chips that all draw the same picture.
@@ -573,6 +575,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         typography,
         export_scale,
         states,
+        jsx,
     } = v;
     col()
         .key("live")
@@ -644,6 +647,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
                     zoom,
                     renaming,
                     typography,
+                    jsx,
                     export_scale,
                 )),
         )

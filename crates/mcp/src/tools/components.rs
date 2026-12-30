@@ -279,7 +279,7 @@ fn definition_of(doc: &crdt::Document, name: &str) -> Option<doc::jsx::Tree> {
 }
 
 /// A document subtree, as the printer's tree.
-fn printed(doc: &crdt::Document, node: NodeId) -> doc::jsx::Node {
+pub(super) fn printed(doc: &crdt::Document, node: NodeId) -> doc::jsx::Node {
     // **`div` unless the node says otherwise.** `create_frame` writes no
     // `tag` property at all — the canvas treats the absence as a frame — and
     // a printer handed no tag prints `< className=...>`, which nothing can

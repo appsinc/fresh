@@ -40,6 +40,18 @@ pub fn print_frame(tree: &Tree) -> String {
     out
 }
 
+/// Serialise one element subtree, bare: no component wrapper, no imports.
+///
+/// The JSX panel (D-37) shows the selection as source, and a selection is an
+/// element, not a file. Same printer underneath, so what the panel shows is
+/// byte-for-byte what the file would carry.
+#[must_use]
+pub fn print_element(node: &Node) -> String {
+    let mut out = String::new();
+    print_node(node, 0, &mut out);
+    out
+}
+
 /// The destructured props parameter, rebuilt from the declarations.
 ///
 /// Omitting it was not cosmetic. The body refers to props by bare name —

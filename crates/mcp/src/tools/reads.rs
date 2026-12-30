@@ -27,6 +27,20 @@ pub(super) fn get_node<H: Host>(host: &H, args: &Value) -> Result<ToolResult, To
     Ok(ToolResult::read(node_json(doc, node)))
 }
 
+/// The node's subtree as JSX source, bare (D-37).
+///
+/// What the client's "Copy as JSX" copies, through the same printer: an
+/// agent reading a subtree as source and a person copying it get the same
+/// bytes (D-020). Source text, not a tree — the agent that wants structure
+/// has `get_node`; this one exists for the agent about to write code.
+pub(super) fn get_jsx<H: Host>(host: &H, args: &Value) -> Result<ToolResult, ToolError> {
+    let node = super::document::node_arg(args, "node")?;
+    let doc = host.document();
+    super::document::live(doc, node)?;
+    let jsx = doc::jsx::print_element(&super::components::printed(doc, node));
+    Ok(ToolResult::read(json!({ "node": node, "jsx": jsx })))
+}
+
 /// Find nodes by name or text, the same matching the shell's D-28 runs:
 /// case-insensitive substring over `prop:name` and a text node's content.
 ///
