@@ -354,6 +354,10 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
 #[path = "live_tests.rs"]
 mod live_tests;
 
+#[cfg(test)]
+#[path = "field_tests.rs"]
+mod field_tests;
+
 /// Fixtures the test modules below share.
 #[cfg(test)]
 pub(crate) mod fixture {
