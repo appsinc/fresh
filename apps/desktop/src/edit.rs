@@ -448,9 +448,24 @@ impl State {
             // was four points across, which is smaller than anyone hits on the
             // first try.
             let reach = crate::document_scene::HANDLE / self.view.zoom.max(0.01);
-            let grip = self.selection_rect().and_then(|rect| {
-                crate::document_scene::grip_at(cx, cy, rect, reach)
-                    .map(|grip| Drag::Resize { grip, rect })
+            // The box the handles are actually drawn on: centred where the
+            // composed rotation put it, tested in its own unrotated frame.
+            let spun = self.selection_spin();
+            let grip = spun.and_then(|sel| {
+                let (w, h) = sel.size;
+                let rect = (
+                    sel.spin.centre[0] - w / 2.0,
+                    sel.spin.centre[1] - h / 2.0,
+                    w,
+                    h,
+                );
+                crate::document_scene::grip_at(cx, cy, rect, sel.spin.angle, reach).map(|grip| {
+                    Drag::Resize {
+                        grip,
+                        rect,
+                        angle: sel.spin.angle,
+                    }
+                })
             });
             // A handle resizes; anything else over a node moves it. The order
             // matters: a handle sits on its node's edge, so testing the node
@@ -504,23 +519,30 @@ impl State {
                 self.drag = Some(Drag::Move { node, at });
                 self.doc.editor.selection_mut().select(node);
             }
-            Some(Drag::Resize { grip, rect }) => {
+            Some(Drag::Resize { grip, rect, angle }) => {
                 // The deltas arrive in slot points; the document is in canvas
                 // units, so a drag at 50% zoom moves the edge twice as far as
                 // the finger.
                 let (dx, dy) = (dx / self.view.zoom, dy / self.view.zoom);
+                // A turned node's handles move along its own axes, so the
+                // pointer's travel is read in the node's frame; otherwise
+                // dragging a rotated corner grows the box sideways.
+                let (dx, dy) = if angle == 0.0 {
+                    (dx, dy)
+                } else {
+                    let (sin, cos) = angle.sin_cos();
+                    (dx.mul_add(cos, dy * sin), dy.mul_add(cos, -(dx * sin)))
+                };
                 let w = f32::from(grip.x).mul_add(dx, rect.2).max(MIN_SIDE);
                 let h = f32::from(grip.y).mul_add(dy, rect.3).max(MIN_SIDE);
                 // **The reach is a screen distance**, like the handles': a
                 // snap that got harder to hit as you zoomed out is one nobody
-                // could rely on.
+                // could rely on. Only a flat node snaps: the candidates are
+                // world edges, which a turned box has no side parallel to.
                 let page = self.active_page();
-                let snapped = self
-                    .doc
-                    .editor
-                    .selection()
-                    .key()
-                    .zip(page)
+                let snapped = (angle == 0.0)
+                    .then(|| self.doc.editor.selection().key().zip(page))
+                    .flatten()
                     .map(|(node, page)| {
                         crate::document_scene::snap_size(
                             &self.doc.editor,
@@ -631,6 +653,9 @@ pub(crate) enum Drag {
         /// The box when the drag began, so each step measures from a fresh
         /// rectangle rather than compounding rounding.
         rect: (f32, f32, f32, f32),
+        /// The selection's composed rotation at the press, so the deltas can
+        /// be read along the node's own axes.
+        angle: f32,
     },
 }
 

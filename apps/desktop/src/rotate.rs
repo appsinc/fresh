@@ -264,6 +264,40 @@ pub(crate) fn spins(
     map
 }
 
+/// What the gestures need to know about the selection's rotation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Selected {
+    pub node: NodeId,
+    /// The composed spin the canvas draws the selection with.
+    pub spin: Spin,
+    /// The node's own declared degrees, which is what a gesture edits: the
+    /// ancestors' share of the composed angle is not this node's class.
+    pub degrees: f32,
+    pub size: (f32, f32),
+}
+
+impl crate::State {
+    /// The selected node's [`Spin`], through the same solve the canvas draws.
+    pub(crate) fn selection_spin(&self) -> Option<Selected> {
+        let node = self.doc.editor.selection().key()?;
+        let page = self.active_page()?;
+        let active = self.active();
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        let rects = crate::document_scene::rects(&self.doc.editor, page, active);
+        let own = rects.iter().find(|rect| rect.node == node)?;
+        let spin = spins(&self.doc.editor, &rects, &library, &theme, None)
+            .get(&node)
+            .copied()?;
+        Some(Selected {
+            node,
+            spin,
+            degrees: own_degrees(&self.doc.editor, node, own.active, &library, &theme),
+            size: (own.w, own.h),
+        })
+    }
+}
+
 #[cfg(test)]
 #[path = "rotate_tests.rs"]
 mod rotate_tests;

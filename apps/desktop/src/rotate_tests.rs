@@ -278,6 +278,123 @@ fn a_preview_substitutes_one_nodes_angle_without_touching_the_document() {
     );
 }
 
+// --- selection chrome ---------------------------------------------------------
+
+/// The scene's 7 x 7 nodes, which are the selection handles.
+fn handle_nodes(s: &crate::State) -> Vec<canvas::Node> {
+    let mut atlas = typeset::atlas::Atlas::new();
+    let scene = crate::document_scene::scene(
+        &s.doc.editor,
+        s.active_page().expect("a page"),
+        s.active(),
+        [0.0, 0.0, 0.0, 0.0],
+        &mut atlas,
+        crate::document_scene::Overlay::default(),
+    );
+    scene
+        .nodes()
+        .iter()
+        .copied()
+        .filter(|n| (n.rect[2] - 7.0).abs() < 0.01 && (n.rect[3] - 7.0).abs() < 0.01)
+        .collect()
+}
+
+#[test]
+fn the_eight_handles_turn_with_the_selection() {
+    let (mut s, frame, _) = rotated_pair("rotate-90", "");
+    s.doc.editor.selection_mut().select(frame);
+    let handles = handle_nodes(&s);
+    assert_eq!(handles.len(), 8, "eight handles, turned or not");
+
+    let page = s.active_page().expect("a page");
+    let rects = crate::document_scene::rects(&s.doc.editor, page, s.active());
+    let own = rects.iter().find(|r| r.node == frame).expect("solved");
+    let (cx, cy) = (own.x + INSET + own.w / 2.0, own.y + INSET + own.h / 2.0);
+    let (hw, hh) = (own.w / 2.0, own.h / 2.0);
+
+    // A quarter turn clockwise takes a grip's offset (x, y) to (-y, x):
+    // independent arithmetic, so this is not the Rigid checking itself.
+    let expected: Vec<(f32, f32)> = [
+        (-hw, -hh),
+        (0.0, -hh),
+        (hw, -hh),
+        (hw, 0.0),
+        (hw, hh),
+        (0.0, hh),
+        (-hw, hh),
+        (-hw, 0.0),
+    ]
+    .into_iter()
+    .map(|(x, y)| (cx - y, cy + x))
+    .collect();
+
+    let centres: Vec<(f32, f32)> = handles
+        .iter()
+        .map(|n| (n.rect[0] + 3.5, n.rect[1] + 3.5))
+        .collect();
+    for want in &expected {
+        assert!(
+            centres
+                .iter()
+                .any(|c| (c.0 - want.0).abs() < 0.01 && (c.1 - want.1).abs() < 0.01),
+            "a handle is centred on {want:?}; found {centres:?}",
+        );
+    }
+    for handle in &handles {
+        assert!(
+            (handle.angle - 90.0_f32.to_radians()).abs() < 1e-5,
+            "the little square tilts with the ring it sits on",
+        );
+    }
+}
+
+#[test]
+fn the_grip_zones_sit_on_the_drawn_handles() {
+    let (mut s, frame, _) = rotated_pair("rotate-90", "");
+    s.doc.editor.selection_mut().select(frame);
+    let sel = s.selection_spin().expect("a selection");
+    let (w, h) = sel.size;
+    let rect = (
+        sel.spin.centre[0] - w / 2.0,
+        sel.spin.centre[1] - h / 2.0,
+        w,
+        h,
+    );
+
+    // Every drawn handle answers to a grip at its own centre.
+    for handle in handle_nodes(&s) {
+        let (hx, hy) = (handle.rect[0] + 3.5, handle.rect[1] + 3.5);
+        assert!(
+            crate::document_scene::grip_at(hx, hy, rect, sel.spin.angle, 4.0).is_some(),
+            "a drawn handle at ({hx}, {hy}) must be grabbable there",
+        );
+    }
+    // And the corner the rotation vacated is no longer one.
+    let vacated = (rect.0 + w, rect.1);
+    assert!(
+        crate::document_scene::grip_at(vacated.0, vacated.1, rect, sel.spin.angle, 4.0).is_none(),
+        "the unrotated corner has no handle on it any more",
+    );
+}
+
+#[test]
+fn pressing_a_turned_corner_handle_starts_a_resize() {
+    let (mut s, frame, _) = rotated_pair("rotate-90", "");
+    s.doc.editor.selection_mut().select(frame);
+    s.view.zoom = 1.0;
+    s.view.pan = [0.0, 0.0];
+    let corner = handle_nodes(&s)
+        .first()
+        .map(|n| (n.rect[0] + 3.5, n.rect[1] + 3.5))
+        .expect("a handle");
+    s.begin_drag(corner.0, corner.1);
+    assert!(
+        matches!(s.drag, Some(crate::edit::Drag::Resize { .. })),
+        "a drawn handle is a resize wherever the rotation put it: {:?}",
+        s.drag,
+    );
+}
+
 // --- the hit test -------------------------------------------------------------
 
 #[test]

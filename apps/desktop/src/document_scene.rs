@@ -367,13 +367,7 @@ pub(crate) fn scene(
         // multi-selection shows its ring and nothing to grab, which is also
         // the truth, since resizing several at once is not built.
         if selected && single {
-            handles(
-                &mut scene,
-                spin.centre[0] - rect.w / 2.0,
-                spin.centre[1] - rect.h / 2.0,
-                rect.w,
-                rect.h,
-            );
+            handles(&mut scene, &spin, rect.w, rect.h);
         }
     }
     if let Some((x, y, w, h)) = overlay.marquee {
@@ -643,26 +637,46 @@ fn grips(w: f32, h: f32) -> [(Grip, f32, f32); 8] {
 /// **A larger target than the handle is drawn**, because a 7-point square is
 /// smaller than most people can hit on the first try and a resize that needs
 /// two attempts reads as a broken grab.
+///
+/// `angle` is the selection's composed rotation: the point is carried into the
+/// box's unrotated frame first, so the zones sit exactly on the handles
+/// [`handles`] draws, however the node is turned. The square test runs in that
+/// local frame, which keeps the target the same shape the drawn handle has.
 #[must_use]
-pub(crate) fn grip_at(x: f32, y: f32, rect: (f32, f32, f32, f32), reach: f32) -> Option<Grip> {
+pub(crate) fn grip_at(
+    x: f32,
+    y: f32,
+    rect: (f32, f32, f32, f32),
+    angle: f32,
+    reach: f32,
+) -> Option<Grip> {
+    let centre = [rect.0 + rect.2 / 2.0, rect.1 + rect.3 / 2.0];
+    let local = crate::rotate::Rigid::about(-angle, centre).apply([x, y]);
     grips(rect.2, rect.3)
         .into_iter()
         .find(|(_, gx, gy)| {
-            (x - (rect.0 + gx)).abs() <= reach && (y - (rect.1 + gy)).abs() <= reach
+            (local[0] - (rect.0 + gx)).abs() <= reach && (local[1] - (rect.1 + gy)).abs() <= reach
         })
         .map(|(grip, _, _)| grip)
 }
 
-fn handles(scene: &mut Scene, x: f32, y: f32, w: f32, h: f32) {
+/// The eight handles, drawn turned with their node.
+///
+/// Each handle's centre is the grip offset carried through the selection's
+/// rotation about the box's centre, and the little square itself tilts to the
+/// same angle so it sits flush on the turned ring. [`grip_at`] undoes exactly
+/// this rotation, which is what keeps the hit zones on the drawn handles.
+fn handles(scene: &mut Scene, spin: &crate::rotate::Spin, w: f32, h: f32) {
     let half = HANDLE / 2.0;
+    let turn = crate::rotate::Rigid::about(spin.angle, spin.centre);
     for (_, gx, gy) in grips(w, h) {
-        let (cx, cy) = (x + gx, y + gy);
+        let [cx, cy] = turn.apply([spin.centre[0] - w / 2.0 + gx, spin.centre[1] - h / 2.0 + gy]);
         scene.push(Node {
             rect: [cx - half, cy - half, HANDLE, HANDLE],
             // Barely rounded: a square handle on a rounded ring looks like a
             // mistake, and a round one reads as a rotation grip.
             radius: 1.5,
-            angle: 0.0,
+            angle: spin.angle,
             fill: HANDLE_FILL,
             border_width: 1.0,
             border: SELECTION_RING,
@@ -691,107 +705,6 @@ const SELECTION_RING: [f32; 4] = [0.145, 0.388, 0.922, 1.0];
 /// designs is that colour.
 const SNAP_GUIDE: [f32; 4] = [0.914, 0.118, 0.388, 1.0];
 
-/// A width and height snapped to the edges around them, with the guides to
-/// draw for whichever snapped.
-///
-/// **What snapping means in an auto-layout document.** D-033 gives a node no
-/// free position, so there is nothing to snap a *move* to: the position is the
-/// order. What a person is actually trying to line up is a *size* -- this card
-/// as wide as that one, this panel filling its parent's content box -- so that
-/// is what snaps. The candidates are the siblings' edges and the parent's own
-/// content box, which are the only edges on screen that mean anything.
-///
-/// The tolerance arrives in canvas units, so the caller divides a screen
-/// distance by the zoom: a snap that got harder to hit as you zoomed out would
-/// be a snap nobody could rely on.
-#[must_use]
-pub(crate) fn snap_size(
-    editor: &Editor,
-    page: NodeId,
-    active: Active,
-    node: NodeId,
-    size: (f32, f32),
-    grip: Grip,
-    tolerance: f32,
-) -> Snapped {
-    let (w, h) = size;
-    let boxes = rects(editor, page, active);
-    let Some(own) = boxes.iter().find(|rect| rect.node == node).copied() else {
-        return Snapped::none(w, h);
-    };
-    let Some((parent, _)) = editor.document().placement(node) else {
-        return Snapped::none(w, h);
-    };
-
-    // Every edge worth lining up with: each sibling's two, and the parent's
-    // content box, which is where its padding ends.
-    let mut vertical = Vec::new();
-    let mut horizontal = Vec::new();
-    if let Some(frame) = boxes.iter().find(|rect| rect.node == parent) {
-        vertical.extend([frame.x, frame.x + frame.w]);
-        horizontal.extend([frame.y, frame.y + frame.h]);
-    }
-    for sibling in editor.children(parent) {
-        if sibling == node {
-            continue;
-        }
-        if let Some(rect) = boxes.iter().find(|r| r.node == sibling) {
-            vertical.extend([rect.x, rect.x + rect.w]);
-            horizontal.extend([rect.y, rect.y + rect.h]);
-        }
-    }
-
-    // The edge a resize moves is the trailing one: this shell writes `w` and
-    // `h`, and auto layout decides where the node starts.
-    let snap = |edge: f32, candidates: &[f32]| -> Option<f32> {
-        candidates
-            .iter()
-            .copied()
-            .filter(|candidate| (candidate - edge).abs() <= tolerance)
-            .min_by(|a, b| {
-                (a - edge)
-                    .abs()
-                    .partial_cmp(&(b - edge).abs())
-                    .unwrap_or(core::cmp::Ordering::Equal)
-            })
-    };
-    // **Only the axes the grip moves.** An edge handle changes one side, and
-    // a guide for the side that is standing still is a line pointing at
-    // something the drag is not doing.
-    let right = (grip.x != 0).then(|| snap(own.x + w, &vertical)).flatten();
-    let bottom = (grip.y != 0)
-        .then(|| snap(own.y + h, &horizontal))
-        .flatten();
-    Snapped {
-        w: right.map_or(w, |edge| (edge - own.x).max(1.0)),
-        h: bottom.map_or(h, |edge| (edge - own.y).max(1.0)),
-        guide_x: right,
-        guide_y: bottom,
-    }
-}
-
-/// What [`snap_size`] decided.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Snapped {
-    pub w: f32,
-    pub h: f32,
-    /// Where to draw the vertical guide, in document space, when the width
-    /// snapped.
-    pub guide_x: Option<f32>,
-    /// And the horizontal one, when the height did.
-    pub guide_y: Option<f32>,
-}
-
-impl Snapped {
-    const fn none(w: f32, h: f32) -> Self {
-        Self {
-            w,
-            h,
-            guide_x: None,
-            guide_y: None,
-        }
-    }
-}
-
-/// How close an edge has to come, on screen, before it snaps.
-pub(crate) const SNAP_REACH: f32 = 6.0;
+#[path = "snap.rs"]
+mod snap;
+pub(crate) use snap::{SNAP_REACH, snap_size};
