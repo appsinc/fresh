@@ -449,3 +449,24 @@ pub(crate) fn role_word(role: &str) -> String {
         None => String::new(),
     }
 }
+
+
+/// Which of the rail's three panels is showing.
+///
+/// D-16 draws three tabs. Design and Components are real; Theme is D-27 and
+/// is still dimmed, because a tab that opens an empty panel is worse than one
+/// that says it is not built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum RailTab {
+    #[default]
+    Design,
+    Components,
+    Theme,
+}
+
+/// A foldable section of the rail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Section {
+    Pages,
+    Layers,
+}

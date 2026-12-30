@@ -58,25 +58,7 @@ mod toast;
 mod tools;
 mod typography;
 
-/// Which of the rail's three panels is showing.
-///
-/// D-16 draws three tabs. Design and Components are real; Theme is D-27 and
-/// is still dimmed, because a tab that opens an empty panel is worse than one
-/// that says it is not built.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum RailTab {
-    #[default]
-    Design,
-    Components,
-    Theme,
-}
-
-/// A foldable section of the rail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Section {
-    Pages,
-    Layers,
-}
+pub(crate) use rail::{RailTab, Section};
 
 pub(crate) use frame::spawn;
 pub(crate) use input::{navigate, on_key};
