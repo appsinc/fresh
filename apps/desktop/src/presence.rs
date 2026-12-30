@@ -168,39 +168,79 @@ impl State {
     }
 }
 
-/// D-48's pill: who is being followed, and the way out.
+/// D-48's pill: who is being followed, and the way out — the artboard's
+/// shape: the peer's colour fills the pill, their avatar inverts it, and
+/// the Exit chip names the key that also works.
 #[must_use]
 pub(crate) fn follow_pill(s: &State, _p: Palette) -> Option<El> {
     let actor = s.doc.following()?;
     let peer = s.doc.peers().peers().find(|peer| peer.actor == actor)?;
     let tint = ui::presence::hue(peer.colour(ui::presence::PALETTE.len()));
     let name = peer.name.clone();
+    let initials = ui::presence::initials(&name);
+    let ink = ui::presence::INK;
     Some(
         rune::row()
             .key("follow-pill")
-            .center()
-            .gap(ui::tokens::space::S4)
-            .h(30.0)
-            .px(ui::tokens::space::S4)
+            .center_y()
+            .gap(10.0)
+            .h(32.0)
+            .pl(7.0)
+            .pr(ui::tokens::space::S4)
             .radius(ui::tokens::radius::PILL)
             .fill(ui::c(tint))
+            .box_shadows_slice(&[rune::Shadow::core_animation(
+                0.0,
+                8.0,
+                24.0,
+                rune::Color::srgba_u8(0, 0, 0, 115),
+            )])
+            .child(
+                rune::row()
+                    .key("avatar")
+                    .center()
+                    .size(22.0, 22.0)
+                    .radius(ui::tokens::radius::PILL)
+                    .fill(ui::c(ink))
+                    .child(
+                        rune::text(initials)
+                            .font(ui::control::micro_style())
+                            .color(ui::c(tint)),
+                    ),
+            )
             .child(
                 rune::text(format!("Following {name}"))
-                    .font(ui::control::ui_style())
-                    .color(ui::c(ui::presence::INK)),
+                    .font(rune::TextStyle::new(ui::tokens::text::UI, 600.0).lh(ui::tokens::leading::UI))
+                    .color(ui::c(ink)),
+            )
+            .child(
+                rune::el()
+                    .key("div")
+                    .size(1.0, 16.0)
+                    .fill(ui::c(ui::control::fade(ink, 0.25))),
             )
             .child(
                 rune::row()
                     .key("exit")
-                    .center()
-                    .h(20.0)
-                    .px(ui::tokens::space::S3)
-                    .radius(10.0)
-                    .fill(ui::c(ui::presence::INK))
+                    .role("button")
+                    .label("Exit")
+                    .focusable(true)
+                    .center_y()
+                    .gap(ui::tokens::space::S3)
+                    .h(22.0)
+                    .pl(ui::tokens::space::S4)
+                    .pr(9.0)
+                    .radius(ui::tokens::radius::PILL)
+                    .fill(ui::c(ui::control::fade(ink, 0.14)))
                     .child(
                         rune::text("Exit")
-                            .font(ui::control::label_style())
-                            .color(ui::c(tint)),
+                            .font(ui::control::tab_label_style())
+                            .color(ui::c(ink)),
+                    )
+                    .child(
+                        rune::text("esc")
+                            .font(ui::control::micro_mono_style())
+                            .color(ui::c(ui::control::fade(ink, 0.6))),
                     )
                     .on_press(|st: &mut State| st.break_follow()),
             ),
@@ -211,6 +251,23 @@ pub(crate) fn follow_pill(s: &State, _p: Palette) -> Option<El> {
             .w_full()
             .center()
             .child(pill)
-            .pin(Some(0.0), Some(12.0), Some(0.0), None)
+            .pin(Some(0.0), Some(14.0), Some(0.0), None)
     })
+}
+
+/// D-48's frame: while following, the canvas wears a 2px border in the
+/// followed editor's colour, so whose viewport this is stays answered.
+#[must_use]
+pub(crate) fn follow_border(s: &State) -> Option<El> {
+    let actor = s.doc.following()?;
+    let peer = s.doc.peers().peers().find(|peer| peer.actor == actor)?;
+    let tint = ui::presence::hue(peer.colour(ui::presence::PALETTE.len()));
+    Some(
+        rune::el()
+            .key("follow-border")
+            .w_full()
+            .h_full()
+            .border(2.0, ui::c(tint))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
+    )
 }

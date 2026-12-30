@@ -237,6 +237,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
         .children(crate::screens::share_modal::overlay(s, p))
         .children(crate::screens::toasts::overlay(s, p))
         .children(crate::presence::cursors(s, p))
+        .children(crate::presence::follow_border(s))
         .children(crate::presence::follow_pill(s, p))
         // **Over the editor, the way it goes over the dashboard.** `⌘/` is
         // meant to answer "what was that key" at any moment; a reference that

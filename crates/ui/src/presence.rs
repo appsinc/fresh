@@ -91,11 +91,12 @@ pub fn initials(name: &str) -> String {
     out
 }
 
-/// One cursor: the pointer glyph, with the name under it — **D-47**.
+/// One cursor: the pointer glyph, with the name tag below-right — **D-47**.
 ///
-/// `SELECT` at 16 in the peer's colour, then a 16-high tag with `radius 4`,
-/// `space::S3` of padding and `INK` label text. Here rather than in either
-/// shell, so the desktop and the browser cannot drift into two cursors.
+/// `SELECT` at 16 in the peer's colour, then the artboard's tag: 19 high,
+/// `radius 4`, 7px of padding, nudged 12px right of the pointer's tip, with
+/// the name in micro semibold `INK`. Here rather than in either shell, so
+/// the desktop and the browser cannot drift into two cursors.
 #[must_use]
 pub fn cursor(key: &str, name: &str, tint: Color) -> rune::El {
     use rune::{col, icon, row, text};
@@ -107,13 +108,14 @@ pub fn cursor(key: &str, name: &str, tint: Color) -> rune::El {
             row()
                 .key("tag")
                 .center()
-                .h(16.0)
-                .px(crate::tokens::space::S3)
+                .h(19.0)
+                .px(7.0)
+                .ml(crate::tokens::space::S5)
                 .radius(4.0)
                 .fill(crate::c(tint))
                 .child(
                     text(name)
-                        .font(crate::control::label_style())
+                        .font(crate::control::micro_style())
                         .color(crate::c(INK)),
                 ),
         )
