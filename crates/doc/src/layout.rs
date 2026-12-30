@@ -71,6 +71,30 @@ impl Wrap {
     }
 }
 
+/// One edge of the padding box, with the stem that writes it.
+///
+/// CSS order, matching [`Layout::padding`]'s indices, so `side as usize`
+/// reads the matching value out of the array.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+impl Side {
+    #[must_use]
+    pub const fn stem(self) -> &'static str {
+        match self {
+            Self::Top => "pt",
+            Self::Right => "pr",
+            Self::Bottom => "pb",
+            Self::Left => "pl",
+        }
+    }
+}
+
 /// Cross-axis alignment — `items-*`. CSS's default is `stretch`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Align {

@@ -62,6 +62,7 @@ pub(super) fn live_inspector_renaming(
         1,
         None,
         None,
+        false,
     )
 }
 
@@ -83,6 +84,7 @@ pub(super) fn live_inspector_full(
     export_scale: u8,
     presence: Option<El>,
     entry: Option<&str>,
+    padding_unlinked: bool,
 ) -> El {
     let Some(node) = editor.selection().key() else {
         return page_inspector(p, editor, active, zoom, presence);
@@ -140,7 +142,16 @@ pub(super) fn live_inspector_full(
             ),
             p,
         ),
-        auto_layout_group(p, editor, node, active, field, offset, entry),
+        auto_layout_group(
+            p,
+            editor,
+            node,
+            active,
+            field,
+            offset,
+            entry,
+            padding_unlinked,
+        ),
         inspector_rule("r-al", p),
         prop_header("ap-h", "Appearance", None, p),
         appearance_group(p, editor, node, field, offset, entry),

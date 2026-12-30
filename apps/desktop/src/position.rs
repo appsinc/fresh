@@ -209,6 +209,35 @@ impl State {
         self.set_class(node, value);
     }
 
+    /// D-29's padding link. Linking with four different sides is a real
+    /// edit: the top value wins and the write is one `p-` the merge spreads
+    /// to every side, which is also what makes it one undo step.
+    pub(crate) fn toggle_padding_link(&mut self) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        let layout = client::layout::layout_of_with(
+            &self.doc.editor,
+            node,
+            client::layout::parent_axis(&self.doc.editor, node, &theme),
+            doc::Active::light(),
+            &library,
+            &theme,
+        );
+        let [top, right, bottom, left] = layout.padding;
+        let uniform = top == right && right == bottom && bottom == left;
+        if self.padding_unlinked || !uniform {
+            self.padding_unlinked = false;
+            if !uniform {
+                self.apply_change(client::layout::Change::Padding(top));
+            }
+        } else {
+            self.padding_unlinked = true;
+        }
+    }
+
     /// One class write, recorded for the agent like every other edit.
     fn set_class(&mut self, node: crdt::NodeId, value: String) {
         let command = client::Command::Set {

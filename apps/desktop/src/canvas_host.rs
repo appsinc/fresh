@@ -242,6 +242,34 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
     }
 }
 
+/// The canvas surface. Editor chrome is a normal Rune app; the canvas itself is
+/// **one Rune element owning a custom GPU draw** (D-005), which is the effect
+/// slot below. Nothing inside it is a Rune element.
+pub(crate) fn canvas_view(p: &ui::tokens::Palette) -> rune::El {
+    use rune::{col, row};
+    use ui::c;
+    use ui::tokens::space;
+    col()
+        .key("canvas-screen")
+        .w_full()
+        .h_full()
+        .fill(c(p.canvas))
+        .child(
+            row()
+                .key("stage")
+                .w_full()
+                .grow(1.0)
+                .px(space::S6)
+                .py(space::S6)
+                .child(rune::effect(SLOT).key(KEY).w_full().h_full()),
+        )
+}
+
+/// Scene setup for the GPU canvas spike.
+pub(crate) fn show_canvas(s: &mut crate::State) {
+    s.canvas = true;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

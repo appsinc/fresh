@@ -17,6 +17,7 @@ use client::Editor;
 ///
 /// Every value here is the node's real layout (0034), so the panel cannot
 /// disagree with the canvas: both read the same class string.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn auto_layout_group(
     p: Palette,
     editor: &Editor,
@@ -25,6 +26,7 @@ pub(crate) fn auto_layout_group(
     field: usize,
     offset: usize,
     entry: Option<&str>,
+    padding_unlinked: bool,
 ) -> El {
     use ui::control::{Lead, NumField, num_field};
     let rows = crate::document::layout_fields(editor, node, active);
@@ -95,36 +97,20 @@ pub(crate) fn auto_layout_group(
                         .grow(1.0)
                         .gap(space::S3)
                         .child(direction_segments(&layout, focused(0), p))
-                        .child(
-                            row()
-                                .key("al-space")
-                                .w_full()
-                                .gap(space::S3)
-                                .child(stepper(
-                                    "f-gap",
-                                    &NumField {
-                                        lead: Lead::Glyph(&ui::icon::GAP),
-                                        value: &get("Gap"),
-                                        focused: focused(1),
-                                        ..NumField::default()
-                                    },
-                                    Field::Gap,
-                                    p,
-                                ))
-                                .child(stepper(
-                                    "f-pad",
-                                    &NumField {
-                                        lead: Lead::Glyph(&ui::icon::PADDING),
-                                        value: &get("Padding"),
-                                        focused: focused(2),
-                                        ..NumField::default()
-                                    },
-                                    Field::Padding,
-                                    p,
-                                )),
-                        ),
+                        .child(stepper(
+                            "f-gap",
+                            &NumField {
+                                lead: Lead::Glyph(&ui::icon::GAP),
+                                value: &get("Gap"),
+                                focused: focused(1),
+                                ..NumField::default()
+                            },
+                            Field::Gap,
+                            p,
+                        )),
                 )
                 .child(anchor_pad(&layout, focused(3), p)),
+            padding_section(&layout, field, offset, entry, padding_unlinked, p),
             row()
                 .key("al-size")
                 .w_full()
@@ -170,6 +156,118 @@ pub(crate) fn auto_layout_group(
             },
         ],
     )
+}
+
+/// D-29's PADDING block: the caps header with the link toggle, then one
+/// field when the four sides agree, or the diamond of four when they do
+/// not (or when the designer holds it open).
+fn padding_section(
+    layout: &doc::layout::Layout,
+    field: usize,
+    offset: usize,
+    entry: Option<&str>,
+    padding_unlinked: bool,
+    p: Palette,
+) -> El {
+    use ui::control::{Lead, NumField};
+    let [top, right, bottom, left] = layout.padding;
+    let uniform = top == right && right == bottom && bottom == left;
+    let open = padding_unlinked || !uniform;
+
+    let value = |index: usize, px: f32| {
+        if let (Some(entry), true) = (entry, index + offset == field) {
+            return alloc_entry(entry);
+        }
+        if px.fract() == 0.0 {
+            format!("{px:.0}")
+        } else {
+            format!("{px}")
+        }
+    };
+    // Field::ALL order: Padding is 2, the four sides are 10..=13.
+    let side_field =
+        |key: &'static str, letter: &'static str, which: Field, index: usize, px: f32| {
+            row().key(key).w(56.0).child(stepper(
+                key,
+                &NumField {
+                    lead: Lead::Letter(letter),
+                    value: &value(index, px),
+                    focused: index + offset == field,
+                    ..NumField::default()
+                },
+                which,
+                p,
+            ))
+        };
+
+    let mut link = row()
+        .key("pad-link")
+        .center()
+        .size(20.0, 18.0)
+        .radius(3.0)
+        .child(rune::icon(&ui::icon::LINK, 11.0).color(if open {
+            c(p.text)
+        } else {
+            c(p.text_dim)
+        }))
+        .on_press(|st: &mut crate::State| st.toggle_padding_link());
+    if open {
+        link = link.fill(c(p.well));
+    }
+
+    let header = row()
+        .key("pad-head")
+        .w_full()
+        .h(18.0)
+        .center_y()
+        .child(
+            text("PADDING")
+                .font(ui::control::caps_style())
+                .color(c(p.text_faint)),
+        )
+        .child(el().key("pad-gap").grow(1.0))
+        .child(link);
+
+    let body = if open {
+        col()
+            .key("pad-sides")
+            .w_full()
+            .center()
+            .gap(3.0)
+            .child(side_field("f-pt", "T", Field::PadTop, 10, top))
+            .child(
+                row()
+                    .key("pad-mid")
+                    .gap(48.0)
+                    .child(side_field("f-pl", "L", Field::PadLeft, 13, left))
+                    .child(side_field("f-pr", "R", Field::PadRight, 11, right)),
+            )
+            .child(side_field("f-pb", "B", Field::PadBottom, 12, bottom))
+    } else {
+        col().key("pad-sides").w_full().child(stepper(
+            "f-pad",
+            &NumField {
+                lead: Lead::Glyph(&ui::icon::PADDING),
+                value: &value(2, top),
+                focused: 2 + offset == field,
+                ..NumField::default()
+            },
+            Field::Padding,
+            p,
+        ))
+    };
+
+    col()
+        .key("al-padding")
+        .w_full()
+        .gap(space::S2)
+        .child(header)
+        .child(body)
+}
+
+/// A number mid-entry, with the trailing caret the mono font gives for free.
+fn alloc_entry(entry: &str) -> String {
+    format!("{entry}_")
 }
 
 /// D-29's direction control: a horizontal run, a vertical one, or wrap.

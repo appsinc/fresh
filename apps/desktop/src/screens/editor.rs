@@ -559,6 +559,8 @@ pub(crate) struct Live<'a> {
     pub inspector_code: bool,
     /// A number mid-entry in the focused inspector field.
     pub field_entry: Option<String>,
+    /// Whether D-29's padding diamond is held open by hand.
+    pub padding_unlinked: bool,
     /// D-50: the comments sidebar, which takes the inspector's slot while
     /// it is up. Prebuilt by the caller for the reason Typography is.
     pub comments_panel: Option<El>,
@@ -603,6 +605,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         inspector_code,
         comments_panel,
         field_entry,
+        padding_unlinked,
         presence,
     } = v;
     col()
@@ -685,6 +688,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
                         export_scale,
                         presence,
                         field_entry.as_deref(),
+                        padding_unlinked,
                     ),
                 }),
         )

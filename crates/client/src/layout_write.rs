@@ -8,7 +8,7 @@ use alloc::string::{String, ToString};
 
 use crdt::NodeId;
 use doc::class::parse;
-use doc::layout::{Align, Axis, Justify, Sizing, Wrap};
+use doc::layout::{Align, Axis, Justify, Side, Sizing, Wrap};
 use doc::theme::Theme;
 
 use super::{CLASS, parent_axis};
@@ -83,6 +83,8 @@ pub enum Change {
     Gap(f32),
     /// All four sides.
     Padding(f32),
+    /// One side, for D-29's unlinked padding diamond.
+    PaddingSide(Side, f32),
     Align(Align),
     Justify(Justify),
     /// D-29's nine-dot pad: one press sets both axes at once, so it is one
@@ -148,7 +150,22 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
             unreachable!("handled above")
         }
         Change::Gap(px) => doc::layout::spacing_utility("gap", px, theme),
-        Change::Padding(px) => doc::layout::spacing_utility("p", px, theme),
+        Change::Padding(px) => {
+            // A uniform write also retires any per-side values: p-6 after a
+            // pl-2 must mean all four sides, not three.
+            let utility = doc::layout::spacing_utility("p", px, theme);
+            return set(
+                node,
+                reshape(
+                    editor,
+                    node,
+                    &["pt-", "pr-", "pb-", "pl-", "px-", "py-"],
+                    &[utility.as_str()],
+                    theme,
+                ),
+            );
+        }
+        Change::PaddingSide(side, px) => doc::layout::spacing_utility(side.stem(), px, theme),
         Change::Align(align) => align.utility().into(),
         Change::Justify(justify) => justify.utility().into(),
         Change::Size(dim, sizing) => doc::layout::sizing_utility(dim, sizing, parent, theme),

@@ -69,7 +69,7 @@ pub(crate) use session::Place;
 use rune::{App, AppSpec, Cx, El, col, row};
 use sync::NativeSocket;
 use ui::c;
-use ui::tokens::{Palette, space};
+use ui::tokens::Palette;
 
 /// The shell's state.
 ///
@@ -155,7 +155,10 @@ struct State {
     preview: doc::resolve::Preview,
     /// What is being typed into the focused inspector field, when a number
     /// is mid-entry. `None` is the resting state the nudge keys live in.
+    /// Beside it, whether D-29's padding diamond is open by hand: it also
+    /// opens itself whenever the four sides differ.
     field_entry: Option<String>,
+    padding_unlinked: bool,
     /// D-54: whether the command palette is up, and what is typed in it.
     palette_open: bool,
     palette_field: rune::TextEdit,
@@ -564,6 +567,7 @@ impl Default for State {
             view: canvas::View::default(),
             picker: None,
             drag_start: (0.0, 0.0),
+            padding_unlinked: false,
             guides: (None, None),
             rail_tab: RailTab::Design,
             inspector_code: false,
@@ -679,7 +683,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         return signin::view(s, p);
     }
     if s.canvas {
-        return canvas_view(&p);
+        return canvas_host::canvas_view(&p);
     }
     // Settings and the invite sheet are destinations *inside* the dashboard,
     // reached from its rail and keeping its chrome, so the dashboard draws
@@ -705,36 +709,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .grow(1.0)
                 .child(screens::nth(s.screen, p)),
         )
-}
-
-/// The canvas surface. Editor chrome is a normal Rune app; the canvas itself is
-/// **one Rune element owning a custom GPU draw** (D-005), which is the effect
-/// slot below. Nothing inside it is a Rune element.
-fn canvas_view(p: &Palette) -> El {
-    col()
-        .key("canvas-screen")
-        .w_full()
-        .h_full()
-        .fill(c(p.canvas))
-        .child(
-            row()
-                .key("stage")
-                .w_full()
-                .grow(1.0)
-                .px(space::S6)
-                .py(space::S6)
-                .child(
-                    rune::effect(canvas_host::SLOT)
-                        .key(canvas_host::KEY)
-                        .w_full()
-                        .h_full(),
-                ),
-        )
-}
-
-/// Scene setup for the GPU canvas spike.
-pub(crate) fn show_canvas(s: &mut State) {
-    s.canvas = true;
 }
 
 /// Gallery navigation. Nothing here is product behaviour — it exists so the

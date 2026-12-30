@@ -283,3 +283,48 @@ fn the_segments_and_the_pad_write_the_classes() {
     }
     assert_eq!(count(&view, "pad-11"), 1, "the pad has its centre cell");
 }
+
+/// D-29's padding link: the diamond opens by hand or whenever the sides
+/// disagree, a side edit writes one `pt-`/`pl-` class, and re-linking is a
+/// real edit that spreads the top value back over all four sides.
+#[test]
+fn the_padding_diamond_unlinks_and_relinks() {
+    use crate::inspector::Field;
+
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    let class_of = |s: &crate::State| {
+        s.doc
+            .editor
+            .document()
+            .get(frame, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    assert!(!s.padding_unlinked);
+    s.toggle_padding_link();
+    assert!(s.padding_unlinked, "uniform sides unlink by hand");
+
+    s.step_layout(Field::PadTop, true);
+    let class = class_of(&s);
+    assert!(
+        class.contains("pt-"),
+        "a side edit writes that side alone: {class}",
+    );
+
+    s.toggle_padding_link();
+    assert!(!s.padding_unlinked);
+    let class = class_of(&s);
+    assert!(
+        !class.contains("pt-"),
+        "re-linking spreads one value back over the four sides: {class}",
+    );
+    assert!(
+        class.contains("p-[28px]"),
+        "the top value is the one that wins: {class}",
+    );
+}

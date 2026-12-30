@@ -80,6 +80,12 @@ pub(crate) enum Field {
     Radius,
     X,
     Y,
+    /// D-29's unlinked padding diamond, one field per side. Appended after
+    /// the originals so every existing focus index stays what it was.
+    PadTop,
+    PadRight,
+    PadBottom,
+    PadLeft,
 }
 
 impl Field {
@@ -94,6 +100,10 @@ impl Field {
         Self::Radius,
         Self::X,
         Self::Y,
+        Self::PadTop,
+        Self::PadRight,
+        Self::PadBottom,
+        Self::PadLeft,
     ];
 
     /// How far one press of `[` or `]` moves a length, in pixels.
@@ -107,6 +117,18 @@ impl Field {
     /// `None` when there is nothing to change — a frame that is not auto layout
     /// has no direction to cycle, and inventing one would be an edit the user
     /// did not ask for.
+    /// The edge a padding-side field writes, `None` for every other field.
+    pub(crate) const fn side(self) -> Option<doc::layout::Side> {
+        use doc::layout::Side;
+        match self {
+            Self::PadTop => Some(Side::Top),
+            Self::PadRight => Some(Side::Right),
+            Self::PadBottom => Some(Side::Bottom),
+            Self::PadLeft => Some(Side::Left),
+            _ => None,
+        }
+    }
+
     pub(crate) fn step(
         self,
         editor: &client::Editor,
@@ -175,6 +197,10 @@ impl Field {
             )),
             Self::Gap => Change::Gap(nudge(layout.gap.0)),
             Self::Padding => Change::Padding(nudge(layout.padding[0])),
+            Self::PadTop | Self::PadRight | Self::PadBottom | Self::PadLeft => {
+                let side = self.side().expect("a padding side");
+                Change::PaddingSide(side, nudge(layout.padding[side as usize]))
+            }
             Self::Align => Change::Align(cycle(
                 &[
                     Align::Start,
@@ -277,6 +303,9 @@ impl Field {
         Some(match self {
             Self::Gap => Change::Gap(value),
             Self::Padding => Change::Padding(value),
+            Self::PadTop | Self::PadRight | Self::PadBottom | Self::PadLeft => {
+                Change::PaddingSide(self.side().expect("a padding side"), value)
+            }
             Self::Width => Change::Size(Dim::Width, Sizing::Fixed(value)),
             Self::Height => Change::Size(Dim::Height, Sizing::Fixed(value)),
             Self::Direction | Self::Align | Self::Opacity | Self::Radius | Self::X | Self::Y => {

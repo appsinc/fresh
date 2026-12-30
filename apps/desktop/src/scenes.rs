@@ -430,7 +430,7 @@ pub(crate) fn scene_file(s: &mut State) {
 // the index of them.
 // ---------------------------------------------------------------------------
 
-use crate::show_canvas;
+use crate::canvas_host::show_canvas;
 
 /// Expands `(index, key)` into a dark and a light scene per screen.
 ///
