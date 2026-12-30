@@ -118,6 +118,8 @@ impl State {
     pub(crate) fn press_canvas(&mut self) {
         if self.tool.inserts() {
             self.insert_here();
+        } else if self.tool == crate::tools::Tool::Comment {
+            self.comment_here();
         } else {
             self.select_at_pointer();
         }

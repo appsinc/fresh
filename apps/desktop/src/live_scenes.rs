@@ -356,6 +356,74 @@ pub(crate) fn scene_toasts(s: &mut State) {
     );
 }
 
+/// D-49 / D-50 — the sidebar, the pins and one open thread, from rows the
+/// scene seeds directly: the fetch is a spawn the headless runner cannot
+/// answer, and what these capture is the fold and the drawing, not HTTP.
+pub(crate) fn scene_comments(s: &mut State) {
+    crate::scenes::scene_live(s);
+    s.workspace.me = crate::api::Me {
+        name: Some("Puru Dahal".to_owned()),
+        workspace: Some("Puru's workspace".to_owned()),
+        plan: Some("Free".to_owned()),
+        email: Some("puru@dahal.me".to_owned()),
+        workspace_id: Some("org_1".to_owned()),
+    };
+    s.file = Some(crate::api::FileRow {
+        id: "file_scene".to_owned(),
+        name: "Checkout flow".to_owned(),
+        project: None,
+        updated_at: 0,
+    });
+    // A pin needs a node that is really on the page.
+    let node = s
+        .active_page()
+        .map(|page| s.doc.editor.children(page))
+        .and_then(|frames| frames.first().copied())
+        .map(|frame| frame.to_string());
+    s.now = 1_000_000;
+    let row = |id: &str, parent: Option<&str>, author: &str, body: &str, agent: bool, at: u64| {
+        crate::api::CommentRow {
+            id: id.to_owned(),
+            parent_id: parent.map(ToOwned::to_owned),
+            author_id: author.to_lowercase(),
+            author: author.to_owned(),
+            node_id: if parent.is_none() { node.clone() } else { None },
+            body: body.to_owned(),
+            via_agent: agent,
+            resolved: false,
+            created_at: at,
+        }
+    };
+    s.comments = vec![
+        row(
+            "cmnt_1",
+            None,
+            "Mira Soto",
+            "The pay button should be full width on mobile. It is getting lost next to the total.",
+            false,
+            s.now - 7_200,
+        ),
+        row(
+            "cmnt_2",
+            Some("cmnt_1"),
+            "Puru Dahal",
+            "Good catch, let's make it w-full below sm.",
+            false,
+            s.now - 3_600,
+        ),
+        row(
+            "cmnt_3",
+            Some("cmnt_1"),
+            "Agent",
+            "Set Pay button to w-full at the sm breakpoint. One class changed, saved.",
+            true,
+            s.now - 720,
+        ),
+    ];
+    s.comments_open = true;
+    s.open_thread = Some("cmnt_1".to_owned());
+}
+
 /// D-51 — the share modal while the file is invite-only: the member list
 /// and the access dropdown, no link minted yet.
 pub(crate) fn scene_share_invite(s: &mut State) {

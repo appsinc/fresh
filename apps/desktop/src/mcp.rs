@@ -225,6 +225,11 @@ impl LocalDoc {
             .publish(memberships, plan, current, workspace, archive);
     }
 
+    /// Hand the workspace transport the caller its comment reads use.
+    pub(crate) fn set_api(&self, api: Option<crate::api::Api>) {
+        self.workspace.set_api(api);
+    }
+
     /// Workspace commands the agent staged, taken once by the UI thread.
     pub(crate) fn commands(&self) -> Vec<mcp::workspace::Command> {
         self.workspace.drain()

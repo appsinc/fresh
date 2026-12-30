@@ -66,7 +66,10 @@ impl Tool {
 
     /// Whether this tool does anything yet.
     pub(crate) const fn available(self) -> bool {
-        matches!(self, Self::Select | Self::Hand | Self::Frame | Self::Text)
+        matches!(
+            self,
+            Self::Select | Self::Hand | Self::Frame | Self::Text | Self::Comment
+        )
     }
 
     /// Whether a click with this tool inserts a node.
@@ -133,6 +136,7 @@ impl Tool {
             Self::Hand => Some("H"),
             Self::Frame => Some("F"),
             Self::Text => Some("T"),
+            Self::Comment => Some("C"),
             _ => None,
         }
     }

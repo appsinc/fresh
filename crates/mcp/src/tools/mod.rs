@@ -12,6 +12,7 @@
 //! list kept in a transport drifts the first time a tool is added — silently,
 //! and in the direction of allowing writes.
 
+pub(crate) mod comments;
 pub(crate) mod components;
 pub mod document;
 mod pages;
@@ -31,6 +32,7 @@ use crate::tool::{Scope, Tool};
 pub fn all() -> Vec<Tool> {
     let mut tools = document::all();
     tools.extend(workspace::all());
+    tools.extend(comments::all());
     tools
 }
 

@@ -440,6 +440,7 @@ async fn an_agent_comment_is_attributed_and_a_reply_is_a_comment() {
     .await
     .expect("create");
 
+    let ours = Owner::Workspace(org.clone());
     let root = uuid();
     create_comment(
         &db.client,
@@ -450,6 +451,7 @@ async fn an_agent_comment_is_attributed_and_a_reply_is_a_comment() {
         Some("node_7"),
         None,
         false,
+        &ours,
     )
     .await
     .expect("comment");
@@ -460,10 +462,11 @@ async fn an_agent_comment_is_attributed_and_a_reply_is_a_comment() {
         &reply,
         &file,
         &user,
-        "Done — padding is 16 now",
+        "Done: padding is 16 now",
         None,
         Some(&root),
         true,
+        &ours,
     )
     .await
     .expect("reply");
@@ -471,12 +474,44 @@ async fn an_agent_comment_is_attributed_and_a_reply_is_a_comment() {
     // D-49: an agent's reply is attributed, never passed off as the person's.
     assert!(written.via_agent);
     assert_eq!(written.parent_id.as_deref(), Some(root.as_str()));
+    assert!(
+        !written.author.is_empty(),
+        "the author's name rides the row",
+    );
 
-    let all = list_comments(&db.client, &file).await.expect("list");
+    // A stranger's workspace can neither write nor read nor resolve (D-091).
+    let theirs = Owner::Workspace(uuid());
+    assert!(matches!(
+        create_comment(
+            &db.client,
+            &uuid(),
+            &file,
+            &user,
+            "Not mine",
+            None,
+            None,
+            false,
+            &theirs,
+        )
+        .await,
+        Err(StoreError::NotFound)
+    ));
+    assert!(
+        list_comments(&db.client, &file, &theirs)
+            .await
+            .expect("list is filtered, not refused")
+            .is_empty()
+    );
+    assert!(matches!(
+        resolve_comment(&db.client, &root, &user, &theirs).await,
+        Err(StoreError::NotFound)
+    ));
+
+    let all = list_comments(&db.client, &file, &ours).await.expect("list");
     assert_eq!(all.len(), 2, "a reply is a comment, not a separate thing");
     assert!(!all[0].resolved);
 
-    let resolved = resolve_comment(&db.client, &root, &user)
+    let resolved = resolve_comment(&db.client, &root, &user, &ours)
         .await
         .expect("resolve");
     assert!(resolved.resolved);
@@ -509,6 +544,7 @@ async fn deleting_a_file_takes_its_comments_and_links_with_it() {
         None,
         None,
         false,
+        &Owner::Workspace(org.clone()),
     )
     .await
     .expect("comment");
@@ -528,10 +564,26 @@ async fn deleting_a_file_takes_its_comments_and_links_with_it() {
     delete_file(&db.client, &file, &Owner::Workspace(org.clone()))
         .await
         .expect("delete");
-    assert_eq!(
-        list_comments(&db.client, &file).await.expect("list").len(),
-        1
+    // The trash hides the comments from every caller, but the rows stay —
+    // which is what makes restore whole rather than partial. Raw SQL,
+    // because the API's own list rightly refuses a trashed file.
+    assert!(
+        list_comments(&db.client, &file, &Owner::Workspace(org.clone()))
+            .await
+            .expect("list")
+            .is_empty(),
+        "a trashed file's comments are not listable",
     );
+    let kept: i64 = db
+        .client
+        .query_one(
+            r#"SELECT count(*) FROM comment WHERE "fileId" = $1"#,
+            &[&file],
+        )
+        .await
+        .expect("count")
+        .get(0);
+    assert_eq!(kept, 1, "the rows survive the trash");
 
     // A hard delete is the only thing that cascades, and only happens when a
     // workspace is removed.
@@ -539,12 +591,16 @@ async fn deleting_a_file_takes_its_comments_and_links_with_it() {
         .execute("DELETE FROM file WHERE id = $1", &[&file])
         .await
         .expect("hard delete");
-    assert!(
-        list_comments(&db.client, &file)
-            .await
-            .expect("list")
-            .is_empty()
-    );
+    let gone: i64 = db
+        .client
+        .query_one(
+            r#"SELECT count(*) FROM comment WHERE "fileId" = $1"#,
+            &[&file],
+        )
+        .await
+        .expect("count")
+        .get(0);
+    assert_eq!(gone, 0, "a hard delete cascades");
 
     db.drop().await;
 }

@@ -206,7 +206,43 @@ async fn load(
         rows.files = page(ctx, &owner, &q).await?;
     }
 
+    if let Some(file) = want.comments {
+        rows.comments = comments(ctx, &owner, file).await?;
+    }
+
     Ok(rows)
+}
+
+/// A file's comments, one connection for one query (D-091).
+async fn comments(
+    ctx: &RouteContext<()>,
+    owner: &store::Owner,
+    file: String,
+) -> std::result::Result<Vec<mcp::workspace::CommentRow>, Response> {
+    let owner = owner.clone();
+    let fetched = query(ctx, |client| async move {
+        store::list_comments(&client, &file, &owner).await
+    })
+    .await?;
+    Ok(fetched.iter().map(comment_row).collect())
+}
+
+/// A store comment as the tools return one.
+fn comment_row(comment: &store::Comment) -> mcp::workspace::CommentRow {
+    mcp::workspace::CommentRow {
+        id: comment.id.clone(),
+        parent_id: comment.parent_id.clone(),
+        author: comment.author.clone(),
+        node_id: comment.node_id.clone(),
+        body: comment.body.clone(),
+        via_agent: comment.via_agent,
+        resolved: comment.resolved,
+        created_at: comment
+            .created_at
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|age| age.as_secs())
+            .unwrap_or_default(),
+    }
 }
 
 /// One page of files, through the paged read `crates/store` exposes for this.
@@ -288,6 +324,28 @@ async fn carry_out(
             } => restore(ctx, &owner, id).await,
             Command::CreateProject { id, name, .. } => create_project(ctx, &owner, id, name).await,
             Command::RenameProject { id, name } => rename_project(ctx, &owner, id, name).await,
+            Command::AddComment {
+                id,
+                file,
+                body,
+                node,
+                parent,
+            } => {
+                add_comment(
+                    ctx,
+                    &owner,
+                    &authed.caller.user_id,
+                    id,
+                    file,
+                    body,
+                    node,
+                    parent,
+                )
+                .await
+            }
+            Command::ResolveComment { id, .. } => {
+                resolve_comment(ctx, &owner, &authed.caller.user_id, id).await
+            }
         };
         outcome?;
     }
@@ -295,6 +353,58 @@ async fn carry_out(
         crate::live::notify_caller(ctx, authed, Slice::Files).await;
     }
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn add_comment(
+    ctx: &RouteContext<()>,
+    owner: &store::Owner,
+    author: &str,
+    id: String,
+    file: String,
+    body: String,
+    node: Option<String>,
+    parent: Option<String>,
+) -> Wrote {
+    let owner = owner.clone();
+    let author = author.to_owned();
+    wrote(
+        db::with(&ctx.env, move |client| async move {
+            store::create_comment(
+                &client,
+                &id,
+                &file,
+                &author,
+                &body,
+                node.as_deref(),
+                parent.as_deref(),
+                // The transport's fact (D-49): this path *is* the agent path.
+                true,
+                &owner,
+            )
+            .await
+            .map(|_| ())
+        })
+        .await,
+    )
+}
+
+async fn resolve_comment(
+    ctx: &RouteContext<()>,
+    owner: &store::Owner,
+    by: &str,
+    id: String,
+) -> Wrote {
+    let owner = owner.clone();
+    let by = by.to_owned();
+    wrote(
+        db::with(&ctx.env, move |client| async move {
+            store::resolve_comment(&client, &id, &by, &owner)
+                .await
+                .map(|_| ())
+        })
+        .await,
+    )
 }
 
 /// What one write returns: nothing, or the response the caller gets instead.
@@ -439,6 +549,7 @@ pub(crate) struct Rows {
     workspaces: Vec<WorkspaceRow>,
     projects: Vec<ProjectRow>,
     files: Page,
+    comments: Vec<mcp::workspace::CommentRow>,
     current: Option<String>,
     staged: Vec<Command>,
 }
@@ -454,6 +565,10 @@ impl Workspace for Rows {
 
     fn files(&self) -> &Page {
         &self.files
+    }
+
+    fn comments(&self) -> &[mcp::workspace::CommentRow] {
+        &self.comments
     }
 
     fn current(&self) -> Option<&str> {
@@ -472,6 +587,7 @@ impl Workspace for Rows {
             match kind {
                 Kind::File => ids::Kind::File,
                 Kind::Project => ids::Kind::Folder,
+                Kind::Comment => ids::Kind::Comment,
             },
             worker::Date::now().as_millis(),
             random,

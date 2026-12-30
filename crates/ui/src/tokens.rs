@@ -122,6 +122,7 @@ pub mod fixed {
     pub const ACCEPT_DIM: Color = Color::rgba(5, 46, 22, 255);
     pub const AGENT_DIM: Color = Color::rgba(46, 16, 101, 255);
     pub const CAUTION_DIM: Color = Color::rgba(69, 26, 3, 255);
+    pub const COMMENT: Color = Color::rgba(255, 197, 61, 255);
     pub const KNOB: Color = Color::rgba(255, 255, 255, 255);
     pub const REJECT_BRIGHT: Color = Color::rgba(245, 65, 128, 255);
     pub const REJECT_DIM: Color = Color::rgba(76, 5, 25, 255);

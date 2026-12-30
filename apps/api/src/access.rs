@@ -37,6 +37,12 @@ pub(crate) enum Route {
     McpRead,
     /// An MCP call that changes the document.
     McpWrite,
+    /// Reading a file's comment threads (D-50).
+    ListComments,
+    /// Writing a comment or a reply (D-49).
+    CreateComment,
+    /// Closing a thread.
+    ResolveComment,
 }
 
 impl Route {
@@ -62,6 +68,11 @@ impl Route {
             Self::DeleteFile => Capability::FileDelete,
             Self::ListFolders | Self::McpRead => Capability::FileRead,
             Self::McpWrite => Capability::FileUpdate,
+            // Comments have their own capabilities, because a commenter may
+            // comment on a file they cannot edit (D-49).
+            Self::ListComments => Capability::CommentRead,
+            Self::CreateComment => Capability::CommentCreate,
+            Self::ResolveComment => Capability::CommentResolve,
         }
     }
 
@@ -70,11 +81,13 @@ impl Route {
     /// is that adding a variant and forgetting this list is caught, and a
     /// `cfg(test)` list is one more thing to forget.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 17] = [
         Self::ListFiles,
         Self::CreateFile,
         Self::GetFile,
         Self::DeleteFile,
+        Self::RestoreFile,
+        Self::ListArchive,
         Self::MoveFile,
         Self::ShareFile,
         Self::ListFolders,
@@ -83,6 +96,9 @@ impl Route {
         Self::OpenDocumentWrite,
         Self::McpRead,
         Self::McpWrite,
+        Self::ListComments,
+        Self::CreateComment,
+        Self::ResolveComment,
     ];
 }
 
@@ -114,6 +130,7 @@ mod tests {
                     | Route::ListArchive
                     | Route::OpenDocumentRead
                     | Route::McpRead
+                    | Route::ListComments
             );
             assert_eq!(
                 !route.capability().is_write(),

@@ -156,6 +156,8 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
     changed |= s.poll_share();
     changed |= s.poll_share_patch();
+    changed |= s.poll_comments();
+    changed |= s.poll_comment_write();
 
     // Typing in the palette re-arms the first match: the lit row is an
     // answer to the query, and a stale index would light a survivor of the

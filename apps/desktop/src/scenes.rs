@@ -626,6 +626,7 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "live-toasts" => crate::live_scenes::scene_toasts,
     "live-share" => crate::live_scenes::scene_share,
     "live-share-invite" => crate::live_scenes::scene_share_invite,
+    "live-comments" => crate::live_scenes::scene_comments,
     "live-mode" => scene_mode,
     "live-variable" => scene_variable,
     "live-overridden" => scene_overridden,
@@ -657,4 +658,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 108;
+pub(crate) const EXTRA_SCENES: usize = 110;

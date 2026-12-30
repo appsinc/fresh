@@ -25,6 +25,7 @@ pub struct MemoryWorkspace {
     pub workspaces: Vec<WorkspaceRow>,
     pub projects: Vec<ProjectRow>,
     pub files: Page,
+    pub comments: Vec<crate::workspace::CommentRow>,
     pub current: Option<String>,
     /// Every command a tool produced, in order. The transport's job in a
     /// test: assert the tool asked for what it said it did.
@@ -40,6 +41,13 @@ impl MemoryWorkspace {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The same workspace, with comments already on a file.
+    #[must_use]
+    pub fn with_comments(mut self, comments: Vec<crate::workspace::CommentRow>) -> Self {
+        self.comments = comments;
+        self
     }
 
     /// One workspace, current, with the projects and files given.
@@ -74,6 +82,10 @@ impl Workspace for MemoryWorkspace {
         &self.projects
     }
 
+    fn comments(&self) -> &[crate::workspace::CommentRow] {
+        &self.comments
+    }
+
     fn files(&self) -> &Page {
         &self.files
     }
@@ -95,6 +107,7 @@ impl Workspace for MemoryWorkspace {
     fn mint(&mut self, kind: Kind) -> String {
         self.next += 1;
         let prefix = match kind {
+            Kind::Comment => "cmnt",
             Kind::File => "file",
             Kind::Project => "fold",
         };

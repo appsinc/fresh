@@ -483,6 +483,7 @@ pub(crate) fn tool(k: &KeyEvent) -> Option<crate::tools::Tool> {
         "h" => crate::tools::Tool::Hand,
         "f" => crate::tools::Tool::Frame,
         "t" => crate::tools::Tool::Text,
+        "c" => crate::tools::Tool::Comment,
         _ => return None,
     })
 }

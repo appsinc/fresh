@@ -16,6 +16,10 @@
 
 use std::time::Duration;
 
+#[path = "api_comments.rs"]
+mod comments;
+pub(crate) use comments::CommentRow;
+
 /// The API this build talks to. Production unless told otherwise (D-080).
 const PRODUCTION: &str = "https://api.freshdesign.ai";
 
@@ -577,7 +581,7 @@ pub(crate) fn file_row(value: &serde_json::Value) -> Result<FileRow, ApiError> {
     })
 }
 
-fn string(value: &serde_json::Value, key: &str) -> Option<String> {
+pub(crate) fn string(value: &serde_json::Value, key: &str) -> Option<String> {
     value
         .get(key)
         .and_then(serde_json::Value::as_str)

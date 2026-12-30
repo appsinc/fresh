@@ -229,6 +229,9 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
                 Vec::new()
             },
             inspector_code: s.inspector_code,
+            comments_panel: s
+                .comments_open
+                .then(|| crate::screens::comments::sidebar(s, p)),
             presence: crate::presence::top_bar(s, p),
             typography: screens::typography_panel::section(s, p),
             export_scale: s.export_scale,
@@ -240,6 +243,8 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
         .children(crate::screens::insert::overlay(s, p))
         .children(crate::screens::export_dialog::overlay(s, p))
         .children(crate::screens::share_modal::overlay(s, p))
+        .children(crate::screens::comments::pins(s, p))
+        .children(crate::screens::comments::thread_popover(s, p))
         .children(crate::screens::toasts::overlay(s, p))
         .children(crate::presence::cursors(s, p))
         .children(crate::presence::follow_border(s))

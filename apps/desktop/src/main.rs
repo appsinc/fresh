@@ -17,6 +17,7 @@ mod breakpoint;
 mod canvas_host;
 #[path = "canvas_view.rs"]
 mod canvas_view;
+mod comments;
 mod context_menu;
 mod document;
 mod document_scene;
@@ -71,23 +72,7 @@ use ui::tokens::{Palette, space};
 /// One headless capture: a scene name and the state it puts the app in.
 type Scene = (&'static str, fn(&mut State));
 
-/// Where the person is, once they are signed in (D-086).
-///
-/// **Sign-in lands in `Editor`, not in `Dashboard`.** A design tool whose first
-/// screen is file management has asked for admin before showing anything; the
-/// dashboard is a destination, reachable from the editor, rather than the gate
-/// every launch passes through.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Place {
-    /// The canvas, on the file that was opened.
-    Editor,
-    /// D-06: the workspace, its projects and its files.
-    Dashboard,
-    /// D-61: the account, reached from the rail.
-    Settings,
-    /// D-14: members and seats, reached from the rail's invite card.
-    Invite,
-}
+pub(crate) use session::Place;
 
 /// The shell's state.
 ///
@@ -182,6 +167,19 @@ struct State {
     insert_open: bool,
     /// D-56: whether the export dialog is up.
     export_open: bool,
+    /// D-49/D-50: the sidebar, the file's comments, the fetch and the write
+    /// in flight, the open thread's root, the composer's target and text,
+    /// and the sidebar's filter.
+    comments_open: bool,
+    comments: Vec<api::CommentRow>,
+    comments_rx: Option<std::sync::mpsc::Receiver<Result<Vec<api::CommentRow>, api::ApiError>>>,
+    comment_writes: Vec<std::sync::mpsc::Receiver<Result<api::CommentRow, api::ApiError>>>,
+    open_thread: Option<String>,
+    /// `Some(node)` while a new thread is being written: the node's id as a
+    /// string, or `None` inside for a file-level comment.
+    composing: Option<Option<String>>,
+    comment_field: rune::TextEdit,
+    comment_filter: comments::Filter,
     /// D-59: the toasts currently up, oldest first.
     toasts: Vec<toast::Toast>,
     /// The sync label last frame, for the edges that raise a toast.
@@ -505,6 +503,14 @@ impl Default for State {
             palette_last_query: String::new(),
             insert_open: false,
             export_open: false,
+            comments_open: false,
+            comments: Vec::new(),
+            comments_rx: None,
+            comment_writes: Vec::new(),
+            open_thread: None,
+            composing: None,
+            comment_field: rune::TextEdit::default(),
+            comment_filter: comments::Filter::Open,
             toasts: Vec::new(),
             last_sync: "synced",
             share_open: false,

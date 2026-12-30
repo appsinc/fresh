@@ -288,6 +288,20 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
         return Some(true);
     }
 
+    // A comment thread or composer: Escape closes the popover first, then a
+    // second Escape puts the sidebar away (D-49, D-50).
+    if (s.open_thread.is_some() || s.composing.is_some()) && matches!(k.key, Key::Escape) {
+        s.open_thread = None;
+        s.composing = None;
+        s.comment_field.focused = false;
+        s.edits += 1;
+        return Some(true);
+    }
+    if s.comments_open && matches!(k.key, Key::Escape) {
+        s.close_comments();
+        return Some(true);
+    }
+
     // An open search: Escape puts it away. Enter is the field's own
     // `on_submit`, which selects the first hit.
     if s.find_open && matches!(k.key, Key::Escape) {

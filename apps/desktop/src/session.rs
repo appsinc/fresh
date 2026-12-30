@@ -10,13 +10,32 @@
 
 use sync::NativeSocket;
 
-use crate::{Place, State, api, auth, document, signin, spawn};
+use crate::{State, api, auth, document, signin, spawn};
+
+/// Where the person is, once they are signed in (D-086).
+///
+/// **Sign-in lands in `Editor`, not in `Dashboard`.** A design tool whose first
+/// screen is file management has asked for admin before showing anything; the
+/// dashboard is a destination, reachable from the editor, rather than the gate
+/// every launch passes through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// The canvas, on the file that was opened.
+    Editor,
+    /// D-06: the workspace, its projects and its files.
+    Dashboard,
+    /// D-61: the account, reached from the rail.
+    Settings,
+    /// D-14: members and seats, reached from the rail's invite card.
+    Invite,
+}
 
 impl State {
     pub(crate) fn sign_out(&mut self) {
         let _ = auth::sign_out();
         self.auth = signin::SignIn::Idle;
         self.api = None;
+        self.agent.set_api(None);
         self.file = None;
         self.workspace = api::Workspace::default();
         self.memberships.clear();
@@ -57,6 +76,7 @@ impl State {
         // the fetch takes, and nothing would ever correct it (D-098).
         self.listen(&api);
         self.api = Some(api);
+        self.agent.set_api(self.api.clone());
         // The switcher needs the list before it is opened, or the first click
         // on the workspace name shows an empty menu and fills in afterwards.
         self.load_memberships();
@@ -75,6 +95,7 @@ impl State {
     /// is a grid that is empty for a reason nobody can see.
     pub(crate) fn switched(&mut self, session: &auth::Session) {
         self.api = Some(api::Api::new(session.access_token.clone()));
+        self.agent.set_api(self.api.clone());
         self.project = None;
         self.found = None;
         self.archive.clear();

@@ -557,6 +557,9 @@ pub(crate) struct Live<'a> {
     pub jsx: Vec<El>,
     /// Whether the inspector's Code tab is the one lit.
     pub inspector_code: bool,
+    /// D-50: the comments sidebar, which takes the inspector's slot while
+    /// it is up. Prebuilt by the caller for the reason Typography is.
+    pub comments_panel: Option<El>,
     /// D-47's avatar stack, prebuilt: who else is in the file, or `None`
     /// while alone.
     pub presence: Option<El>,
@@ -596,6 +599,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         states,
         jsx,
         inspector_code,
+        comments_panel,
         presence,
     } = v;
     col()
@@ -660,19 +664,25 @@ pub(crate) fn live(v: Live<'_>) -> El {
                     vec![]
                 })
                 .child(live_canvas(p, dock, states, tree::rows(editor).is_empty()))
-                .child(super::inspector_panel::live_inspector_full(
-                    p,
-                    editor,
-                    field,
-                    active,
-                    zoom,
-                    renaming,
-                    typography,
-                    jsx,
-                    inspector_code,
-                    export_scale,
-                    presence,
-                )),
+                .child(match comments_panel {
+                    // D-50: comments take the inspector's slot, not a new
+                    // column — the artboard draws them where the inspector
+                    // was, and the canvas does not resize.
+                    Some(panel) => panel,
+                    None => super::inspector_panel::live_inspector_full(
+                        p,
+                        editor,
+                        field,
+                        active,
+                        zoom,
+                        renaming,
+                        typography,
+                        jsx,
+                        inspector_code,
+                        export_scale,
+                        presence,
+                    ),
+                }),
         )
         .child(ui::chrome::status_bar_with(p, status, {
             // **The chips are a control here (D-35).** Each one resizes the
