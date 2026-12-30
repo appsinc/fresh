@@ -566,8 +566,58 @@ fn style(layout: &Layout, parent: Axis) -> LayoutStyle {
         Sizing::Fill => grows = true,
         Sizing::Hug => {}
     }
+    // An explicit `grow` / `grow-0` wins over what sizing implied: the person
+    // (or the import) stated it. Folded into the flag rather than a second
+    // `set_grow` call, because `set_grow` also zeroes the flex basis; calling
+    // it with 0.0 would shrink a fixed-width child to nothing.
+    match layout.grow {
+        Some(true) => grows = true,
+        Some(false) => grows = false,
+        None => {}
+    }
     if grows {
         style.set_grow(1.0);
+    }
+
+    if let Some(align) = layout.align_self {
+        style.set_align_self(Some(match align {
+            Align::Start => AlignItems::START,
+            Align::Center => AlignItems::CENTER,
+            Align::End => AlignItems::END,
+            Align::Stretch => AlignItems::STRETCH,
+            Align::Baseline => AlignItems::BASELINE,
+        }));
+    }
+    if let Some(order) = layout.order {
+        style.set_order(order);
+    }
+
+    if let Some(px) = layout.min_width {
+        style.set_min_width(length(px));
+    }
+    if let Some(px) = layout.min_height {
+        style.set_min_height(length(px));
+    }
+    if let Some(px) = layout.max_width {
+        style.set_max_width(length(px));
+    }
+    if let Some(px) = layout.max_height {
+        style.set_max_height(length(px));
+    }
+
+    // `absolute` takes the node out of flow; its insets place it against the
+    // parent's padding box, which is the CSS the class compiles to.
+    if layout.absolute {
+        style.set_position_absolute();
+        let [top, right, bottom, left] = layout.inset;
+        let auto = rune_layout::LengthPercentageAuto::AUTO;
+        let side = |v: Option<f32>| v.map_or(auto, length);
+        style.set_inset(rune_layout::Rect {
+            top: side(top),
+            right: side(right),
+            bottom: side(bottom),
+            left: side(left),
+        });
     }
     style
 }

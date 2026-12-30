@@ -298,6 +298,9 @@ pub fn refers(body: &str, ns: Namespace, token: &str) -> bool {
     match lookup(body) {
         Some(Match::Stem { stem, value, .. }) if value == token => match stem.value {
             ValueSpec::Length { ns: owner, .. } | ValueSpec::Color { ns: owner, .. } => owner == ns,
+            ValueSpec::MaxWidthStem { .. } => {
+                matches!(ns, Namespace::Container | Namespace::Spacing)
+            }
             // `text-` and `font-` are each several families wearing one stem;
             // the theme decides which, so a rename in any of them counts.
             ValueSpec::TextStem => matches!(ns, Namespace::Text | Namespace::Color),
