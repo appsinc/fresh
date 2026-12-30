@@ -1,0 +1,279 @@
+//! Rotation: reading the class, writing it back, and composing it down the
+//! tree. The gesture's own tests sit at the bottom, because the pure math is
+//! what a headless test can actually drive.
+
+use super::*;
+
+// --- reading the class ------------------------------------------------------
+
+#[test]
+fn the_three_spellings_read_as_degrees() {
+    assert_eq!(degrees_of("rotate-45"), Some(45.0));
+    assert_eq!(degrees_of("-rotate-45"), Some(-45.0));
+    assert_eq!(degrees_of("rotate-[33.5deg]"), Some(33.5));
+    assert_eq!(degrees_of("rotate-[-12.5deg]"), Some(-12.5));
+}
+
+#[test]
+fn lookalikes_are_not_rotations() {
+    // Other utilities, malformed values, and the wrong unit all read as "no
+    // rotation declared" rather than as a guess.
+    assert_eq!(degrees_of("rotate"), None);
+    assert_eq!(degrees_of("rotate-"), None);
+    assert_eq!(degrees_of("rotate-[45]"), None);
+    assert_eq!(degrees_of("rotate-[45px]"), None);
+    assert_eq!(degrees_of("rotate-x-45"), None, "a 3D axis is not in v1");
+    assert_eq!(degrees_of("w-[45px]"), None);
+}
+
+#[test]
+fn the_last_rotation_in_a_list_wins() {
+    let theme = doc::theme::Theme::default();
+    let (classes, _) = doc::class::parse("rotate-12 rotate-45", &theme);
+    assert_eq!(from_classes(&classes), 45.0);
+    let (classes, _) = doc::class::parse("flex w-[100px]", &theme);
+    assert_eq!(from_classes(&classes), 0.0, "no rotation reads as none");
+}
+
+// --- writing the class ------------------------------------------------------
+
+#[test]
+fn a_scale_value_writes_the_scale_name() {
+    assert_eq!(class_for(45.0).as_deref(), Some("rotate-45"));
+    assert_eq!(class_for(-90.0).as_deref(), Some("-rotate-90"));
+    assert_eq!(class_for(180.0).as_deref(), Some("rotate-180"));
+}
+
+#[test]
+fn anything_else_writes_the_arbitrary_form_to_one_decimal() {
+    assert_eq!(class_for(33.46).as_deref(), Some("rotate-[33.5deg]"));
+    assert_eq!(class_for(-33.46).as_deref(), Some("rotate-[-33.5deg]"));
+    // An integer off the scale still drops the pointless decimal.
+    assert_eq!(class_for(30.0).as_deref(), Some("rotate-[30deg]"));
+}
+
+#[test]
+fn zero_writes_no_class_at_all() {
+    // "Not rotated" is the absence of the class, not `rotate-0`: a class that
+    // declares the default is a token the file carries for nothing.
+    assert_eq!(class_for(0.0), None);
+    assert_eq!(class_for(360.0), None);
+    assert_eq!(class_for(0.04), None, "a drift below one decimal is zero");
+}
+
+#[test]
+fn angles_wrap_into_a_half_turn_either_way() {
+    assert_eq!(normalise(370.0), 10.0);
+    assert_eq!(normalise(-190.0), 170.0);
+    assert_eq!(normalise(180.0), 180.0);
+    assert_eq!(class_for(370.0).as_deref(), Some("rotate-[10deg]"));
+}
+
+#[test]
+fn every_written_class_parses_back_into_the_subset() {
+    let theme = doc::theme::Theme::default();
+    for degrees in [45.0, -90.0, 33.46, -0.3, 179.96, 15.0] {
+        let class = class_for(degrees).expect("a non-zero angle writes a class");
+        let (classes, report) = doc::class::parse(&class, &theme);
+        assert!(
+            report.is_authorable(),
+            "{class} must be authorable, got rejects: {:?}",
+            report.rejects(),
+        );
+        let read = from_classes(&classes);
+        let wrote = (normalise(degrees) * 10.0).round() / 10.0;
+        assert!(
+            (read - wrote).abs() < 0.01,
+            "{class} read back as {read}, wrote {wrote}",
+        );
+    }
+}
+
+#[test]
+fn rewriting_replaces_the_rotation_and_nothing_else() {
+    assert_eq!(
+        rewrite("flex w-[100px] rotate-12", 45.0),
+        "flex w-[100px] rotate-45",
+    );
+    assert_eq!(
+        rewrite("rotate-[10deg] bg-page", -30.0),
+        "bg-page rotate-[-30deg]",
+    );
+    // Back to zero takes the class out entirely.
+    assert_eq!(rewrite("rotate-45 flex", 0.0), "flex");
+    // A variant-prefixed rotation is a different state's value, not this
+    // write's to change.
+    assert_eq!(
+        rewrite("hover:rotate-12 rotate-3", 45.0),
+        "hover:rotate-12 rotate-45",
+    );
+}
+
+// --- the rigid map ----------------------------------------------------------
+
+#[test]
+fn a_rotation_about_a_centre_fixes_that_centre() {
+    let turn = Rigid::about(1.1, [40.0, 60.0]);
+    let back = turn.apply([40.0, 60.0]);
+    assert!((back[0] - 40.0).abs() < 1e-4 && (back[1] - 60.0).abs() < 1e-4);
+}
+
+#[test]
+fn a_quarter_turn_is_clockwise_on_screen() {
+    // CSS's rotate(90deg) takes a point to the right of the centre to below
+    // it; y grows downward, so "below" is +y. The canvas must agree with the
+    // browser here or the golden test would be comparing two conventions.
+    let turn = Rigid::about(core::f32::consts::FRAC_PI_2, [0.0, 0.0]);
+    let moved = turn.apply([10.0, 0.0]);
+    assert!((moved[0]).abs() < 1e-4 && (moved[1] - 10.0).abs() < 1e-4);
+}
+
+#[test]
+fn composition_applies_the_inner_map_first() {
+    let inner = Rigid::about(0.4, [10.0, 0.0]);
+    let outer = Rigid::about(-0.9, [3.0, 7.0]);
+    let p = [25.0, -8.0];
+    let stepped = outer.apply(inner.apply(p));
+    let composed = outer.compose(inner).apply(p);
+    assert!((stepped[0] - composed[0]).abs() < 1e-3);
+    assert!((stepped[1] - composed[1]).abs() < 1e-3);
+}
+
+// --- composition down the tree ----------------------------------------------
+
+/// A frame, a child inside it, and a rotation on each.
+fn rotated_pair(parent_class: &str, child_class: &str) -> (crate::State, NodeId, NodeId) {
+    let mut s = crate::live::fixture::empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("the frame");
+    let set = |s: &mut crate::State, node, value: &str| {
+        s.doc
+            .run(client::Command::Set {
+                node,
+                key: client::layout::CLASS.to_string(),
+                value: value.to_string(),
+            })
+            .expect("the class lands");
+    };
+    set(
+        &mut s,
+        frame,
+        &format!("flex flex-col w-[400px] h-[300px] {parent_class}"),
+    );
+    let applied = s
+        .doc
+        .run(client::Command::Insert {
+            parent: frame,
+            place: client::Place::Last,
+            props: vec![
+                (client::tree::NAME.to_string(), "Child".to_owned()),
+                (client::tree::TAG.to_string(), "div".to_owned()),
+                (
+                    client::layout::CLASS.to_string(),
+                    format!("w-[100px] h-[50px] {child_class}"),
+                ),
+            ],
+        })
+        .expect("the child lands");
+    let child = applied
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            crdt::Op::InsertNode { node, .. } => Some(*node),
+            _ => None,
+        })
+        .expect("an inserted node");
+    (s, frame, child)
+}
+
+fn spins_of(s: &crate::State) -> HashMap<NodeId, Spin> {
+    let page = s.active_page().expect("a page");
+    let active = s.active();
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    let rects = crate::document_scene::rects(&s.doc.editor, page, active);
+    spins(&s.doc.editor, &rects, &library, &theme, None)
+}
+
+#[test]
+fn an_unrotated_document_composes_to_nothing() {
+    let (s, frame, child) = rotated_pair("", "");
+    let page = s.active_page().expect("a page");
+    let active = s.active();
+    let rects = crate::document_scene::rects(&s.doc.editor, page, active);
+    let all = spins_of(&s);
+    for node in [frame, child] {
+        let spin = all.get(&node).expect("a spin per node");
+        assert_eq!(spin.angle, 0.0);
+        assert_eq!(spin.map, Rigid::IDENTITY, "no ancestor turned anything");
+        let solved = rects.iter().find(|r| r.node == node).expect("solved");
+        assert_eq!(
+            spin.centre,
+            [
+                solved.x + INSET + solved.w / 2.0,
+                solved.y + INSET + solved.h / 2.0,
+            ],
+            "the centre is exactly the solved one",
+        );
+    }
+}
+
+#[test]
+fn a_child_inherits_its_parents_rotation_on_top_of_its_own() {
+    let (s, frame, child) = rotated_pair("rotate-90", "rotate-45");
+    let all = spins_of(&s);
+    let frame_spin = all.get(&frame).expect("the frame's spin");
+    let child_spin = all.get(&child).expect("the child's spin");
+    assert!((frame_spin.angle - 90.0_f32.to_radians()).abs() < 1e-5);
+    assert!(
+        (child_spin.angle - 135.0_f32.to_radians()).abs() < 1e-5,
+        "the angles add: 90 inherited and 45 of its own",
+    );
+}
+
+#[test]
+fn a_half_turned_parent_reflects_its_childs_centre_through_its_own() {
+    // rotate-180 about the parent's centre sends every interior point p to
+    // 2c - p, which pins the composition without re-deriving it: the child's
+    // final centre must be its solved centre reflected through the parent's.
+    let (s, frame, child) = rotated_pair("rotate-180", "");
+    let page = s.active_page().expect("a page");
+    let active = s.active();
+    let rects = crate::document_scene::rects(&s.doc.editor, page, active);
+    let at = |node: NodeId| {
+        let r = rects.iter().find(|r| r.node == node).expect("solved");
+        [r.x + INSET + r.w / 2.0, r.y + INSET + r.h / 2.0]
+    };
+    let (pc, cc) = (at(frame), at(child));
+    let all = spins_of(&s);
+    let spin = all.get(&child).expect("the child's spin");
+    assert!((spin.centre[0] - (2.0 * pc[0] - cc[0])).abs() < 1e-3);
+    assert!((spin.centre[1] - (2.0 * pc[1] - cc[1])).abs() < 1e-3);
+    assert!(
+        (spin.angle - core::f32::consts::PI).abs() < 1e-5,
+        "the child turned with its parent though it declared nothing",
+    );
+}
+
+#[test]
+fn a_preview_substitutes_one_nodes_angle_without_touching_the_document() {
+    let (s, frame, _) = rotated_pair("rotate-45", "");
+    let page = s.active_page().expect("a page");
+    let active = s.active();
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    let rects = crate::document_scene::rects(&s.doc.editor, page, active);
+    let previewed = spins(&s.doc.editor, &rects, &library, &theme, Some((frame, 30.0)));
+    let spin = previewed.get(&frame).expect("the frame's spin");
+    assert!((spin.angle - 30.0_f32.to_radians()).abs() < 1e-5);
+    let class = s
+        .doc
+        .editor
+        .document()
+        .get(frame, client::layout::CLASS)
+        .unwrap_or_default();
+    assert!(
+        class.contains("rotate-45"),
+        "the document still says 45: a preview is not a write",
+    );
+}

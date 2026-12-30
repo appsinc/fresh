@@ -43,6 +43,7 @@ mod palette;
 mod picker;
 mod presence;
 mod rail;
+mod rotate;
 mod scenes;
 mod screens;
 mod search;
