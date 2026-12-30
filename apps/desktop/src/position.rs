@@ -30,6 +30,27 @@ fn page_of(editor: &client::Editor, node: crdt::NodeId) -> Option<crdt::NodeId> 
     }
 }
 
+/// Where the layout put a node, relative to its parent: the base a drag or
+/// a freeze measures from. Solves the node's page, which the canvas solves
+/// every frame anyway.
+fn offset_in_parent(editor: &client::Editor, node: crdt::NodeId) -> Option<(f32, f32)> {
+    let theme = crate::document::theme(editor);
+    let library = client::component::library(editor);
+    let page = page_of(editor, node)?;
+    let rects = client::layout::solve_with(
+        editor,
+        page,
+        client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
+        doc::Active::light(),
+        &library,
+        &theme,
+    );
+    let own = rects.iter().find(|r| r.node == node)?;
+    let (parent, _) = editor.document().placement(node)?;
+    let parent_rect = rects.iter().find(|r| r.node == parent)?;
+    Some((own.x - parent_rect.x, own.y - parent_rect.y))
+}
+
 /// Read the block. Solves the node's page when the flow position is needed;
 /// the canvas solves the same page every frame, so this is a second read of
 /// a warm path, not a new cost class.
@@ -62,23 +83,7 @@ pub(crate) fn info(editor: &client::Editor, node: crdt::NodeId) -> Info {
     }
 
     // The flow position, relative to the parent: a readout, not a field.
-    let position = page_of(editor, node)
-        .map(|page| {
-            client::layout::solve_with(
-                editor,
-                page,
-                client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
-                doc::Active::light(),
-                &library,
-                &theme,
-            )
-        })
-        .and_then(|rects| {
-            let own = rects.iter().find(|r| r.node == node)?;
-            let (parent, _) = editor.document().placement(node)?;
-            let parent_rect = rects.iter().find(|r| r.node == parent)?;
-            Some((own.x - parent_rect.x, own.y - parent_rect.y))
-        });
+    let position = offset_in_parent(editor, node);
     match position {
         Some((x, y)) => Info {
             x: format!("{}", x.round()),
@@ -145,6 +150,50 @@ impl State {
         self.set_class(node, value);
     }
 
+    /// Move an absolute node by a drag's travel. Returns false for a flow
+    /// child, whose drag is a reorder and belongs to `move_selection_to`.
+    ///
+    /// **A drag writes insets, never x/y properties**: the same left/top
+    /// classes the X and Y fields write, so the gesture and the field are one
+    /// edit with two handles on it.
+    pub(crate) fn drag_absolute_by(&mut self, node: crdt::NodeId, dx: f32, dy: f32) -> bool {
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        let layout = client::layout::layout_of_with(
+            &self.doc.editor,
+            node,
+            client::layout::parent_axis(&self.doc.editor, node, &theme),
+            doc::Active::light(),
+            &library,
+            &theme,
+        );
+        if !layout.absolute {
+            return false;
+        }
+        if dx == 0.0 && dy == 0.0 {
+            // The drag is this node's to consume either way: a zero-travel
+            // release must not fall through and become a reorder.
+            return true;
+        }
+        // An explicit inset is the exact base; `Auto` falls back to where the
+        // solve put the box, which is what the designer sees.
+        let solved = offset_in_parent(&self.doc.editor, node);
+        let base_x = layout.inset[3].or(solved.map(|(x, _)| x));
+        let base_y = layout.inset[0].or(solved.map(|(_, y)| y));
+        let (Some(x), Some(y)) = (base_x, base_y) else {
+            return true;
+        };
+        let value = client::layout::place(
+            &self.doc.editor,
+            node,
+            (x + dx).round(),
+            (y + dy).round(),
+            &theme,
+        );
+        self.set_class(node, value);
+        true
+    }
+
     /// D-29's Clip content toggle: `overflow-hidden`, or its clean absence.
     pub(crate) fn toggle_clip(&mut self) {
         let Some(node) = self.doc.editor.selection().key() else {
@@ -208,6 +257,74 @@ mod tests {
             !class.contains("absolute") && !class.contains("left-") && !class.contains("top-"),
             "the release leaves no stale position behind: {class}",
         );
+    }
+
+    /// Dragging an absolute node moves its insets, not its place in the tree.
+    ///
+    /// **The gesture and the X/Y fields are one edit.** Before this, a drag on an
+    /// absolutely positioned node fell into the reorder path, so the node snapped
+    /// back to wherever its left/top classes said, and the drag read as broken.
+    #[test]
+    fn dragging_an_absolute_node_writes_its_insets() {
+        let mut s = crate::State::default();
+        crate::scenes::scene_live(&mut s);
+        s.view.zoom = 1.0;
+        s.view.pan = [0.0, 0.0];
+        let page = s.active_page().expect("a page");
+        let frame = s.doc.editor.children(page)[0];
+        // The last child: an absolute node is hit in document order, so an
+        // earlier sibling frozen in place would sit under the reflowed ones.
+        let child = *s.doc.editor.children(frame).last().expect("children");
+        s.doc.editor.selection_mut().select(child);
+        s.toggle_absolute();
+
+        let before = s
+            .doc
+            .editor
+            .document()
+            .get(child, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned();
+        let frozen = crate::position::info(&s.doc.editor, child);
+        let (bx, by): (f32, f32) = (
+            frozen.x.parse().expect("a frozen left"),
+            frozen.y.parse().expect("a frozen top"),
+        );
+        let rect = s.selection_rect().expect("a selection");
+        s.begin_drag(rect.0 + rect.2 / 2.0, rect.1 + rect.3 / 2.0);
+        assert_eq!(
+            s.drag,
+            Some(crate::edit::Drag::Move {
+                node: child,
+                at: s.to_canvas(rect.0 + rect.2 / 2.0, rect.1 + rect.3 / 2.0),
+            }),
+            "the press lands on the node under test",
+        );
+        s.drag_by(40.0, 25.0);
+        s.end_drag();
+
+        let class = s
+            .doc
+            .editor
+            .document()
+            .get(child, client::layout::CLASS)
+            .unwrap_or_default();
+        assert_ne!(class, before, "the drag wrote something");
+        assert!(
+            class.contains("absolute"),
+            "still absolute after the drag: {class}",
+        );
+        let parent = s.parent_of(child).expect("a parent");
+        assert_eq!(parent, frame, "an absolute drag never reparents");
+        let moved = crate::position::info(&s.doc.editor, child);
+        let x: f32 = moved.x.parse().expect("a number");
+        let y: f32 = moved.y.parse().expect("a number");
+        // The travel was 40,25 in slot points at zoom 1: the insets follow it.
+        assert!(
+            (x - bx - 40.0).abs() <= 1.0,
+            "left moved by the travel: {x}"
+        );
+        assert!((y - by - 25.0).abs() <= 1.0, "top moved by the travel: {y}");
     }
 
     /// Clip is a toggle over one class, and off means absent.

@@ -35,6 +35,24 @@ pub fn without(editor: &Editor, node: NodeId, drop: &[&str], theme: &Theme) -> S
     doc::layout::strip(&classes, drop).text()
 }
 
+/// The class string that puts an absolute node at `x`,`y` in its parent.
+///
+/// A drag re-anchors to the top-left corner, so the opposite anchors go:
+/// keeping a `right-` beside the new `left-` would over-constrain the box
+/// and stretch it instead of moving it.
+#[must_use]
+pub fn place(editor: &Editor, node: NodeId, x: f32, y: f32, theme: &Theme) -> String {
+    let class = editor.document().get(node, CLASS).unwrap_or_default();
+    let (classes, _) = parse(class, theme);
+    let anchored = doc::layout::strip(
+        &classes,
+        &["right-", "bottom-", "inset-", "inset-x-", "inset-y-"],
+    );
+    let left = doc::layout::spacing_utility("left", x, theme);
+    let top = doc::layout::spacing_utility("top", y, theme);
+    doc::layout::apply(&anchored, &[left.as_str(), top.as_str()], theme).text()
+}
+
 /// One edit the inspector can make.
 ///
 /// Enumerable on purpose: every variant lowers to utilities that
