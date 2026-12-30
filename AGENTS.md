@@ -551,6 +551,18 @@ leaves the reader to infer it.
 - **The design file is the source of truth for screens**, not a screenshot in a doc. It is
   the Paper file **Fresh** (`01MAF9NR5FA5ZFV80RWX55VNGR`). Confirm with `get_basic_info`
   that it is the active file before writing anything.
+- **Copy the Paper design. Never invent one.** Before building or changing anything a
+  person sees, find its artboard in the Paper file and copy it: `find_nodes` or the page
+  list to locate it, `get_jsx` and `get_computed_styles` for the exact structure, spacing,
+  type and colour, `get_screenshot` only to verify the result. Every editor surface is
+  already designed there, dark and light, named by its screen id (`D-51 · Share modal`).
+  If you cannot find an artboard for what you are about to build, **stop and ask**: the
+  answer is a pointer to the artboard or a request to design one first, never "make
+  something up". A surface built from memory of the design, from the in-repo static
+  renders, or from taste, is a defect even when it looks plausible: the static screens in
+  `apps/desktop/src/screens/` are ports *of* the Paper artboards, not sources, and they
+  drift. This rule exists because a session shipped a share dialog it composed from
+  scratch while `D-51 · Share modal` sat fully designed on the Collaboration page.
 - **All icons come from IconMCP.** Never hand-draw an SVG, use another icon library, or
   use emoji or text glyphs. One icon per meaning, registered in the foundations record.
   If nothing fits, ask the user.
