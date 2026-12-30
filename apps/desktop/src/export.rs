@@ -52,7 +52,21 @@ impl State {
                     return;
                 }
             };
-            st.export_status = Some(match st.write_png(node, scale, &path) {
+            let outcome = st.write_png(node, scale, &path);
+            match &outcome {
+                Ok(_) => st.toast(
+                    crate::toast::Tone::Accept,
+                    format!(
+                        "Exported {}",
+                        path.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    ),
+                    folder_line(&path),
+                ),
+                Err(why) => st.toast(crate::toast::Tone::Reject, "Export failed", why.clone()),
+            }
+            st.export_status = Some(match outcome {
                 Ok(bytes) => format!(
                     "Exported {} \u{00B7} {} KB",
                     path.file_name()
@@ -289,6 +303,23 @@ impl State {
                     Err(why) => failed = Some(why),
                 }
             }
+            match &failed {
+                Some(why) => st.toast(crate::toast::Tone::Reject, "Export failed", why.clone()),
+                None => st.toast(
+                    crate::toast::Tone::Accept,
+                    format!(
+                        "Exported {written} frame{}",
+                        if written == 1 { "" } else { "s" }
+                    ),
+                    format!(
+                        "Saved to {}",
+                        folder
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    ),
+                ),
+            }
             st.export_status = Some(match failed {
                 // A partial export must not read as a full one: the failure
                 // wins the status line even when some frames landed.
@@ -305,4 +336,12 @@ impl State {
             st.edits += 1;
         });
     }
+}
+
+/// "Saved to Downloads", from the file's own parent.
+fn folder_line(path: &std::path::Path) -> String {
+    path.parent()
+        .and_then(|parent| parent.file_name())
+        .map(|name| format!("Saved to {}", name.to_string_lossy()))
+        .unwrap_or_else(|| "Saved".to_owned())
 }

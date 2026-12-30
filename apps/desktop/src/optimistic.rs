@@ -33,6 +33,13 @@
 use crate::api::{self, FileRow, Project, Workspace};
 use crate::spawn;
 
+/// A request in flight, and the optimistic change waiting on it.
+pub(crate) struct Flight {
+    pub(crate) seq: u64,
+    pub(crate) change: Change,
+    pub(crate) rx: std::sync::mpsc::Receiver<Result<(), crate::api::ApiError>>,
+}
+
 /// A change made here that the server has not confirmed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Change {
@@ -283,7 +290,7 @@ impl crate::State {
         });
         self.refold();
         self.trouble = None;
-        self.flights.push(crate::Flight {
+        self.flights.push(Flight {
             seq,
             change,
             rx: spawn(self.waker.clone(), move || job(api)),
@@ -355,6 +362,9 @@ impl crate::State {
             // Refused: dropping it *is* the rollback.
             Err(why) => {
                 self.pending.retain(|p| p.seq != seq);
+                // The rollback is silent on the canvas, which is exactly
+                // D-59's reason to exist: say it now, keep it in the strip.
+                self.toast(crate::toast::Tone::Reject, "That didn't save", why.clone());
                 self.trouble = Some(why);
             }
         }

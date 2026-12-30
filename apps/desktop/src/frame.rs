@@ -110,6 +110,42 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     s.was_syncing = syncing;
 
+    // **The edges the status strip cannot shout (D-59).** The strip reports
+    // state; these transitions are events, and a failed save that only dims
+    // a dot is a failed save nobody saw.
+    let sync_now = s.doc.status_label();
+    if sync_now != s.last_sync {
+        if sync_now == "conflict" {
+            s.toast(
+                crate::toast::Tone::Reject,
+                "Couldn't sync changes",
+                "Another editor saved first. Reload, then try again.",
+            );
+        }
+        // Only the offline edge that has work in flight: going quiet while
+        // idle is the strip's business, not a shout.
+        if sync_now == "offline" && s.last_sync == "syncing" {
+            s.toast(
+                crate::toast::Tone::Caution,
+                "Offline",
+                "Edits are kept here and sync when the connection returns.",
+            );
+        }
+        s.last_sync = sync_now;
+        changed = true;
+    }
+    let (expired, _) = s.tick_toasts(now);
+    changed |= expired;
+    // **A toast's countdown needs a wake the frame loop will not give it.**
+    // Rune stops polling an app at rest, so an expiry that waits for the
+    // next frame waits for the next mouse move — the first cut stayed on
+    // screen until the pointer happened to pass. One timed wake per toast
+    // window, not a 60fps spin: `wake_after` uses no timer thread.
+    if let Some(oldest) = s.toasts.first() {
+        let remaining = (crate::toast::SHOWN_FOR - (now - oldest.at)).max(0.0);
+        tx.wake_after(std::time::Duration::from_secs_f64(remaining + 0.05));
+    }
+
     changed |= session::landing(s);
     changed |= session::workspace(s);
     changed |= manage::poll(s);

@@ -90,12 +90,7 @@ impl State {
         self.close_palette();
         match command {
             PaletteCommand::Edit(edit) => crate::input::run_edit(self, edit),
-            PaletteCommand::CopyJsx => {
-                if let Some(node) = self.doc.editor.selection().key() {
-                    tx.copy(client::component::jsx_of(&self.doc.editor, node));
-                    self.copied = Some(("jsx".to_owned(), self.clock));
-                }
-            }
+            PaletteCommand::CopyJsx => self.copy_jsx(tx),
             PaletteCommand::ExportSelection => self.export_selection(tx),
             PaletteCommand::ExportFrames => self.open_export(),
         }

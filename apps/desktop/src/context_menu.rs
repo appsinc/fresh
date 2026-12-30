@@ -61,12 +61,7 @@ fn layer_menu(at: rune::PointerPress, tx: &mut Tx) {
         .item(PopupItem::new("delete", "Delete").destructive(true));
     tx.popup_menu(menu, at, |st: &mut State, picked, tx| {
         match picked {
-            Some("copy-jsx") => {
-                if let Some(node) = st.doc.editor.selection().key() {
-                    tx.copy(client::component::jsx_of(&st.doc.editor, node));
-                    st.copied = Some(("jsx".to_owned(), st.clock));
-                }
-            }
+            Some("copy-jsx") => st.copy_jsx(tx),
             Some("duplicate") => st.duplicate_selection(),
             Some("rename") => {
                 if let Some(node) = st.doc.editor.selection().key() {

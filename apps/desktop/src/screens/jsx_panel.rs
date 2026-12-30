@@ -52,12 +52,7 @@ pub(crate) fn section(s: &crate::State, p: Palette) -> Vec<El> {
         Emphasis::Secondary,
         p,
     )
-    .on_press(move |st: &mut crate::State, tx: &mut Tx| {
-        if let Some(node) = st.doc.editor.selection().key() {
-            tx.copy(client::component::jsx_of(&st.doc.editor, node));
-            st.copied = Some(("jsx".to_owned(), st.clock));
-        }
-    });
+    .on_press(move |st: &mut crate::State, tx: &mut Tx| st.copy_jsx(tx));
 
     vec![
         ui::chrome::prop_header("jsx-h", "JSX", None, p),

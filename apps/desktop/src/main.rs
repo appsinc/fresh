@@ -52,6 +52,7 @@ mod splash;
 mod team;
 mod theme;
 mod theme_panel;
+mod toast;
 mod tools;
 mod typography;
 
@@ -178,7 +179,7 @@ struct State {
     /// A list, not the single slot the old `task_rx` was: an optimistic UI
     /// invites a burst — rename, move, delete, one after another — and a
     /// single slot would drop every answer but the last.
-    flights: Vec<Flight>,
+    flights: Vec<optimistic::Flight>,
     /// The project the dashboard is filtered to, if any.
     project: Option<String>,
     /// Which of the product's two surfaces is showing (D-086).
@@ -192,6 +193,10 @@ struct State {
     insert_open: bool,
     /// D-56: whether the export dialog is up.
     export_open: bool,
+    /// D-59: the toasts currently up, oldest first.
+    toasts: Vec<toast::Toast>,
+    /// The sync label last frame, for the edges that raise a toast.
+    last_sync: &'static str,
     /// The landing, and the dashboard fetch, in flight.
     landing_rx: Option<std::sync::mpsc::Receiver<Result<api::Landing, api::ApiError>>>,
     workspace_rx: Option<std::sync::mpsc::Receiver<Result<api::Workspace, api::ApiError>>>,
@@ -491,6 +496,8 @@ impl Default for State {
             palette_field: rune::TextEdit::default(),
             insert_open: false,
             export_open: false,
+            toasts: Vec::new(),
+            last_sync: "synced",
             landing_rx: None,
             workspace_rx: None,
             trouble: None,
@@ -722,13 +729,6 @@ pub(crate) enum Handled {
     /// rebuild** — the whole of `0005-canvas-renderer.md`'s "a pan must reach
     /// stage five and nothing else".
     LiveOnly,
-}
-
-/// A request in flight, and the optimistic change waiting on it.
-pub(crate) struct Flight {
-    pub(crate) seq: u64,
-    pub(crate) change: optimistic::Change,
-    pub(crate) rx: std::sync::mpsc::Receiver<Result<(), api::ApiError>>,
 }
 
 /// Run `job` off the UI thread and wake the shell when it answers.

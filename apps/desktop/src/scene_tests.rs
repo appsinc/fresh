@@ -34,7 +34,7 @@ fn every_scene_renders_something_different() {
             "signin={} auth={:?} canvas={} live={} place={:?} screen={} dark={:?} shelf={:?} \
              list={} menu={:?} prompt={:?} typed={} selection={:?} \
              found={:?} archive={} members={} file={:?} splash={}/{:?} mode={} \
-             projects={} files={} edits={} field={} selected={:?} sort={:?}/{} scene={} sheet={} renaming={:?} rail={:?}/{} token={:?} find={}/{} palette={} insert={} export={} preview={:?}",
+             projects={} files={} edits={} field={} selected={:?} sort={:?}/{} scene={} sheet={} renaming={:?} rail={:?}/{} token={:?} find={}/{} palette={} insert={} export={} toasts={} preview={:?}",
             s.signin,
             // The splash's status line reads this, so two poses that are
             // otherwise identical still differ on screen.
@@ -87,6 +87,7 @@ fn every_scene_renders_something_different() {
             s.palette_open,
             s.insert_open,
             s.export_open,
+            s.toasts.len(),
             s.preview,
         );
 

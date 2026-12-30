@@ -333,3 +333,24 @@ pub(crate) fn scene_export(s: &mut State) {
     crate::scenes::scene_live(s);
     s.open_export();
 }
+
+/// D-59 — the toast stack over the live editor, one of each tone.
+pub(crate) fn scene_toasts(s: &mut State) {
+    crate::scenes::scene_live(s);
+    s.clock = 0.0;
+    s.toast(
+        crate::toast::Tone::Accept,
+        "Exported 3 frames",
+        "Saved to Downloads",
+    );
+    s.toast(
+        crate::toast::Tone::Accent,
+        "Copied as JSX",
+        "12 lines on the clipboard",
+    );
+    s.toast(
+        crate::toast::Tone::Reject,
+        "Couldn't sync changes",
+        "Another editor saved first. Reload, then try again.",
+    );
+}

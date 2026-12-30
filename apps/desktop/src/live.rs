@@ -232,6 +232,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
         // behind the editor and never showed.
         .children(crate::screens::palette::overlay(s, p))
         .children(crate::screens::export_dialog::overlay(s, p))
+        .children(crate::screens::toasts::overlay(s, p))
         // **Over the editor, the way it goes over the dashboard.** `⌘/` is
         // meant to answer "what was that key" at any moment; a reference that
         // only one of the product's two surfaces can show is one half of the
@@ -287,6 +288,10 @@ mod drag_tests;
 #[cfg(test)]
 #[path = "palette_tests.rs"]
 mod palette_tests;
+
+#[cfg(test)]
+#[path = "toast_tests.rs"]
+mod toast_tests;
 
 #[cfg(test)]
 #[path = "picker_tests.rs"]
