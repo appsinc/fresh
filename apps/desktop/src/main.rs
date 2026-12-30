@@ -373,6 +373,8 @@ struct State {
     drag: Option<edit::Drag>,
     /// Which of the rail's three panels is showing.
     rail_tab: RailTab,
+    /// D-37: the inspector's Code tab is showing instead of Inspect.
+    inspector_code: bool,
     /// What the components library's search field holds.
     component_filter: rune::TextEdit,
     /// The export scale the inspector's Export section has chosen (D-34).
@@ -557,6 +559,7 @@ impl Default for State {
             drag_start: (0.0, 0.0),
             guides: (None, None),
             rail_tab: RailTab::Design,
+            inspector_code: false,
             component_filter: rune::TextEdit::default(),
             export_scale: 1,
             export_excluded: std::collections::HashSet::new(),

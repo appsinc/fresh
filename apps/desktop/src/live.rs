@@ -223,7 +223,12 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             },
             find: s.find_open.then(|| s.find_field.clone()),
             states: crate::breakpoint::state_switcher(s, p),
-            jsx: crate::screens::jsx_panel::section(s, p),
+            jsx: if s.inspector_code {
+                crate::screens::jsx_panel::code_mode(s, p)
+            } else {
+                Vec::new()
+            },
+            inspector_code: s.inspector_code,
             presence: crate::presence::top_bar(s, p),
             typography: screens::typography_panel::section(s, p),
             export_scale: s.export_scale,

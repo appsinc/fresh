@@ -314,6 +314,7 @@ pub(crate) fn scene_jsx(s: &mut State) {
         return;
     };
     s.doc.editor.selection_mut().select(frame);
+    s.inspector_code = true;
 }
 
 /// D-54 — the palette up over the live editor.

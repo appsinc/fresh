@@ -105,7 +105,7 @@ impl Preview {
             Self::Default => "Default",
             Self::Hover => "Hover",
             Self::Focus => "Focus",
-            Self::Pressed => "Pressed",
+            Self::Pressed => "Active",
             Self::Disabled => "Disabled",
         }
     }

@@ -478,17 +478,18 @@ pub(super) fn live_canvas(p: Palette, dock: El, states: Option<El>, empty: bool)
         // the only real difference is that the slot is 50 points shorter --
         // which culling notices and a person does not. It moves to an overlay
         // when panning can take artwork under it.
-        // D-36's state pill sits the same way, one row above the dock, and
-        // only while the page gives it something to preview.
+        // D-36's pill sits at the canvas top, as the artboard hangs it, and
+        // only while the page gives it something to preview. Pinned, so it
+        // overlays artwork rather than pushing the slot shorter.
         .children(states.map(|pill| {
             row()
                 .key("states")
                 .w_full()
                 .center_y()
-                .pb(space::S3)
                 .child(row().key("sl").grow(1.0))
                 .child(pill)
                 .child(row().key("sr").grow(1.0))
+                .pin(Some(0.0), Some(14.0), Some(0.0), None)
         }))
         .child(
             row()
@@ -551,8 +552,11 @@ pub(crate) struct Live<'a> {
     /// D-30's Typography section, prebuilt. Empty unless a text node is
     /// selected.
     pub typography: Vec<El>,
-    /// D-37's JSX section, prebuilt for the reason Typography is.
+    /// D-37's Code tab body, prebuilt for the reason Typography is. Empty
+    /// while the Inspect tab is showing.
     pub jsx: Vec<El>,
+    /// Whether the inspector's Code tab is the one lit.
+    pub inspector_code: bool,
     /// D-47's avatar stack, prebuilt: who else is in the file, or `None`
     /// while alone.
     pub presence: Option<El>,
@@ -591,6 +595,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         export_scale,
         states,
         jsx,
+        inspector_code,
         presence,
     } = v;
     col()
@@ -664,6 +669,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
                     renaming,
                     typography,
                     jsx,
+                    inspector_code,
                     export_scale,
                     presence,
                 )),

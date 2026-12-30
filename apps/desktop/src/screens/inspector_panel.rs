@@ -57,6 +57,7 @@ pub(super) fn live_inspector_renaming(
         renaming,
         Vec::new(),
         Vec::new(),
+        false,
         1,
         None,
     )
@@ -75,13 +76,21 @@ pub(super) fn live_inspector_full(
     zoom: f32,
     renaming: Option<(crdt::NodeId, &rune::TextEdit)>,
     typography: Vec<El>,
-    jsx: Vec<El>,
+    code: Vec<El>,
+    code_open: bool,
     export_scale: u8,
     presence: Option<El>,
 ) -> El {
     let Some(node) = editor.selection().key() else {
         return page_inspector(p, editor, active, zoom, presence);
     };
+    // D-37: the Code tab replaces the whole panel below the top row. The
+    // tabs stay, because they are the way back.
+    if code_open {
+        let mut sections = vec![inspector_top(p, zoom, presence), inspect_code_tabs(p, true)];
+        sections.extend(code);
+        return inspector(p, sections);
+    }
     let name = editor
         .document()
         .get(node, tree::NAME)
@@ -113,6 +122,7 @@ pub(super) fn live_inspector_full(
 
     let mut sections = vec![
         inspector_top(p, zoom, presence),
+        inspect_code_tabs(p, false),
         node_header(
             p,
             &name,
@@ -166,27 +176,48 @@ pub(super) fn live_inspector_full(
         prop_header("ex-h", "Export", None, p),
         super::paint_panel::export_group(p, &name, export_scale),
     ];
-    // D-37: the selection as source, prebuilt by the caller for the same
-    // reason Typography is — it reads state this function deliberately
-    // cannot see (the copy confirmation).
-    if !jsx.is_empty() {
-        sections.push(inspector_rule("r-jsx", p));
-        sections.extend(jsx);
-    }
     // Variants belong to an instance and nothing else, so the section is absent
     // rather than empty when the selection is a frame.
     if node_kind == Kind::Instance {
-        sections.insert(3, super::instance_panel::variants_panel(p, editor, field));
+        sections.insert(4, super::instance_panel::variants_panel(p, editor, field));
     }
     // Typography belongs to a text node and nothing else, in the artboard's
     // position: after the node header and alignment, before Position.
     if node_kind == Kind::Text && !typography.is_empty() {
-        let at = sections.len().min(3);
+        let at = sections.len().min(4);
         for (offset, section) in typography.into_iter().enumerate() {
             sections.insert(at + offset, section);
         }
     }
     inspector(p, sections)
+}
+
+/// D-37's Inspect | Code tabs, under the share row.
+fn inspect_code_tabs(p: Palette, code: bool) -> El {
+    rune::row()
+        .key("ins-tabs-pad")
+        .w_full()
+        .px(ui::tokens::space::S5)
+        .pb(ui::tokens::space::S4)
+        .child(
+            ui::chrome::rail_tab_strip(
+                "ins-tabs",
+                vec![
+                    ui::chrome::rail_tab("Inspect", !code, p).on_press(
+                        |st: &mut crate::State| {
+                            st.inspector_code = false;
+                            st.edits += 1;
+                        },
+                    ),
+                    ui::chrome::rail_tab("Code", code, p).on_press(|st: &mut crate::State| {
+                        st.inspector_code = true;
+                        st.edits += 1;
+                    }),
+                ],
+                p,
+            )
+            .grow(1.0),
+        )
 }
 
 /// **D-15** -- the inspector with nothing selected.

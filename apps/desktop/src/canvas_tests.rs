@@ -722,8 +722,8 @@ fn the_state_switcher_previews_hover() {
     assert_ne!(hovered, rest, "hover resolves a different fill");
 }
 
-/// D-37: the JSX section exists exactly when something is selected, and the
-/// code it shows is the printer's output for that selection.
+/// D-37: the Code tab prints the printer's output for the selection, and
+/// says what to select when nothing is.
 #[test]
 fn the_jsx_panel_shows_the_selection_source() {
     let mut s = State::default();
@@ -733,7 +733,8 @@ fn the_jsx_panel_shows_the_selection_source() {
         s.doc.editor.selection().key().is_some(),
         "the live scene selects something",
     );
-    assert!(!crate::screens::jsx_panel::section(&s, p).is_empty());
+    let full = crate::screens::jsx_panel::code_mode(&s, p);
+    assert!(full.len() > 1, "a selection fills the Code tab");
 
     let node = s.doc.editor.selection().key().expect("selection");
     let source = client::component::jsx_of(&s.doc.editor, node);
@@ -743,9 +744,10 @@ fn the_jsx_panel_shows_the_selection_source() {
     );
 
     s.doc.editor.selection_mut().clear();
-    assert!(
-        crate::screens::jsx_panel::section(&s, p).is_empty(),
-        "no selection, no source",
+    assert_eq!(
+        crate::screens::jsx_panel::code_mode(&s, p).len(),
+        1,
+        "no selection leaves only the hint",
     );
 }
 
