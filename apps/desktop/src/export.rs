@@ -160,6 +160,9 @@ impl State {
                     &library,
                     &theme,
                 ),
+                // Rotation stays out of an export: it is the canvas's
+                // presentation of the page, not the node's own pixels.
+                angle: 0.0,
                 fill,
                 border_width: 0.0,
                 border: [0.0; 4],
@@ -179,8 +182,7 @@ impl State {
                     &mut scene,
                     &mut atlas,
                     &scaled,
-                    (rect.x - origin_x) * scale,
-                    (rect.y - origin_y) * scale,
+                    [(rect.x - origin_x) * scale, (rect.y - origin_y) * scale],
                     rect.w * scale,
                     client::paint::text_colour(
                         &self.doc.editor,
@@ -192,6 +194,9 @@ impl State {
                     // The export path does not clip yet: it draws the subtree
                     // alone, where an ancestor's overflow is out of frame.
                     None,
+                    // And it renders the node flat; rotation is the canvas's
+                    // presentation of the page, not the node's own pixels.
+                    &crate::rotate::Spin::flat([0.0, 0.0]),
                 );
             }
         }

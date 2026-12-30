@@ -146,6 +146,49 @@ fn a_flat_fill_is_not_de_gammaed_on_its_way_to_the_target() {
 }
 
 #[test]
+fn a_rotated_rect_vacates_its_unrotated_corner() {
+    // **The negative control for the rotated golden.** The pixel diff against
+    // Chrome passes if both sides rotate, but it would also pass if both sides
+    // silently ignored their rotation: a well-formed transform Chrome dropped
+    // and an instance word the shader never read would agree on an unrotated
+    // square. This asserts our render actually turned: the unrotated top-left
+    // corner is outside the 30-degree square, so it must be background.
+    let gpu = offscreen::gpu().expect("a GPU");
+    let case = scene::cases()
+        .into_iter()
+        .find(|c| c.name == "rotated")
+        .expect("the rotated case");
+
+    let image = offscreen::render(
+        &gpu,
+        &case.scene(),
+        case.width,
+        case.height,
+        scene::srgb_to_rgba(case.background),
+    )
+    .expect("render");
+
+    let rect = case.rects[0];
+    // One pixel inside the unrotated corner, well off the rotated edge.
+    let [r, g, b, _] = image.at(rect.x as u32 + 2, rect.y as u32 + 2);
+    assert_eq!(
+        [r, g, b],
+        [0xFF, 0xFF, 0xFF],
+        "the unrotated corner must show the background once the rect turns",
+    );
+    // And the centre is still the fill: the pivot is the rect's own centre.
+    let [r, g, b, _] = image.at(
+        (rect.x + rect.w / 2.0) as u32,
+        (rect.y + rect.h / 2.0) as u32,
+    );
+    assert_eq!(
+        [r, g, b],
+        [0x25, 0x63, 0xEB],
+        "the centre does not move: rotation is about it",
+    );
+}
+
+#[test]
 fn the_comparison_notices_a_wrong_colour() {
     // The harness has to be shown capable of failing, or the test above is
     // worth nothing. Two images that differ by one obvious step must register.

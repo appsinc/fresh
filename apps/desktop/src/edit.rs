@@ -90,7 +90,7 @@ impl State {
     /// 100% you see its top-left corner and nothing else, which reads as the
     /// frame having been put somewhere wrong rather than as the viewport being
     /// too small for it.
-    fn fit_to(&mut self, w: f32, h: f32) {
+    pub(crate) fn fit_to(&mut self, w: f32, h: f32) {
         let (sw, sh) = self.canvas_slot;
         let inset = crate::document_scene::INSET;
         // A margin so the frame does not touch the slot's edges, and a cap at
@@ -271,67 +271,8 @@ impl State {
     }
 }
 
-impl State {
-    /// Zoom about a point in the slot, so what is under the pointer stays put.
-    ///
-    /// **About the pointer, not the centre.** Zooming about the centre moves
-    /// whatever you were looking at off under your own cursor, which is the
-    /// difference between a viewport you can aim and one you have to chase.
-    pub(crate) fn zoom_at(&mut self, ticks: f32, x: f32, y: f32) {
-        const MIN: f32 = 0.02;
-        const MAX: f32 = 64.0;
-        // The canvas point currently under the pointer.
-        let before = (
-            self.view.pan[0] + x / self.view.zoom,
-            self.view.pan[1] + y / self.view.zoom,
-        );
-        // A multiplicative step, so each tick feels the same at every scale.
-        let next = (self.view.zoom * 1.1_f32.powf(ticks)).clamp(MIN, MAX);
-        self.view.zoom = next;
-        // Put that same point back under the pointer.
-        self.view.pan = [before.0 - x / next, before.1 - y / next];
-    }
-
-    /// Fit everything on the page in the view.
-    pub(crate) fn zoom_to_fit(&mut self) {
-        let Some(page) = crate::document::page(&self.doc.editor) else {
-            return;
-        };
-        let theme = crate::document::theme(&self.doc.editor);
-        let library = client::component::library(&self.doc.editor);
-        let rects = client::layout::solve_with(
-            &self.doc.editor,
-            page,
-            client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
-            self.active(),
-            &library,
-            &theme,
-        );
-        let Some(first) = rects.first() else { return };
-        let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x, first.y);
-        for r in &rects {
-            x0 = x0.min(r.x);
-            y0 = y0.min(r.y);
-            x1 = x1.max(r.x + r.w);
-            y1 = y1.max(r.y + r.h);
-        }
-        let (w, h) = (x1 - x0, y1 - y0);
-        if w <= 0.0 || h <= 0.0 {
-            return;
-        }
-        self.fit_to(w, h);
-    }
-
-    /// Zoom to 100%, keeping the slot's centre where it is.
-    pub(crate) fn zoom_reset(&mut self) {
-        let (sw, sh) = self.canvas_slot;
-        self.zoom_at(
-            (1.0_f32 / self.view.zoom).ln() / 1.1_f32.ln(),
-            sw / 2.0,
-            sh / 2.0,
-        );
-    }
-}
+#[path = "zoom.rs"]
+mod zoom;
 
 impl State {
     /// Find an open file by id, across whichever shelf is showing.
@@ -462,22 +403,40 @@ impl State {
             // was four points across, which is smaller than anyone hits on the
             // first try.
             let reach = crate::document_scene::HANDLE / self.view.zoom.max(0.01);
-            let grip = self.selection_rect().and_then(|rect| {
-                crate::document_scene::grip_at(cx, cy, rect, reach)
-                    .map(|grip| Drag::Resize { grip, rect })
-            });
-            // A handle resizes; anything else over a node moves it. The order
-            // matters: a handle sits on its node's edge, so testing the node
-            // first would mean the handles could never be grabbed.
-            let page = self.active_page();
-            grip.or_else(|| {
-                page.and_then(|page| {
-                    crate::document_scene::hit(&self.doc.editor, page, self.active(), cx, cy)
+            // The box the handles are actually drawn on: centred where the
+            // composed rotation put it, tested in its own unrotated frame.
+            let spun = self.selection_spin();
+            let grip = spun.and_then(|sel| {
+                let (w, h) = sel.size;
+                let rect = (
+                    sel.spin.centre[0] - w / 2.0,
+                    sel.spin.centre[1] - h / 2.0,
+                    w,
+                    h,
+                );
+                crate::document_scene::grip_at(cx, cy, rect, sel.spin.angle, reach).map(|grip| {
+                    Drag::Resize {
+                        grip,
+                        rect,
+                        angle: sel.spin.angle,
+                    }
                 })
-                .map(|node| Drag::Move { node, at: (cx, cy) })
-            })
-            // Nothing under the press: sweep a marquee from it.
-            .or(Some(Drag::Marquee { from: (cx, cy) }))
+            });
+            // A handle resizes; the band just outside a corner rotates; and
+            // anything else over a node moves it. The order matters twice: a
+            // handle sits on its node's edge, so testing the node first would
+            // mean the handles could never be grabbed, and the rotate band
+            // starts where the grip's reach ends.
+            let page = self.active_page();
+            grip.or_else(|| self.rotation_drag_at(cx, cy, reach))
+                .or_else(|| {
+                    page.and_then(|page| {
+                        crate::document_scene::hit(&self.doc.editor, page, self.active(), cx, cy)
+                    })
+                    .map(|node| Drag::Move { node, at: (cx, cy) })
+                })
+                // Nothing under the press: sweep a marquee from it.
+                .or(Some(Drag::Marquee { from: (cx, cy) }))
         };
     }
 
@@ -518,23 +477,30 @@ impl State {
                 self.drag = Some(Drag::Move { node, at });
                 self.doc.editor.selection_mut().select(node);
             }
-            Some(Drag::Resize { grip, rect }) => {
+            Some(Drag::Resize { grip, rect, angle }) => {
                 // The deltas arrive in slot points; the document is in canvas
                 // units, so a drag at 50% zoom moves the edge twice as far as
                 // the finger.
                 let (dx, dy) = (dx / self.view.zoom, dy / self.view.zoom);
+                // A turned node's handles move along its own axes, so the
+                // pointer's travel is read in the node's frame; otherwise
+                // dragging a rotated corner grows the box sideways.
+                let (dx, dy) = if angle == 0.0 {
+                    (dx, dy)
+                } else {
+                    let (sin, cos) = angle.sin_cos();
+                    (dx.mul_add(cos, dy * sin), dy.mul_add(cos, -(dx * sin)))
+                };
                 let w = f32::from(grip.x).mul_add(dx, rect.2).max(MIN_SIDE);
                 let h = f32::from(grip.y).mul_add(dy, rect.3).max(MIN_SIDE);
                 // **The reach is a screen distance**, like the handles': a
                 // snap that got harder to hit as you zoomed out is one nobody
-                // could rely on.
+                // could rely on. Only a flat node snaps: the candidates are
+                // world edges, which a turned box has no side parallel to.
                 let page = self.active_page();
-                let snapped = self
-                    .doc
-                    .editor
-                    .selection()
-                    .key()
-                    .zip(page)
+                let snapped = (angle == 0.0)
+                    .then(|| self.doc.editor.selection().key().zip(page))
+                    .flatten()
                     .map(|(node, page)| {
                         crate::document_scene::snap_size(
                             &self.doc.editor,
@@ -550,6 +516,9 @@ impl State {
                 self.guides = snapped.map_or((None, None), |s| (s.guide_x, s.guide_y));
                 self.resize_selection((grip.x != 0).then_some(w), (grip.y != 0).then_some(h));
             }
+            // Like a move, a rotation only turns the preview the canvas
+            // draws; the class is written once, when the drag ends.
+            Some(Drag::Rotate { .. }) => self.rotate_drag_to(dx, dy),
             None => {}
         }
     }
@@ -571,6 +540,9 @@ impl State {
             if !self.drag_absolute_by(node, at.0 - from.0, at.1 - from.1) {
                 self.move_selection_to(at.0, at.1);
             }
+        }
+        if let Some(Drag::Rotate { node, to, .. }) = self.drag {
+            self.apply_rotation(node, to);
         }
         self.drag = None;
     }
@@ -652,6 +624,26 @@ pub(crate) enum Drag {
         /// The box when the drag began, so each step measures from a fresh
         /// rectangle rather than compounding rounding.
         rect: (f32, f32, f32, f32),
+        /// The selection's composed rotation at the press, so the deltas can
+        /// be read along the node's own axes.
+        angle: f32,
+    },
+    /// Turning the selection about its centre, from the band just outside a
+    /// corner handle. Like `Move`, it applies nothing until the drag ends:
+    /// `to` is the preview the canvas draws, and the class is one write and
+    /// one undo step.
+    Rotate {
+        node: crdt::NodeId,
+        /// The pivot, which is the selection's drawn centre at the press.
+        centre: [f32; 2],
+        /// The node's own degrees at the press: what the gesture adds to.
+        base: f32,
+        /// The pointer's bearing about the centre at the press.
+        from: f32,
+        /// Whether Shift is snapping to 15-degree steps right now.
+        snap: bool,
+        /// The node's own degrees as dragged so far.
+        to: f32,
     },
 }
 

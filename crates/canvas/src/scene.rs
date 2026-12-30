@@ -34,6 +34,11 @@ pub struct Node {
     /// rune-paint's own shader read, and the order `canvas.wgsl`'s quadrant
     /// select depends on.
     pub radii: [f32; 4],
+    /// Rotation about the rect's own centre, radians, clockwise positive:
+    /// CSS's `rotate()` in the same y-down space. The *composed* angle: a
+    /// child of a rotated frame arrives here already carrying its ancestors'
+    /// turns, with `rect` centred where the composition put it.
+    pub angle: f32,
     /// Straight (non-premultiplied) RGBA, 0..=1.
     pub fill: [f32; 4],
     /// Border width in canvas units. Zero draws no border.
@@ -58,14 +63,20 @@ pub struct Node {
 
 impl Node {
     /// `[x0, y0, x1, y1]` — the node's bounds, for culling.
+    ///
+    /// **The AABB of the rotated corners**, not the rect itself: a turned node
+    /// reaches past its unrotated box, and a cull that used the box would drop
+    /// a node whose corner is plainly on screen. The half-extents of a rect
+    /// rotated about its centre are `|hw cos| + |hh sin|` by `|hw sin| +
+    /// |hh cos|`, which collapses to the rect exactly when the angle is zero.
     #[must_use]
-    pub const fn bounds(&self) -> [f32; 4] {
-        [
-            self.rect[0],
-            self.rect[1],
-            self.rect[0] + self.rect[2],
-            self.rect[1] + self.rect[3],
-        ]
+    pub fn bounds(&self) -> [f32; 4] {
+        let (hw, hh) = (self.rect[2] / 2.0, self.rect[3] / 2.0);
+        let (cx, cy) = (self.rect[0] + hw, self.rect[1] + hh);
+        let (sin, cos) = (self.angle.sin().abs(), self.angle.cos().abs());
+        let ex = hw.mul_add(cos, hh * sin);
+        let ey = hw.mul_add(sin, hh * cos);
+        [cx - ex, cy - ey, cx + ex, cy + ey]
     }
 
     /// This node as a Rune instance.
@@ -81,7 +92,13 @@ impl Node {
             radii: self.radii,
             fill: self.fill,
             border: self.border,
-            // border width, kind, shadow sigma, glyph coverage exponent
+            // border width, kind, rotation, glyph coverage exponent.
+            //
+            // **`params[2]` is shadow sigma in Rune's ABI** and the rotation
+            // angle in ours: our shader never reads a sigma and our scene
+            // never writes one, so the word is free. If these instances are
+            // ever handed to Rune's own pipeline (the T1 to T3 door), the
+            // angle moves words first.
             params: [
                 self.border_width,
                 if self.glyph.is_some() {
@@ -89,7 +106,7 @@ impl Node {
                 } else {
                     KIND_RECT
                 },
-                0.0,
+                self.angle,
                 0.0,
             ],
             uv: self.glyph.unwrap_or([0.0; 4]),
@@ -182,6 +199,7 @@ mod tests {
         Node {
             rect: [x, y, 10.0, 10.0],
             radii: [2.0; 4],
+            angle: 0.0,
             fill: [1.0, 0.0, 0.0, 1.0],
             border_width: 1.0,
             border: [0.0, 0.0, 0.0, 1.0],
@@ -216,6 +234,19 @@ mod tests {
             i.fade, [0; 4],
             "never write a fade word we do not understand"
         );
+    }
+
+    /// The rotation rides in `params[2]`, which is shadow sigma in Rune's ABI
+    /// and unused by both sides of ours. An unrotated node leaves it zero, so
+    /// a buffer with no rotation in it is byte-identical to what it was.
+    #[test]
+    fn the_rotation_rides_in_the_shadow_sigma_word() {
+        assert_eq!(node(0.0, 0.0).instance().params[2], 0.0);
+        let turned = Node {
+            angle: 0.5,
+            ..node(0.0, 0.0)
+        };
+        assert_eq!(turned.instance().params[2], 0.5);
     }
 
     /// The clip word: all zeroes is the ABI's "no clip", and a clipped node
@@ -284,6 +315,47 @@ mod tests {
         );
     }
 
+    /// Zero rotation must leave the bounds bit-identical to the rect, so an
+    /// unrotated document culls exactly as it did before angles existed.
+    #[test]
+    fn an_unrotated_nodes_bounds_are_its_rect() {
+        let n = node(3.0, 7.0);
+        assert_eq!(n.bounds(), [3.0, 7.0, 13.0, 17.0]);
+    }
+
+    /// A rotated node's cull bounds are the AABB of its rotated corners.
+    ///
+    /// The regression this guards: a tall thin bar standing just off the
+    /// view's right edge swings into view when it turns flat, and a cull that
+    /// still used the unrotated rect would drop it while it is plainly
+    /// visible.
+    #[test]
+    fn a_rotated_node_near_the_viewport_edge_is_not_dropped() {
+        let bar = Node {
+            // Centred at (110, 50): 4 wide, 40 tall, wholly right of the
+            // 100-wide view while unrotated.
+            rect: [108.0, 30.0, 4.0, 40.0],
+            ..node(0.0, 0.0)
+        };
+        let mut flat = Scene::new();
+        flat.push(bar);
+        assert!(
+            flat.visible_instances(&View::default(), AT).is_empty(),
+            "unrotated, the bar is past the right edge",
+        );
+
+        let mut turned = Scene::new();
+        turned.push(Node {
+            angle: core::f32::consts::FRAC_PI_2,
+            ..bar
+        });
+        assert_eq!(
+            turned.visible_instances(&View::default(), AT).len(),
+            1,
+            "a quarter turn swings its ends into the view",
+        );
+    }
+
     #[test]
     fn an_empty_scene_emits_nothing() {
         let scene = Scene::new();
@@ -300,6 +372,7 @@ mod glyph_tests {
         Node {
             rect: [10.0, 20.0, 8.0, 12.0],
             radii: [0.0; 4],
+            angle: 0.0,
             fill: [0.1, 0.1, 0.1, 1.0],
             border_width: 0.0,
             border: [0.0; 4],

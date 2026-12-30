@@ -1,10 +1,11 @@
 // The canvas pipeline: one instanced rounded rectangle per node.
 //
-// Reads the words of rune-paint's 128-byte Instance that we currently own —
-// rect, radii, fill, border, params[0] as the border width, and clip as the
-// rectangle an overflow-hidden ancestor cuts this node to (all zeroes is "no
-// clip", the ABI's own encoding). fade arrives as an attribute because the ABI
-// is fixed, and is deliberately unread.
+// Reads the words of rune-paint's 128-byte Instance that we currently own:
+// rect, radii, fill, border, params[0] as the border width, params[1] as the
+// kind, params[2] as the rotation (Rune's shadow sigma, unused on both sides
+// of ours), and clip as the rectangle an overflow-hidden ancestor cuts this
+// node to (all zeroes is "no clip", the ABI's own encoding). fade arrives as
+// an attribute because the ABI is fixed, and is deliberately unread.
 //
 // Pan and zoom are entirely in `view.transform`, so a viewport change is one
 // uniform write and never a vertex-buffer rebuild.
@@ -64,7 +65,19 @@ fn vs(@builtin(vertex_index) i: u32, in: In) -> Out {
     let translate = view.transform.zw;
 
     let size_px = in.rect.zw * scale;
-    let at_px = in.rect.xy * scale + translate + corner * size_px;
+
+    // Rotation about the rect's own centre, in canvas units, before the view
+    // transform: params.z carries the composed angle in radians, clockwise
+    // positive like CSS in this y-down space. The *position* turns while
+    // `local` below stays in the unrotated frame: interpolation is linear,
+    // so the fragment's distance field never has to know the quad turned.
+    let angle = in.params.z;
+    let centre = in.rect.xy + in.rect.zw * 0.5;
+    let offset = (corner - vec2<f32>(0.5)) * in.rect.zw;
+    let c = cos(angle);
+    let s = sin(angle);
+    let turned = vec2<f32>(offset.x * c - offset.y * s, offset.x * s + offset.y * c);
+    let at_px = (centre + turned) * scale + translate;
 
     // Pixels to clip space. y is flipped because the target's origin is top-left.
     let ndc = at_px / view.viewport.xy * 2.0 - 1.0;

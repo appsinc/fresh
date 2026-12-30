@@ -4,8 +4,7 @@
 //! that renders what is designed in the Paper file. Everything it draws comes
 //! from `crates/ui`; everything it will eventually *do* belongs in `client`.
 //!
-//! The screens are static renders. Making them work is `0013-screen-gallery`'s
-//! successor — right now the point is to see them, in both themes, natively.
+//! The screens are static renders; the point is to see them, in both themes.
 
 #![forbid(unsafe_code)]
 
@@ -44,6 +43,7 @@ mod picker;
 mod position;
 mod presence;
 mod rail;
+mod rotate;
 mod scenes;
 mod screens;
 mod search;

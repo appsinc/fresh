@@ -80,6 +80,13 @@ impl canvas_host::HasView for State {
                     .wrapping_add(*node)
                     .wrapping_mul(0x9E37_79B9_7F4A_7C15);
             }
+            // A rotation in progress is drawn from its preview angle, which
+            // changes every frame of the turn.
+            if let Some(crate::edit::Drag::Rotate { to, .. }) = self.drag {
+                generation = generation
+                    .rotate_left(11)
+                    .wrapping_add(u64::from(to.to_bits()));
+            }
             // The marquee and the insertion line are both drawn into the
             // scene and both change every frame of a gesture.
             for value in [self.guides.0, self.guides.1].into_iter().flatten() {
@@ -127,6 +134,10 @@ impl canvas_host::HasView for State {
                     marquee: self.marquee(),
                     insertion: self.insertion(),
                     guides: self.guides,
+                    spin: match self.drag {
+                        Some(crate::edit::Drag::Rotate { node, to, .. }) => Some((node, to)),
+                        _ => None,
+                    },
                 },
             )
         } else {
