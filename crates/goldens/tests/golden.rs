@@ -215,6 +215,17 @@ fn the_png_encoder_round_trips_through_chrome() {
 /// The reference was generated once and looked at: `AGENTS.md` is explicit
 /// that a capture nobody has looked at is evidence something is there and no
 /// evidence it is right.
+///
+/// **Its tolerance is its own, and wider than the colour tests'.** The
+/// reference render comes from whichever GPU regenerated it last (a Mac's,
+/// as of the sRGB exactness pass) and CI compares on lavapipe, and the two
+/// disagree by a few units in the darkest antialiasing fringe of a glyph —
+/// three pixels at ±3 was the first failure, at a commit that touched no
+/// rendering at all. ±4 absorbs that fringe and cannot pass a wrong colour:
+/// a wrong token is tens of units in every channel, and the flat-fill test
+/// above still holds colour byte-exact.
+const GLYPH_TOLERANCE: u8 = 4;
+
 #[test]
 fn text_renders_and_keeps_rendering_the_same_way() {
     let gpu = offscreen::gpu().expect("a GPU");
@@ -261,7 +272,7 @@ fn text_renders_and_keeps_rendering_the_same_way() {
 
     let reference =
         chrome::decode_png(&std::fs::read(path).expect("the reference")).expect("decodes");
-    let difference = compare(&ours, &reference, TOLERANCE);
+    let difference = compare(&ours, &reference, GLYPH_TOLERANCE);
     if difference.differing > 0 {
         let out = dir.join("actual.png");
         std::fs::write(&out, ours.to_png()).expect("writes");
