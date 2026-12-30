@@ -81,12 +81,10 @@ impl State {
         }
         self.composing = Some(node.map(|n| n.to_string()));
         self.open_thread = None;
-        self.comments_open = true;
+        self.open_comments();
         self.comment_field.text.clear();
         self.comment_field.focused = true;
         self.focus_field = Some("cmt-shell");
-        self.load_comments();
-        self.edits += 1;
     }
 
     /// Open one thread's popover (a pin or a sidebar card was pressed).
@@ -254,9 +252,13 @@ impl State {
     #[must_use]
     pub(crate) fn threads(&self, filter: Filter) -> Vec<Thread<'_>> {
         let mut out = Vec::new();
-        let mut number = 0usize;
-        for root in self.comments.iter().filter(|c| c.parent_id.is_none()) {
-            number += 1;
+        for (index, root) in self
+            .comments
+            .iter()
+            .filter(|c| c.parent_id.is_none())
+            .enumerate()
+        {
+            let number = index + 1;
             let keep = match filter {
                 Filter::Open => !root.resolved,
                 Filter::Resolved => root.resolved,
