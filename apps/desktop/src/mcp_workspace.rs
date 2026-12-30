@@ -213,10 +213,10 @@ impl LocalWorkspace {
         // This runs on the transport thread, where a blocking call is what
         // the thread is for — and it is outside the lock, so a slow network
         // cannot stall the UI thread's next publish.
-        if let (Some(file), Some(api)) = (want.comments.as_ref(), api) {
-            if let Ok(rows) = api.list_comments(file) {
-                view.comments = rows.iter().map(comment_row).collect();
-            }
+        if let (Some(file), Some(api)) = (want.comments.as_ref(), api)
+            && let Ok(rows) = api.list_comments(file)
+        {
+            view.comments = rows.iter().map(comment_row).collect();
         }
         view
     }
