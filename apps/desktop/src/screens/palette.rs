@@ -39,11 +39,11 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
                 index,
                 lit: armed && index == s.palette_index.min(total.saturating_sub(1)),
             };
-            list = list.child(
-                action_row(&bits, command, p).on_press(move |st: &mut crate::State, tx: &mut Tx| {
+            list = list.child(action_row(&bits, command, p).on_press(
+                move |st: &mut crate::State, tx: &mut Tx| {
                     st.run_palette_hit(&crate::palette::PaletteHit::Command(command), tx);
-                }),
-            );
+                },
+            ));
             index += 1;
         }
     }
@@ -55,13 +55,11 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
                 lit: armed && index == s.palette_index.min(total.saturating_sub(1)),
             };
             let run = name.clone();
-            list = list.child(
-                component_row(&bits, &name, variants, p).on_press(
-                    move |st: &mut crate::State, tx: &mut Tx| {
-                        st.run_palette_hit(&crate::palette::PaletteHit::Component(run.clone()), tx);
-                    },
-                ),
-            );
+            list = list.child(component_row(&bits, &name, variants, p).on_press(
+                move |st: &mut crate::State, tx: &mut Tx| {
+                    st.run_palette_hit(&crate::palette::PaletteHit::Component(run.clone()), tx);
+                },
+            ));
             index += 1;
         }
     }
@@ -101,19 +99,15 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
                 // Bare text on the card, as the artboard draws the query —
                 // the card itself is the field's box.
                 .child(
-                    row()
-                        .key("palette-shell")
-                        .grow(1.0)
-                        .center_y()
-                        .child(
-                            ui::control::input(&s.palette_field, "Type a command\u{2026}", p)
-                                .font(query_style())
-                                .grow(1.0)
-                                .on_edit(|st: &mut crate::State| &mut st.palette_field)
-                                .on_submit(|st: &mut crate::State, tx: &mut Tx| {
-                                    st.run_palette_first(tx);
-                                }),
-                        ),
+                    row().key("palette-shell").grow(1.0).center_y().child(
+                        ui::control::input(&s.palette_field, "Type a command\u{2026}", p)
+                            .font(query_style())
+                            .grow(1.0)
+                            .on_edit(|st: &mut crate::State| &mut st.palette_field)
+                            .on_submit(|st: &mut crate::State, tx: &mut Tx| {
+                                st.run_palette_first(tx);
+                            }),
+                    ),
                 ),
         )
         .child(el().key("r").w_full().h(1.0).fill(c(p.line)))

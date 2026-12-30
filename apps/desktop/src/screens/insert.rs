@@ -35,7 +35,11 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
         );
     }
 
-    let plural = if count == 1 { "component" } else { "components" };
+    let plural = if count == 1 {
+        "component"
+    } else {
+        "components"
+    };
     let panel = col()
         .key("insert-panel")
         .w(520.0)
@@ -127,9 +131,11 @@ fn scopes(p: Palette) -> El {
         if on {
             s = s.fill(c(p.raised));
         }
-        s.child(text(label).font(if on { tab_label_style() } else { body_style() }).color(
-            c(if on { p.text } else { p.text_dim }),
-        ))
+        s.child(
+            text(label)
+                .font(if on { tab_label_style() } else { body_style() })
+                .color(c(if on { p.text } else { p.text_dim })),
+        )
     };
     row()
         .key("scopes")
@@ -162,7 +168,12 @@ fn card(index: usize, name: &str, variants: usize, lit: bool, p: Palette) -> El 
                 .radius(radius::CARD)
                 .fill(c(p.canvas))
                 .border(1.0, if lit { c(p.accent) } else { c(p.line_strong) })
-                .child(el().key("b1").size(86.0, 26.0).radius(4.0).fill(c(p.accent)))
+                .child(
+                    el().key("b1")
+                        .size(86.0, 26.0)
+                        .radius(4.0)
+                        .fill(c(p.accent)),
+                )
                 .child(
                     el().key("b2")
                         .size(58.0, 5.0)

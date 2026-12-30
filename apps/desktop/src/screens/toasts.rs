@@ -7,7 +7,7 @@
 
 use rune::{El, Tx, col, el, icon, row, text};
 use ui::c;
-use ui::control::{ui_style};
+use ui::control::ui_style;
 use ui::tokens::{Palette, leading, radius, space, text as size};
 
 use crate::toast::Tone;
@@ -27,15 +27,14 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
             Tone::Accept => (p.accept, &ui::icon::CIRCLE_CONFIRM),
             Tone::Accent => (p.accent, &ui::icon::CIRCLE_CONFIRM),
             Tone::Caution => (p.caution, &ui::icon::WARNING),
-            Tone::Reject => (
-                ui::tokens::fixed::REJECT_BRIGHT,
-                &ui::icon::CIRCLE_REJECT,
-            ),
+            Tone::Reject => (ui::tokens::fixed::REJECT_BRIGHT, &ui::icon::CIRCLE_REJECT),
         };
 
-        let mut body = col().key("t").gap(space::S2).grow(1.0).child(
-            text(toast.title.clone()).font(ui_style()).color(c(p.text)),
-        );
+        let mut body = col()
+            .key("t")
+            .gap(space::S2)
+            .grow(1.0)
+            .child(text(toast.title.clone()).font(ui_style()).color(c(p.text)));
         if !toast.body.is_empty() {
             body = body.child(
                 text(toast.body.clone())
@@ -57,8 +56,7 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
         }
 
         // What is left of the toast's six seconds, as the artboard's 2px bar.
-        let remaining = 1.0
-            - ((s.clock - toast.at) / crate::toast::SHOWN_FOR).clamp(0.0, 1.0);
+        let remaining = 1.0 - ((s.clock - toast.at) / crate::toast::SHOWN_FOR).clamp(0.0, 1.0);
         #[allow(clippy::cast_possible_truncation)]
         let bar = (WIDTH - 2.0) * remaining as f32;
 

@@ -185,11 +185,7 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
                                 .on_press(|st: &mut crate::State, tx: &mut Tx| {
                                     st.choose_export_dest(tx);
                                 })
-                                .child(
-                                    text("Choose\u{2026}")
-                                        .font(row_label())
-                                        .color(c(p.text)),
-                                ),
+                                .child(text("Choose\u{2026}").font(row_label()).color(c(p.text))),
                         ),
                 ),
         )

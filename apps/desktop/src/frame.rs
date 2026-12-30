@@ -177,7 +177,9 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         // A short cadence rather than one wake at expiry: the artboard's
         // countdown bar drains while the toast is up, and a bar that only
         // repaints at the end is a static decoration.
-        tx.wake_after(std::time::Duration::from_secs_f64(remaining.min(0.2) + 0.05));
+        tx.wake_after(std::time::Duration::from_secs_f64(
+            remaining.min(0.2) + 0.05,
+        ));
         changed = true;
     }
 

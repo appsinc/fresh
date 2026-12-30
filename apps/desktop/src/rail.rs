@@ -60,9 +60,7 @@ pub(crate) fn side(s: &State, person: &str, workspace: &str, p: Palette) -> El {
                     "n-recents",
                     "Recents",
                     &ui::icon::RECENT,
-                    s.place == Place::Dashboard
-                        && s.shelf == Shelf::Recents
-                        && s.found.is_none(),
+                    s.place == Place::Dashboard && s.shelf == Shelf::Recents && s.found.is_none(),
                     p,
                 )
                 .on_press(|st: &mut State| {
@@ -166,11 +164,7 @@ fn account(s: &State, person: &str, p: Palette) -> El {
         )
         // Points the way the menu opens: down, from the top of the rail.
         .child(row().key("chev").center().size(10.0, 10.0).child(
-            rune::icon(&ui::icon::CHEVRON, 10.0).color(c(if open {
-                p.text
-            } else {
-                p.text_faint
-            })),
+            rune::icon(&ui::icon::CHEVRON, 10.0).color(c(if open { p.text } else { p.text_faint })),
         ))
         .on_press(|st: &mut State| st.toggle_menu(Menu::Account))
 }
@@ -459,7 +453,6 @@ pub(crate) fn role_word(role: &str) -> String {
         None => String::new(),
     }
 }
-
 
 /// Which of the rail's three panels is showing.
 ///

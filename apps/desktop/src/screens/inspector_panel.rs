@@ -203,12 +203,10 @@ fn inspect_code_tabs(p: Palette, code: bool) -> El {
             ui::chrome::rail_tab_strip(
                 "ins-tabs",
                 vec![
-                    ui::chrome::rail_tab("Inspect", !code, p).on_press(
-                        |st: &mut crate::State| {
-                            st.inspector_code = false;
-                            st.edits += 1;
-                        },
-                    ),
+                    ui::chrome::rail_tab("Inspect", !code, p).on_press(|st: &mut crate::State| {
+                        st.inspector_code = false;
+                        st.edits += 1;
+                    }),
                     ui::chrome::rail_tab("Code", code, p).on_press(|st: &mut crate::State| {
                         st.inspector_code = true;
                         st.edits += 1;

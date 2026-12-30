@@ -210,7 +210,10 @@ pub(crate) fn follow_pill(s: &State, _p: Palette) -> Option<El> {
             )
             .child(
                 rune::text(format!("Following {name}"))
-                    .font(rune::TextStyle::new(ui::tokens::text::UI, 600.0).lh(ui::tokens::leading::UI))
+                    .font(
+                        rune::TextStyle::new(ui::tokens::text::UI, 600.0)
+                            .lh(ui::tokens::leading::UI),
+                    )
                     .color(ui::c(ink)),
             )
             .child(

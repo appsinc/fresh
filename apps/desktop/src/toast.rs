@@ -107,7 +107,11 @@ impl State {
         let theme = crate::document::theme(&self.doc.editor);
         let class = client::component::classes(&self.doc.editor, node, &library, &theme);
         if class.is_empty() {
-            self.toast(Tone::Caution, "Nothing to copy", "This layer has no classes.");
+            self.toast(
+                Tone::Caution,
+                "Nothing to copy",
+                "This layer has no classes.",
+            );
             return;
         }
         tx.copy(class.clone());

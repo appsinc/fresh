@@ -137,7 +137,14 @@ mod tests {
     #[test]
     fn every_menu_chord_parses() {
         for chord in [
-            "mod+c", "mod+v", "mod+d", "mod+alt+k", "mod+r", "f", "t", "shift+1",
+            "mod+c",
+            "mod+v",
+            "mod+d",
+            "mod+alt+k",
+            "mod+r",
+            "f",
+            "t",
+            "shift+1",
         ] {
             assert!(
                 chord.parse::<rune::Shortcut>().is_ok(),

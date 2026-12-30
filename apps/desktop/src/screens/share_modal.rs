@@ -21,12 +21,13 @@ pub(crate) fn overlay(s: &crate::State, p: Palette) -> Option<El> {
     let name = s.file.as_ref().map_or("this file", |f| f.name.as_str());
     let public = s.share_link.is_some() || s.share_rx.is_some();
 
-    let mut body = col()
-        .key("body")
-        .w_full()
-        .px(22.0)
-        .py(18.0)
-        .gap(if public { 14.0 } else { 18.0 });
+    let mut body =
+        col()
+            .key("body")
+            .w_full()
+            .px(22.0)
+            .py(18.0)
+            .gap(if public { 14.0 } else { 18.0 });
     if public {
         body = body
             .child(section_header("sh-lh", "LINK ACCESS", p))
@@ -223,19 +224,23 @@ fn access_row(s: &crate::State, p: Palette) -> El {
                         ],
                         "",
                     );
-                    tx.popup_menu(menu, "sh-access", |st: &mut crate::State, picked, _| {
-                        match picked {
+                    tx.popup_menu(
+                        menu,
+                        "sh-access",
+                        |st: &mut crate::State, picked, _| match picked {
                             Some("anyone") => st.set_share_public(true),
                             Some("invited") => st.set_share_public(false),
                             _ => {}
-                        }
-                    });
+                        },
+                    );
                 }),
         )
         // What a link grants is view access, always: the dropdown is drawn
         // because the artboard draws it, and dimmed because there is only
         // one answer today.
-        .child(ui::chrome::unbuilt(drop_shell("sh-can", "Can view", false, p)))
+        .child(ui::chrome::unbuilt(drop_shell(
+            "sh-can", "Can view", false, p,
+        )))
 }
 
 /// D-52's settings, on the well card the artboard draws them on.
@@ -256,56 +261,52 @@ fn settings_card(s: &crate::State, p: Palette) -> El {
         // than dimmed: the API has no password routes yet because the KDF
         // decision belongs to the change that writes the hash, and a drawn
         // control for it would promise a date.
-        .child(
-            setting_row("sh-expiry", "Expires", p).child(
-                drop_shell("sh-exp", expiry, false, p).w(132.0).on_press(
-                    |_st: &mut crate::State, tx: &mut Tx| {
-                        let menu = rune::PopupMenu::picker(
-                            [
-                                ("never", "Never"),
-                                ("24", "In 24 hours"),
-                                ("168", "In 7 days"),
-                                ("720", "In 30 days"),
-                            ],
-                            "",
-                        );
-                        tx.popup_menu(menu, "sh-exp", |st: &mut crate::State, picked, _| {
-                            match picked {
-                                Some("never") => st.set_share_expiry(None, "Never"),
-                                Some("24") => st.set_share_expiry(Some(24), "In 24 hours"),
-                                Some("168") => st.set_share_expiry(Some(168), "In 7 days"),
-                                Some("720") => st.set_share_expiry(Some(720), "In 30 days"),
-                                _ => {}
-                            }
-                        });
-                    },
-                ),
+        .child(setting_row("sh-expiry", "Expires", p).child(
+            drop_shell("sh-exp", expiry, false, p).w(132.0).on_press(
+                |_st: &mut crate::State, tx: &mut Tx| {
+                    let menu = rune::PopupMenu::picker(
+                        [
+                            ("never", "Never"),
+                            ("24", "In 24 hours"),
+                            ("168", "In 7 days"),
+                            ("720", "In 30 days"),
+                        ],
+                        "",
+                    );
+                    tx.popup_menu(
+                        menu,
+                        "sh-exp",
+                        |st: &mut crate::State, picked, _| match picked {
+                            Some("never") => st.set_share_expiry(None, "Never"),
+                            Some("24") => st.set_share_expiry(Some(24), "In 24 hours"),
+                            Some("168") => st.set_share_expiry(Some(168), "In 7 days"),
+                            Some("720") => st.set_share_expiry(Some(720), "In 30 days"),
+                            _ => {}
+                        },
+                    );
+                },
             ),
-        )
+        ))
         .child(rule("sh-r1", p))
-        .child(
-            setting_row("sh-copying", "Allow copying", p).child(
-                ui::control::toggle("sh-copy-t", link.allow_copy, "Allow copying", p).on_press(
-                    move |st: &mut crate::State| {
-                        if !busy {
-                            st.toggle_allow_copy();
-                        }
-                    },
-                ),
+        .child(setting_row("sh-copying", "Allow copying", p).child(
+            ui::control::toggle("sh-copy-t", link.allow_copy, "Allow copying", p).on_press(
+                move |st: &mut crate::State| {
+                    if !busy {
+                        st.toggle_allow_copy();
+                    }
+                },
             ),
-        )
+        ))
         .child(rule("sh-r2", p))
-        .child(
-            setting_row("sh-comments", "Show comments", p).child(
-                ui::control::toggle("sh-cmt-t", link.show_comments, "Show comments", p).on_press(
-                    move |st: &mut crate::State| {
-                        if !busy {
-                            st.toggle_show_comments();
-                        }
-                    },
-                ),
+        .child(setting_row("sh-comments", "Show comments", p).child(
+            ui::control::toggle("sh-cmt-t", link.show_comments, "Show comments", p).on_press(
+                move |st: &mut crate::State| {
+                    if !busy {
+                        st.toggle_show_comments();
+                    }
+                },
             ),
-        )
+        ))
 }
 
 /// One row of the settings card: a label, then whatever control the caller
@@ -493,12 +494,15 @@ fn drop_shell(key: &'static str, label: &str, selected: bool, p: Palette) -> El 
         .gap(7.0)
         .radius(radius::CONTROL);
     if selected {
-        d = d.fill(c(ui::tokens::fixed::ACCENT_WASH)).border(1.5, c(p.accent)).child(
-            text(label.to_owned())
-                .font(ui::control::tab_label_style())
-                .color(c(p.text))
-                .grow(1.0),
-        );
+        d = d
+            .fill(c(ui::tokens::fixed::ACCENT_WASH))
+            .border(1.5, c(p.accent))
+            .child(
+                text(label.to_owned())
+                    .font(ui::control::tab_label_style())
+                    .color(c(p.text))
+                    .grow(1.0),
+            );
     } else {
         d = d.border(1.0, c(p.line_strong)).child(
             text(label.to_owned())

@@ -95,7 +95,11 @@ pub(crate) fn code_mode(s: &crate::State, p: Palette) -> Vec<El> {
                     .font(ui::control::status_style())
                     .color(c(p.text_faint)),
             ),
-        el().key("jsx-gap").w_full().h(1.0).mt(space::S4).fill(c(p.line)),
+        el().key("jsx-gap")
+            .w_full()
+            .h(1.0)
+            .mt(space::S4)
+            .fill(c(p.line)),
         footer(done, p),
     ]
 }
