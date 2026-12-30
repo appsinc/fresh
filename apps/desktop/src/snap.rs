@@ -1,15 +1,16 @@
-//! What a resize snaps to.
+//! A resize snapped to the edges around it.
 //!
-//! Split from `document_scene.rs` at the 800-line cap, and the seam is a real
-//! one: everything here is about *candidate edges*, and nothing here draws or
-//! hit-tests. It stays a submodule of `document_scene` because the two share
-//! one geometry: the edges come out of the same solve the canvas renders.
+//! Split from `document_scene.rs` at the 800-line cap. The seam is a real
+//! one: snapping is the only geometry here that *proposes* a value instead of
+//! drawing or hitting one, and nothing else in that file reads it. The names
+//! are re-exported from `document_scene` so its callers keep one path to the
+//! canvas's geometry.
 
 use client::Editor;
 use crdt::NodeId;
 use doc::resolve::Active;
 
-use super::{Grip, rects};
+use crate::document_scene::{Grip, rects};
 
 /// A width and height snapped to the edges around them, with the guides to
 /// draw for whichever snapped.

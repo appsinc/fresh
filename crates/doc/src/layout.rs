@@ -168,6 +168,25 @@ pub struct Layout {
     pub justify: Justify,
     pub width: Sizing,
     pub height: Sizing,
+    /// `absolute`: the node leaves flow and its insets place it.
+    pub absolute: bool,
+    /// `[top, right, bottom, left]` insets in pixels; `None` is auto. Only
+    /// read when `absolute` is set, but parsed regardless so toggling
+    /// absolute off and on does not forget where the node sat.
+    pub inset: [Option<f32>; 4],
+    /// Minimum and maximum sizes, when stated.
+    pub min_width: Option<f32>,
+    pub min_height: Option<f32>,
+    pub max_width: Option<f32>,
+    pub max_height: Option<f32>,
+    /// `self-*`: this child's own cross-axis override, `None` for auto.
+    pub align_self: Option<Align>,
+    /// `grow` / `grow-0`, only when stated explicitly. `flex-1` keeps its
+    /// own meaning through [`Sizing::Fill`].
+    pub grow: Option<bool>,
+    /// `order-*`, when stated. `first` is `-9999`, `last` is `9999`, the
+    /// values Tailwind itself compiles to.
+    pub order: Option<i32>,
 }
 
 impl Layout {
@@ -209,7 +228,17 @@ impl Layout {
             "flex-wrap" => self.wrap = Wrap::Wrap,
             "flex-wrap-reverse" => self.wrap = Wrap::Reverse,
             "flex-nowrap" => self.wrap = Wrap::None,
+            "absolute" => self.absolute = true,
+            "static" | "relative" => self.absolute = false,
+            "grow-0" => self.grow = Some(false),
+            "self-auto" => self.align_self = None,
+            "order-first" => self.order = Some(-9999),
+            "order-last" => self.order = Some(9999),
+            "order-none" => self.order = Some(0),
             "flex-1" | "grow" => {
+                if utility == "grow" {
+                    self.grow = Some(true);
+                }
                 // Along the parent's main axis only. Setting both was a real bug
                 // caught by `serialising_is_stable`: canonical order puts `h-0`
                 // (Sizing) before `flex-1` (AutoLayout), so a frame that was
@@ -231,11 +260,18 @@ impl Layout {
     /// `x-4` and silently sets nothing. `stems.rs` matches the same way, and the
     /// two must agree or a class the parser accepted would carry no layout.
     const VALUED: &'static [&'static str] = &[
-        "gap-x", "gap-y", "items", "justify", "gap", "px", "py", "pt", "pr", "pb", "pl", "p", "w",
-        "h",
+        "inset-x", "inset-y", "inset", "gap-x", "gap-y", "items", "justify", "bottom", "right",
+        "order", "min-w", "min-h", "max-w", "max-h", "left", "self", "gap", "top", "px", "py",
+        "pt", "pr", "pb", "pl", "p", "w", "h",
     ];
 
     fn absorb_valued(&mut self, utility: &str, theme: &Theme) {
+        // A leading dash negates the value: `-top-4` is a negative inset,
+        // the one place the subset admits signed lengths besides margins.
+        let (negated, utility) = match utility.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, utility),
+        };
         let Some((stem, value)) = Self::VALUED.iter().find_map(|stem| {
             utility
                 .strip_prefix(stem)
@@ -243,7 +279,41 @@ impl Layout {
         }) else {
             return;
         };
+        let signed = |px: f32| if negated { -px } else { px };
         match stem {
+            "top" | "right" | "bottom" | "left" | "inset" | "inset-x" | "inset-y" => {
+                let px = if value == "auto" {
+                    None
+                } else {
+                    length(value, theme).map(signed)
+                };
+                match stem {
+                    "top" => self.inset[0] = px,
+                    "right" => self.inset[1] = px,
+                    "bottom" => self.inset[2] = px,
+                    "left" => self.inset[3] = px,
+                    "inset-x" => {
+                        self.inset[1] = px;
+                        self.inset[3] = px;
+                    }
+                    "inset-y" => {
+                        self.inset[0] = px;
+                        self.inset[2] = px;
+                    }
+                    _ => self.inset = [px; 4],
+                }
+            }
+            "min-w" | "min-h" | "max-w" | "max-h" => {
+                let px = length(value, theme);
+                match stem {
+                    "min-w" => self.min_width = px,
+                    "min-h" => self.min_height = px,
+                    "max-w" => self.max_width = px,
+                    _ => self.max_height = px,
+                }
+            }
+            "self" => self.align_self = align_from(value),
+            "order" => self.order = value.parse::<i32>().ok().map(|n| signed(n as f32) as i32),
             "items" => {
                 if let Some(a) = align_from(value) {
                     self.align = a;
@@ -372,7 +442,7 @@ pub fn length(value: &str, theme: &Theme) -> Option<f32> {
 }
 
 /// A CSS length in pixels. `rem` is resolved at the CSS default of 16px.
-fn px(raw: &str) -> Option<f32> {
+pub fn px(raw: &str) -> Option<f32> {
     let raw = raw.trim();
     if let Some(n) = raw.strip_suffix("px") {
         return n.parse().ok();
@@ -407,6 +477,74 @@ fn token_for(value: f32, theme: &Theme) -> Option<String> {
                 .is_some_and(|px| (px - value).abs() < f32::EPSILON)
         })
         .map(ToString::to_string)
+}
+
+/// The class list with whole families removed: the clean spelling of
+/// "this property is back to its default".
+///
+/// `drop` names utilities exactly (`absolute`) or stems by trailing dash
+/// (`left-` takes `left-4` and `-left-4` both). Variant-carrying classes
+/// stay: `md:absolute` is another breakpoint's answer and removing the base
+/// must not eat it. Inert classes are untouched, as always (D-055).
+#[must_use]
+pub fn strip(classes: &ClassList, drop: &[&str]) -> ClassList {
+    let keep: Vec<Class> = classes
+        .accepted()
+        .iter()
+        .filter(|class| {
+            if !class.variants.is_empty() {
+                return true;
+            }
+            let utility = class.utility.strip_prefix('-').unwrap_or(&class.utility);
+            !drop.iter().any(|d| match d.strip_suffix('-') {
+                Some(stem) => {
+                    utility == stem
+                        || utility
+                            .strip_prefix(stem)
+                            .is_some_and(|rest| rest.starts_with('-'))
+                }
+                None => utility == *d,
+            })
+        })
+        .cloned()
+        .collect();
+    ClassList::from_parts(keep, classes.inert().to_vec())
+}
+
+/// The radius utility for a pixel value: a `--radius-*` token when one
+/// matches exactly, the arbitrary form otherwise. Zero is the absence of
+/// the class, not `rounded-[0px]`.
+#[must_use]
+pub fn radius_utility(value: f32, theme: &Theme) -> Option<String> {
+    if value <= 0.0 {
+        return None;
+    }
+    let token = theme.names(Namespace::Radius).into_iter().find(|name| {
+        theme
+            .get(Namespace::Radius, name)
+            .and_then(px)
+            .is_some_and(|px| (px - value).abs() < f32::EPSILON)
+    });
+    Some(match token {
+        Some(token) => alloc::format!("rounded-{token}"),
+        None => alloc::format!("rounded-[{}px]", trim_float(value)),
+    })
+}
+
+/// The opacity utility for a percentage: the fives scale when it lands on
+/// one, the arbitrary form otherwise. Full opacity is the absence of the
+/// class.
+#[must_use]
+pub fn opacity_utility(percent: f32) -> Option<String> {
+    let percent = percent.clamp(0.0, 100.0);
+    if (percent - 100.0).abs() < f32::EPSILON {
+        return None;
+    }
+    let rounded = percent.round();
+    if (percent - rounded).abs() < f32::EPSILON && rounded as i32 % 5 == 0 {
+        return Some(alloc::format!("opacity-{}", rounded as i32));
+    }
+    Some(alloc::format!("opacity-[{}%]", trim_float(percent)))
 }
 
 /// `8` rather than `8.0`, because a class string is read by people.

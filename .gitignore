@@ -31,3 +31,4 @@ apps/*/build/
 
 # The browser bundle. `just web` regenerates it, and the wasm is ~29 MB.
 apps/web/dist/
+.claude/worktrees/

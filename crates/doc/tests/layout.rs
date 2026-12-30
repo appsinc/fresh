@@ -189,3 +189,31 @@ fn reading_a_written_layout_gives_back_what_was_written() {
         );
     }
 }
+
+#[test]
+fn position_and_child_overrides_read_out_of_the_classes() {
+    let l = read("absolute left-4 top-2 -bottom-1 right-auto");
+    assert!(l.absolute);
+    assert_eq!(l.inset, [Some(8.0), None, Some(-4.0), Some(16.0)]);
+
+    let l = read("relative left-4");
+    assert!(!l.absolute, "relative keeps the node in flow");
+    assert_eq!(l.inset[3], Some(16.0), "but the inset is still remembered");
+
+    let l = read("inset-x-2 inset-y-4");
+    assert_eq!(l.inset, [Some(16.0), Some(8.0), Some(16.0), Some(8.0)]);
+
+    let l = read("min-w-2 max-w-4 min-h-1 max-h-2");
+    assert_eq!((l.min_width, l.max_width), (Some(8.0), Some(16.0)));
+    assert_eq!((l.min_height, l.max_height), (Some(4.0), Some(8.0)));
+
+    let l = read("self-end grow-0 order-2");
+    assert_eq!(l.align_self, Some(doc::layout::Align::End));
+    assert_eq!(l.grow, Some(false));
+    assert_eq!(l.order, Some(2));
+
+    let l = read("self-auto grow order-first");
+    assert_eq!(l.align_self, None);
+    assert_eq!(l.grow, Some(true));
+    assert_eq!(l.order, Some(-9999));
+}

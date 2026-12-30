@@ -50,6 +50,13 @@ pub enum ValueSpec {
     },
     /// One of a closed keyword set.
     Enum(&'static [&'static str]),
+    /// `max-w-` is two namespaces wearing one stem: a `--container-*` name
+    /// (`max-w-md`) or a spacing value (`max-w-4`), exactly as the subset
+    /// spec's sizing table says. The container names win the lookup because
+    /// they are the reason the stem differs from `min-w-` at all.
+    MaxWidthStem {
+        keywords: &'static [&'static str],
+    },
     /// `text-` is genuinely three families wearing one stem: a `--text-*` size, a
     /// `--color-*` colour, or an alignment keyword. Tailwind resolves it by what
     /// the theme defines, and so do we.

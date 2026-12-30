@@ -151,11 +151,22 @@ impl State {
                     rect.w * scale,
                     rect.h * scale,
                 ],
-                radius: 0.0,
+                // Corners export as they draw; an export with square corners
+                // on a rounded card would be a picture of a different design.
+                radii: client::radius::radii_with(
+                    &self.doc.editor,
+                    rect.node,
+                    rect.active,
+                    &library,
+                    &theme,
+                ),
+                // Rotation stays out of an export: it is the canvas's
+                // presentation of the page, not the node's own pixels.
                 angle: 0.0,
                 fill,
                 border_width: 0.0,
                 border: [0.0; 4],
+                clip: None,
                 glyph: None,
             });
             if let Some(run) =
@@ -171,8 +182,7 @@ impl State {
                     &mut scene,
                     &mut atlas,
                     &scaled,
-                    (rect.x - origin_x) * scale,
-                    (rect.y - origin_y) * scale,
+                    [(rect.x - origin_x) * scale, (rect.y - origin_y) * scale],
                     rect.w * scale,
                     client::paint::text_colour(
                         &self.doc.editor,
@@ -181,9 +191,11 @@ impl State {
                         &library,
                         &theme,
                     ),
-                    // Exports render the node flat; rotation is the canvas's
-                    // presentation of the page, not part of the node's own
-                    // pixels.
+                    // The export path does not clip yet: it draws the subtree
+                    // alone, where an ancestor's overflow is out of frame.
+                    None,
+                    // And it renders the node flat; rotation is the canvas's
+                    // presentation of the page, not the node's own pixels.
                     &crate::rotate::Spin::flat([0.0, 0.0]),
                 );
             }

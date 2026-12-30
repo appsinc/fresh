@@ -80,6 +80,15 @@ pub(crate) const NEW_FILE_TOKENS: &[(Namespace, &str, &str)] = &[
     (Namespace::FontWeight, "bold", "700"),
     (Namespace::Font, "sans", "\"Inter\""),
     (Namespace::Font, "mono", "\"JetBrains Mono\""),
+    // The radius scale, for the same reason as the type scale: a `rounded-md`
+    // in a fresh file resolves through the theme or not at all.
+    (Namespace::Radius, "xs", "2px"),
+    (Namespace::Radius, "sm", "4px"),
+    (Namespace::Radius, "md", "6px"),
+    (Namespace::Radius, "lg", "8px"),
+    (Namespace::Radius, "xl", "12px"),
+    (Namespace::Radius, "2xl", "16px"),
+    (Namespace::Radius, "3xl", "24px"),
 ];
 
 pub(crate) const TOKENS: &[(Namespace, &str, &str)] = &[
@@ -110,6 +119,16 @@ pub(crate) const TOKENS: &[(Namespace, &str, &str)] = &[
     (Namespace::Spacing, "16", "64px"),
     (Namespace::Spacing, "20", "80px"),
     (Namespace::Spacing, "24", "96px"),
+    // The radius scale, Tailwind's own numbers. Without these every
+    // `rounded-*` token class is rejected by the subset, exactly as `text-*`
+    // was before the type scale above landed.
+    (Namespace::Radius, "xs", "2px"),
+    (Namespace::Radius, "sm", "4px"),
+    (Namespace::Radius, "md", "6px"),
+    (Namespace::Radius, "lg", "8px"),
+    (Namespace::Radius, "xl", "12px"),
+    (Namespace::Radius, "2xl", "16px"),
+    (Namespace::Radius, "3xl", "24px"),
     // The type scale, Tailwind's own numbers. Without these every `text-*`
     // and `font-*` class is rejected by the subset — a theme resolves them or
     // nothing does — and the canvas drew all text at 16/regular.
@@ -394,28 +413,54 @@ pub(crate) fn layout_fields(
 /// means, which a glyph leaves the reader to infer.
 pub(crate) const EMPTY: &str = "Not set";
 
-/// The other inspector rows: the ones that are genuinely properties.
+/// The Appearance pair, read out of the node's resolved classes.
+///
+/// Returns display strings: opacity as a bare percentage, radius in pixels,
+/// with the defaults (100, 0) when the classes say nothing. Resolved through
+/// the same class string the canvas paints from, so the field cannot
+/// disagree with the pixels.
 #[must_use]
-pub(crate) fn inspector_fields(
-    editor: &Editor,
-    node: NodeId,
-) -> Vec<(&'static str, &'static str, String)> {
-    const ROWS: &[(&str, &str)] = &[
-        ("prop:x", "X"),
-        ("prop:y", "Y"),
-        ("prop:opacity", "Opacity"),
-        ("prop:radius", "Radius"),
-    ];
-    ROWS.iter()
-        .map(|(key, label)| {
-            let value = editor
-                .document()
-                .get(node, key)
-                .unwrap_or(EMPTY)
-                .to_string();
-            (*key, *label, value)
-        })
-        .collect()
+pub(crate) fn appearance_of(editor: &Editor, node: NodeId) -> (f32, f32) {
+    let theme = theme(editor);
+    let library = client::component::library(editor);
+    let classes = client::component::classes(editor, node, &library, &theme);
+    let mut opacity = 100.0f32;
+    let mut radius = 0.0f32;
+    for token in classes.split_whitespace() {
+        // Base classes only: a `dark:` or `md:` value is another state's
+        // answer, and the field edits the base (D-33).
+        if token.contains(':') {
+            continue;
+        }
+        if let Some(value) = token.strip_prefix("opacity-") {
+            if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix("%]")) {
+                if let Ok(pct) = inner.parse::<f32>() {
+                    opacity = pct;
+                }
+            } else if let Ok(pct) = value.parse::<f32>() {
+                opacity = pct;
+            }
+        }
+        if token == "rounded-none" {
+            radius = 0.0;
+        } else if let Some(value) = token.strip_prefix("rounded-") {
+            if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix("px]")) {
+                if let Ok(px) = inner.parse::<f32>() {
+                    radius = px;
+                }
+            } else if value == "full" {
+                radius = 9999.0;
+            } else if let Some(px) = theme
+                .get(doc::theme::Namespace::Radius, value)
+                .and_then(doc::layout::px)
+            {
+                radius = px;
+            }
+        } else if token == "rounded" {
+            radius = 4.0;
+        }
+    }
+    (opacity, radius)
 }
 
 const fn direction_word(axis: Axis) -> &'static str {
@@ -622,24 +667,13 @@ mod tests {
     }
 
     #[test]
-    fn the_selected_node_carries_the_inspectors_properties() {
+    fn the_appearance_reader_resolves_the_classes_the_canvas_paints() {
+        // The panel reads resolved classes now, not node properties: the
+        // seed's selection carries real values the moment it has classes.
         let editor = seeded();
         let node = editor.selection().key().expect("a selection");
-        let fields = inspector_fields(&editor, node);
-        assert_eq!(fields.len(), 4);
-        assert!(
-            fields.iter().all(|(_, _, value)| value != EMPTY),
-            "every field the artboard shows must have a value: {fields:?}"
-        );
-    }
-
-    #[test]
-    fn a_node_without_properties_shows_a_placeholder_rather_than_blank() {
-        let editor = seeded();
-        let rows = tree::rows(&editor);
-        let plain = rows.iter().find(|r| r.label == "Nav").expect("Nav");
-        let fields = inspector_fields(&editor, plain.node);
-        assert!(fields.iter().all(|(_, _, value)| value == EMPTY));
+        let (opacity, _radius) = appearance_of(&editor, node);
+        assert_eq!(opacity, 100.0, "no opacity class means full");
     }
     #[test]
     fn the_seed_carries_its_own_theme_and_the_tree_does_not_show_it() {

@@ -122,7 +122,9 @@ pub const STEMS: &[Stem] = &[
     ),
     stem(
         "max-w",
-        Length(Namespace::Container, SIZE_WORDS),
+        ValueSpec::MaxWidthStem {
+            keywords: SIZE_WORDS,
+        },
         Section::Sizing,
         false,
     ),

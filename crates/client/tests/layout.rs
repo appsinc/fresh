@@ -358,3 +358,101 @@ fn a_hugging_root_still_hugs_inside_a_fixed_artboard() {
     );
     assert_eq!(find(&rects, frame).w, 64.0, "12 + 40 + 12");
 }
+
+#[test]
+fn an_absolute_child_leaves_the_flow_and_its_insets_place_it() {
+    let mut editor = Editor::new(1);
+    let row = add(
+        &mut editor,
+        ROOT,
+        "flex flex-row p-3 gap-2 w-[160px] h-[80px]",
+    );
+    let a = add(&mut editor, row, "w-10 h-5");
+    let pinned = add(&mut editor, row, "absolute left-5 top-1 w-10 h-5");
+    let b = add(&mut editor, row, "w-10 h-5");
+
+    let rects = solve(&editor, row, Space::Content, Active::light(), &theme());
+
+    // The pinned child sits where its insets say, against the parent's box,
+    // the way CSS places an absolute child of a positioned parent.
+    let p = find(&rects, pinned);
+    assert_eq!((p.x, p.y), (20.0, 4.0));
+    // And the flow children lay out as if it were not there: b follows a
+    // directly across one gap.
+    assert_eq!(find(&rects, a).x, 12.0);
+    assert_eq!(find(&rects, b).x, 60.0);
+}
+
+#[test]
+fn min_and_max_clamp_what_sizing_asks_for() {
+    let mut editor = Editor::new(1);
+    let row = add(&mut editor, ROOT, "flex flex-row w-[160px] h-[80px]");
+    // Fill wants everything; max stops it. Hug wants nothing; min floors it.
+    let capped = add(&mut editor, row, "flex-1 max-w-[40px] h-5");
+    let floored = add(&mut editor, row, "min-w-[80px] h-5");
+
+    let rects = solve(
+        &editor,
+        row,
+        Space::Fixed(160.0, 80.0),
+        Active::light(),
+        &theme(),
+    );
+    assert_eq!(find(&rects, capped).w, 40.0);
+    assert_eq!(find(&rects, floored).w, 80.0);
+}
+
+#[test]
+fn align_self_overrides_the_parents_cross_axis() {
+    let mut editor = Editor::new(1);
+    let row = add(
+        &mut editor,
+        ROOT,
+        "flex flex-row items-start w-[160px] h-[80px]",
+    );
+    let normal = add(&mut editor, row, "w-10 h-5");
+    let dropped = add(&mut editor, row, "self-end w-10 h-5");
+
+    let rects = solve(
+        &editor,
+        row,
+        Space::Fixed(160.0, 80.0),
+        Active::light(),
+        &theme(),
+    );
+    assert_eq!(find(&rects, normal).y, 0.0);
+    // h-5 is 20px against an 80px cross axis: self-end puts it at 60.
+    assert_eq!(find(&rects, dropped).y, 60.0);
+}
+
+#[test]
+fn order_rearranges_flow_without_moving_the_source() {
+    let mut editor = Editor::new(1);
+    let row = add(&mut editor, ROOT, "flex flex-row w-[160px] h-[80px]");
+    let first_in_source = add(&mut editor, row, "order-2 w-10 h-5");
+    let second_in_source = add(&mut editor, row, "order-1 w-10 h-5");
+
+    let rects = solve(&editor, row, Space::Content, Active::light(), &theme());
+    assert!(
+        find(&rects, second_in_source).x < find(&rects, first_in_source).x,
+        "order-1 draws before order-2 whatever the tree says",
+    );
+}
+
+#[test]
+fn grow_zero_holds_a_fill_child_at_its_size() {
+    let mut editor = Editor::new(1);
+    let row = add(&mut editor, ROOT, "flex flex-row w-[160px] h-[80px]");
+    let stays = add(&mut editor, row, "w-10 h-5 grow-0");
+    let takes = add(&mut editor, row, "flex-1 h-5");
+
+    let rects = solve(
+        &editor,
+        row,
+        Space::Fixed(160.0, 80.0),
+        Active::light(),
+        &theme(),
+    );
+    assert_eq!(find(&rects, stays).w, 40.0);
+    assert_eq!(find(&rects, takes).w, 120.0);
+}

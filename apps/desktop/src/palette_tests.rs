@@ -106,7 +106,7 @@ fn enter_on_an_empty_query_runs_nothing() {
     );
 }
 
-/// The artboard's footer promises arrows, so arrows move the lit row :
+/// The artboard's footer promises arrows, so arrows move the lit row:
 /// down through the flattened sections, up again, clamped at both ends.
 #[test]
 fn arrows_move_the_lit_row_across_sections() {
@@ -154,7 +154,7 @@ fn components_and_frames_are_in_the_palette() {
     );
 }
 
-/// D-55: quick insert is the component browser the artboard draws :
+/// D-55: quick insert is the component browser the artboard draws:
 /// components only, each with its variant count: and placing one is one
 /// undoable edit.
 #[test]

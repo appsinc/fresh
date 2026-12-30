@@ -261,6 +261,17 @@ pub(crate) fn breakpoint_of(width: f32) -> usize {
     }
 }
 
+/// The overlap of two `[x0, y0, x1, y1]` rectangles. May come out empty
+/// (max <= min), which callers treat as "clipped away" rather than drawing.
+fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ]
+}
+
 /// The seeded document as a canvas scene, in the mode in force.
 ///
 /// The whole pipeline in one function: the document's class strings are
@@ -286,6 +297,13 @@ pub(crate) fn scene(
 
     let library = client::component::library(editor);
     let single = editor.selection().len() == 1;
+    // What each node passes down to its *content*, in canvas space. Parents
+    // come out of the solve before their children, so a child's answer is
+    // always one lookup. The clip is the parent's content clip intersected
+    // with its own box when it is `overflow-hidden` (`None` is unclipped);
+    // the opacity is the product of every `opacity-*` from the page down.
+    let mut inherited: std::collections::HashMap<NodeId, (Option<[f32; 4]>, f32)> =
+        std::collections::HashMap::new();
     let solved = client::layout::solve_with(
         editor,
         page,
@@ -306,6 +324,46 @@ pub(crate) fn scene(
                 rect.y + INSET + rect.h / 2.0,
             ])
         });
+        // What this node is cut to and dimmed by: whatever its parent hands
+        // its content.
+        let (clip, outer_alpha) = editor
+            .document()
+            .placement(rect.node)
+            .and_then(|(parent, _)| inherited.get(&parent).copied())
+            .unwrap_or((None, 1.0));
+        let own = [
+            rect.x + INSET,
+            rect.y + INSET,
+            rect.x + INSET + rect.w,
+            rect.y + INSET + rect.h,
+        ];
+        let content_clip = if client::paint::clips_content_with(
+            editor,
+            rect.node,
+            rect.active,
+            &library,
+            &theme,
+        ) {
+            Some(clip.map_or(own, |outer| intersect(outer, own)))
+        } else {
+            clip
+        };
+        // **Group opacity, approximated by multiplication.** The node's own
+        // `opacity-*` multiplies into everything it draws and everything its
+        // subtree draws, which is CSS's answer for a subtree whose children
+        // do not overlap. Where they do overlap, CSS composites the group
+        // offscreen once and fades the *result*, while this double-blends the
+        // overlap. The exact answer needs offscreen compositing; until the
+        // renderer has layers, this is the approximation the fast path ships.
+        let alpha = outer_alpha
+            * client::paint::opacity_with(editor, rect.node, rect.active, &library, &theme);
+        inherited.insert(rect.node, (content_clip, alpha));
+        // A node whose clip has no area is entirely cut away, and so is
+        // everything under it: the shader's "no clip" encoding is the empty
+        // word, so an empty rect must never reach it.
+        if clip.is_some_and(|c| c[2] <= c[0] || c[3] <= c[1]) {
+            continue;
+        }
         let selected = editor.selection().contains(rect.node);
         // **The page gets an edge from the chrome, not from the artwork.**
         // `AGENTS.md` records this one: a dark page on a dark canvas is within
@@ -318,6 +376,7 @@ pub(crate) fn scene(
         // chrome edge outrank it, because both are the editor speaking; the
         // stroke is the document's.
         let stroke = client::paint::stroke_with(editor, rect.node, active, &library, &theme);
+        let fill = client::paint::fill_with(editor, rect.node, rect.active, &library, &theme);
         scene.push(Node {
             // Centred where the composition put it; the shader turns the quad
             // about this very centre, so the two agree by construction.
@@ -327,9 +386,12 @@ pub(crate) fn scene(
                 rect.w,
                 rect.h,
             ],
-            radius: 4.0,
+            // The document's own corners (0004's `rounded-*` family), resolved
+            // the same way its fill is: through the classes in force and the
+            // file's own theme.
+            radii: client::radius::radii_with(editor, rect.node, rect.active, &library, &theme),
             angle: spin.angle,
-            fill: client::paint::fill_with(editor, rect.node, rect.active, &library, &theme),
+            fill: [fill[0], fill[1], fill[2], fill[3] * alpha],
             // The selected node gets a ring, which is the only thing on the
             // canvas that follows the *editor* rather than the artwork.
             border_width: if selected {
@@ -339,27 +401,32 @@ pub(crate) fn scene(
             } else {
                 stroke.map_or(0.0, |(_, width)| width)
             },
+            // The opacity fades the document's own stroke and never the
+            // editor's: a selection ring on a faded node still has to read.
             border: if selected {
                 SELECTION_RING
             } else if edge {
                 chrome_line
             } else {
-                stroke.map_or(chrome_line, |(colour, _)| colour)
+                stroke.map_or(chrome_line, |(c, _)| [c[0], c[1], c[2], c[3] * alpha])
             },
+            clip,
             glyph: None,
         });
-        // The node's text, laid out along its own unrotated box; the spin
-        // carries each glyph to where the turned node actually paints.
+        // The node's text, laid out along its own box. Cut by the node's own
+        // content clip rather than the inherited one: text is this node's
+        // content, so its own `overflow-hidden` applies to it.
         if let Some(run) = client::layout::text_of(editor, rect.node, rect.active, &library, &theme)
         {
+            let ink = client::paint::text_colour(editor, rect.node, rect.active, &library, &theme);
             glyphs(
                 &mut scene,
                 atlas,
                 &run,
-                rect.x + INSET,
-                rect.y + INSET,
+                [rect.x + INSET, rect.y + INSET],
                 rect.w,
-                client::paint::text_colour(editor, rect.node, rect.active, &library, &theme),
+                [ink[0], ink[1], ink[2], ink[3] * alpha],
+                content_clip,
                 &spin,
             );
         }
@@ -374,7 +441,7 @@ pub(crate) fn scene(
     if let Some((x, y, w, h)) = overlay.marquee {
         scene.push(Node {
             rect: [x, y, w, h],
-            radius: 0.0,
+            radii: [0.0; 4],
             angle: 0.0,
             // A wash rather than a fill: the marquee has to be visible over
             // artwork without hiding what it is about to catch.
@@ -386,6 +453,7 @@ pub(crate) fn scene(
             ],
             border_width: 1.0,
             border: SELECTION_RING,
+            clip: None,
             glyph: None,
         });
     }
@@ -404,11 +472,12 @@ pub(crate) fn scene(
     if let Some((x, y, w, h)) = overlay.insertion {
         scene.push(Node {
             rect: [x, y, w, h],
-            radius: h.min(w) / 2.0,
+            radii: [h.min(w) / 2.0; 4],
             angle: 0.0,
             fill: SELECTION_RING,
             border_width: 0.0,
             border: SELECTION_RING,
+            clip: None,
             glyph: None,
         });
     }
@@ -513,11 +582,12 @@ const GUIDE: f32 = 1.0;
 fn guide(rect: [f32; 4]) -> Node {
     Node {
         rect,
-        radius: 0.0,
+        radii: [0.0; 4],
         angle: 0.0,
         fill: SNAP_GUIDE,
         border_width: 0.0,
         border: SNAP_GUIDE,
+        clip: None,
         glyph: None,
     }
 }
@@ -530,18 +600,24 @@ fn guide(rect: [f32; 4]) -> Node {
 ///
 /// `spin` is the owning node's composed rotation: the run is laid out in the
 /// node's unrotated frame, then each glyph's centre rides the node's world map
-/// to where the turned text actually paints. [`rotate::Spin::flat`] leaves
-/// everything exactly where the layout put it.
+/// to where the turned text actually paints. [`crate::rotate::Spin::flat`]
+/// leaves everything exactly where the layout put it.
 pub(crate) fn glyphs(
     scene: &mut Scene,
     atlas: &mut typeset::atlas::Atlas,
     run: &client::layout::TextRun,
-    x: f32,
-    y: f32,
+    at: [f32; 2],
     width: f32,
     fill: [f32; 4],
+    clip: Option<[f32; 4]>,
     spin: &crate::rotate::Spin,
 ) {
+    let [x, y] = at;
+    // An empty clip means the text is entirely cut away; it must not reach the
+    // GPU, whose "no clip" encoding an empty word would collide with.
+    if clip.is_some_and(|c| c[2] <= c[0] || c[3] <= c[1]) {
+        return;
+    }
     let Some(font) = typeset::face_of(run.face) else {
         return;
     };
@@ -579,11 +655,12 @@ pub(crate) fn glyphs(
                     placed.size[0],
                     placed.size[1],
                 ],
-                radius: 0.0,
+                radii: [0.0; 4],
                 angle: spin.angle,
                 fill,
                 border_width: 0.0,
                 border: [0.0; 4],
+                clip,
                 glyph: Some(placed.uv),
             });
         }
@@ -679,11 +756,12 @@ fn handles(scene: &mut Scene, spin: &crate::rotate::Spin, w: f32, h: f32) {
             rect: [cx - half, cy - half, HANDLE, HANDLE],
             // Barely rounded: a square handle on a rounded ring looks like a
             // mistake, and a round one reads as a rotation grip.
-            radius: 1.5,
+            radii: [1.5; 4],
             angle: spin.angle,
             fill: HANDLE_FILL,
             border_width: 1.0,
             border: SELECTION_RING,
+            clip: None,
             glyph: None,
         });
     }
@@ -709,6 +787,6 @@ const SELECTION_RING: [f32; 4] = [0.145, 0.388, 0.922, 1.0];
 /// designs is that colour.
 const SNAP_GUIDE: [f32; 4] = [0.914, 0.118, 0.388, 1.0];
 
-#[path = "snap.rs"]
-mod snap;
-pub(crate) use snap::{SNAP_REACH, snap_size};
+/// A resize's snapping moved to `snap.rs` at the 800-line cap; the names stay
+/// reachable here so geometry keeps one import path.
+pub(crate) use crate::snap::{SNAP_REACH, snap_size};

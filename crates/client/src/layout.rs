@@ -31,6 +31,10 @@ use rune_layout::prelude::*;
 
 use crate::editor::Editor;
 
+#[path = "layout_write.rs"]
+mod layout_write;
+pub use layout_write::{Change, change, place, rewrite, without};
+
 /// The property carrying a node's `className`.
 ///
 /// Spelled the same as `doc::jsx::node::key::CLASS`, because it is the same key:
@@ -566,71 +570,60 @@ fn style(layout: &Layout, parent: Axis) -> LayoutStyle {
         Sizing::Fill => grows = true,
         Sizing::Hug => {}
     }
+    // An explicit `grow` / `grow-0` wins over what sizing implied: the person
+    // (or the import) stated it. Folded into the flag rather than a second
+    // `set_grow` call, because `set_grow` also zeroes the flex basis; calling
+    // it with 0.0 would shrink a fixed-width child to nothing.
+    match layout.grow {
+        Some(true) => grows = true,
+        Some(false) => grows = false,
+        None => {}
+    }
     if grows {
         style.set_grow(1.0);
     }
-    style
-}
 
-/// The class string a layout change produces for a node.
-///
-/// Returns the whole `className`, because that is what a [`crate::Command::Set`]
-/// carries. The merge is `doc`'s — `gap-4` → `gap-6` replaces, `p-6` survives —
-/// and nothing here does string surgery on a class list.
-#[must_use]
-pub fn rewrite(editor: &Editor, node: NodeId, utilities: &[&str], theme: &Theme) -> String {
-    let class = editor.document().get(node, CLASS).unwrap_or_default();
-    let (classes, _) = parse(class, theme);
-    doc::layout::apply(&classes, utilities, theme).text()
-}
-
-/// One edit the inspector can make.
-///
-/// Enumerable on purpose: every variant lowers to utilities that
-/// `0004-tailwind-subset.md` §3 already accepts, so a control that cannot be
-/// written here is a control that cannot be serialised, and that is a design
-/// problem to settle rather than a case to special-case later.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Change {
-    Direction(Axis),
-    Wrap(Wrap),
-    /// Both axes. A per-axis gap is `gap-x`/`gap-y` and is the same shape.
-    Gap(f32),
-    /// All four sides.
-    Padding(f32),
-    Align(Align),
-    Justify(Justify),
-    Size(doc::layout::Dim, Sizing),
-}
-
-/// The command that applies `change` to `node`.
-///
-/// A layout edit is a [`crate::Command::Set`] on `class` and nothing more. There
-/// is no layout-mutation path beside the command set, so undo, sync and MCP all
-/// see the same edit — which is the property that makes "all edits go through
-/// commands" worth having.
-#[must_use]
-pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> crate::Command {
-    // Edits are authored against the **base** layout, not the resolved one: a
-    // designer changing the gap while previewing dark mode is editing the gap,
-    // not creating a `dark:` override. Authoring a variant is the variant
-    // matrix's job (D-33), and doing it implicitly here would write overrides
-    // nobody asked for.
-    let parent = parent_axis(editor, node, theme);
-    let utility = match change {
-        Change::Direction(axis) => axis.utility().into(),
-        Change::Wrap(wrap) => wrap.utility().into(),
-        Change::Gap(px) => doc::layout::spacing_utility("gap", px, theme),
-        Change::Padding(px) => doc::layout::spacing_utility("p", px, theme),
-        Change::Align(align) => align.utility().into(),
-        Change::Justify(justify) => justify.utility().into(),
-        Change::Size(dim, sizing) => doc::layout::sizing_utility(dim, sizing, parent, theme),
-    };
-    crate::Command::Set {
-        node,
-        key: CLASS.into(),
-        value: rewrite(editor, node, &[utility.as_str()], theme),
+    if let Some(align) = layout.align_self {
+        style.set_align_self(Some(match align {
+            Align::Start => AlignItems::START,
+            Align::Center => AlignItems::CENTER,
+            Align::End => AlignItems::END,
+            Align::Stretch => AlignItems::STRETCH,
+            Align::Baseline => AlignItems::BASELINE,
+        }));
     }
+    if let Some(order) = layout.order {
+        style.set_order(order);
+    }
+
+    if let Some(px) = layout.min_width {
+        style.set_min_width(length(px));
+    }
+    if let Some(px) = layout.min_height {
+        style.set_min_height(length(px));
+    }
+    if let Some(px) = layout.max_width {
+        style.set_max_width(length(px));
+    }
+    if let Some(px) = layout.max_height {
+        style.set_max_height(length(px));
+    }
+
+    // `absolute` takes the node out of flow; its insets place it against the
+    // parent's padding box, which is the CSS the class compiles to.
+    if layout.absolute {
+        style.set_position_absolute();
+        let [top, right, bottom, left] = layout.inset;
+        let auto = rune_layout::LengthPercentageAuto::AUTO;
+        let side = |v: Option<f32>| v.map_or(auto, length);
+        style.set_inset(rune_layout::Rect {
+            top: side(top),
+            right: side(right),
+            bottom: side(bottom),
+            left: side(left),
+        });
+    }
+    style
 }
 
 /// The axis of `node`'s parent — what `Fill` and `flex-1` are measured against.

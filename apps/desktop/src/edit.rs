@@ -518,7 +518,14 @@ impl State {
         self.guides = (None, None);
         if let Some(Drag::Move { node, at }) = self.drag {
             self.doc.editor.selection_mut().select(node);
-            self.move_selection_to(at.0, at.1);
+            // An absolute node moves by its insets; a flow child's drag is a
+            // reorder. The travel is measured from the press, like every
+            // other drag delta in this file.
+            let (sx, sy) = self.drag_start;
+            let from = self.to_canvas(sx, sy);
+            if !self.drag_absolute_by(node, at.0 - from.0, at.1 - from.1) {
+                self.move_selection_to(at.0, at.1);
+            }
         }
         if let Some(Drag::Rotate { node, to, .. }) = self.drag {
             self.apply_rotation(node, to);

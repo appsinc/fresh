@@ -561,6 +561,8 @@ pub(crate) struct Live<'a> {
     pub jsx: Vec<El>,
     /// Whether the inspector's Code tab is the one lit.
     pub inspector_code: bool,
+    /// A number mid-entry in the focused inspector field.
+    pub field_entry: Option<String>,
     /// D-50: the comments sidebar, which takes the inspector's slot while
     /// it is up. Prebuilt by the caller for the reason Typography is.
     pub comments_panel: Option<El>,
@@ -604,6 +606,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         jsx,
         inspector_code,
         comments_panel,
+        field_entry,
         presence,
     } = v;
     col()
@@ -685,6 +688,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
                         inspector_code,
                         export_scale,
                         presence,
+                        field_entry.as_deref(),
                     ),
                 }),
         )

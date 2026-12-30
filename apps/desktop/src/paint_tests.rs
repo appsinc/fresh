@@ -1,0 +1,251 @@
+//! What the flatten paints beyond fill: corners, clips and opacity.
+//!
+//! Split from `canvas_tests.rs` at the 800-line cap. The seam these share is
+//! that each drives a class string through `document_scene::scene` and reads
+//! the GPU words that come out: resolution tested on its own in
+//! `crates/client` proves the lookup, and only this proves the scene actually
+//! carries it.
+
+pub(super) use crate::live::fixture::empty_file;
+
+/// Insert a child of `parent` carrying `class`, and return its id.
+fn add(s: &mut crate::State, parent: crdt::NodeId, class: &str) -> crdt::NodeId {
+    s.doc
+        .run(client::Command::Insert {
+            parent,
+            place: client::Place::Last,
+            props: vec![
+                (client::tree::NAME.to_string(), "Box".to_owned()),
+                (client::tree::TAG.to_string(), "div".to_owned()),
+                (client::layout::CLASS.to_string(), class.to_owned()),
+            ],
+        })
+        .expect("insert")
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            crdt::Op::InsertNode { node, .. } => Some(*node),
+            _ => None,
+        })
+        .expect("an insert produces an InsertNode")
+}
+
+/// The scene, and the node's instance words out of it.
+fn scene_of(s: &mut crate::State) -> canvas::Scene {
+    let mut atlas = typeset::atlas::Atlas::new();
+    crate::document_scene::scene(
+        &s.doc.editor,
+        s.active_page().expect("a page"),
+        s.active(),
+        [0.0; 4],
+        &mut atlas,
+        crate::document_scene::Overlay::default(),
+    )
+}
+
+fn node_of(scene: &canvas::Scene, s: &crate::State, node: crdt::NodeId) -> Option<canvas::Node> {
+    let page = s.active_page().expect("a page");
+    let rect = crate::document_scene::rects(&s.doc.editor, page, s.active())
+        .into_iter()
+        .find(|r| r.node == node)?;
+    let at = [
+        rect.x + crate::document_scene::INSET,
+        rect.y + crate::document_scene::INSET,
+        rect.w,
+        rect.h,
+    ];
+    scene.nodes().iter().copied().find(|n| n.rect == at)
+}
+
+/// A `rounded-*` stack reaches the GPU instance as four resolved corners.
+///
+/// **Through the document's own theme**: `rounded-lg` is 8px because the
+/// seeded `--radius-lg` says so, not because anything here knows Tailwind's
+/// table. The corner class refines the side, the side refines the uniform.
+#[test]
+fn rounded_classes_reach_the_scene_as_per_corner_radii() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    // `rounded-md`, not `rounded-sm`: the parser applies Tailwind's v3 to v4
+    // renames, and v3 `rounded-sm` is v4 `rounded-xs`, which would make this
+    // a test of the rename table instead of the resolution.
+    let node = add(
+        &mut s,
+        frame,
+        "w-10 h-10 rounded-md rounded-b-lg rounded-br-[13px]",
+    );
+
+    let scene = scene_of(&mut s);
+    let drawn = node_of(&scene, &s, node).expect("the node is drawn");
+    assert_eq!(
+        drawn.radii,
+        [6.0, 6.0, 13.0, 8.0],
+        "uniform md, bottom side lg, bottom-right corner arbitrary",
+    );
+}
+
+/// A node with no `rounded-*` class draws square.
+///
+/// This replaced a hardcoded `radius: 4.0` on every node: a corner nobody
+/// asked for was a design decision made for the user, which is the same rule
+/// that keeps an unresolvable colour transparent.
+#[test]
+fn an_unrounded_node_draws_square() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(&mut s, frame, "w-10 h-10");
+
+    let scene = scene_of(&mut s);
+    let drawn = node_of(&scene, &s, node).expect("the node is drawn");
+    assert_eq!(drawn.radii, [0.0; 4]);
+}
+
+/// An `overflow-hidden` parent cuts its children to its own box, and the clip
+/// rides down the subtree intersecting as it goes.
+#[test]
+fn overflow_hidden_clips_children_and_nested_clips_intersect() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let parent = add(
+        &mut s,
+        frame,
+        "flex flex-col w-[40px] h-[40px] overflow-hidden",
+    );
+    let inner = add(
+        &mut s,
+        parent,
+        "flex flex-col w-[60px] h-[20px] overflow-hidden",
+    );
+    let grand = add(&mut s, inner, "w-[100px] h-[10px]");
+
+    let scene = scene_of(&mut s);
+    let page = s.active_page().expect("a page");
+    let boxes = crate::document_scene::rects(&s.doc.editor, page, s.active());
+    let at = |node| {
+        let r = boxes.iter().find(|r| r.node == node).expect("solved");
+        [
+            r.x + crate::document_scene::INSET,
+            r.y + crate::document_scene::INSET,
+            r.x + crate::document_scene::INSET + r.w,
+            r.y + crate::document_scene::INSET + r.h,
+        ]
+    };
+    let parent_box = at(parent);
+
+    assert_eq!(
+        node_of(&scene, &s, parent).expect("drawn").clip,
+        None,
+        "the clipping node is not itself clipped",
+    );
+    assert_eq!(
+        node_of(&scene, &s, inner).expect("drawn").clip,
+        Some(parent_box),
+        "a child is cut to its overflow-hidden parent's box",
+    );
+    // The grandchild's clip is the parent's box intersected with the inner
+    // clipping node's own: full width of the parent, but only the inner box's
+    // 20px of height.
+    let inner_box = at(inner);
+    assert_eq!(
+        node_of(&scene, &s, grand).expect("drawn").clip,
+        Some([parent_box[0], parent_box[1], parent_box[2], inner_box[3]]),
+        "nested clips intersect",
+    );
+}
+
+/// A subtree whose clip intersects away to nothing is not emitted at all.
+///
+/// The GPU encodes "no clip" as the all-zero word, so an empty rectangle must
+/// never reach it: the flatten skips the node instead, which is also one less
+/// instance per invisible node.
+#[test]
+fn a_subtree_clipped_to_nothing_is_skipped() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let outer = add(
+        &mut s,
+        frame,
+        "flex flex-col w-[40px] h-[40px] overflow-hidden",
+    );
+    // The filler pushes the second child wholly below the outer box.
+    add(&mut s, outer, "w-[40px] h-[40px]");
+    let below = add(
+        &mut s,
+        outer,
+        "flex flex-col w-[40px] h-[40px] overflow-hidden",
+    );
+    let hidden = add(&mut s, below, "w-[13px] h-[7px]");
+
+    let scene = scene_of(&mut s);
+    assert!(
+        node_of(&scene, &s, below).is_some(),
+        "the out-of-view child still draws; the GPU cuts it",
+    );
+    assert_eq!(
+        node_of(&scene, &s, hidden),
+        None,
+        "its subtree's clip is empty, so nothing is emitted for it",
+    );
+}
+
+/// Nested `opacity-*` classes multiply down the subtree, and the editor's own
+/// chrome does not fade with them.
+#[test]
+fn nested_opacities_multiply_down_the_subtree() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let outer = add(
+        &mut s,
+        frame,
+        "flex flex-col w-[100px] h-[100px] bg-ink opacity-50",
+    );
+    let inner = add(&mut s, outer, "w-[50px] h-[50px] bg-ink opacity-50");
+    let plain = add(&mut s, inner, "w-[20px] h-[20px] bg-ink");
+
+    let scene = scene_of(&mut s);
+    let fill_alpha = |node| node_of(&scene, &s, node).expect("drawn").fill[3];
+    assert_eq!(fill_alpha(outer), 0.5, "the node's own opacity");
+    assert_eq!(
+        fill_alpha(inner),
+        0.25,
+        "its parent's 0.5 times its own 0.5"
+    );
+    assert_eq!(
+        fill_alpha(plain),
+        0.25,
+        "a child with no opacity class inherits the product unchanged",
+    );
+}
+
+/// `opacity-100` is the identity, exactly like no class at all.
+#[test]
+fn opacity_100_is_identity() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(&mut s, frame, "w-[40px] h-[40px] bg-ink opacity-100");
+
+    let scene = scene_of(&mut s);
+    assert_eq!(node_of(&scene, &s, node).expect("drawn").fill[3], 1.0);
+}
+
+/// The selection ring stays at full alpha on a faded node: the ring is the
+/// editor speaking, and chrome that fades with the artwork stops reading.
+#[test]
+fn the_selection_ring_does_not_fade_with_the_node() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(&mut s, frame, "w-[40px] h-[40px] bg-ink opacity-50");
+    s.doc.editor.selection_mut().select(node);
+
+    let scene = scene_of(&mut s);
+    let drawn = node_of(&scene, &s, node).expect("drawn");
+    assert_eq!(drawn.fill[3], 0.5, "the fill fades");
+    assert_eq!(drawn.border[3], 1.0, "the ring does not");
+}

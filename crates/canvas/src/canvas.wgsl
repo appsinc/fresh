@@ -2,9 +2,10 @@
 //
 // Reads the words of rune-paint's 128-byte Instance that we currently own:
 // rect, radii, fill, border, params[0] as the border width, params[1] as the
-// kind and params[2] as the rotation (Rune's shadow sigma, unused on both
-// sides of ours). uv, clip and fade arrive as attributes because the ABI is
-// fixed, and are deliberately unread.
+// kind, params[2] as the rotation (Rune's shadow sigma, unused on both sides
+// of ours), and clip as the rectangle an overflow-hidden ancestor cuts this
+// node to (all zeroes is "no clip", the ABI's own encoding). fade arrives as
+// an attribute because the ABI is fixed, and is deliberately unread.
 //
 // Pan and zoom are entirely in `view.transform`, so a viewport change is one
 // uniform write and never a vertex-buffer rebuild.
@@ -41,13 +42,18 @@ struct Out {
     // Position within the rectangle, in pixels, for the distance field.
     @location(0) local: vec2<f32>,
     @location(1) half_size: vec2<f32>,
-    @location(2) radius: f32,
+    // Per-corner radii in pixels: top-left, top-right, bottom-right,
+    // bottom-left, matching rune-paint's own shader.
+    @location(2) radii: vec4<f32>,
     @location(3) border_width: f32,
     @location(4) fill: vec4<f32>,
     @location(5) border: vec4<f32>,
     // Where in the atlas this quad samples from, and whether it does at all.
     @location(6) uv: vec2<f32>,
     @location(7) kind: f32,
+    // The clip rect in target pixels, so the fragment can test its own
+    // position against it. Zero extent means unclipped.
+    @location(8) clip: vec4<f32>,
 }
 
 @vertex
@@ -63,7 +69,7 @@ fn vs(@builtin(vertex_index) i: u32, in: In) -> Out {
     // Rotation about the rect's own centre, in canvas units, before the view
     // transform: params.z carries the composed angle in radians, clockwise
     // positive like CSS in this y-down space. The *position* turns while
-    // `local` below stays in the unrotated frame — interpolation is linear,
+    // `local` below stays in the unrotated frame: interpolation is linear,
     // so the fragment's distance field never has to know the quad turned.
     let angle = in.params.z;
     let centre = in.rect.xy + in.rect.zw * 0.5;
@@ -80,22 +86,46 @@ fn vs(@builtin(vertex_index) i: u32, in: In) -> Out {
     out.position = vec4<f32>(ndc.x, -ndc.y, 0.0, 1.0);
     out.half_size = size_px * 0.5;
     out.local = (corner - 0.5) * size_px;
-    // The radius is in canvas units, so it scales with zoom like everything else,
-    // and can never exceed half the shorter side.
-    out.radius = min(in.radii.x * scale.x, min(out.half_size.x, out.half_size.y));
+    // Radii are in canvas units, so they scale with zoom like everything else,
+    // and none can exceed half the shorter side.
+    let radius_cap = min(out.half_size.x, out.half_size.y);
+    out.radii = min(in.radii * scale.x, vec4<f32>(radius_cap));
     out.border_width = in.params.x * scale.x;
     out.fill = in.fill;
     out.border = in.border;
     // The atlas rect spans the quad, so the corner picks the texel.
     out.uv = mix(in.uv.xy, in.uv.zw, corner);
     out.kind = in.params.y;
+    // The clip arrives in canvas units and the fragment compares against its
+    // own pixel position, so it goes through the same transform the quad did.
+    out.clip = vec4<f32>(in.clip.xy * scale + translate, in.clip.zw * scale + translate);
     return out;
 }
 
-// Signed distance to a rounded rectangle, negative inside.
-fn rounded_box(local: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
+// Signed distance to a rounded rectangle, negative inside. Each fragment picks
+// the radius of the quadrant it sits in: local y grows downward, so negative y
+// is the top row and negative x the left column.
+fn rounded_box(local: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
+    var radius = radii.x;
+    if local.x < 0.0 {
+        radius = select(radii.x, radii.w, local.y > 0.0);
+    } else {
+        radius = select(radii.y, radii.z, local.y > 0.0);
+    }
     let q = abs(local) - half_size + radius;
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+// Coverage against the clip rect: one antialiased pixel at its edge, the same
+// treatment the box's own rim gets, so a cut edge does not stair-step where
+// the box edge beside it would not. A zero-extent rect is "no clip"; the
+// flatten never emits an empty one, it skips the node instead.
+fn clip_coverage(clip: vec4<f32>, at: vec2<f32>) -> f32 {
+    if clip.z <= clip.x || clip.w <= clip.y {
+        return 1.0;
+    }
+    let d = max(max(clip.x - at.x, at.x - clip.z), max(clip.y - at.y, at.y - clip.w));
+    return 1.0 - smoothstep(-0.5, 0.5, d);
 }
 
 // The exact piecewise sRGB EOTF, not `pow(2.2)`.
@@ -112,6 +142,13 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs(in: Out) -> @location(0) vec4<f32> {
+    // The clip cuts glyphs and boxes alike: text inside an overflow-hidden
+    // frame is content like any other.
+    let clipped = clip_coverage(in.clip, in.position.xy);
+    if clipped <= 0.0 {
+        discard;
+    }
+
     // **A glyph is the same quad with its coverage sampled rather than
     // computed.** Text on its own pass would be text that cannot interleave
     // with the boxes it sits inside, so it rides this pipeline and branches
@@ -127,10 +164,10 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
             srgb_to_linear(in.fill.rgb),
             view.flags.x > 0.5,
         );
-        return vec4<f32>(glyph_rgb, in.fill.a * coverage);
+        return vec4<f32>(glyph_rgb, in.fill.a * coverage * clipped);
     }
 
-    let d = rounded_box(in.local, in.half_size, in.radius);
+    let d = rounded_box(in.local, in.half_size, in.radii);
 
     // One pixel of analytic coverage at the outer edge. Without this a zoomed
     // canvas shows stair-stepped corners, which reads as a rendering bug rather
@@ -160,5 +197,5 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     // `#2563EB` came back `#0420D5` in a `--snap` capture, while Rune's own
     // chrome in the same image was pixel-exact.
     let rgb = select(colour.rgb, srgb_to_linear(colour.rgb), view.flags.x > 0.5);
-    return vec4<f32>(rgb, colour.a * coverage);
+    return vec4<f32>(rgb, colour.a * coverage * clipped);
 }

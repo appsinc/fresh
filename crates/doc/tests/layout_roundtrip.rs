@@ -89,6 +89,11 @@ fn layout() -> impl Strategy<Value = Layout> {
                 justify,
                 width,
                 height,
+                // The positioning and child-override fields round-trip
+                // through their own unit tests; `utilities()` does not
+                // serialise them yet, so the property stays about the flex
+                // core it has always covered.
+                ..Layout::default()
             },
         )
 }

@@ -436,6 +436,20 @@ fn check_value(
             }
             token_or_reject(raw, ns, value, theme)
         }
+        ValueSpec::MaxWidthStem { keywords } => {
+            if keywords.contains(&value)
+                || is_fraction(value)
+                || theme.get(Namespace::Container, value).is_some()
+                || theme.get(Namespace::Spacing, value).is_some()
+            {
+                return Ok(());
+            }
+            Err(Reject::UnknownToken {
+                class: raw.to_string(),
+                name: value.to_string(),
+                near: theme.near(Namespace::Container, value),
+            })
+        }
         ValueSpec::Color { ns, keywords } => {
             if keywords.contains(&value) {
                 return Ok(());

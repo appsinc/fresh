@@ -1,0 +1,224 @@
+//! The inspector's number entry and the fields it reaches (Phase A).
+//!
+//! Split from `live_tests.rs` at the 800-line cap. Same rules: every test
+//! drives the keys a person would press, never writes the pose directly.
+
+/// Typing a number into a focused field writes it; an expression evaluates;
+/// Escape abandons; Tab commits before moving (D-16's fields, Phase A).
+#[test]
+fn typed_numbers_land_in_the_focused_field() {
+    use rune::Key;
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+
+    // Walk focus to Gap: variants come first on the seed's instance
+    // selection, so pick a plain frame instead.
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    s.field = 0;
+    for _ in 0..crate::inspector::focus_rows(&s.doc.editor).len() {
+        if matches!(
+            crate::inspector::focus_rows(&s.doc.editor).get(s.field),
+            Some(crate::inspector::Focus::Layout(
+                crate::inspector::Field::Gap
+            ))
+        ) {
+            break;
+        }
+        crate::navigate(&mut s, &Key::Tab);
+    }
+
+    // "4*8" then Enter: 32 lands in the class.
+    for ch in ["4", "*", "8"] {
+        crate::navigate(&mut s, &Key::Text(ch.into()));
+    }
+    assert_eq!(s.field_entry.as_deref(), Some("4*8"));
+    crate::navigate(&mut s, &Key::Enter);
+    assert!(s.field_entry.is_none());
+    let theme = crate::document::theme(&s.doc.editor);
+    let layout = client::layout::layout_of_with(
+        &s.doc.editor,
+        frame,
+        doc::layout::Axis::Row,
+        doc::Active::light(),
+        &client::component::library(&s.doc.editor),
+        &theme,
+    );
+    assert_eq!(layout.gap.0, 32.0, "4*8 evaluated and wrote gap-8");
+
+    // Escape abandons without writing.
+    crate::navigate(&mut s, &Key::Text("9".into()));
+    crate::navigate(&mut s, &Key::Escape);
+    assert!(s.field_entry.is_none());
+    let layout = client::layout::layout_of_with(
+        &s.doc.editor,
+        frame,
+        doc::layout::Axis::Row,
+        doc::Active::light(),
+        &client::component::library(&s.doc.editor),
+        &theme,
+    );
+    assert_eq!(layout.gap.0, 32.0, "escape wrote nothing");
+
+    // Tab commits the entry, then moves focus.
+    let before = s.field;
+    crate::navigate(&mut s, &Key::Text("6".into()));
+    crate::navigate(&mut s, &Key::Tab);
+    assert!(s.field_entry.is_none());
+    assert_ne!(s.field, before, "tab moved on after committing");
+    let layout = client::layout::layout_of_with(
+        &s.doc.editor,
+        frame,
+        doc::layout::Axis::Row,
+        doc::Active::light(),
+        &client::component::library(&s.doc.editor),
+        &theme,
+    );
+    assert_eq!(layout.gap.0, 6.0);
+}
+
+/// Opacity and radius are fields now, not readouts: the nudge steps them,
+/// a typed number sets them, and both write the classes the canvas reads.
+#[test]
+fn appearance_edits_write_the_classes() {
+    use rune::Key;
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+
+    // Focus Opacity by walking the inspector order.
+    s.field = 0;
+    let rows = crate::inspector::focus_rows(&s.doc.editor);
+    let at = rows
+        .iter()
+        .position(|f| {
+            matches!(
+                f,
+                crate::inspector::Focus::Layout(crate::inspector::Field::Opacity)
+            )
+        })
+        .expect("opacity is focusable");
+    for _ in 0..at {
+        crate::navigate(&mut s, &Key::Tab);
+    }
+
+    // One notch down from the default: 90.
+    crate::navigate(&mut s, &Key::Text("[".into()));
+    let (opacity, _) = crate::document::appearance_of(&s.doc.editor, frame);
+    assert_eq!(opacity, 90.0, "one notch below full");
+
+    // Typed: 37 is not on the fives scale and lands as the arbitrary form.
+    for ch in ["3", "7"] {
+        crate::navigate(&mut s, &Key::Text(ch.into()));
+    }
+    crate::navigate(&mut s, &Key::Enter);
+    let (opacity, _) = crate::document::appearance_of(&s.doc.editor, frame);
+    assert_eq!(opacity, 37.0);
+
+    // Radius is the next field over.
+    crate::navigate(&mut s, &Key::Tab);
+    for ch in ["1", "2"] {
+        crate::navigate(&mut s, &Key::Text(ch.into()));
+    }
+    crate::navigate(&mut s, &Key::Enter);
+    let (_, radius) = crate::document::appearance_of(&s.doc.editor, frame);
+    assert_eq!(radius, 12.0);
+
+    // And a value that matches a radius token serialises as the token:
+    // the test theme carries none, so the arbitrary form is asserted via
+    // the class string itself.
+    let library = client::component::library(&s.doc.editor);
+    let theme = crate::document::theme(&s.doc.editor);
+    let classes = client::component::classes(&s.doc.editor, frame, &library, &theme);
+    assert!(
+        classes.contains("opacity-[37%]"),
+        "37 is the arbitrary form: {classes}",
+    );
+}
+
+/// Every inspector field that reads a layout value can change it.
+///
+/// **The defect this guards is a panel that renders and does nothing.** The
+/// whole inspector was a read-only view of real values: it looked like six
+/// controls and was six labels, and clicking any of them did nothing at all.
+/// This drives each field the way a press does and asserts the document moved.
+#[test]
+fn every_layout_field_changes_the_document_when_pressed() {
+    use crate::State;
+    use crate::inspector::Field;
+
+    for field in Field::ALL {
+        let mut s = State::default();
+        crate::scenes::scene_live(&mut s);
+        // A frame, so there is an auto layout to change.
+        let node = client::tree::rows(&s.doc.editor)
+            .into_iter()
+            .find(|r| r.kind == client::tree::Kind::Frame && r.depth > 0)
+            .expect("a frame in the seed");
+        s.doc.editor.selection_mut().select(node.node);
+
+        let before = s
+            .doc
+            .editor
+            .document()
+            .get(node.node, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned();
+        s.step_layout(*field, true);
+        let after = s
+            .doc
+            .editor
+            .document()
+            .get(node.node, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned();
+
+        // X and Y are the artboard's one disabled pair on a flow child:
+        // the position belongs to the parent until the node is absolute.
+        if matches!(
+            field,
+            crate::inspector::Field::X | crate::inspector::Field::Y
+        ) {
+            assert_eq!(
+                before, after,
+                "{field:?} must refuse a flow child, the greyed state D-29 draws",
+            );
+            continue;
+        }
+        assert_ne!(
+            before, after,
+            "pressing {field:?} left the class string untouched",
+        );
+    }
+
+    // And the same pair works the moment the node is absolute.
+    {
+        let mut s = State::default();
+        crate::scenes::scene_live(&mut s);
+        let node = client::tree::rows(&s.doc.editor)
+            .into_iter()
+            .find(|r| r.kind == client::tree::Kind::Frame && r.depth > 0)
+            .expect("a frame in the seed");
+        s.doc.editor.selection_mut().select(node.node);
+        s.toggle_absolute();
+        let before = s
+            .doc
+            .editor
+            .document()
+            .get(node.node, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned();
+        s.step_layout(crate::inspector::Field::X, true);
+        let after = s
+            .doc
+            .editor
+            .document()
+            .get(node.node, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned();
+        assert_ne!(before, after, "X moves an absolute node");
+    }
+}
