@@ -88,9 +88,21 @@ fn the_export_dialog_knows_its_targets() {
     let targets = s.export_targets();
     assert!(!targets.is_empty(), "the seed has frames");
     assert!(
-        targets.iter().all(|(_, name)| !name.is_empty()),
+        targets.iter().all(|t| !t.name.is_empty()),
         "every target is named: {targets:?}",
     );
+    assert!(
+        targets.iter().all(|t| t.width > 0.0 && t.height > 0.0),
+        "every target carries its measured size: {targets:?}",
+    );
+
+    // Unticking a frame takes it out of what Export writes, and only that.
+    let dropped = targets[0].node;
+    s.toggle_export_target(dropped);
+    assert_eq!(s.export_included().len(), targets.len() - 1);
+    assert!(s.export_included().iter().all(|t| t.node != dropped));
+    s.toggle_export_target(dropped);
+    assert_eq!(s.export_included().len(), targets.len());
 
     s.open_export();
     assert!(s.export_open);
@@ -103,8 +115,8 @@ fn the_export_dialog_knows_its_targets() {
 
     // A dialog over an empty page would offer to export nothing: delete
     // every frame and the guard refuses to open.
-    for (frame, _) in s.export_targets() {
-        s.doc.editor.selection_mut().select(frame);
+    for target in s.export_targets() {
+        s.doc.editor.selection_mut().select(target.node);
         s.delete_selection();
     }
     assert!(s.export_targets().is_empty(), "the page is bare now");

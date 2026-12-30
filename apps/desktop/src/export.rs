@@ -224,34 +224,86 @@ fn acquire() -> Result<canvas::offscreen::Gpu, String> {
     })
 }
 
+/// One row of D-56's left pane: a frame, its name, and its laid-out size.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ExportTarget {
+    pub(crate) node: NodeId,
+    pub(crate) name: String,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
+
 impl State {
-    /// The frames D-56's dialog would export: the page's top level, named.
+    /// The frames D-56's dialog lists: the page's top level, named and
+    /// measured from the layout the canvas drew.
     #[must_use]
-    pub(crate) fn export_targets(&self) -> Vec<(NodeId, String)> {
+    pub(crate) fn export_targets(&self) -> Vec<ExportTarget> {
         let Some(page) = self.active_page() else {
             return Vec::new();
         };
+        let active = self.active();
+        let boxes = crate::document_scene::rects(&self.doc.editor, page, active);
         self.doc
             .editor
             .children(page)
             .into_iter()
             .map(|frame| {
-                (
-                    frame,
-                    self.doc
+                let (width, height) = boxes
+                    .iter()
+                    .find(|rect| rect.node == frame)
+                    .map_or((0.0, 0.0), |rect| (rect.w, rect.h));
+                ExportTarget {
+                    node: frame,
+                    name: self
+                        .doc
                         .editor
                         .document()
                         .get(frame, client::tree::NAME)
                         .unwrap_or("Frame")
                         .to_owned(),
-                )
+                    width,
+                    height,
+                }
             })
             .collect()
+    }
+
+    /// The targets still ticked — what Export will actually write.
+    #[must_use]
+    pub(crate) fn export_included(&self) -> Vec<ExportTarget> {
+        self.export_targets()
+            .into_iter()
+            .filter(|target| !self.export_excluded.contains(&target.node))
+            .collect()
+    }
+
+    /// Tick or untick one frame in the dialog.
+    pub(crate) fn toggle_export_target(&mut self, node: NodeId) {
+        if !self.export_excluded.remove(&node) {
+            self.export_excluded.insert(node);
+        }
+        self.edits += 1;
+    }
+
+    /// Pick where exports land, ahead of exporting (D-56's Destination).
+    pub(crate) fn choose_export_dest(&mut self, tx: &mut Tx) {
+        let options = rune::FileDialogOptions {
+            title: "Export to".to_owned(),
+            ..rune::FileDialogOptions::default()
+        }
+        .confirm_label("Choose");
+        tx.open_folder(options, move |st: &mut State, result, _tx| {
+            if let Ok(Some(path)) = result {
+                st.export_dest = Some(path);
+                st.edits += 1;
+            }
+        });
     }
 
     pub(crate) fn open_export(&mut self) {
         if !self.export_targets().is_empty() {
             self.export_open = true;
+            self.export_excluded.clear();
             self.edits += 1;
         }
     }
@@ -267,13 +319,20 @@ impl State {
     /// the same question N times, and the artboard's own button says
     /// "Export 3 frames", not "start three exports".
     pub(crate) fn export_frames(&mut self, tx: &mut Tx) {
-        let targets = self.export_targets();
+        let targets = self.export_included();
         if targets.is_empty() {
             self.close_export();
             return;
         }
         let scale = self.export_scale;
+        let with_suffix = self.export_suffix;
         self.close_export();
+        // A destination chosen in the dialog skips the panel; without one
+        // the panel is the question, exactly as before.
+        if let Some(folder) = self.export_dest.clone() {
+            self.write_frames(&targets, scale, with_suffix, &folder);
+            return;
+        }
         let options = rune::FileDialogOptions {
             title: "Export frames".to_owned(),
             ..rune::FileDialogOptions::default()
@@ -289,52 +348,64 @@ impl State {
                     return;
                 }
             };
-            let suffix = if scale > 1 {
-                format!("@{scale}x")
-            } else {
-                String::new()
-            };
-            let mut written = 0usize;
-            let mut failed: Option<String> = None;
-            for (frame, name) in targets {
-                let path = folder.join(format!("{name}{suffix}.png"));
-                match st.write_png(frame, scale, &path) {
-                    Ok(_) => written += 1,
-                    Err(why) => failed = Some(why),
-                }
+            st.write_frames(&targets, scale, with_suffix, &folder);
+        });
+        self.edits += 1;
+    }
+
+    /// Write one set of frames into one folder, and say how it went.
+    fn write_frames(
+        &mut self,
+        targets: &[ExportTarget],
+        scale: u8,
+        with_suffix: bool,
+        folder: &std::path::Path,
+    ) {
+        let suffix = if with_suffix && scale > 1 {
+            format!("@{scale}x")
+        } else {
+            String::new()
+        };
+        let mut written = 0usize;
+        let mut failed: Option<String> = None;
+        for target in targets {
+            let path = folder.join(format!("{}{suffix}.png", target.name));
+            match self.write_png(target.node, scale, &path) {
+                Ok(_) => written += 1,
+                Err(why) => failed = Some(why),
             }
-            match &failed {
-                Some(why) => st.toast(crate::toast::Tone::Reject, "Export failed", why.clone()),
-                None => st.toast(
-                    crate::toast::Tone::Accept,
-                    format!(
-                        "Exported {written} frame{}",
-                        if written == 1 { "" } else { "s" }
-                    ),
-                    format!(
-                        "Saved to {}",
-                        folder
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_default(),
-                    ),
+        }
+        match &failed {
+            Some(why) => self.toast(crate::toast::Tone::Reject, "Export failed", why.clone()),
+            None => self.toast(
+                crate::toast::Tone::Accept,
+                format!(
+                    "Exported {written} frame{}",
+                    if written == 1 { "" } else { "s" }
                 ),
-            }
-            st.export_status = Some(match failed {
-                // A partial export must not read as a full one: the failure
-                // wins the status line even when some frames landed.
-                Some(why) => format!("Export failed: {why}"),
-                None => format!(
-                    "Exported {written} frame{} \u{00B7} {}",
-                    if written == 1 { "" } else { "s" },
+                format!(
+                    "Saved to {}",
                     folder
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default(),
                 ),
-            });
-            st.edits += 1;
+            ),
+        }
+        self.export_status = Some(match failed {
+            // A partial export must not read as a full one: the failure
+            // wins the status line even when some frames landed.
+            Some(why) => format!("Export failed: {why}"),
+            None => format!(
+                "Exported {written} frame{} \u{00B7} {}",
+                if written == 1 { "" } else { "s" },
+                folder
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            ),
         });
+        self.edits += 1;
     }
 }
 

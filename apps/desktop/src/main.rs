@@ -393,6 +393,11 @@ struct State {
     component_filter: rune::TextEdit,
     /// The export scale the inspector's Export section has chosen (D-34).
     export_scale: u8,
+    /// D-56: frames unticked in the dialog, the suffix choice, and where
+    /// exports land once a folder has been chosen.
+    export_excluded: std::collections::HashSet<crdt::NodeId>,
+    export_suffix: bool,
+    export_dest: Option<std::path::PathBuf>,
     /// What the last export did, shown in the status strip.
     export_status: Option<String>,
     /// Whether the in-file search field is shown (D-28). `⌘F` opens it.
@@ -569,6 +574,9 @@ impl Default for State {
             rail_tab: RailTab::Design,
             component_filter: rune::TextEdit::default(),
             export_scale: 1,
+            export_excluded: std::collections::HashSet::new(),
+            export_suffix: true,
+            export_dest: None,
             export_status: None,
             find_open: false,
             find_field: rune::TextEdit::default(),
