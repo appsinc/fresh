@@ -354,7 +354,13 @@ async fn a_revoked_share_link_looks_exactly_like_one_that_never_existed() {
         link_id
     );
 
-    revoke_share_link(&db.client, &link_id)
+    // A stranger's workspace cannot turn the link off (D-091)...
+    assert!(matches!(
+        revoke_share_link(&db.client, &link_id, &Owner::Workspace(uuid())).await,
+        Err(StoreError::NotFound)
+    ));
+    // ...and the owner can.
+    revoke_share_link(&db.client, &link_id, &Owner::Workspace(org.clone()))
         .await
         .expect("revoke");
 

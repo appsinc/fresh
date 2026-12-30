@@ -187,6 +187,9 @@ pub(crate) async fn update_share(mut req: Request, ctx: RouteContext<()>) -> Res
         Err(e) => return Ok(error_response(400, &format!("expected JSON: {e}"))),
     };
     let allow_copy = body.get("allowCopy").and_then(serde_json::Value::as_bool);
+    let show_comments = body
+        .get("showComments")
+        .and_then(serde_json::Value::as_bool);
     // Three states on the wire, matching the store's: absent leaves the
     // expiry alone, null clears it, a number sets it that many hours out.
     let expires_hours = match body.get("expiresInHours") {
@@ -206,7 +209,15 @@ pub(crate) async fn update_share(mut req: Request, ctx: RouteContext<()>) -> Res
     let link_id = link_id.clone();
     let owner = owner_of(&authed);
     match query(&ctx, |client| async move {
-        store::update_share_link(&client, &link_id, &owner, allow_copy, expires_hours).await
+        store::update_share_link(
+            &client,
+            &link_id,
+            &owner,
+            allow_copy,
+            show_comments,
+            expires_hours,
+        )
+        .await
     })
     .await
     {
@@ -215,6 +226,29 @@ pub(crate) async fn update_share(mut req: Request, ctx: RouteContext<()>) -> Res
             "allowCopy": link.allow_copy,
             "showComments": link.show_comments,
         })),
+        Err(response) => Ok(response),
+    }
+}
+
+/// `DELETE /share-links/:id` — turn the link off (D-52's "Only invited
+/// people"). The tombstone stays so the token can never be re-minted; a
+/// file made public again gets a fresh link with a fresh token.
+pub(crate) async fn revoke_share(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    let authed = match ready(&req, &ctx, Route::ShareFile).await {
+        Ok(authed) => authed,
+        Err(response) => return Ok(response),
+    };
+    let Some(link_id) = ctx.param("id") else {
+        return Ok(error_response(400, "missing link id"));
+    };
+    let link_id = link_id.clone();
+    let owner = owner_of(&authed);
+    match query(&ctx, |client| async move {
+        store::revoke_share_link(&client, &link_id, &owner).await
+    })
+    .await
+    {
+        Ok(()) => Response::from_json(&serde_json::json!({ "revoked": true })),
         Err(response) => Ok(response),
     }
 }

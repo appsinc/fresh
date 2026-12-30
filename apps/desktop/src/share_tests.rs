@@ -31,6 +31,7 @@ fn the_share_modal_guards_its_states() {
         id: "share_t".to_owned(),
         url: "https://view.freshdesign.ai/tok".to_owned(),
         allow_copy: false,
+        show_comments: true,
     });
     s.close_share();
     s.open_share();
@@ -60,6 +61,7 @@ fn share_settings_guard_their_states() {
         id: "share_t".to_owned(),
         url: "https://view.freshdesign.ai/tok".to_owned(),
         allow_copy: false,
+        show_comments: true,
     });
     // Still no api in a test: a no-op rather than a hang.
     s.toggle_allow_copy();

@@ -118,6 +118,12 @@ pub fn ui_style() -> TextStyle {
     TextStyle::new(size::UI, f32::from(weight::MEDIUM)).lh(leading::UI)
 }
 
+/// A modal or panel heading: the step between body and title.
+#[must_use]
+pub fn heading_style() -> TextStyle {
+    TextStyle::new(size::HEADING, f32::from(weight::SEMIBOLD)).lh(leading::HEADING)
+}
+
 #[must_use]
 pub fn title_style() -> TextStyle {
     TextStyle::new(size::TITLE, f32::from(weight::SEMIBOLD)).lh(leading::TITLE)

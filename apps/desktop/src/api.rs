@@ -49,12 +49,13 @@ impl core::fmt::Display for ApiError {
     }
 }
 
-/// A minted public link (D-51), and the setting D-52 can change.
+/// A minted public link (D-51), and the settings D-52 can change.
 #[derive(Debug, Clone)]
 pub(crate) struct ShareLink {
     pub(crate) id: String,
     pub(crate) url: String,
     pub(crate) allow_copy: bool,
+    pub(crate) show_comments: bool,
 }
 
 /// One file, as the dashboard and the editor need it.
@@ -341,6 +342,10 @@ impl Api {
                 .get("allowCopy")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false),
+            show_comments: reply
+                .get("showComments")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true),
         })
     }
 
@@ -352,11 +357,15 @@ impl Api {
         &self,
         id: &str,
         allow_copy: Option<bool>,
+        show_comments: Option<bool>,
         expires_hours: Option<Option<i64>>,
-    ) -> Result<bool, ApiError> {
+    ) -> Result<(bool, bool), ApiError> {
         let mut body = serde_json::Map::new();
         if let Some(allow) = allow_copy {
             body.insert("allowCopy".to_owned(), serde_json::json!(allow));
+        }
+        if let Some(show) = show_comments {
+            body.insert("showComments".to_owned(), serde_json::json!(show));
         }
         match expires_hours {
             None => {}
@@ -372,10 +381,23 @@ impl Api {
             &format!("/share-links/{id}"),
             Some(&serde_json::Value::Object(body)),
         )?;
-        Ok(reply
-            .get("allowCopy")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false))
+        Ok((
+            reply
+                .get("allowCopy")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            reply
+                .get("showComments")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true),
+        ))
+    }
+
+    /// `DELETE /share-links/:id` — turn the public link off (D-52's "Only
+    /// invited people"). A later re-share mints a fresh token.
+    pub(crate) fn revoke_share_link(&self, id: &str) -> Result<(), ApiError> {
+        self.request("DELETE", &format!("/share-links/{id}"), None)?;
+        Ok(())
     }
 
     /// `DELETE /files/:id` — to the trash, never destroyed.

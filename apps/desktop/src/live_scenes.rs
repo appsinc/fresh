@@ -355,7 +355,27 @@ pub(crate) fn scene_toasts(s: &mut State) {
     );
 }
 
-/// D-51 — the share modal with a minted link up.
+/// D-51 — the share modal while the file is invite-only: the member list
+/// and the access dropdown, no link minted yet.
+pub(crate) fn scene_share_invite(s: &mut State) {
+    crate::scenes::scene_live(s);
+    s.workspace.me = crate::api::Me {
+        name: Some("Puru Dahal".to_owned()),
+        workspace: Some("Puru's workspace".to_owned()),
+        plan: Some("Free".to_owned()),
+        email: Some("puru@dahal.me".to_owned()),
+        workspace_id: Some("org_1".to_owned()),
+    };
+    s.file = Some(crate::api::FileRow {
+        id: "file_scene".to_owned(),
+        name: "Checkout flow".to_owned(),
+        project: None,
+        updated_at: 0,
+    });
+    s.share_open = true;
+}
+
+/// D-52 — the share modal with a minted link up.
 pub(crate) fn scene_share(s: &mut State) {
     crate::scenes::scene_live(s);
     s.file = Some(crate::api::FileRow {
@@ -369,5 +389,6 @@ pub(crate) fn scene_share(s: &mut State) {
         id: "share_scene".to_owned(),
         url: "https://view.freshdesign.ai/9MKQ2XV7NPR4ST8WY1ZB3CJNHD".to_owned(),
         allow_copy: false,
+        show_comments: true,
     });
 }

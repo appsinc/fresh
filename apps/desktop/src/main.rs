@@ -207,7 +207,7 @@ struct State {
     /// D-52: a settings change in flight, and the expiry the person chose
     /// (a label, because the server stores an instant and the person chose
     /// a duration).
-    share_patch_rx: Option<std::sync::mpsc::Receiver<Result<bool, api::ApiError>>>,
+    share_patch_rx: Option<std::sync::mpsc::Receiver<Result<share::Patch, api::ApiError>>>,
     share_expiry: Option<&'static str>,
     /// The landing, and the dashboard fetch, in flight.
     landing_rx: Option<std::sync::mpsc::Receiver<Result<api::Landing, api::ApiError>>>,

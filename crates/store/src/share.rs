@@ -145,6 +145,7 @@ pub async fn update_share_link(
     id: &str,
     owner: &crate::Owner,
     allow_copy: Option<bool>,
+    show_comments: Option<bool>,
     expires_hours: Option<Option<i64>>,
 ) -> Result<ShareLink> {
     let (set_expiry, hours) = match expires_hours {
@@ -157,22 +158,24 @@ pub async fn update_share_link(
             &format!(
                 r#"UPDATE share_link s
                       SET "allowCopy" = COALESCE($2, s."allowCopy"),
+                          "showComments" = COALESCE($3, s."showComments"),
                           "expiresAt" = CASE
-                              WHEN NOT $3 THEN s."expiresAt"
-                              WHEN $4 < 0 THEN NULL
-                              ELSE now() + make_interval(hours => $4::int)
+                              WHEN NOT $4 THEN s."expiresAt"
+                              WHEN $5 < 0 THEN NULL
+                              ELSE now() + make_interval(hours => $5::int)
                           END
                     WHERE s.id = $1
                       AND EXISTS (
                           SELECT 1 FROM file f
                            WHERE f.id = s."fileId" AND f."deletedAt" IS NULL
-                             AND ($5::text IS NULL OR f."workspaceId" = $5)
-                             AND ($6::text IS NULL OR f."ownerId" = $6))
+                             AND ($6::text IS NULL OR f."workspaceId" = $6)
+                             AND ($7::text IS NULL OR f."ownerId" = $7))
                    RETURNING {COLUMNS}"#
             ),
             &[
                 text(&id),
                 crate::sql::flag(&allow_copy),
+                crate::sql::flag(&show_comments),
                 crate::sql::flag(&set_expiry),
                 crate::sql::int8(&hours),
                 text(&owner.workspace_id()),
@@ -184,13 +187,27 @@ pub async fn update_share_link(
     Ok(map(&row))
 }
 
+/// Turn a link off for good. The same ownership predicate as the update
+/// (D-091): revoking somebody else's link is the escalation it stops.
+///
 /// # Errors
-/// [`StoreError::NotFound`].
-pub async fn revoke_share_link(client: &Client, id: &str) -> Result<()> {
+/// [`StoreError::NotFound`] when the link is not the caller's, not live,
+/// or not a link at all — one answer, deliberately.
+pub async fn revoke_share_link(client: &Client, id: &str, owner: &crate::Owner) -> Result<()> {
     let affected = client
         .execute_typed(
-            r#"UPDATE share_link SET "revokedAt" = now() WHERE id = $1 AND "revokedAt" IS NULL"#,
-            &[text(&id)],
+            r#"UPDATE share_link s SET "revokedAt" = now()
+                WHERE s.id = $1 AND s."revokedAt" IS NULL
+                  AND EXISTS (
+                      SELECT 1 FROM file f
+                       WHERE f.id = s."fileId" AND f."deletedAt" IS NULL
+                         AND ($2::text IS NULL OR f."workspaceId" = $2)
+                         AND ($3::text IS NULL OR f."ownerId" = $3))"#,
+            &[
+                text(&id),
+                text(&owner.workspace_id()),
+                text(&owner.owner_id()),
+            ],
         )
         .await?;
     if affected == 0 {
