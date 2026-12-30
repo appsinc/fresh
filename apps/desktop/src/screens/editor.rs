@@ -455,6 +455,10 @@ pub(super) fn live_canvas(p: Palette, dock: El, states: Option<El>, empty: bool)
                         if st.drag.is_none() {
                             st.begin_drag(d.start_x, d.start_y);
                         }
+                        // Shift snaps a rotation to 15-degree steps, read live
+                        // off the transaction so holding or releasing it
+                        // mid-turn takes effect on this very event.
+                        st.set_rotation_snap(tx.mods().shift);
                         st.drag_by(d.dx, d.dy);
                         // A pan is `Live` state the compositor reads, so it
                         // does not rebuild the tree. A resize edits the

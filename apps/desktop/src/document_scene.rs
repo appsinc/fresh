@@ -296,8 +296,9 @@ pub(crate) fn scene(
     );
     // Rotation is a post-transform over the solve: each node gets the angle
     // its classes and its ancestors' compose to, and the centre its box is
-    // drawn about once every ancestor has turned (`crate::rotate`).
-    let spins = crate::rotate::spins(editor, &solved, &library, &theme, None);
+    // drawn about once every ancestor has turned (`crate::rotate`). A
+    // rotation mid-gesture rides in as the overlay's preview.
+    let spins = crate::rotate::spins(editor, &solved, &library, &theme, overlay.spin);
     for rect in &solved {
         let spin = spins.get(&rect.node).copied().unwrap_or_else(|| {
             crate::rotate::Spin::flat([
@@ -427,6 +428,9 @@ pub(crate) struct Overlay {
     pub insertion: Option<(f32, f32, f32, f32)>,
     /// The edges a resize has snapped to.
     pub guides: (Option<f32>, Option<f32>),
+    /// A rotation in progress: the node and the degrees it is being turned
+    /// to, standing in for its class until the gesture writes it.
+    pub spin: Option<(NodeId, f32)>,
 }
 
 /// The line that says where a drop will land, in canvas space.

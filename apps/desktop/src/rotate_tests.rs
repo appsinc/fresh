@@ -478,3 +478,126 @@ fn an_unrotated_document_hits_exactly_as_before() {
         Some(frame),
     );
 }
+
+// --- the gesture ----------------------------------------------------------------
+
+#[test]
+fn the_gesture_turns_by_exactly_what_the_pointer_swept() {
+    let centre = [100.0, 100.0];
+    // Pressed to the right of the centre, dragged to below it: a quarter turn
+    // clockwise, whatever angle the node already carried.
+    let from = bearing(centre, 160.0, 100.0);
+    let to = bearing(centre, 100.0, 160.0);
+    assert!((turned(0.0, from, to, false) - 90.0).abs() < 1e-4);
+    assert!((turned(30.0, from, to, false) - 120.0).abs() < 1e-4);
+    // And the result wraps rather than counting past a half turn.
+    assert!((turned(150.0, from, to, false) - -120.0).abs() < 1e-4);
+}
+
+#[test]
+fn shift_snaps_to_fifteen_degree_steps() {
+    assert_eq!(turned(0.0, 0.0, 40.0, true), 45.0);
+    assert_eq!(turned(0.0, 0.0, 37.0, true), 30.0);
+    assert_eq!(turned(0.0, 0.0, -8.0, true), -15.0);
+    assert_eq!(turned(0.0, 0.0, 3.0, true), 0.0);
+}
+
+#[test]
+fn the_rotate_band_sits_just_outside_each_corner() {
+    let centre = [100.0, 100.0];
+    let size = (80.0, 40.0);
+    // Diagonally outside the bottom-right corner (140, 120), within reach.
+    assert!(corner_band(148.0, 128.0, centre, size, 0.0, 7.0));
+    // Inside the box is never the band, however close to the corner.
+    assert!(!corner_band(138.0, 118.0, centre, size, 0.0, 7.0));
+    // Outside an edge's midpoint is not a corner.
+    assert!(!corner_band(100.0, 128.0, centre, size, 0.0, 7.0));
+    // And past the band's reach is an ordinary click.
+    assert!(!corner_band(165.0, 145.0, centre, size, 0.0, 7.0));
+    // The band follows a turned box: a quarter turn swaps the extents, so the
+    // flat box's corner zone moves and the turned corner answers instead.
+    let quarter = core::f32::consts::FRAC_PI_2;
+    assert!(corner_band(128.0, 148.0, centre, size, quarter, 7.0));
+    assert!(!corner_band(148.0, 128.0, centre, size, quarter, 7.0));
+}
+
+/// The node's class string, owned, so the state can keep being driven.
+fn class_of(s: &crate::State, node: NodeId) -> String {
+    s.doc
+        .editor
+        .document()
+        .get(node, client::layout::CLASS)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn dragging_outside_a_corner_rotates_and_undoes_in_one_step() {
+    let mut s = crate::live::fixture::empty_file();
+    s.insert_frame(200.0, 100.0);
+    s.view.zoom = 1.0;
+    s.view.pan = [0.0, 0.0];
+    let node = s.doc.editor.selection().key().expect("the frame");
+    let before = class_of(&s, node);
+
+    let sel = s.selection_spin().expect("a selection");
+    let [cx, cy] = sel.spin.centre;
+    // Just outside the bottom-right corner handle: in the band, not on the
+    // grip.
+    let press = (cx + 110.0, cy + 60.0);
+    s.begin_drag(press.0, press.1);
+    assert!(
+        matches!(s.drag, Some(crate::edit::Drag::Rotate { .. })),
+        "a press in the band starts a rotation, got {:?}",
+        s.drag,
+    );
+
+    // A quarter turn: the press point swept to where rotate(90deg) sends it.
+    let swept = (cx - 60.0, cy + 110.0);
+    s.drag_by(swept.0 - press.0, swept.1 - press.1);
+    assert!(
+        matches!(s.drag, Some(crate::edit::Drag::Rotate { to, .. }) if (to - 90.0).abs() < 0.1),
+        "the preview follows the pointer: {:?}",
+        s.drag,
+    );
+    assert_eq!(
+        class_of(&s, node),
+        before,
+        "mid-drag the document is untouched: the turn is a preview",
+    );
+
+    s.end_drag();
+    let class = class_of(&s, node);
+    assert!(
+        class.contains("rotate-90"),
+        "the gesture landed on the scale name: {class}",
+    );
+
+    s.undo();
+    assert_eq!(
+        class_of(&s, node),
+        before,
+        "one undo takes the whole gesture back",
+    );
+    s.redo();
+    assert!(
+        class_of(&s, node).contains("rotate-90"),
+        "and redo puts it back",
+    );
+}
+
+#[test]
+fn a_gesture_that_lands_where_it_started_is_not_an_undo_step() {
+    let mut s = crate::live::fixture::empty_file();
+    s.insert_frame(200.0, 100.0);
+    s.view.zoom = 1.0;
+    s.view.pan = [0.0, 0.0];
+    let edits = s.edits;
+
+    let sel = s.selection_spin().expect("a selection");
+    let [cx, cy] = sel.spin.centre;
+    s.begin_drag(cx + 110.0, cy + 60.0);
+    s.drag_by(0.0, 0.0);
+    s.end_drag();
+    assert_eq!(s.edits, edits, "no turn, no write, nothing to undo");
+}

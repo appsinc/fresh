@@ -298,6 +298,140 @@ impl crate::State {
     }
 }
 
+// --- the gesture ------------------------------------------------------------
+
+/// How far past a corner handle's own grab radius the rotate band reaches.
+///
+/// The band starts where the resize grip ends, because `begin_drag` asks the
+/// grip first: anything inside `reach` of the corner resizes, the ring just
+/// beyond it rotates, and past the band a press is an ordinary click.
+const BAND: f32 = 2.5;
+
+/// Whether a point sits in the rotate band just outside a corner.
+///
+/// Pure, so the headless test can drive it: the point is carried into the
+/// box's unrotated frame (the same inverse `grip_at` applies), then it is in
+/// the band when it is outside the box but within `reach * BAND` of the
+/// nearest corner.
+pub(crate) fn corner_band(
+    x: f32,
+    y: f32,
+    centre: [f32; 2],
+    size: (f32, f32),
+    angle: f32,
+    reach: f32,
+) -> bool {
+    let local = to_local(&Spin::flat(centre), x, y);
+    let local = Rigid::about(-angle, [0.0, 0.0]).apply(local);
+    let (hw, hh) = (size.0 / 2.0, size.1 / 2.0);
+    let outside = local[0].abs() > hw || local[1].abs() > hh;
+    // Negative components mean the point is inside that axis's span; squaring
+    // still measures to the nearest corner either way.
+    let (dx, dy) = (local[0].abs() - hw, local[1].abs() - hh);
+    outside && dx.hypot(dy) <= reach * BAND
+}
+
+/// The pointer's bearing about a centre, in degrees, clockwise positive.
+///
+/// `atan2(dy, dx)` is counterclockwise in a y-up plane and the canvas's y
+/// grows downward, so the same expression reads clockwise on screen: the
+/// convention CSS, [`Rigid`] and the shader already share.
+pub(crate) fn bearing(centre: [f32; 2], x: f32, y: f32) -> f32 {
+    (y - centre[1]).atan2(x - centre[0]).to_degrees()
+}
+
+/// The angle a gesture has turned the node to.
+///
+/// `base` is the node's own degrees at the press, `from` the pointer's bearing
+/// at the press, `to` its bearing now: the node turns by exactly what the
+/// pointer swept, so the grab point stays under the finger. With `snap`, the
+/// result lands on the nearest 15-degree step, which is Shift's meaning in
+/// every tool that rotates.
+pub(crate) fn turned(base: f32, from: f32, to: f32, snap: bool) -> f32 {
+    let degrees = normalise(to - from + base);
+    if snap {
+        normalise((degrees / 15.0).round() * 15.0)
+    } else {
+        degrees
+    }
+}
+
+impl crate::State {
+    /// The rotation a press at `(x, y)` would start, if it is in the band.
+    pub(crate) fn rotation_drag_at(&self, x: f32, y: f32, reach: f32) -> Option<crate::edit::Drag> {
+        let sel = self.selection_spin()?;
+        corner_band(x, y, sel.spin.centre, sel.size, sel.spin.angle, reach).then(|| {
+            crate::edit::Drag::Rotate {
+                node: sel.node,
+                centre: sel.spin.centre,
+                base: sel.degrees,
+                from: bearing(sel.spin.centre, x, y),
+                snap: false,
+                to: sel.degrees,
+            }
+        })
+    }
+
+    /// Carry a rotation drag forward. `dx`/`dy` are totals from the press,
+    /// like every drag's, so each event is idempotent.
+    pub(crate) fn rotate_drag_to(&mut self, dx: f32, dy: f32) {
+        let Some(crate::edit::Drag::Rotate {
+            node,
+            centre,
+            base,
+            from,
+            snap,
+            ..
+        }) = self.drag
+        else {
+            return;
+        };
+        let (sx, sy) = self.drag_start;
+        let (px, py) = self.to_canvas(sx + dx, sy + dy);
+        self.drag = Some(crate::edit::Drag::Rotate {
+            node,
+            centre,
+            base,
+            from,
+            snap,
+            to: turned(base, from, bearing(centre, px, py), snap),
+        });
+    }
+
+    /// Whether Shift is down, read off the drag event each move: snapping has
+    /// to follow the key, not the press, or holding Shift mid-drag does
+    /// nothing until the next gesture.
+    pub(crate) fn set_rotation_snap(&mut self, held: bool) {
+        if let Some(crate::edit::Drag::Rotate { snap, .. }) = &mut self.drag {
+            *snap = held;
+        }
+    }
+
+    /// Write a rotation into the node's class string: one command, so the
+    /// whole gesture is one undo step.
+    pub(crate) fn apply_rotation(&mut self, node: NodeId, degrees: f32) {
+        let current = self
+            .doc
+            .editor
+            .document()
+            .get(node, client::layout::CLASS)
+            .unwrap_or_default();
+        let value = rewrite(current, degrees);
+        if value == current {
+            // A gesture that went nowhere must not become an undo step.
+            return;
+        }
+        if let Ok(applied) = self.doc.run(client::Command::Set {
+            node,
+            key: client::layout::CLASS.to_string(),
+            value,
+        }) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "rotate_tests.rs"]
 mod rotate_tests;
