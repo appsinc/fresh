@@ -80,6 +80,15 @@ pub(crate) const NEW_FILE_TOKENS: &[(Namespace, &str, &str)] = &[
     (Namespace::FontWeight, "bold", "700"),
     (Namespace::Font, "sans", "\"Inter\""),
     (Namespace::Font, "mono", "\"JetBrains Mono\""),
+    // The radius scale, for the same reason as the type scale: a `rounded-md`
+    // in a fresh file resolves through the theme or not at all.
+    (Namespace::Radius, "xs", "2px"),
+    (Namespace::Radius, "sm", "4px"),
+    (Namespace::Radius, "md", "6px"),
+    (Namespace::Radius, "lg", "8px"),
+    (Namespace::Radius, "xl", "12px"),
+    (Namespace::Radius, "2xl", "16px"),
+    (Namespace::Radius, "3xl", "24px"),
 ];
 
 pub(crate) const TOKENS: &[(Namespace, &str, &str)] = &[
@@ -110,6 +119,16 @@ pub(crate) const TOKENS: &[(Namespace, &str, &str)] = &[
     (Namespace::Spacing, "16", "64px"),
     (Namespace::Spacing, "20", "80px"),
     (Namespace::Spacing, "24", "96px"),
+    // The radius scale, Tailwind's own numbers. Without these every
+    // `rounded-*` token class is rejected by the subset, exactly as `text-*`
+    // was before the type scale above landed.
+    (Namespace::Radius, "xs", "2px"),
+    (Namespace::Radius, "sm", "4px"),
+    (Namespace::Radius, "md", "6px"),
+    (Namespace::Radius, "lg", "8px"),
+    (Namespace::Radius, "xl", "12px"),
+    (Namespace::Radius, "2xl", "16px"),
+    (Namespace::Radius, "3xl", "24px"),
     // The type scale, Tailwind's own numbers. Without these every `text-*`
     // and `font-*` class is rejected by the subset — a theme resolves them or
     // nothing does — and the canvas drew all text at 16/regular.

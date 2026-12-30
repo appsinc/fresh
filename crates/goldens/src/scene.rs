@@ -16,7 +16,9 @@ pub struct Rect {
     pub y: f32,
     pub w: f32,
     pub h: f32,
-    pub radius: f32,
+    /// Corner radii: top-left, top-right, bottom-right, bottom-left — the
+    /// order CSS's shorthand and `canvas::Node::radii` share.
+    pub radii: [f32; 4],
     /// sRGB, as a designer writes it.
     pub fill: u32,
     pub border_width: f32,
@@ -31,7 +33,7 @@ impl Rect {
             y,
             w,
             h,
-            radius: 0.0,
+            radii: [0.0; 4],
             fill,
             border_width: 0.0,
             border: 0,
@@ -40,7 +42,14 @@ impl Rect {
 
     #[must_use]
     pub const fn rounded(mut self, radius: f32) -> Self {
-        self.radius = radius;
+        self.radii = [radius; 4];
+        self
+    }
+
+    /// One radius per corner: top-left, top-right, bottom-right, bottom-left.
+    #[must_use]
+    pub const fn corners(mut self, radii: [f32; 4]) -> Self {
+        self.radii = radii;
         self
     }
 
@@ -70,7 +79,7 @@ impl Case {
         for r in &self.rects {
             scene.push(Node {
                 rect: [r.x, r.y, r.w, r.h],
-                radius: r.radius,
+                radii: r.radii,
                 fill: srgb_to_rgba(r.fill),
                 border_width: r.border_width,
                 border: srgb_to_rgba(r.border),
@@ -100,13 +109,16 @@ impl Case {
             };
             body.push_str(&format!(
                 "<div style=\"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;\
-                 background:{};border-radius:{}px;{border}\"></div>",
+                 background:{};border-radius:{}px {}px {}px {}px;{border}\"></div>",
                 r.x,
                 r.y,
                 r.w,
                 r.h,
                 hex(r.fill),
-                r.radius,
+                r.radii[0],
+                r.radii[1],
+                r.radii[2],
+                r.radii[3],
             ));
         }
         format!(
@@ -172,6 +184,20 @@ pub fn cases() -> Vec<Case> {
                 Rect::solid(144.0, 16.0, 96.0, 96.0, 0xECEDEE),
             ],
         },
+        // Four different radii on one node. The quadrant select in the shader
+        // is the thing under test: a swapped pair renders a plausible-looking
+        // rounded rect with the wrong corner cut, which no uniform case
+        // can catch.
+        Case {
+            name: "corner-radii",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 96.0, 96.0, 0x7828C8).corners([32.0, 0.0, 16.0, 8.0]),
+                Rect::solid(144.0, 16.0, 96.0, 96.0, 0xF5A524).corners([0.0, 48.0, 0.0, 48.0]),
+            ],
+        },
         Case {
             name: "rounded-and-bordered",
             width: 256,
@@ -217,7 +243,7 @@ pub fn text_case() -> (Scene, typeset::atlas::Atlas, u32, u32) {
         if let Some(p) = atlas.glyph(typeset::Face::Regular, SIZE, gid.0) {
             scene.push(Node {
                 rect: [pen + p.left, AT.1 - p.top, p.size[0], p.size[1]],
-                radius: 0.0,
+                radii: [0.0; 4],
                 fill: srgb_to_rgba(0x11181C),
                 border_width: 0.0,
                 border: [0.0; 4],

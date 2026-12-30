@@ -387,7 +387,7 @@ mod tests {
         for i in 0..4800 {
             scene.push(Node {
                 rect: [i as f32, 0.0, 1.0, 1.0],
-                radius: 0.0,
+                radii: [0.0; 4],
                 fill: [0.0; 4],
                 border_width: 0.0,
                 border: [0.0; 4],

@@ -29,8 +29,11 @@ use crate::view::{Placement, View};
 pub struct Node {
     /// `[x, y, w, h]` in canvas space.
     pub rect: [f32; 4],
-    /// Uniform corner radius in canvas units.
-    pub radius: f32,
+    /// Corner radii in canvas units: top-left, top-right, bottom-right,
+    /// bottom-left. The same order CSS's `border-radius` shorthand and
+    /// rune-paint's own shader read, and the order `canvas.wgsl`'s quadrant
+    /// select depends on.
+    pub radii: [f32; 4],
     /// Straight (non-premultiplied) RGBA, 0..=1.
     pub fill: [f32; 4],
     /// Border width in canvas units. Zero draws no border.
@@ -67,7 +70,7 @@ impl Node {
     pub fn instance(&self) -> Instance {
         Instance {
             rect: self.rect,
-            radii: [self.radius; 4],
+            radii: self.radii,
             fill: self.fill,
             border: self.border,
             // border width, kind, shadow sigma, glyph coverage exponent
@@ -170,7 +173,7 @@ mod tests {
     fn node(x: f32, y: f32) -> Node {
         Node {
             rect: [x, y, 10.0, 10.0],
-            radius: 2.0,
+            radii: [2.0; 4],
             fill: [1.0, 0.0, 0.0, 1.0],
             border_width: 1.0,
             border: [0.0, 0.0, 0.0, 1.0],
@@ -190,6 +193,14 @@ mod tests {
         let i = node(1.0, 2.0).instance();
         assert_eq!(i.rect, [1.0, 2.0, 10.0, 10.0]);
         assert_eq!(i.radii, [2.0; 4]);
+        // Per-corner radii reach the GPU word unreordered: the shader's
+        // quadrant select depends on this order, so a swap here would round
+        // the wrong corner and nothing but a render would say so.
+        let uneven = Node {
+            radii: [1.0, 2.0, 3.0, 4.0],
+            ..node(0.0, 0.0)
+        };
+        assert_eq!(uneven.instance().radii, [1.0, 2.0, 3.0, 4.0]);
         assert_eq!(i.params[0], 1.0, "border width");
         assert_eq!(i.uv, [0.0; 4], "uv is not ours yet");
         assert_eq!(
@@ -267,7 +278,7 @@ mod glyph_tests {
     fn glyph_node() -> Node {
         Node {
             rect: [10.0, 20.0, 8.0, 12.0],
-            radius: 0.0,
+            radii: [0.0; 4],
             fill: [0.1, 0.1, 0.1, 1.0],
             border_width: 0.0,
             border: [0.0; 4],

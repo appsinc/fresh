@@ -39,7 +39,9 @@ struct Out {
     // Position within the rectangle, in pixels, for the distance field.
     @location(0) local: vec2<f32>,
     @location(1) half_size: vec2<f32>,
-    @location(2) radius: f32,
+    // Per-corner radii in pixels: top-left, top-right, bottom-right,
+    // bottom-left, matching rune-paint's own shader.
+    @location(2) radii: vec4<f32>,
     @location(3) border_width: f32,
     @location(4) fill: vec4<f32>,
     @location(5) border: vec4<f32>,
@@ -66,9 +68,10 @@ fn vs(@builtin(vertex_index) i: u32, in: In) -> Out {
     out.position = vec4<f32>(ndc.x, -ndc.y, 0.0, 1.0);
     out.half_size = size_px * 0.5;
     out.local = (corner - 0.5) * size_px;
-    // The radius is in canvas units, so it scales with zoom like everything else,
-    // and can never exceed half the shorter side.
-    out.radius = min(in.radii.x * scale.x, min(out.half_size.x, out.half_size.y));
+    // Radii are in canvas units, so they scale with zoom like everything else,
+    // and none can exceed half the shorter side.
+    let radius_cap = min(out.half_size.x, out.half_size.y);
+    out.radii = min(in.radii * scale.x, vec4<f32>(radius_cap));
     out.border_width = in.params.x * scale.x;
     out.fill = in.fill;
     out.border = in.border;
@@ -78,8 +81,16 @@ fn vs(@builtin(vertex_index) i: u32, in: In) -> Out {
     return out;
 }
 
-// Signed distance to a rounded rectangle, negative inside.
-fn rounded_box(local: vec2<f32>, half_size: vec2<f32>, radius: f32) -> f32 {
+// Signed distance to a rounded rectangle, negative inside. Each fragment picks
+// the radius of the quadrant it sits in: local y grows downward, so negative y
+// is the top row and negative x the left column.
+fn rounded_box(local: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
+    var radius = radii.x;
+    if local.x < 0.0 {
+        radius = select(radii.x, radii.w, local.y > 0.0);
+    } else {
+        radius = select(radii.y, radii.z, local.y > 0.0);
+    }
     let q = abs(local) - half_size + radius;
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
 }
@@ -116,7 +127,7 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
         return vec4<f32>(glyph_rgb, in.fill.a * coverage);
     }
 
-    let d = rounded_box(in.local, in.half_size, in.radius);
+    let d = rounded_box(in.local, in.half_size, in.radii);
 
     // One pixel of analytic coverage at the outer edge. Without this a zoomed
     // canvas shows stair-stepped corners, which reads as a rendering bug rather

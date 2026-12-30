@@ -55,7 +55,7 @@ pub(crate) fn demo_scene() -> Scene {
                     CELL - 3.0,
                     CELL - 3.0,
                 ],
-                radius: 3.0,
+                radii: [3.0; 4],
                 fill: [0.12 + 0.5 * u, 0.22 + 0.4 * v, 0.85 - 0.4 * u, 1.0],
                 border_width: 1.0,
                 border: [1.0, 1.0, 1.0, 0.25],

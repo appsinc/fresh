@@ -290,7 +290,10 @@ pub(crate) fn scene(
         let stroke = client::paint::stroke_with(editor, rect.node, active, &library, &theme);
         scene.push(Node {
             rect: [rect.x + INSET, rect.y + INSET, rect.w, rect.h],
-            radius: 4.0,
+            // The document's own corners (0004's `rounded-*` family), resolved
+            // the same way its fill is: through the classes in force and the
+            // file's own theme.
+            radii: client::radius::radii_with(editor, rect.node, rect.active, &library, &theme),
             fill: client::paint::fill_with(editor, rect.node, rect.active, &library, &theme),
             // The selected node gets a ring, which is the only thing on the
             // canvas that follows the *editor* rather than the artwork.
@@ -334,7 +337,7 @@ pub(crate) fn scene(
     if let Some((x, y, w, h)) = overlay.marquee {
         scene.push(Node {
             rect: [x, y, w, h],
-            radius: 0.0,
+            radii: [0.0; 4],
             // A wash rather than a fill: the marquee has to be visible over
             // artwork without hiding what it is about to catch.
             fill: [
@@ -363,7 +366,7 @@ pub(crate) fn scene(
     if let Some((x, y, w, h)) = overlay.insertion {
         scene.push(Node {
             rect: [x, y, w, h],
-            radius: h.min(w) / 2.0,
+            radii: [h.min(w) / 2.0; 4],
             fill: SELECTION_RING,
             border_width: 0.0,
             border: SELECTION_RING,
@@ -468,7 +471,7 @@ const GUIDE: f32 = 1.0;
 fn guide(rect: [f32; 4]) -> Node {
     Node {
         rect,
-        radius: 0.0,
+        radii: [0.0; 4],
         fill: SNAP_GUIDE,
         border_width: 0.0,
         border: SNAP_GUIDE,
@@ -519,7 +522,7 @@ pub(crate) fn glyphs(
                     placed.size[0],
                     placed.size[1],
                 ],
-                radius: 0.0,
+                radii: [0.0; 4],
                 fill,
                 border_width: 0.0,
                 border: [0.0; 4],
@@ -598,7 +601,7 @@ fn handles(scene: &mut Scene, x: f32, y: f32, w: f32, h: f32) {
             rect: [cx - half, cy - half, HANDLE, HANDLE],
             // Barely rounded: a square handle on a rounded ring looks like a
             // mistake, and a round one reads as a rotation grip.
-            radius: 1.5,
+            radii: [1.5; 4],
             fill: HANDLE_FILL,
             border_width: 1.0,
             border: SELECTION_RING,
