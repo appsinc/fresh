@@ -12,7 +12,7 @@
 //! list kept in a transport drifts the first time a tool is added — silently,
 //! and in the direction of allowing writes.
 
-mod components;
+pub(crate) mod components;
 pub mod document;
 mod pages;
 mod reads;

@@ -365,94 +365,6 @@ pub(crate) async fn delete(req: Request, ctx: RouteContext<()>) -> Result<Respon
     }
 }
 
-/// `POST /files/:id/share` — issue a public link.
-///
-/// Creating a link is an edit: it changes who can reach the file, so it needs
-/// `FileUpdate` rather than `FileRead`. A commenter being able to publish
-/// somebody else's work would be a quiet escalation.
-pub(crate) async fn share(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let authed = match ready(&req, &ctx, Route::ShareFile).await {
-        Ok(authed) => authed,
-        Err(response) => return Ok(response),
-    };
-    let Some(file_id) = ctx.param("id") else {
-        return Ok(error_response(400, "missing file id"));
-    };
-
-    let token = new_share_token();
-    // One query: the file's ownership is a predicate inside the `INSERT`
-    // (D-091). Publishing somebody else's work is the escalation this check
-    // exists to stop, and it is now inseparable from the write.
-    let link_id = new_id(ids::Kind::ShareLink);
-    let file_id = file_id.clone();
-    let share_token = token.clone();
-    let created_by = authed.caller.user_id.clone();
-    let owner = owner_of(&authed);
-    match query(&ctx, |client| async move {
-        store::create_share_link(
-            &client,
-            &link_id,
-            &file_id,
-            &share_token,
-            &created_by,
-            &owner,
-        )
-        .await
-    })
-    .await
-    {
-        Ok(link) => Response::from_json(&serde_json::json!({
-            "id": link.id,
-            // The only time the token is returned. It is a credential, so it
-            // is never read back out of the API afterwards.
-            "token": token,
-            "allowCopy": link.allow_copy,
-            "showComments": link.show_comments,
-        }))
-        .map(|r| r.with_status(201)),
-        Err(response) => Ok(response),
-    }
-}
-
-/// `GET /view/:token` — the public read path.
-///
-/// **Takes no token of its own and no session**: this is what a link recipient
-/// hits, and they have no account. The share token is the entire credential,
-/// which is why it is 128 bits and not an id (D-058).
-pub(crate) async fn view(_req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let Some(token) = ctx.param("token") else {
-        return Ok(error_response(400, "missing token"));
-    };
-    // One query: the link and the file it points at, joined (D-091). It was a
-    // resolve followed by a read, which needed a second connection.
-    let token = token.clone();
-    let (link, name, document) = match query(&ctx, |client| async move {
-        store::resolve_share_target(&client, &token).await
-    })
-    .await
-    {
-        Ok(found) => found,
-        Err(response) => return Ok(response),
-    };
-
-    if link.revoked {
-        return Ok(error_response(404, "not found"));
-    }
-    if link.has_password {
-        // D-66's password gate. The file is not described until the password
-        // is given — the name alone can be sensitive.
-        return Response::from_json(&serde_json::json!({ "passwordRequired": true }))
-            .map(|r| r.with_status(401));
-    }
-
-    Response::from_json(&serde_json::json!({
-        "name": name,
-        "documentId": document,
-        "allowCopy": link.allow_copy,
-        "showComments": link.show_comments,
-    }))
-}
-
 /// `GET /files/:id/document` — open the document socket for a file.
 ///
 /// **This is where a file row becomes a Durable Object.** The route takes a
@@ -730,7 +642,7 @@ fn new_file_name() -> String {
 ///
 /// Not an id. `view.` takes no login, so this is the only thing protecting
 /// the file.
-fn new_share_token() -> String {
+pub(crate) fn new_share_token() -> String {
     let mut random = [0u8; 16];
     fill_random(&mut random);
     ids::share_token(random)

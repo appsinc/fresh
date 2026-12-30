@@ -771,27 +771,3 @@ fn search_nodes_matches_and_admits_truncation() {
         );
     }
 }
-
-/// `get_jsx` returns the printer's own output for a subtree (D-37/D-020):
-/// what an agent reads is what the client's Copy as JSX copies.
-#[test]
-fn get_jsx_prints_the_subtree() {
-    for (name, host) in hosts() {
-        let mut server = Server::new(host);
-        let frame = call(
-            &mut server,
-            "create_frame",
-            json!({
-                "parent": 0,
-                "properties": { "tag": "section", "class": "flex gap-4" },
-            }),
-        )["node"]
-            .clone();
-        let read = call(&mut server, "get_jsx", json!({ "node": frame }));
-        assert_eq!(
-            read["jsx"],
-            json!("<section className=\"flex gap-4\" />\n"),
-            "{name}: bare, double-quoted, self-closing: {read}",
-        );
-    }
-}

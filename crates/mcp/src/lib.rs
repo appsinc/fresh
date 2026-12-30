@@ -34,6 +34,36 @@ pub mod tools;
 pub mod workspace;
 
 pub use diff::{Change, Diff};
+
+/// The document as JSX source: the first page's subtree, printed through the
+/// file's own printer, under a fixed component name.
+///
+/// What a share page renders (D-51): `apps/site` parses this with
+/// `doc::jsx::parse_frame`, reading the component name back out of the
+/// source itself, so the name here only has to be a valid identifier. A
+/// document from before pages existed has its root printed instead, and
+/// the reserved nodes (`#theme`, `#component`) are never part of a page.
+#[must_use]
+pub fn file_source(doc: &crdt::Document) -> String {
+    let root: crdt::NodeId = 0;
+    let page = doc
+        .children(root)
+        .into_iter()
+        .find(|node| doc.get(*node, "tag") == Some("#page"))
+        .unwrap_or(root);
+    let mut printed = tools::components::printed(doc, page);
+    // `#page` is a reserved tag the parser refuses as an element; as the
+    // frame's root it is just the frame, which is a `div`.
+    if printed.tag() == "#page" {
+        printed.set("tag", "div");
+    }
+    doc::jsx::print_frame(&doc::jsx::Tree {
+        name: "Frame".to_owned(),
+        props: doc::jsx::Props::default(),
+        cva: std::collections::BTreeMap::new(),
+        root: printed,
+    })
+}
 pub use log_host::LogHost;
 pub use memory::MemoryHost;
 pub use memory_workspace::MemoryWorkspace;

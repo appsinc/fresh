@@ -18,7 +18,7 @@
 
 use crdt::{Document, Op};
 use docwire::{ClientMessage, ServerMessage, WireOp};
-use mcp::{LogHost, Server as McpServer};
+use mcp::{Host as McpHost, LogHost, Server as McpServer};
 use worker::*;
 
 /// Where the op log lives in DO storage.
@@ -65,6 +65,20 @@ impl DurableObject for DocRoom {
             let body = req.text().await?;
             let reply = self.mcp_once(actor, &body).await?;
             return Response::from_bytes(reply.into_bytes());
+        }
+
+        // The document as JSX source, for the share page (D-51). The same
+        // replay the MCP path does, through the file's own printer — so a
+        // public page shows byte-for-byte what a commit would write.
+        if req.path().ends_with("/source") {
+            let log = self.load_log().await?;
+            let ops: Vec<Op> = log
+                .iter()
+                .filter_map(|w| w.clone().into_op(w.actor).ok())
+                .collect();
+            let host = LogHost::replay(&ops, actor);
+            let source = mcp::file_source(McpHost::document(&host));
+            return Response::from_bytes(source.into_bytes());
         }
 
         let pair = WebSocketPair::new()?;

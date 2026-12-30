@@ -24,6 +24,7 @@ mod live;
 mod manage;
 mod mcp_workspace;
 mod routes;
+mod share_routes;
 
 mod doc_room;
 mod workspace_room;
@@ -99,10 +100,12 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .post_async("/files", routes::create)
         .get_async("/files/:id", routes::get)
         .delete_async("/files/:id", routes::delete)
-        .post_async("/files/:id/share", routes::share)
+        .post_async("/files/:id/share", share_routes::share)
         // The public read path. No session, no bearer token — the share token
         // in the URL is the whole credential (D-058).
-        .get_async("/view/:token", routes::view)
+        .get_async("/view/:token", share_routes::view)
+        .get_async("/view/:token/source", share_routes::view_source)
+        .post_async("/view/:token/unlock", share_routes::view_unlock)
         .get_async("/files/:id/move", routes::move_file)
         .post_async("/files/:id/move", routes::move_file)
         .patch_async("/files/:id", manage::rename_file)
