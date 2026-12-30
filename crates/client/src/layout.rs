@@ -651,6 +651,10 @@ pub enum Change {
     Align(Align),
     Justify(Justify),
     Size(doc::layout::Dim, Sizing),
+    /// Appearance, through the same pipe: a field edit is a class write
+    /// whatever section it lives in.
+    Opacity(f32),
+    Radius(f32),
 }
 
 /// The command that applies `change` to `node`.
@@ -675,6 +679,15 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
         Change::Align(align) => align.utility().into(),
         Change::Justify(justify) => justify.utility().into(),
         Change::Size(dim, sizing) => doc::layout::sizing_utility(dim, sizing, parent, theme),
+        // Absence is the reset: full opacity and a square corner are the
+        // class not being there, and `rewrite` removes the family when the
+        // utility names its default.
+        Change::Opacity(percent) => {
+            doc::layout::opacity_utility(percent).unwrap_or_else(|| "opacity-100".to_string())
+        }
+        Change::Radius(px) => {
+            doc::layout::radius_utility(px, theme).unwrap_or_else(|| "rounded-none".to_string())
+        }
     };
     crate::Command::Set {
         node,

@@ -62,7 +62,6 @@ mod typography;
 pub(crate) use frame::spawn;
 pub(crate) use input::{navigate, on_key};
 pub(crate) use rail::{RailTab, Section};
-pub(crate) use scenes::Scene;
 pub(crate) use session::Place;
 
 use rune::{App, AppSpec, Cx, El, col, row};

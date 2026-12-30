@@ -442,7 +442,7 @@ pub fn length(value: &str, theme: &Theme) -> Option<f32> {
 }
 
 /// A CSS length in pixels. `rem` is resolved at the CSS default of 16px.
-fn px(raw: &str) -> Option<f32> {
+pub fn px(raw: &str) -> Option<f32> {
     let raw = raw.trim();
     if let Some(n) = raw.strip_suffix("px") {
         return n.parse().ok();
@@ -477,6 +477,42 @@ fn token_for(value: f32, theme: &Theme) -> Option<String> {
                 .is_some_and(|px| (px - value).abs() < f32::EPSILON)
         })
         .map(ToString::to_string)
+}
+
+/// The radius utility for a pixel value: a `--radius-*` token when one
+/// matches exactly, the arbitrary form otherwise. Zero is the absence of
+/// the class, not `rounded-[0px]`.
+#[must_use]
+pub fn radius_utility(value: f32, theme: &Theme) -> Option<String> {
+    if value <= 0.0 {
+        return None;
+    }
+    let token = theme.names(Namespace::Radius).into_iter().find(|name| {
+        theme
+            .get(Namespace::Radius, name)
+            .and_then(px)
+            .is_some_and(|px| (px - value).abs() < f32::EPSILON)
+    });
+    Some(match token {
+        Some(token) => alloc::format!("rounded-{token}"),
+        None => alloc::format!("rounded-[{}px]", trim_float(value)),
+    })
+}
+
+/// The opacity utility for a percentage: the fives scale when it lands on
+/// one, the arbitrary form otherwise. Full opacity is the absence of the
+/// class.
+#[must_use]
+pub fn opacity_utility(percent: f32) -> Option<String> {
+    let percent = percent.clamp(0.0, 100.0);
+    if (percent - 100.0).abs() < f32::EPSILON {
+        return None;
+    }
+    let rounded = percent.round();
+    if (percent - rounded).abs() < f32::EPSILON && rounded as i32 % 5 == 0 {
+        return Some(alloc::format!("opacity-{}", rounded as i32));
+    }
+    Some(alloc::format!("opacity-[{}%]", trim_float(percent)))
 }
 
 /// `8` rather than `8.0`, because a class string is read by people.

@@ -150,7 +150,7 @@ pub(super) fn live_inspector_full(
         auto_layout_group(p, editor, node, active, field, offset, entry),
         inspector_rule("r-al", p),
         prop_header("ap-h", "Appearance", None, p),
-        appearance_group(p, &value_of("Opacity"), &value_of("Radius")),
+        appearance_group(p, editor, node, field, offset, entry),
         inspector_rule("r-ap", p),
         prop_header("fill-h", "Fill", None, p),
         super::paint_panel::fill_group(p, editor, node, active),
@@ -515,8 +515,23 @@ fn position_group(p: Palette, x: &str, y: &str) -> El {
 }
 
 /// Opacity and corner radius.
-fn appearance_group(p: Palette, opacity: &str, radius: &str) -> El {
-    use ui::control::{Lead, NumField, num_field};
+fn appearance_group(
+    p: Palette,
+    editor: &Editor,
+    node: crdt::NodeId,
+    field: usize,
+    offset: usize,
+    entry: Option<&str>,
+) -> El {
+    use ui::control::{Lead, NumField};
+    let (opacity, radius) = crate::document::appearance_of(editor, node);
+    let focused_now = |index: usize| index + offset == field;
+    let shown = |index: usize, value: String| match (entry, focused_now(index)) {
+        (Some(entry), true) => format!("{entry}_"),
+        _ => value,
+    };
+    let opacity = shown(6, format!("{}%", opacity.round() as i32));
+    let radius = shown(7, format!("{}", radius.round() as i32));
     ui::chrome::prop_group(
         "ap",
         vec![
@@ -524,22 +539,26 @@ fn appearance_group(p: Palette, opacity: &str, radius: &str) -> El {
                 .key("ap-row")
                 .w_full()
                 .gap(space::S3)
-                .child(num_field(
+                .child(stepper(
                     "f-op",
                     &NumField {
                         lead: Lead::Glyph(&ui::icon::OPACITY),
-                        value: opacity,
+                        value: &opacity,
+                        focused: focused_now(6),
                         ..NumField::default()
                     },
+                    Field::Opacity,
                     p,
                 ))
-                .child(num_field(
+                .child(stepper(
                     "f-rad",
                     &NumField {
                         lead: Lead::Glyph(&ui::icon::RADIUS),
-                        value: radius,
+                        value: &radius,
+                        focused: focused_now(7),
                         ..NumField::default()
                     },
+                    Field::Radius,
                     p,
                 )),
         ],

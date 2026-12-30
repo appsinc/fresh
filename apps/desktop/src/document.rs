@@ -394,6 +394,56 @@ pub(crate) fn layout_fields(
 /// means, which a glyph leaves the reader to infer.
 pub(crate) const EMPTY: &str = "Not set";
 
+/// The Appearance pair, read out of the node's resolved classes.
+///
+/// Returns display strings: opacity as a bare percentage, radius in pixels,
+/// with the defaults (100, 0) when the classes say nothing. Resolved through
+/// the same class string the canvas paints from, so the field cannot
+/// disagree with the pixels.
+#[must_use]
+pub(crate) fn appearance_of(editor: &Editor, node: NodeId) -> (f32, f32) {
+    let theme = theme(editor);
+    let library = client::component::library(editor);
+    let classes = client::component::classes(editor, node, &library, &theme);
+    let mut opacity = 100.0f32;
+    let mut radius = 0.0f32;
+    for token in classes.split_whitespace() {
+        // Base classes only: a `dark:` or `md:` value is another state's
+        // answer, and the field edits the base (D-33).
+        if token.contains(':') {
+            continue;
+        }
+        if let Some(value) = token.strip_prefix("opacity-") {
+            if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix("%]")) {
+                if let Ok(pct) = inner.parse::<f32>() {
+                    opacity = pct;
+                }
+            } else if let Ok(pct) = value.parse::<f32>() {
+                opacity = pct;
+            }
+        }
+        if token == "rounded-none" {
+            radius = 0.0;
+        } else if let Some(value) = token.strip_prefix("rounded-") {
+            if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix("px]")) {
+                if let Ok(px) = inner.parse::<f32>() {
+                    radius = px;
+                }
+            } else if value == "full" {
+                radius = 9999.0;
+            } else if let Some(px) = theme
+                .get(doc::theme::Namespace::Radius, value)
+                .and_then(doc::layout::px)
+            {
+                radius = px;
+            }
+        } else if token == "rounded" {
+            radius = 4.0;
+        }
+    }
+    (opacity, radius)
+}
+
 /// The other inspector rows: the ones that are genuinely properties.
 #[must_use]
 pub(crate) fn inspector_fields(

@@ -76,6 +76,8 @@ pub(crate) enum Field {
     Align,
     Width,
     Height,
+    Opacity,
+    Radius,
 }
 
 impl Field {
@@ -86,6 +88,8 @@ impl Field {
         Self::Align,
         Self::Width,
         Self::Height,
+        Self::Opacity,
+        Self::Radius,
     ];
 
     /// How far one press of `[` or `]` moves a length, in pixels.
@@ -108,6 +112,20 @@ impl Field {
     ) -> Option<client::layout::Change> {
         use client::layout::Change;
         use doc::layout::{Align, Axis, Dim};
+
+        // Appearance applies to any node; only the layout fields below need
+        // a flex container behind them.
+        if matches!(self, Self::Opacity | Self::Radius) {
+            let (opacity, radius) = crate::document::appearance_of(editor, node);
+            return Some(match self {
+                Self::Opacity => Change::Opacity(
+                    (opacity + if forward { 10.0 } else { -10.0 }).clamp(0.0, 100.0),
+                ),
+                _ => Change::Radius(
+                    (radius + if forward { Self::STEP } else { -Self::STEP }).max(0.0),
+                ),
+            });
+        }
 
         let parent = client::layout::parent_axis(editor, node, theme);
         // Edits read the **base** layout, not the resolved one: changing the
@@ -152,6 +170,8 @@ impl Field {
             )),
             Self::Width => Change::Size(Dim::Width, size_step(layout.width, forward)),
             Self::Height => Change::Size(Dim::Height, size_step(layout.height, forward)),
+            // Answered above, before the flex guard.
+            Self::Opacity | Self::Radius => return None,
         })
     }
 }
@@ -205,6 +225,14 @@ impl Field {
         use client::layout::Change;
         use doc::layout::{Dim, Sizing};
 
+        let value = value.max(0.0);
+        if matches!(self, Self::Opacity | Self::Radius) {
+            return Some(match self {
+                Self::Opacity => Change::Opacity(value.min(100.0)),
+                _ => Change::Radius(value),
+            });
+        }
+
         let parent = client::layout::parent_axis(editor, node, theme);
         let layout = client::layout::layout_of_with(
             editor,
@@ -217,19 +245,21 @@ impl Field {
         if !layout.flex {
             return None;
         }
-        let value = value.max(0.0);
         Some(match self {
             Self::Gap => Change::Gap(value),
             Self::Padding => Change::Padding(value),
             Self::Width => Change::Size(Dim::Width, Sizing::Fixed(value)),
             Self::Height => Change::Size(Dim::Height, Sizing::Fixed(value)),
-            Self::Direction | Self::Align => return None,
+            Self::Direction | Self::Align | Self::Opacity | Self::Radius => return None,
         })
     }
 
     /// Whether typing a number into this field means anything.
     pub(crate) const fn numeric(self) -> bool {
-        matches!(self, Self::Gap | Self::Padding | Self::Width | Self::Height)
+        matches!(
+            self,
+            Self::Gap | Self::Padding | Self::Width | Self::Height | Self::Opacity | Self::Radius
+        )
     }
 }
 
