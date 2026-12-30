@@ -233,6 +233,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
         // behind the editor and never showed.
         .children(crate::screens::palette::overlay(s, p))
         .children(crate::screens::export_dialog::overlay(s, p))
+        .children(crate::screens::share_modal::overlay(s, p))
         .children(crate::screens::toasts::overlay(s, p))
         .children(crate::presence::cursors(s, p))
         .children(crate::presence::follow_pill(s, p))
@@ -299,6 +300,10 @@ mod toast_tests;
 #[cfg(test)]
 #[path = "presence_tests.rs"]
 mod presence_tests;
+
+#[cfg(test)]
+#[path = "share_tests.rs"]
+mod share_tests;
 
 #[cfg(test)]
 #[path = "picker_tests.rs"]

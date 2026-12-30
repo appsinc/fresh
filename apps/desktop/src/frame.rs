@@ -11,7 +11,7 @@
 
 use rune::Tx;
 
-use crate::{State, auth, manage, mcp_workspace, session, signin, spawn, splash};
+use crate::{State, auth, manage, mcp_workspace, session, signin, splash};
 
 /// Keep the waker, and try to resume a session without showing a browser.
 ///
@@ -154,6 +154,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // must redraw, which `changed` buys.
     changed |= s.follow_viewport();
 
+    changed |= s.poll_share();
     let (expired, _) = s.tick_toasts(now);
     changed |= expired;
     // **A toast's countdown needs a wake the frame loop will not give it.**
@@ -209,4 +210,24 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             true
         }
     }
+}
+
+/// Run `job` off the UI thread and wake the shell when it answers.
+pub(crate) fn spawn<T: Send + 'static>(
+    waker: Option<rune::Waker>,
+    // `FnOnce`, not a bare `fn` pointer: the caller chooses a provider before
+    // the thread starts, and that choice has to travel with the job.
+    job: impl FnOnce() -> T + Send + 'static,
+) -> std::sync::mpsc::Receiver<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let answer = job();
+        // Send before waking: the wake is what makes `poll` look, so a wake
+        // that arrives first just finds an empty channel and tries again.
+        let _ = tx.send(answer);
+        if let Some(wake) = waker {
+            wake();
+        }
+    });
+    rx
 }

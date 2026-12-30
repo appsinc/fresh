@@ -276,13 +276,11 @@ fn inspector_top(p: Palette, zoom: f32, presence: Option<El>) -> El {
                 .child(rune::icon(&ui::icon::CHEVRON, 9.0).color(c(p.text_faint)))
                 .on_press(|st: &mut crate::State| st.zoom_reset()),
         )
-        // D-51's share modal and its link are their own screen.
-        .child(ui::chrome::unbuilt(button(
-            "share",
-            "Share",
-            Emphasis::Primary,
-            p,
-        )))
+        // D-51: the share modal, and a link that renders at `view.`.
+        .child(
+            button("share", "Share", Emphasis::Primary, p)
+                .on_press(|st: &mut crate::State| st.open_share()),
+        )
         .child(ui::chrome::unbuilt(ui::control::icon_cell(
             "link",
             &ui::icon::LINK,

@@ -112,6 +112,12 @@ pub(crate) struct Api {
 /// An override exists for the test harness and for `just dev-up`; reaching
 /// production takes nothing, and leaving it takes a deliberate variable
 /// (D-080).
+/// Where public share links live. Production unless overridden, the same
+/// rule the API base follows (D-080).
+pub(crate) fn view_base_url() -> String {
+    std::env::var("FRESH_VIEW_URL").unwrap_or_else(|_| "https://view.freshdesign.ai".to_owned())
+}
+
 pub(crate) fn base_url() -> String {
     std::env::var("FRESH_API_URL").unwrap_or_else(|_| PRODUCTION.to_owned())
 }
@@ -303,6 +309,20 @@ impl Api {
     pub(crate) fn rename_file(&self, id: &str, name: &str) -> Result<FileRow, ApiError> {
         let body = serde_json::json!({ "name": name });
         file_row(&self.request("PATCH", &format!("/files/{id}"), Some(&body))?)
+    }
+
+    /// `POST /files/:id/share` — mint a public link (D-51).
+    ///
+    /// The token comes back exactly once; the server never returns it again
+    /// (D-058). The URL built here is the one thing a person needs, so the
+    /// token never travels anywhere else.
+    pub(crate) fn share_file(&self, id: &str) -> Result<String, ApiError> {
+        let reply = self.request("POST", &format!("/files/{id}/share"), None)?;
+        let token = reply
+            .get("token")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| ApiError::Unreadable("a share reply without a token".to_owned()))?;
+        Ok(format!("{}/{token}", view_base_url()))
     }
 
     /// `DELETE /files/:id` — to the trash, never destroyed.

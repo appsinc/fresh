@@ -354,3 +354,16 @@ pub(crate) fn scene_toasts(s: &mut State) {
         "Another editor saved first. Reload, then try again.",
     );
 }
+
+/// D-51 — the share modal with a minted link up.
+pub(crate) fn scene_share(s: &mut State) {
+    crate::scenes::scene_live(s);
+    s.file = Some(crate::api::FileRow {
+        id: "file_scene".to_owned(),
+        name: "Checkout flow".to_owned(),
+        project: None,
+        updated_at: 0,
+    });
+    s.share_open = true;
+    s.share_link = Some("https://view.freshdesign.ai/9MKQ2XV7NPR4ST8WY1ZB3CJNHD".to_owned());
+}

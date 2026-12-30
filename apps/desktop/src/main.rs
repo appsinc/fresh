@@ -48,6 +48,7 @@ mod search;
 mod select;
 mod session;
 mod settings;
+mod share;
 mod signin;
 mod splash;
 mod team;
@@ -77,6 +78,7 @@ pub(crate) enum Section {
     Layers,
 }
 
+pub(crate) use frame::spawn;
 pub(crate) use input::{navigate, on_key};
 
 use rune::{App, AppSpec, Cx, El, col, row};
@@ -198,6 +200,10 @@ struct State {
     toasts: Vec<toast::Toast>,
     /// The sync label last frame, for the edges that raise a toast.
     last_sync: &'static str,
+    /// D-51: the share modal, the mint in flight, and the minted URL.
+    share_open: bool,
+    share_rx: Option<std::sync::mpsc::Receiver<Result<String, api::ApiError>>>,
+    share_link: Option<String>,
     /// The landing, and the dashboard fetch, in flight.
     landing_rx: Option<std::sync::mpsc::Receiver<Result<api::Landing, api::ApiError>>>,
     workspace_rx: Option<std::sync::mpsc::Receiver<Result<api::Workspace, api::ApiError>>>,
@@ -499,6 +505,9 @@ impl Default for State {
             export_open: false,
             toasts: Vec::new(),
             last_sync: "synced",
+            share_open: false,
+            share_rx: None,
+            share_link: None,
             landing_rx: None,
             workspace_rx: None,
             trouble: None,
@@ -730,26 +739,6 @@ pub(crate) enum Handled {
     /// rebuild** — the whole of `0005-canvas-renderer.md`'s "a pan must reach
     /// stage five and nothing else".
     LiveOnly,
-}
-
-/// Run `job` off the UI thread and wake the shell when it answers.
-pub(crate) fn spawn<T: Send + 'static>(
-    waker: Option<rune::Waker>,
-    // `FnOnce`, not a bare `fn` pointer: the caller chooses a provider before
-    // the thread starts, and that choice has to travel with the job.
-    job: impl FnOnce() -> T + Send + 'static,
-) -> std::sync::mpsc::Receiver<T> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let answer = job();
-        // Send before waking: the wake is what makes `poll` look, so a wake
-        // that arrives first just finds an empty channel and tries again.
-        let _ = tx.send(answer);
-        if let Some(wake) = waker {
-            wake();
-        }
-    });
-    rx
 }
 
 fn main() {
