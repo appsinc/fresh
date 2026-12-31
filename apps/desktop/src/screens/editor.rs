@@ -569,6 +569,8 @@ pub(crate) struct Live<'a> {
     pub corners_unlinked: bool,
     /// D-32: the chosen Selection colours row.
     pub colour_row: Option<usize>,
+    /// D-29b: whether the stroke's per-side popover is held open.
+    pub stroke_unlinked: bool,
     /// D-50: the comments sidebar, which takes the inspector's slot while
     /// it is up. Prebuilt by the caller for the reason Typography is.
     pub comments_panel: Option<El>,
@@ -616,6 +618,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         padding_unlinked,
         corners_unlinked,
         colour_row,
+        stroke_unlinked,
         presence,
     } = v;
     col()
@@ -701,6 +704,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
                         padding_unlinked,
                         corners_unlinked,
                         colour_row,
+                        stroke_unlinked,
                     ),
                 }),
         )

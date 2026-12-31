@@ -66,6 +66,7 @@ pub(super) fn live_inspector_renaming(
         false,
         false,
         None,
+        false,
     )
 }
 
@@ -90,6 +91,7 @@ pub(super) fn live_inspector_full(
     padding_unlinked: bool,
     corners_unlinked: bool,
     colour_row: Option<usize>,
+    stroke_unlinked: bool,
 ) -> El {
     let Some(node) = editor.selection().key() else {
         return page_inspector(p, editor, active, zoom, presence);
@@ -186,7 +188,7 @@ pub(super) fn live_inspector_full(
             super::paint_panel::stroke_header_control(p, editor, node, active),
             p,
         ),
-        super::paint_panel::stroke_group(p, editor, node, active),
+        super::paint_panel::stroke_group(p, editor, node, active, stroke_unlinked),
         inspector_rule("r-st", p),
         // **Effects stays a header** (D-31's other half): the format carries
         // shadow tokens, but this renderer has no blur — a control that wrote

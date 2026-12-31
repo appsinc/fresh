@@ -171,6 +171,8 @@ struct State {
     picker_hsva: [f32; 4],
     picker_tab: u8,
     eyedropper: bool,
+    /// D-29b: whether the stroke's per-side popover is held open by hand.
+    stroke_unlinked: bool,
     /// D-54: whether the command palette is up, and what is typed in it.
     palette_open: bool,
     palette_field: rune::TextEdit,
@@ -585,6 +587,7 @@ impl Default for State {
             picker_hsva: [0.0, 0.0, 1.0, 1.0],
             picker_tab: 0,
             eyedropper: false,
+            stroke_unlinked: false,
             guides: (None, None),
             rail_tab: RailTab::Design,
             inspector_code: false,

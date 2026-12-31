@@ -541,25 +541,37 @@ pub const STEMS: &[Stem] = &[
     ),
     stem(
         "border-t",
-        Length(Namespace::Spacing, &[]),
+        ValueSpec::Int {
+            max: 64,
+            keywords: &[],
+        },
         Section::Stroke,
         false,
     ),
     stem(
         "border-r",
-        Length(Namespace::Spacing, &[]),
+        ValueSpec::Int {
+            max: 64,
+            keywords: &[],
+        },
         Section::Stroke,
         false,
     ),
     stem(
         "border-b",
-        Length(Namespace::Spacing, &[]),
+        ValueSpec::Int {
+            max: 64,
+            keywords: &[],
+        },
         Section::Stroke,
         false,
     ),
     stem(
         "border-l",
-        Length(Namespace::Spacing, &[]),
+        ValueSpec::Int {
+            max: 64,
+            keywords: &[],
+        },
         Section::Stroke,
         false,
     ),

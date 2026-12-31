@@ -312,6 +312,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             padding_unlinked: s.padding_unlinked,
             corners_unlinked: s.corners_unlinked,
             colour_row: s.colour_row,
+            stroke_unlinked: s.stroke_unlinked,
             comments_panel: s
                 .comments_open
                 .then(|| crate::screens::comments::sidebar(s, p)),
@@ -349,6 +350,10 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
 mod live_tests;
 
 #[cfg(test)]
+#[cfg(test)]
+#[path = "paint_field_tests.rs"]
+mod paint_field_tests;
+
 #[path = "field_tests.rs"]
 mod field_tests;
 

@@ -337,6 +337,12 @@ pub static WRAP: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.25" width="4.5" height="4.5" rx="1"/>    <rect x="9.25" y="2.25" width="4.5" height="4.5" rx="1"/>    <rect x="2.25" y="9.25" width="4.5" height="4.5" rx="1"/>    <path d="M13.25 9.5 V10.25 A2 2 0 0 1 11.25 12.25 H9.5"/>    <path d="M11 10.75 L9.5 12.25 L11 13.75"/>  </g></svg>"##,
 );
 
+/// `editor/border-all`
+pub static STROKE_SIDES: Icon = Icon::svg(
+    "border-all",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <line x1="2.5" y1="2.5" x2="13.5" y2="2.5"/>    <line x1="2.5" y1="13.5" x2="13.5" y2="13.5"/>    <line x1="2.5" y1="2.5" x2="2.5" y2="13.5"/>    <line x1="13.5" y1="2.5" x2="13.5" y2="13.5"/>    <line x1="2.5" y1="8" x2="13.5" y2="8"/>    <line x1="8" y1="2.5" x2="8" y2="13.5"/>  </g></svg>"##,
+);
+
 /// `editor/baseline`
 pub static BASELINE: Icon = Icon::svg(
     "baseline",

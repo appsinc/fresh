@@ -106,6 +106,9 @@ pub enum Change {
     Order(Option<i32>),
     /// One corner's radius, by `client::radius`'s index: tl, tr, br, bl.
     Corner(usize, f32),
+    /// One side of the stroke (D-29b's sides popover): border-t-N and kin,
+    /// Tailwind's bare-pixel integers.
+    StrokeSide(Side, f32),
     /// The stroke's uniform width. Zero writes border-0, a visible nothing
     /// that keeps the colour class beside it, which is what the W field
     /// dropping to 0 should mean; removing the stroke is the row's minus.
@@ -224,14 +227,40 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
                 reshape(editor, node, corners, &[utility.as_str()], theme),
             );
         }
+        Change::StrokeSide(side, px) => {
+            let stem = match side {
+                Side::Top => "border-t",
+                Side::Right => "border-r",
+                Side::Bottom => "border-b",
+                Side::Left => "border-l",
+            };
+            let px = px.max(0.0);
+            let utility = if (px - px.round()).abs() < f32::EPSILON {
+                alloc::format!("{stem}-{}", px.round() as u32)
+            } else {
+                alloc::format!("{stem}-[{px}px]")
+            };
+            return set(node, rewrite(editor, node, &[utility.as_str()], theme));
+        }
         Change::StrokeWidth(px) => {
+            // The uniform write retires the per-side refinements, the same
+            // bargain the uniform radius strikes with its corners.
             let px = px.max(0.0);
             let utility = if (px - px.round()).abs() < f32::EPSILON {
                 alloc::format!("border-{}", px.round() as u32)
             } else {
                 alloc::format!("border-[{px}px]")
             };
-            return set(node, rewrite(editor, node, &[utility.as_str()], theme));
+            return set(
+                node,
+                reshape(
+                    editor,
+                    node,
+                    &["border-t-", "border-r-", "border-b-", "border-l-"],
+                    &[utility.as_str()],
+                    theme,
+                ),
+            );
         }
         Change::Corner(corner, px) => {
             let stem = match corner {
@@ -258,6 +287,7 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
         | Change::Order(_)
         | Change::Corner(..)
         | Change::StrokeWidth(_)
+        | Change::StrokeSide(..)
         | Change::Radius(_) => {
             unreachable!("handled above")
         }

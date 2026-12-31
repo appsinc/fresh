@@ -60,6 +60,7 @@ pub(super) fn stroke_group(
     editor: &Editor,
     node: crdt::NodeId,
     active: doc::Active,
+    stroke_unlinked: bool,
 ) -> El {
     let theme = crate::document::theme(editor);
     let library = client::component::library(editor);
@@ -110,7 +111,7 @@ pub(super) fn stroke_group(
                 .on_press(|st: &mut crate::State| {
                     st.open_picker(crate::picker::Target::Stroke);
                 }),
-            stroke_controls(p, editor, node),
+            stroke_controls(p, editor, node, stroke_unlinked),
         ],
     )
 }
@@ -122,7 +123,7 @@ pub(super) fn stroke_group(
 /// until the dash renderer exists, and Position is Inside for good: CSS
 /// borders are inside, and a control pretending otherwise would serialise
 /// a lie. Both carry their reason as help text instead of looking broken.
-fn stroke_controls(p: Palette, editor: &Editor, node: crdt::NodeId) -> El {
+fn stroke_controls(p: Palette, editor: &Editor, node: crdt::NodeId, stroke_unlinked: bool) -> El {
     use ui::control::{Lead, NumField};
     let theme = crate::document::theme(editor);
     let library = client::component::library(editor);
@@ -130,6 +131,7 @@ fn stroke_controls(p: Palette, editor: &Editor, node: crdt::NodeId) -> El {
         .map(|(_, w)| w)
         .unwrap_or([0.0; 4]);
     let uniform = widths.iter().all(|w| (w - widths[0]).abs() < 0.01);
+    let open = stroke_unlinked || !uniform;
     let shown = if uniform {
         format!("{}", widths[0].round() as i32)
     } else {
@@ -154,36 +156,94 @@ fn stroke_controls(p: Palette, editor: &Editor, node: crdt::NodeId) -> El {
             .child(rune::icon(&ui::icon::CHEVRON, 9.0).color(c(p.text_faint)))
             .help(reason)
     };
-    row()
-        .key("stroke-controls")
+    // D-29b's sides toggle, lit while the popover edits per side. Closing
+    // over disagreeing sides is a real edit: the top value wins (the
+    // corners bargain), made in toggle_stroke_sides.
+    let mut sides_toggle = row()
+        .key("f-stroke-sides")
+        .center()
+        .size(22.0, 22.0)
+        .radius(ui::tokens::radius::CONTROL)
+        .child(rune::icon(&ui::icon::STROKE_SIDES, 11.0).color(c(if open {
+            p.text
+        } else {
+            p.text_dim
+        })))
+        .on_press(|st: &mut crate::State| st.toggle_stroke_sides());
+    if open {
+        sides_toggle = sides_toggle.fill(c(p.well));
+    }
+
+    let mut out = col()
+        .key("stroke-controls-block")
         .w_full()
-        .gap(space::S3)
+        .gap(space::S2)
         .child(
             row()
-                .key("st-w-slot")
-                .w(72.0)
-                .h(24.0)
-                .child(super::inspector_panel::stepper(
-                    "f-stw",
-                    &NumField {
-                        lead: Lead::Letter("W"),
-                        value: &shown,
-                        ..NumField::default()
-                    },
-                    crate::inspector::Field::StrokeWidth,
-                    p,
+                .key("stroke-controls")
+                .w_full()
+                .gap(space::S3)
+                .child(
+                    row()
+                        .key("st-w-slot")
+                        .w(72.0)
+                        .h(24.0)
+                        .child(super::inspector_panel::stepper(
+                            "f-stw",
+                            &NumField {
+                                lead: Lead::Letter("W"),
+                                value: &shown,
+                                ..NumField::default()
+                            },
+                            crate::inspector::Field::StrokeWidth,
+                            p,
+                        )),
+                )
+                .child(sides_toggle)
+                .child(well(
+                    "st-style",
+                    "Solid",
+                    "Dashed and dotted arrive with the dash renderer.",
+                ))
+                .child(well(
+                    "st-pos",
+                    "Inside",
+                    "CSS borders are inside the box; Centre and Outside have no faithful serialisation.",
                 )),
-        )
-        .child(well(
-            "st-style",
-            "Solid",
-            "Dashed and dotted arrive with the dash renderer.",
-        ))
-        .child(well(
-            "st-pos",
-            "Inside",
-            "CSS borders are inside the box; Centre and Outside have no faithful serialisation.",
-        ))
+        );
+    if open {
+        use crate::inspector::Field;
+        let cell = |key: &'static str, letters: &'static str, which: Field, value: f32| {
+            super::inspector_panel::stepper(
+                key,
+                &NumField {
+                    lead: Lead::Letter(letters),
+                    value: &format!("{}", value.round() as i32),
+                    ..NumField::default()
+                },
+                which,
+                p,
+            )
+        };
+        out = out
+            .child(
+                row()
+                    .key("st-sides-top")
+                    .w_full()
+                    .gap(space::S3)
+                    .child(cell("f-st-t", "T", Field::StrokeTop, widths[0]))
+                    .child(cell("f-st-r", "R", Field::StrokeRight, widths[1])),
+            )
+            .child(
+                row()
+                    .key("st-sides-bottom")
+                    .w_full()
+                    .gap(space::S3)
+                    .child(cell("f-st-b", "B", Field::StrokeBottom, widths[2]))
+                    .child(cell("f-st-l", "L", Field::StrokeLeft, widths[3])),
+            );
+    }
+    out
 }
 
 /// D-34's Export row: scale, format, and the button that writes the file.

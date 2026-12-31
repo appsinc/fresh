@@ -103,6 +103,11 @@ pub(crate) enum Field {
     CornerBL,
     /// D-31's W field on the stroke row.
     StrokeWidth,
+    /// D-29b's stroke sides popover, CSS order.
+    StrokeTop,
+    StrokeRight,
+    StrokeBottom,
+    StrokeLeft,
 }
 
 impl Field {
@@ -132,6 +137,10 @@ impl Field {
         Self::CornerBR,
         Self::CornerBL,
         Self::StrokeWidth,
+        Self::StrokeTop,
+        Self::StrokeRight,
+        Self::StrokeBottom,
+        Self::StrokeLeft,
     ];
 
     /// How far one press of `[` or `]` moves a length, in pixels.
@@ -177,6 +186,17 @@ impl Field {
                 // The W field is the uniform handle; four disagreeing sides
                 // read as their widest, which is what a nudge then levels.
                 Some(widths[0].max(widths[1]).max(widths[2]).max(widths[3]))
+            }
+            Self::StrokeTop | Self::StrokeRight | Self::StrokeBottom | Self::StrokeLeft => {
+                let library = client::component::library(editor);
+                let (_, widths) = client::paint::stroke_with(
+                    editor,
+                    node,
+                    doc::Active::light(),
+                    &library,
+                    &theme,
+                )?;
+                Some(widths[self.stroke_side()? as usize])
             }
             Self::Rotation => Some(crate::rotate::own_degrees(
                 editor,
@@ -245,6 +265,18 @@ impl Field {
         }
     }
 
+    /// The stroke side a width field writes, `None` for every other field.
+    pub(crate) const fn stroke_side(self) -> Option<doc::layout::Side> {
+        use doc::layout::Side;
+        match self {
+            Self::StrokeTop => Some(Side::Top),
+            Self::StrokeRight => Some(Side::Right),
+            Self::StrokeBottom => Some(Side::Bottom),
+            Self::StrokeLeft => Some(Side::Left),
+            _ => None,
+        }
+    }
+
     /// The edge a padding-side field writes, `None` for every other field.
     pub(crate) const fn side(self) -> Option<doc::layout::Side> {
         use doc::layout::Side;
@@ -290,6 +322,14 @@ impl Field {
             let current = self.read(editor, node).unwrap_or(0.0);
             let step = if forward { 1.0 } else { -1.0 };
             return Some(client::layout::Change::StrokeWidth(
+                (current + step).max(0.0),
+            ));
+        }
+        if let Some(side) = self.stroke_side() {
+            let current = self.read(editor, node).unwrap_or(0.0);
+            let step = if forward { 1.0 } else { -1.0 };
+            return Some(client::layout::Change::StrokeSide(
+                side,
                 (current + step).max(0.0),
             ));
         }
@@ -384,7 +424,11 @@ impl Field {
             | Self::CornerTR
             | Self::CornerBR
             | Self::CornerBL
-            | Self::StrokeWidth => return None,
+            | Self::StrokeWidth
+            | Self::StrokeTop
+            | Self::StrokeRight
+            | Self::StrokeBottom
+            | Self::StrokeLeft => return None,
         })
     }
 }
@@ -471,6 +515,9 @@ impl Field {
         if self == Self::StrokeWidth {
             return Some(client::layout::Change::StrokeWidth(value));
         }
+        if let Some(side) = self.stroke_side() {
+            return Some(client::layout::Change::StrokeSide(side, value));
+        }
         if let Some(corner) = self.corner() {
             return Some(client::layout::Change::Corner(corner, value));
         }
@@ -521,7 +568,11 @@ impl Field {
             | Self::CornerTR
             | Self::CornerBR
             | Self::CornerBL
-            | Self::StrokeWidth => {
+            | Self::StrokeWidth
+            | Self::StrokeTop
+            | Self::StrokeRight
+            | Self::StrokeBottom
+            | Self::StrokeLeft => {
                 return None;
             }
         })

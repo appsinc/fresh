@@ -154,6 +154,35 @@ impl State {
         self.apply_change(client::layout::Change::AlignSelf(align));
     }
 
+    /// D-29b's stroke sides toggle, the corners bargain again: opening is
+    /// free, closing while the sides disagree levels them to the top value
+    /// through one uniform write.
+    pub(crate) fn toggle_stroke_sides(&mut self) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        let widths = client::paint::stroke_with(
+            &self.doc.editor,
+            node,
+            doc::Active::light(),
+            &library,
+            &theme,
+        )
+        .map(|(_, w)| w)
+        .unwrap_or([0.0; 4]);
+        let uniform = widths.iter().all(|w| (w - widths[0]).abs() < 0.01);
+        if self.stroke_unlinked || !uniform {
+            self.stroke_unlinked = false;
+            if !uniform {
+                self.apply_change(client::layout::Change::StrokeWidth(widths[0]));
+            }
+        } else {
+            self.stroke_unlinked = true;
+        }
+    }
+
     /// D-29b's corners toggle. Opening is free; closing while the corners
     /// disagree is a real edit, the same bargain the padding link strikes:
     /// the top-left value wins and one rounded- write spreads it.

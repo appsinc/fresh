@@ -153,22 +153,30 @@ pub fn stroke_with(
             present = true;
             widths.get_or_insert([1.0; 4]);
         } else if let Some(value) = class.utility.strip_prefix("border-t-") {
-            if let Some(px) = doc::layout::length(value, theme) {
+            // Bare integers are pixels, Tailwind's own border scale; never
+            // the spacing tokens, which would turn border-t-2 into 4px.
+            if let Some(px) = side_width(value) {
                 present = true;
                 widths.get_or_insert([0.0; 4])[0] = px;
             }
         } else if let Some(value) = class.utility.strip_prefix("border-r-") {
-            if let Some(px) = doc::layout::length(value, theme) {
+            // Bare integers are pixels, Tailwind's own border scale; never
+            // the spacing tokens, which would turn border-t-2 into 4px.
+            if let Some(px) = side_width(value) {
                 present = true;
                 widths.get_or_insert([0.0; 4])[1] = px;
             }
         } else if let Some(value) = class.utility.strip_prefix("border-b-") {
-            if let Some(px) = doc::layout::length(value, theme) {
+            // Bare integers are pixels, Tailwind's own border scale; never
+            // the spacing tokens, which would turn border-t-2 into 4px.
+            if let Some(px) = side_width(value) {
                 present = true;
                 widths.get_or_insert([0.0; 4])[2] = px;
             }
         } else if let Some(value) = class.utility.strip_prefix("border-l-") {
-            if let Some(px) = doc::layout::length(value, theme) {
+            // Bare integers are pixels, Tailwind's own border scale; never
+            // the spacing tokens, which would turn border-t-2 into 4px.
+            if let Some(px) = side_width(value) {
                 present = true;
                 widths.get_or_insert([0.0; 4])[3] = px;
             }
@@ -203,6 +211,18 @@ pub fn stroke_with(
     }
     let colour = colour.unwrap_or_else(|| text_colour(editor, node, active, library, theme));
     Some((colour, widths.unwrap_or([1.0; 4])))
+}
+
+/// A border side's width value: a bare integer in pixels, or an arbitrary
+/// length.
+fn side_width(value: &str) -> Option<f32> {
+    if let Ok(px) = value.parse::<u32>() {
+        return Some(px as f32);
+    }
+    value
+        .strip_prefix('[')
+        .and_then(|v| v.strip_suffix(']'))
+        .and_then(doc::layout::px)
 }
 
 /// Whether a node cuts its content to its own box.
