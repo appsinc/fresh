@@ -368,6 +368,10 @@ pub(super) fn fill_group(
                         .font(ui::control::mono_label_style())
                         .color(c(p.text_dim)),
                 )
+                .child(
+                    ui::control::icon_cell("fill-del", &ui::icon::REMOVE, false, p)
+                        .on_press(|st: &mut crate::State| st.remove_fill()),
+                )
                 // D-31's picker, which the cycle stood in for.
                 .on_press(move |st: &mut crate::State| {
                     st.open_picker(crate::picker::Target::Fill);

@@ -512,6 +512,38 @@ impl State {
     }
 
     /// Take the stroke off entirely.
+    /// D-31's minus on the fill row: the bg- family goes, gradient stops
+    /// included, and the node paints nothing. The command path, so undo
+    /// brings the fill back whole.
+    pub(crate) fn remove_fill(&mut self) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let current = self
+            .doc
+            .editor
+            .document()
+            .get(node, client::layout::CLASS)
+            .unwrap_or_default();
+        // Variants included, unlike an edit: an edit authors the base and
+        // leaves dark: overrides to the matrix (D-33), but a REMOVE that
+        // left dark:bg- behind would show an empty fill row over a node
+        // that still paints at night.
+        let value = drop_family_everywhere(current, &["bg-", "from-", "via-", "to-"]);
+        if value == current {
+            return;
+        }
+        let command = client::Command::Set {
+            node,
+            key: client::layout::CLASS.into(),
+            value,
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
     pub(crate) fn remove_stroke(&mut self) {
         let Some(node) = self.doc.editor.selection().key() else {
             return;
@@ -522,11 +554,7 @@ impl State {
             .document()
             .get(node, client::layout::CLASS)
             .unwrap_or_default();
-        let value = current
-            .split_whitespace()
-            .filter(|part| *part != "border" && !part.starts_with("border-"))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let value = drop_family_everywhere(current, &["border", "border-"]);
         if value == current {
             return;
         }
@@ -582,6 +610,23 @@ impl State {
 /// types, and refusing it to save six lines would be the tool being pedantic
 /// about something it can plainly understand.
 #[must_use]
+/// A class string minus whole families, in every variant: `bg-page` and
+/// `dark:bg-page-dark` both go. An exact name in the list (no trailing
+/// hyphen) matches the bare utility too, which is how `border` alone goes
+/// with `border-ink`.
+fn drop_family_everywhere(class: &str, families: &[&str]) -> String {
+    class
+        .split_whitespace()
+        .filter(|part| {
+            let body = part.rsplit_once(':').map_or(*part, |(_, tail)| tail);
+            !families
+                .iter()
+                .any(|family| body == family.trim_end_matches('-') || body.starts_with(family))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(crate) fn normalise_hex(input: &str) -> Option<String> {
     let body = input.trim().trim_start_matches('#');
     if !body.chars().all(|c| c.is_ascii_hexdigit()) {

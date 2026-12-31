@@ -202,3 +202,34 @@ fn stroke_sides_write_and_relink_to_the_top() {
         "the top value won and the refinement went: {class}",
     );
 }
+
+/// D-31's minus on the fill row strips the whole background family and
+/// undo brings it back whole.
+#[test]
+fn remove_fill_strips_the_family_and_undoes_whole() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    let class_of = |s: &crate::State| {
+        s.doc
+            .editor
+            .document()
+            .get(frame, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let before = class_of(&s);
+    assert!(
+        before.contains("bg-"),
+        "the seed frame has a fill: {before}"
+    );
+
+    s.remove_fill();
+    let after = class_of(&s);
+    assert!(!after.contains("bg-page"), "the fill family went: {after}");
+
+    s.undo();
+    assert_eq!(class_of(&s), before, "undo brings the fill back whole");
+}
