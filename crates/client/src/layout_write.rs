@@ -37,8 +37,9 @@ pub fn without(editor: &Editor, node: NodeId, drop: &[&str], theme: &Theme) -> S
 
 /// Strip whole families, then merge utilities in: the one shape every
 /// toggle-like write shares, where turning something on must also remove
-/// what it replaces.
-fn reshape(
+/// what it replaces. Public because the constraints pad composes its own
+/// drop and apply lists per anchor choice.
+pub fn reshape(
     editor: &Editor,
     node: NodeId,
     drop: &[&str],

@@ -22,6 +22,7 @@ use ui::tokens::{Palette, space};
 
 use super::editor::kind_icon;
 use super::inspector_layout::auto_layout_group;
+use super::inspector_position::position_group;
 use crate::inspector::Field;
 
 /// The inspector, reading the editor's selection.
@@ -483,99 +484,6 @@ fn align_row(p: Palette) -> El {
             false,
             p,
         )))
-}
-
-/// X and Y, then rotation and the two flips.
-///
-/// **X and Y are disabled, and that is the document being honest.** Every frame
-/// in the subset is auto layout (D-033), so a child's position is its parent's
-/// to decide; a field that accepted a number here would be a control whose
-/// value the next layout pass silently discards.
-fn position_group(
-    p: Palette,
-    editor: &Editor,
-    node: crdt::NodeId,
-    field: usize,
-    offset: usize,
-    entry: Option<&str>,
-) -> El {
-    use ui::control::{Lead, NumField, icon_cell};
-    let info = crate::position::info(editor, node);
-    let focused_now = |index: usize| index + offset == field;
-    let shown = |index: usize, value: &str| match (entry, focused_now(index)) {
-        (Some(entry), true) => format!("{entry}_"),
-        _ => value.to_owned(),
-    };
-    let x = shown(8, &info.x);
-    let y = shown(9, &info.y);
-    let theme = crate::document::theme(editor);
-    let degrees = crate::rotate::own_degrees(
-        editor,
-        node,
-        doc::Active::light(),
-        &client::component::library(editor),
-        &theme,
-    );
-    let rotation = shown(14, &format!("{degrees}\u{00B0}"));
-    ui::chrome::prop_group(
-        "pos",
-        vec![
-            row()
-                .key("xy")
-                .w_full()
-                .gap(space::S3)
-                .child(stepper(
-                    "f-x",
-                    &NumField {
-                        lead: Lead::Letter("X"),
-                        value: &x,
-                        // The artboard's greyed pair: a flow child's place
-                        // belongs to its parent until Absolute is on.
-                        disabled: !info.editable,
-                        focused: focused_now(8),
-                        ..NumField::default()
-                    },
-                    Field::X,
-                    p,
-                ))
-                .child(stepper(
-                    "f-y",
-                    &NumField {
-                        lead: Lead::Letter("Y"),
-                        value: &y,
-                        disabled: !info.editable,
-                        focused: focused_now(9),
-                        ..NumField::default()
-                    },
-                    Field::Y,
-                    p,
-                )),
-            row()
-                .key("rot")
-                .w_full()
-                .center_y()
-                .gap(space::S3)
-                .child(stepper(
-                    "f-rot",
-                    &NumField {
-                        lead: Lead::Glyph(&ui::icon::ANGLE),
-                        value: &rotation,
-                        focused: focused_now(14),
-                        ..NumField::default()
-                    },
-                    Field::Rotation,
-                    p,
-                ))
-                .child(ui::chrome::unbuilt(
-                    row()
-                        .key("flips")
-                        .center_y()
-                        .gap(space::S1)
-                        .child(icon_cell("flip-h", &ui::icon::FLIP_H, false, p))
-                        .child(icon_cell("flip-v", &ui::icon::FLIP_V, false, p)),
-                )),
-        ],
-    )
 }
 
 /// Opacity and corner radius.

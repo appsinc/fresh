@@ -33,7 +33,7 @@ use crate::editor::Editor;
 
 #[path = "layout_write.rs"]
 mod layout_write;
-pub use layout_write::{Change, change, place, rewrite, without};
+pub use layout_write::{Change, change, place, reshape, rewrite, without};
 
 /// The property carrying a node's `className`.
 ///

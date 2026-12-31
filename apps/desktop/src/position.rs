@@ -69,6 +69,77 @@ pub(crate) fn solved_size(editor: &client::Editor, node: crdt::NodeId) -> Option
     Some((own.w, own.h))
 }
 
+/// Where a node's box sits inside its parent, all in canvas units: offsets
+/// from each edge plus both sizes. What the constraint choices measure from.
+fn box_in_parent(editor: &client::Editor, node: crdt::NodeId) -> Option<BoxInParent> {
+    let theme = crate::document::theme(editor);
+    let library = client::component::library(editor);
+    let page = page_of(editor, node)?;
+    let rects = client::layout::solve_with(
+        editor,
+        page,
+        client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
+        doc::Active::light(),
+        &library,
+        &theme,
+    );
+    let own = *rects.iter().find(|r| r.node == node)?;
+    let (parent, _) = editor.document().placement(node)?;
+    let parent_rect = rects.iter().find(|r| r.node == parent)?;
+    Some(BoxInParent {
+        left: own.x - parent_rect.x,
+        top: own.y - parent_rect.y,
+        right: (parent_rect.x + parent_rect.w) - (own.x + own.w),
+        bottom: (parent_rect.y + parent_rect.h) - (own.y + own.h),
+    })
+}
+
+struct BoxInParent {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+/// The words the two constraint menus show, read from the classes alone:
+/// which insets are set, and whether a margin is doing the centring.
+pub(crate) fn constraint_words(
+    editor: &client::Editor,
+    node: crdt::NodeId,
+) -> (&'static str, &'static str) {
+    let theme = crate::document::theme(editor);
+    let library = client::component::library(editor);
+    let layout = client::layout::layout_of_with(
+        editor,
+        node,
+        client::layout::parent_axis(editor, node, &theme),
+        doc::Active::light(),
+        &library,
+        &theme,
+    );
+    let classes = client::component::classes(editor, node, &library, &theme);
+    let has = |token: &str| classes.split_whitespace().any(|t| t == token);
+    let horizontal = if has("mx-auto") {
+        "Centre"
+    } else {
+        match (layout.inset[3].is_some(), layout.inset[1].is_some()) {
+            (true, true) => "Left and right",
+            (false, true) => "Right",
+            _ => "Left",
+        }
+    };
+    let vertical = if has("my-auto") {
+        "Centre"
+    } else {
+        match (layout.inset[0].is_some(), layout.inset[2].is_some()) {
+            (true, true) => "Top and bottom",
+            (false, true) => "Bottom",
+            _ => "Top",
+        }
+    };
+    (horizontal, vertical)
+}
+
 /// Read the block. Solves the node's page when the flow position is needed;
 /// the canvas solves the same page every frame, so this is a second read of
 /// a warm path, not a new cost class.
@@ -90,10 +161,18 @@ pub(crate) fn info(editor: &client::Editor, node: crdt::NodeId) -> Info {
         .any(|token| token == "overflow-hidden");
 
     if layout.absolute {
-        let show = |v: Option<f32>| v.map_or_else(|| "Auto".to_owned(), |px| format!("{px}"));
+        // An explicit inset is exact; a side anchored elsewhere (right-,
+        // centred) still has a position, and the solve knows it. "Auto"
+        // survives only when even the solve cannot place the node.
+        let solved = offset_in_parent(editor, node);
+        let show = |inset: Option<f32>, solved: Option<f32>| {
+            inset
+                .or(solved)
+                .map_or_else(|| "Auto".to_owned(), |px| format!("{}", px.round()))
+        };
         return Info {
-            x: show(layout.inset[3]),
-            y: show(layout.inset[0]),
+            x: show(layout.inset[3], solved.map(|(x, _)| x)),
+            y: show(layout.inset[0], solved.map(|(_, y)| y)),
             editable: true,
             absolute: true,
             clipped,
@@ -210,6 +289,52 @@ impl State {
         );
         self.set_class(node, value);
         true
+    }
+
+    /// One pick from a constraint menu (D-29b): re-anchor an absolute node
+    /// to an edge, both edges, or the centre, keeping it exactly where it
+    /// is. Every choice is one class write, so one undo step.
+    pub(crate) fn choose_constraint(&mut self, horizontal: bool, choice: &str) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let Some(own) = box_in_parent(&self.doc.editor, node) else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let u = |stem: &str, px: f32| doc::layout::spacing_utility(stem, px.round(), &theme);
+        let (drop, apply): (&[&str], Vec<String>) = if horizontal {
+            match choice {
+                "start" => (&["right-", "inset-x-", "mx-"], vec![u("left", own.left)]),
+                "end" => (&["left-", "inset-x-", "mx-"], vec![u("right", own.right)]),
+                "both" => (
+                    &["inset-x-", "mx-"],
+                    vec![u("left", own.left), u("right", own.right)],
+                ),
+                "center" => (
+                    &["left-", "right-", "inset-x-"],
+                    vec!["inset-x-0".to_owned(), "mx-auto".to_owned()],
+                ),
+                _ => return,
+            }
+        } else {
+            match choice {
+                "start" => (&["bottom-", "inset-y-", "my-"], vec![u("top", own.top)]),
+                "end" => (&["top-", "inset-y-", "my-"], vec![u("bottom", own.bottom)]),
+                "both" => (
+                    &["inset-y-", "my-"],
+                    vec![u("top", own.top), u("bottom", own.bottom)],
+                ),
+                "center" => (
+                    &["top-", "bottom-", "inset-y-"],
+                    vec!["inset-y-0".to_owned(), "my-auto".to_owned()],
+                ),
+                _ => return,
+            }
+        };
+        let utilities: Vec<&str> = apply.iter().map(String::as_str).collect();
+        let value = client::layout::reshape(&self.doc.editor, node, drop, &utilities, &theme);
+        self.set_class(node, value);
     }
 
     /// D-29's Clip content toggle: `overflow-hidden`, or its clean absence.
@@ -372,6 +497,66 @@ mod tests {
             "left moved by the travel: {x}"
         );
         assert!((y - by - 25.0).abs() <= 1.0, "top moved by the travel: {y}");
+    }
+
+    /// D-29b's constraint picks: each re-anchors without moving the box,
+    /// and each is one class write.
+    #[test]
+    fn constraint_picks_reanchor_without_moving() {
+        let mut s = crate::State::default();
+        crate::scenes::scene_live(&mut s);
+        let page = s.active_page().expect("a page");
+        let frame = s.doc.editor.children(page)[0];
+        let child = *s.doc.editor.children(frame).last().expect("children");
+        s.doc.editor.selection_mut().select(child);
+        s.toggle_absolute();
+
+        let before = super::info(&s.doc.editor, child);
+        let class_of = |s: &crate::State| {
+            s.doc
+                .editor
+                .document()
+                .get(child, client::layout::CLASS)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert_eq!(super::constraint_words(&s.doc.editor, child).0, "Left");
+
+        s.choose_constraint(true, "end");
+        let class = class_of(&s);
+        assert!(
+            class.contains("right-") && !class.contains("left-"),
+            "Right re-anchors and drops the left: {class}",
+        );
+        assert_eq!(super::constraint_words(&s.doc.editor, child).0, "Right");
+        let after = super::info(&s.doc.editor, child);
+        assert_eq!(after.x, before.x, "the box did not move");
+
+        s.choose_constraint(true, "both");
+        let class = class_of(&s);
+        assert!(
+            class.contains("left-") && class.contains("right-"),
+            "{class}"
+        );
+        assert_eq!(
+            super::constraint_words(&s.doc.editor, child).0,
+            "Left and right",
+        );
+
+        s.choose_constraint(true, "center");
+        let class = class_of(&s);
+        assert!(
+            class.contains("mx-auto") && class.contains("inset-x-0"),
+            "Centre is the margin, not a frozen offset: {class}",
+        );
+        assert_eq!(super::constraint_words(&s.doc.editor, child).0, "Centre");
+
+        s.choose_constraint(false, "end");
+        let class = class_of(&s);
+        assert!(
+            class.contains("bottom-") && !class.contains("top-"),
+            "{class}",
+        );
     }
 
     /// Clip is a toggle over one class, and off means absent.
