@@ -118,6 +118,38 @@ pub(crate) fn blend_of(
     }
 }
 
+/// A node's image fill as the GPU struct, resolved like its fill.
+///
+/// The map between `client::image` and `canvas::images` lives here for the
+/// same reason [`blend_of`]'s does: `client` may not depend on `canvas` and
+/// `canvas` knows no documents, so the flatten is where the two meet. The
+/// key is [`canvas::ImageKey::of`] the asset name, which is exactly what
+/// `Renderer::upload_image` hashes on the other side of the seam.
+#[must_use]
+pub(crate) fn image_of(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &doc::Theme,
+    opacity: f32,
+) -> Option<canvas::ImageFill> {
+    let fill = client::image::fill_with(editor, node, active, library, theme)?;
+    Some(canvas::ImageFill {
+        key: canvas::ImageKey::of(&fill.asset),
+        fit: match fill.fit {
+            client::image::Fit::Fill => canvas::Fit::Fill,
+            client::image::Fit::Contain => canvas::Fit::Contain,
+            client::image::Fit::Cover => canvas::Fit::Cover,
+            client::image::Fit::None => canvas::Fit::None,
+            client::image::Fit::ScaleDown => canvas::Fit::ScaleDown,
+        },
+        position: fill.position,
+        tile: fill.tile,
+        opacity,
+    })
+}
+
 /// The overlap of two `[x0, y0, x1, y1]` rectangles. May come out empty
 /// (max <= min), which callers treat as "clipped away" rather than drawing.
 fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
@@ -250,6 +282,21 @@ pub(crate) fn scene(
             rect.h,
             alpha,
         );
+        // The node's image fill (0045's `bg-[url(assets/<name>)]`), resolved
+        // like its gradient and carrying the same composed opacity for the
+        // same reason. The flatten passes the asset's *key* only: the byte
+        // upload rides the `HasView` image-asset seam in `canvas_host`, and
+        // until those bytes arrive the renderer draws this node's plain
+        // fill, which is the documented loading state.
+        let image = image_of(editor, rect.node, rect.active, &library, &theme, alpha);
+        // The node's own flips (`-scale-x-100` / `-scale-y-100`), per node:
+        // a flip mirrors this node's content about its own centre and is
+        // not composed down the tree the way rotation is.
+        let flip = {
+            let (x, y) =
+                client::image::flips_with(editor, rect.node, rect.active, &library, &theme);
+            [x, y]
+        };
         // The node's own `mix-blend-*`, resolved like its fill. Deliberately
         // not inherited: CSS blends an element against what is beneath it,
         // and its children blend for themselves.
@@ -285,7 +332,10 @@ pub(crate) fn scene(
             ],
             radii,
             angle: spin.angle,
-            fill: if gradient.is_some() {
+            // A gradient or image node's fill word stays unfaded: it is the
+            // layer under the background-image, and the composite fades once
+            // by the record's opacity word, in the shader.
+            fill: if gradient.is_some() || image.is_some() {
                 fill
             } else {
                 [fill[0], fill[1], fill[2], fill[3] * alpha]
@@ -346,8 +396,8 @@ pub(crate) fn scene(
             // it crosses to the GPU unhalved; the editor's chrome below
             // never blurs.
             blur: client::blur::layer_with(editor, rect.node, rect.active, &library, &theme),
-            image: None,
-            flip: [false; 2],
+            image,
+            flip,
             backdrop_blur: client::blur::backdrop_with(
                 editor,
                 rect.node,

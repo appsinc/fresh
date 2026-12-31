@@ -599,3 +599,69 @@ fn the_selection_ring_stays_solid_on_a_dashed_node() {
     assert_eq!(drawn.border_widths, [2.0; 4], "the ring's width");
     assert_eq!(drawn.stroke_style, canvas::StrokeStyle::Solid);
 }
+
+/// The image-fill classes reach the scene as one `ImageFill`: the asset
+/// name hashed to the renderer's key, the fit and position resolved, the
+/// tile flag, and the composed group opacity riding the record the way a
+/// gradient's does. Resolution has its own tests in `crates/client`; this
+/// proves the flatten carries it into the GPU model.
+#[test]
+fn image_fill_classes_reach_the_scene() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(
+        &mut s,
+        frame,
+        "w-[40px] h-[40px] bg-[url(assets/logo.png)] object-cover \
+         object-top-right bg-repeat opacity-50",
+    );
+
+    let scene = scene_of(&mut s);
+    let drawn = node_of(&scene, &s, node).expect("drawn");
+    let image = drawn.image.expect("an image fill");
+    assert_eq!(image.key, canvas::ImageKey::of("logo.png"));
+    assert_eq!(image.fit, canvas::Fit::Cover);
+    assert_eq!(image.position, [1.0, 0.0]);
+    assert!(image.tile);
+    assert!(
+        (image.opacity - 0.5).abs() < 1e-5,
+        "the composed group opacity rides the record: {}",
+        image.opacity,
+    );
+
+    // The draw list carries the ref the renderer resolves at upload.
+    let list = scene.draw_list();
+    assert!(
+        list.images
+            .iter()
+            .any(|r| r.key == canvas::ImageKey::of("logo.png")),
+        "the draw list names the key",
+    );
+
+    // A plain node carries none, and no ref.
+    let plain = add(&mut s, frame, "w-[40px] h-[40px] bg-ink");
+    let scene = scene_of(&mut s);
+    let drawn = node_of(&scene, &s, plain).expect("drawn");
+    assert_eq!(drawn.image, None);
+}
+
+/// The flip classes reach the scene as the two booleans, per axis, in both
+/// serialisations the subset accepts.
+#[test]
+fn flip_classes_reach_the_scene() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let x = add(&mut s, frame, "w-[40px] h-[40px] -scale-x-100");
+    let y = add(&mut s, frame, "w-[40px] h-[40px] scale-y-[-1]");
+    let plain = add(&mut s, frame, "w-[40px] h-[40px]");
+
+    let scene = scene_of(&mut s);
+    assert_eq!(node_of(&scene, &s, x).expect("drawn").flip, [true, false]);
+    assert_eq!(node_of(&scene, &s, y).expect("drawn").flip, [false, true]);
+    assert_eq!(
+        node_of(&scene, &s, plain).expect("drawn").flip,
+        [false, false]
+    );
+}
