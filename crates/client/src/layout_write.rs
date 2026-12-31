@@ -138,6 +138,34 @@ pub enum Change {
 /// commands" worth having.
 #[must_use]
 pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> crate::Command {
+    set(node, class_for(editor, node, change, theme))
+}
+
+/// The same change on every node of a selection, as **one undo step**.
+///
+/// Each node gets its own value through the same [`class_for`] lowering the
+/// single-node path takes, because the merge is into each node's own class
+/// list: a shared gap write must not also level two different paddings.
+#[must_use]
+pub fn change_all(
+    editor: &Editor,
+    nodes: &[NodeId],
+    change: Change,
+    theme: &Theme,
+) -> crate::Command {
+    crate::Command::SetMany {
+        sets: nodes
+            .iter()
+            .map(|node| (*node, CLASS.into(), class_for(editor, *node, change, theme)))
+            .collect(),
+    }
+}
+
+/// The class string `change` produces for `node`: the one lowering behind
+/// both [`change`] and [`change_all`], so a single-node write and a batch
+/// cannot come to serialise differently.
+#[must_use]
+pub fn class_for(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> String {
     // Edits are authored against the **base** layout, not the resolved one: a
     // designer changing the gap while previewing dark mode is editing the gap,
     // not creating a `dark:` override. Authoring a variant is the variant
@@ -150,16 +178,13 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
     let wraps: &[&str] = &["flex-wrap", "flex-nowrap", "flex-wrap-reverse"];
     match change {
         Change::Direction(axis) => {
-            return set(node, reshape(editor, node, wraps, &[axis.utility()], theme));
+            return reshape(editor, node, wraps, &[axis.utility()], theme);
         }
         Change::Wrap(Wrap::None) => {
-            return set(node, reshape(editor, node, wraps, &[], theme));
+            return reshape(editor, node, wraps, &[], theme);
         }
         Change::Wrap(wrap) => {
-            return set(
-                node,
-                reshape(editor, node, &[], &["flex-row", wrap.utility()], theme),
-            );
+            return reshape(editor, node, &[], &["flex-row", wrap.utility()], theme);
         }
         Change::Limit { dim, max, px } => {
             let stem = match (dim, max) {
@@ -172,21 +197,18 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
             return match px {
                 Some(px) => {
                     let utility = doc::layout::spacing_utility(stem, px, theme);
-                    set(node, rewrite(editor, node, &[utility.as_str()], theme))
+                    rewrite(editor, node, &[utility.as_str()], theme)
                 }
-                None => set(node, reshape(editor, node, &[family.as_str()], &[], theme)),
+                None => reshape(editor, node, &[family.as_str()], &[], theme),
             };
         }
         Change::Anchor(align, justify) => {
-            return set(
+            return reshape(
+                editor,
                 node,
-                reshape(
-                    editor,
-                    node,
-                    &[],
-                    &[align.utility(), justify.utility()],
-                    theme,
-                ),
+                &[],
+                &[align.utility(), justify.utility()],
+                theme,
             );
         }
         Change::AlignSelf(align) => {
@@ -203,7 +225,7 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
                 }
                 None => reshape(editor, node, &["self-"], &[], theme),
             };
-            return set(node, value);
+            return value;
         }
         Change::Order(order) => {
             let value = match order {
@@ -213,7 +235,7 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
                 }
                 None => reshape(editor, node, &["order-"], &[], theme),
             };
-            return set(node, value);
+            return value;
         }
         Change::Radius(px) => {
             // The uniform write also retires every per-corner and per-side
@@ -230,10 +252,7 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
             ];
             let utility =
                 doc::layout::radius_utility(px, theme).unwrap_or_else(|| "rounded-none".into());
-            return set(
-                node,
-                reshape(editor, node, corners, &[utility.as_str()], theme),
-            );
+            return reshape(editor, node, corners, &[utility.as_str()], theme);
         }
         Change::StrokeSide(side, px) => {
             let stem = match side {
@@ -248,7 +267,7 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
             } else {
                 alloc::format!("{stem}-[{px}px]")
             };
-            return set(node, rewrite(editor, node, &[utility.as_str()], theme));
+            return rewrite(editor, node, &[utility.as_str()], theme);
         }
         Change::StrokeWidth(px) => {
             // The uniform write retires the per-side refinements, the same
@@ -259,15 +278,12 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
             } else {
                 alloc::format!("border-[{px}px]")
             };
-            return set(
+            return reshape(
+                editor,
                 node,
-                reshape(
-                    editor,
-                    node,
-                    &["border-t-", "border-r-", "border-b-", "border-l-"],
-                    &[utility.as_str()],
-                    theme,
-                ),
+                &["border-t-", "border-r-", "border-b-", "border-l-"],
+                &[utility.as_str()],
+                theme,
             );
         }
         Change::Corner(corner, px) => {
@@ -282,19 +298,19 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
                 || alloc::format!("{stem}-[0px]"),
                 |uniform| uniform.replacen("rounded-", &alloc::format!("{stem}-"), 1),
             );
-            return set(node, rewrite(editor, node, &[utility.as_str()], theme));
+            return rewrite(editor, node, &[utility.as_str()], theme);
         }
         Change::Leading(px) => {
-            return set(node, length_write(editor, node, "leading", px, theme));
+            return length_write(editor, node, "leading", px, theme);
         }
         Change::Tracking(px) => {
             // Zero is CSS `normal`, which is the absence of the class.
             let px = px.filter(|px| px.abs() >= 0.005);
-            return set(node, length_write(editor, node, "tracking", px, theme));
+            return length_write(editor, node, "tracking", px, theme);
         }
         Change::Indent(px) => {
             let px = px.filter(|px| *px > 0.0);
-            return set(node, length_write(editor, node, "indent", px, theme));
+            return length_write(editor, node, "indent", px, theme);
         }
         _ => {}
     }
@@ -319,15 +335,12 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
             // A uniform write also retires any per-side values: p-6 after a
             // pl-2 must mean all four sides, not three.
             let utility = doc::layout::spacing_utility("p", px, theme);
-            return set(
+            return reshape(
+                editor,
                 node,
-                reshape(
-                    editor,
-                    node,
-                    &["pt-", "pr-", "pb-", "pl-", "px-", "py-"],
-                    &[utility.as_str()],
-                    theme,
-                ),
+                &["pt-", "pr-", "pb-", "pl-", "px-", "py-"],
+                &[utility.as_str()],
+                theme,
             );
         }
         Change::PaddingSide(side, px) => doc::layout::spacing_utility(side.stem(), px, theme),
@@ -344,7 +357,7 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
         Change::InsetX(px) => doc::layout::spacing_utility("left", px, theme),
         Change::InsetY(px) => doc::layout::spacing_utility("top", px, theme),
     };
-    set(node, rewrite(editor, node, &[utility.as_str()], theme))
+    rewrite(editor, node, &[utility.as_str()], theme)
 }
 
 /// A typography length write: an arbitrary pixel value on `stem`, or the
