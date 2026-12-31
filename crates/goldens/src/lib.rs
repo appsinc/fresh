@@ -20,4 +20,5 @@ pub mod chrome;
 pub mod image;
 pub mod offscreen;
 pub mod scene;
+pub mod test_image;
 pub mod typo;

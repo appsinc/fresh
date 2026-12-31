@@ -143,6 +143,61 @@ pub struct Drop {
     pub alpha: f32,
 }
 
+/// An image fill, in the terms both renderers understand. The pixels are
+/// always [`crate::test_image`]'s ramp: the canvas samples the uploaded
+/// copy, the twin a data URI of the same bytes, so what the diff compares
+/// is the fit, position, tile and flip arithmetic rather than a codec.
+#[derive(Clone, Copy, Debug)]
+pub struct Img {
+    pub fit: canvas::Fit,
+    /// CSS `background-position` fractions, the same pair the canvas takes.
+    pub position: [f32; 2],
+    pub tile: bool,
+}
+
+impl Img {
+    #[must_use]
+    pub const fn fitted(fit: canvas::Fit) -> Self {
+        Self {
+            fit,
+            position: [0.5, 0.5],
+            tile: false,
+        }
+    }
+
+    /// Position the image at these fractions.
+    #[must_use]
+    pub const fn at(mut self, x: f32, y: f32) -> Self {
+        self.position = [x, y];
+        self
+    }
+
+    /// Tile the scaled image across the box.
+    #[must_use]
+    pub const fn tiled(mut self) -> Self {
+        self.tile = true;
+        self
+    }
+
+    /// The CSS `background-size` this fit means. `scale-down` has no
+    /// background keyword, so the twin computes it the way the shader does:
+    /// natural when it fits the box, contain when it does not.
+    #[must_use]
+    pub fn css_size(&self, w: f32, h: f32) -> &'static str {
+        match self.fit {
+            canvas::Fit::Fill => "100% 100%",
+            canvas::Fit::Contain => "contain",
+            canvas::Fit::Cover => "cover",
+            canvas::Fit::None => "auto",
+            canvas::Fit::ScaleDown => {
+                let fits =
+                    crate::test_image::WIDTH as f32 <= w && crate::test_image::HEIGHT as f32 <= h;
+                if fits { "auto" } else { "contain" }
+            }
+        }
+    }
+}
+
 /// One rectangle, in the terms both renderers understand.
 #[derive(Clone, Copy, Debug)]
 pub struct Rect {
@@ -163,6 +218,13 @@ pub struct Rect {
     /// A gradient layered over the fill, CSS background-image over
     /// background-color.
     pub gradient: Option<Gradient>,
+    /// An image layered over the fill, the other thing a background-image
+    /// can be. The cases never set both; the scene gives the image
+    /// precedence the way the canvas does.
+    pub image: Option<Img>,
+    /// Mirror the content about its own centre, x then y: the twin writes
+    /// `scaleX(-1)` / `scaleY(-1)`.
+    pub flip: [bool; 2],
     pub border_widths: [f32; 4],
     pub border: u32,
     /// How the border's line is drawn; the twin writes the same keyword.
@@ -196,6 +258,8 @@ impl Rect {
             fill,
             fill_alpha: 1.0,
             gradient: None,
+            image: None,
+            flip: [false; 2],
             border_widths: [0.0; 4],
             border: 0,
             border_style: canvas::StrokeStyle::Solid,
@@ -240,6 +304,20 @@ impl Rect {
     #[must_use]
     pub const fn with_gradient(mut self, gradient: Gradient) -> Self {
         self.gradient = Some(gradient);
+        self
+    }
+
+    /// An image over the fill. The twin layers it as background-image.
+    #[must_use]
+    pub const fn with_image(mut self, image: Img) -> Self {
+        self.image = Some(image);
+        self
+    }
+
+    /// Mirror about the centre: x axis, y axis, or both.
+    #[must_use]
+    pub const fn flipped(mut self, x: bool, y: bool) -> Self {
+        self.flip = [x, y];
         self
     }
 
@@ -347,6 +425,13 @@ impl Case {
         if self.name.starts_with("blur-") { 8 } else { 2 }
     }
 
+    /// Whether any rect carries an image fill, so the harness knows to
+    /// upload [`crate::test_image`] before rendering.
+    #[must_use]
+    pub fn has_images(&self) -> bool {
+        self.rects.iter().any(|r| r.image.is_some())
+    }
+
     /// The canvas scene for this case.
     #[must_use]
     pub fn scene(&self) -> Scene {
@@ -374,6 +459,14 @@ impl Case {
                 fill: rgba_with(r.fill, r.fill_alpha),
                 blur: r.blur,
                 backdrop_blur: r.backdrop_blur,
+                image: r.image.map(|img| canvas::ImageFill {
+                    key: canvas::ImageKey::of(crate::test_image::NAME),
+                    fit: img.fit,
+                    position: img.position,
+                    tile: img.tile,
+                    opacity: 1.0,
+                }),
+                flip: r.flip,
                 gradient: r.gradient.map(|g| g.paint()),
                 border_widths: r.border_widths,
                 border: srgb_to_rgba(r.border),
@@ -422,10 +515,24 @@ impl Case {
             };
             // CSS rotates about the border box's centre by default, which is
             // exactly the pivot the canvas uses, so the two stay one case.
-            let transform = if r.angle == 0.0 {
+            // Flips write after the rotation: a CSS transform list applies
+            // right to left, so `rotate(a) scaleX(-1)` mirrors first and
+            // turns second, the same order the shader composes (its flip is
+            // in the unrotated local frame).
+            let mut turns = Vec::new();
+            if r.angle != 0.0 {
+                turns.push(format!("rotate({}deg)", r.angle));
+            }
+            if r.flip[0] {
+                turns.push("scaleX(-1)".to_owned());
+            }
+            if r.flip[1] {
+                turns.push("scaleY(-1)".to_owned());
+            }
+            let transform = if turns.is_empty() {
                 String::new()
             } else {
-                format!("transform:rotate({}deg);", r.angle)
+                format!("transform:{};", turns.join(" "))
             };
             // mix-blend-mode only where it is not the default, so every
             // other case's HTML stays byte-identical to what it was.
@@ -433,19 +540,32 @@ impl Case {
                 Blend::Normal => String::new(),
                 other => format!("mix-blend-mode:{};", css_blend(other)),
             };
-            // The background: the solid colour, with a gradient image layered
-            // over it and the layer blend between them when the rect has
-            // one, which is exactly the structure the shader composites.
-            let background = match r.gradient {
-                None if r.fill_alpha < 1.0 => format!(
+            // The background: the solid colour, with a gradient or image
+            // layered over it when the rect has one, which is exactly the
+            // structure the shader composites. The image's size, position
+            // and repeat are the properties whose arithmetic the shader
+            // reimplements, so the twin states all three explicitly.
+            let background = match (r.image, r.gradient) {
+                (Some(img), _) => format!(
+                    "background-color:{};background-image:url({});\
+                     background-size:{};background-position:{}% {}%;\
+                     background-repeat:{};",
+                    hex(r.fill),
+                    crate::test_image::data_uri(),
+                    img.css_size(r.w, r.h),
+                    img.position[0] * 100.0,
+                    img.position[1] * 100.0,
+                    if img.tile { "repeat" } else { "no-repeat" },
+                ),
+                (None, None) if r.fill_alpha < 1.0 => format!(
                     "background:rgba({}, {}, {}, {});",
                     (r.fill >> 16) & 0xFF,
                     (r.fill >> 8) & 0xFF,
                     r.fill & 0xFF,
                     r.fill_alpha,
                 ),
-                None => format!("background:{};", hex(r.fill)),
-                Some(g) => format!(
+                (None, None) => format!("background:{};", hex(r.fill)),
+                (None, Some(g)) => format!(
                     "background-color:{};background-image:{};background-blend-mode:{};",
                     hex(r.fill),
                     g.css(),

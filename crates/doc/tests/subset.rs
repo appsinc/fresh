@@ -602,6 +602,40 @@ fn an_asset_url_is_the_only_url() {
     ));
 }
 
+/// 0045's image fill controls: the five object-fit keywords, the nine
+/// object-position keywords in Tailwind v4's spellings (corners vertical
+/// first: `object-top-left`, never v3's `object-left-top`), and the two
+/// repeat keywords.
+#[test]
+fn image_fit_position_and_repeat_keywords_parse() {
+    for ok in [
+        "object-contain",
+        "object-cover",
+        "object-fill",
+        "object-none",
+        "object-scale-down",
+        "object-top",
+        "object-right",
+        "object-bottom",
+        "object-left",
+        "object-center",
+        "object-top-left",
+        "object-top-right",
+        "object-bottom-left",
+        "object-bottom-right",
+        "bg-repeat",
+        "bg-no-repeat",
+    ] {
+        let (classes, report) = parse(ok);
+        assert!(report.rejects().is_empty(), "{ok}: {:?}", report.rejects());
+        assert_eq!(classes.accepted().len(), 1, "{ok}");
+    }
+    assert!(matches!(
+        rejected("object-left-top"),
+        Reject::BadValue { .. }
+    ));
+}
+
 /// 0045's text lists: style and position are separate conflict groups, so a
 /// style write replaces the standing style and leaves the position alone.
 #[test]

@@ -15,7 +15,7 @@
 
 use canvas::Blend;
 use goldens::image::{Image, compare};
-use goldens::{chrome, offscreen, scene};
+use goldens::{chrome, offscreen, scene, test_image};
 
 /// How far one channel may drift between our renderer and Chrome.
 ///
@@ -51,16 +51,29 @@ fn the_canvas_paints_what_a_browser_paints() {
     );
     let gpu = offscreen::gpu().expect("a GPU");
 
+    // The one test image every image case shares, uploaded only where a
+    // case asks: the un-uploaded state is itself a case below
+    // (`an_image_before_its_bytes_draws_the_plain_fill`).
+    let ramp = test_image::test_image();
+    let uploads = [canvas::ImageUpload {
+        key: test_image::NAME,
+        width: ramp.width,
+        height: ramp.height,
+        pixels: &ramp.pixels,
+    }];
+
     let mut failures = Vec::new();
     for case in scene::cases() {
         let dir = artifact_dir(case.name);
 
-        let ours = offscreen::render(
+        let ours = offscreen::render_full(
             &gpu,
             &case.scene(),
             case.width,
             case.height,
             scene::srgb_to_rgba(case.background),
+            None,
+            if case.has_images() { &uploads[..] } else { &[] },
         )
         .unwrap_or_else(|e| panic!("rendering {}: {e}", case.name));
 
@@ -556,4 +569,117 @@ fn a_half_opacity_multiply_keeps_the_backdrop_underneath() {
              got #{r:02X}{g:02X}{b:02X}",
         );
     }
+}
+
+/// **The negative control for the flip goldens.** The pixel diff passes if
+/// both sides flip, and it would also pass if both sides ignored the flip:
+/// the twin's transform dropped and an instance word never read would agree
+/// on an unmirrored image. This asserts our render actually mirrored, by
+/// the corner markers: each flipped rect's top-left block must be the
+/// marker that started in the mirrored corner.
+#[test]
+fn the_flips_actually_mirrored() {
+    let gpu = offscreen::gpu().expect("a GPU");
+    let case = scene::cases()
+        .into_iter()
+        .find(|c| c.name == "image-flip")
+        .expect("the image-flip case");
+    let ramp = test_image::test_image();
+    let uploads = [canvas::ImageUpload {
+        key: test_image::NAME,
+        width: ramp.width,
+        height: ramp.height,
+        pixels: &ramp.pixels,
+    }];
+    let image = offscreen::render_full(
+        &gpu,
+        &case.scene(),
+        case.width,
+        case.height,
+        scene::srgb_to_rgba(case.background),
+        None,
+        &uploads,
+    )
+    .expect("render");
+
+    // Six texels into each rect: inside the 13x14 pixel block that the
+    // fill fit scales the 12x12 corner marker to.
+    let probe = |rect: &scene::Rect| image.at(rect.x as u32 + 6, rect.y as u32 + 6);
+
+    // Flip x: the white top-right marker arrives at the top left.
+    let [r, g, b, _] = probe(&case.rects[0]);
+    assert!(
+        r > 0xC0 && g > 0xC0 && b > 0xC0,
+        "flip-x puts white at the top left; got #{r:02X}{g:02X}{b:02X}",
+    );
+    // Flip y: the black bottom-left marker arrives at the top left.
+    let [r, g, b, _] = probe(&case.rects[1]);
+    assert!(
+        r < 0x30 && g < 0x30 && b < 0x30,
+        "flip-y puts black at the top left; got #{r:02X}{g:02X}{b:02X}",
+    );
+    // Both: the yellow bottom-right marker arrives at the top left.
+    let [r, g, b, _] = probe(&case.rects[2]);
+    assert!(
+        r > 0xC0 && g > 0xC0 && b < 0x40,
+        "flip-xy puts yellow at the top left; got #{r:02X}{g:02X}{b:02X}",
+    );
+}
+
+/// **The loading state, pinned.** An image fill whose bytes have not been
+/// uploaded draws the node's plain fill: documented on `canvas::ImageFill`,
+/// asserted here so a regression cannot quietly turn it into a hole or a
+/// stale sample. The same scene with the bytes draws the ramp, which is the
+/// control that the first half measured what it meant to.
+#[test]
+fn an_image_before_its_bytes_draws_the_plain_fill() {
+    let gpu = offscreen::gpu().expect("a GPU");
+    let case = scene::cases()
+        .into_iter()
+        .find(|c| c.name == "image-none")
+        .expect("the image-none case");
+    let rect = case.rects[0];
+    let (cx, cy) = (
+        (rect.x + rect.w / 2.0) as u32,
+        (rect.y + rect.h / 2.0) as u32,
+    );
+
+    let without = offscreen::render(
+        &gpu,
+        &case.scene(),
+        case.width,
+        case.height,
+        scene::srgb_to_rgba(case.background),
+    )
+    .expect("render");
+    let [r, g, b, _] = without.at(cx, cy);
+    assert_eq!(
+        [r, g, b],
+        [0x17, 0xC9, 0x64],
+        "before the bytes arrive, the fill shows, exactly",
+    );
+
+    let ramp = test_image::test_image();
+    let uploads = [canvas::ImageUpload {
+        key: test_image::NAME,
+        width: ramp.width,
+        height: ramp.height,
+        pixels: &ramp.pixels,
+    }];
+    let with = offscreen::render_full(
+        &gpu,
+        &case.scene(),
+        case.width,
+        case.height,
+        scene::srgb_to_rgba(case.background),
+        None,
+        &uploads,
+    )
+    .expect("render");
+    let [r, g, b, _] = with.at(cx, cy);
+    assert_ne!(
+        [r, g, b],
+        [0x17, 0xC9, 0x64],
+        "with the bytes, the centre is the ramp, not the fill",
+    );
 }

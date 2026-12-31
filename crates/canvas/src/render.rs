@@ -15,10 +15,14 @@ use rune_paint::Instance;
 
 use crate::blur::BlurJob;
 use crate::blur_pass::BlurPhase;
+use crate::images::{ImageStore, Upload};
 use crate::scene::{Blend, DrawList, PaintRec, Run};
 use crate::view::{Placement, View, ViewUniform};
 
-const SHADER: &str = include_str!("canvas.wgsl");
+/// The canvas shader, with the image-fill half appended: WGSL module-scope
+/// declarations are order-independent, so `shade` in the first file can call
+/// `image_at` from the second, and the split keeps both under the line cap.
+const SHADER: &str = concat!(include_str!("canvas.wgsl"), include_str!("image_fill.wgsl"));
 
 /// How many instances a fresh buffer holds before it has to grow.
 const INITIAL_CAPACITY: u64 = 4096;
@@ -64,6 +68,14 @@ pub struct Renderer {
     /// a rebind would draw stale paint.
     atlas_view: gpu::TextureView,
     sampler: gpu::Sampler,
+    /// The decoded images and where each sits in the image atlas.
+    /// `images.rs` owns the packing; this type owns the texture below.
+    images: ImageStore,
+    image_texture: gpu::Texture,
+    image_view: gpu::TextureView,
+    /// Scratch for patching image rows into a draw list's paint records
+    /// without mutating the caller's list. Reused across uploads.
+    paint_scratch: Vec<PaintRec>,
     capacity: u64,
     count: u32,
     /// The blend runs partitioning the uploaded instances, uploaded with them
@@ -144,6 +156,19 @@ impl Renderer {
                         min_binding_size: None,
                     },
                 },
+                // The image atlas, bound whether or not the scene has image
+                // fills, for the same reason the glyph atlas above is: a
+                // pipeline's bind group layout is fixed.
+                gpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: gpu::ShaderStages::FRAGMENT,
+                    count: None,
+                    ty: gpu::BindingType::Texture {
+                        sample_type: gpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: gpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                },
             ],
         });
         let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
@@ -185,6 +210,8 @@ impl Renderer {
         });
         let instances = Self::instance_buffer(device, INITIAL_CAPACITY);
         let paint = Self::paint_buffer(device, INITIAL_CAPACITY);
+        let images = ImageStore::new();
+        let (image_texture, image_view) = crate::images::texture(device, images.side());
         let bind = Self::bind_group(
             device,
             &bind_layout,
@@ -192,6 +219,7 @@ impl Renderer {
             &atlas_view,
             &sampler,
             &paint,
+            &image_view,
         );
         Self {
             module,
@@ -206,6 +234,10 @@ impl Renderer {
             paint,
             atlas_view,
             sampler,
+            images,
+            image_texture,
+            image_view,
+            paint_scratch: Vec::new(),
             capacity: INITIAL_CAPACITY,
             count: 0,
             runs: Vec::new(),
@@ -240,6 +272,7 @@ impl Renderer {
         atlas_view: &gpu::TextureView,
         sampler: &gpu::Sampler,
         paint: &gpu::Buffer,
+        image_view: &gpu::TextureView,
     ) -> gpu::BindGroup {
         device.create_bind_group(&gpu::BindGroupDescriptor {
             label: Some("canvas view"),
@@ -260,6 +293,10 @@ impl Renderer {
                 gpu::BindGroupEntry {
                     binding: 3,
                     resource: paint.as_entire_binding(),
+                },
+                gpu::BindGroupEntry {
+                    binding: 4,
+                    resource: gpu::BindingResource::TextureView(image_view),
                 },
             ],
         })
@@ -298,12 +335,34 @@ impl Renderer {
                 &self.atlas_view,
                 &self.sampler,
                 &self.paint,
+                &self.image_view,
             );
             self.capacity = capacity;
         }
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&list.instances));
-        if !list.paint.is_empty() {
-            queue.write_buffer(&self.paint, 0, bytemuck::cast_slice(&list.paint));
+        // The image rows resolve here, because only the renderer knows
+        // where (and whether) each key's bytes landed in the atlas: rows 2
+        // (atlas rect) and 4 (natural size) are written for every ref whose
+        // key is uploaded. An unresolved key leaves both rows zero, and the
+        // shader paints that node's plain fill: the loading state. Patched
+        // into a scratch copy so the caller's list stays what it said.
+        let paint = if list.images.is_empty() {
+            &list.paint
+        } else {
+            self.paint_scratch.clear();
+            self.paint_scratch.extend_from_slice(&list.paint);
+            for image in &list.images {
+                let Some(placed) = self.images.placed(image.key) else {
+                    continue;
+                };
+                let rec = &mut self.paint_scratch[image.at as usize];
+                rec.words[2] = placed.uv;
+                rec.words[4] = [placed.natural[0] as f32, placed.natural[1] as f32, 0.0, 0.0];
+            }
+            &self.paint_scratch
+        };
+        if !paint.is_empty() {
+            queue.write_buffer(&self.paint, 0, bytemuck::cast_slice(paint));
         }
         self.count = list.instances.len() as u32;
         self.runs.clear();
@@ -311,6 +370,60 @@ impl Renderer {
         self.blur_jobs.clear();
         self.blur_jobs.extend_from_slice(&list.blurs);
         self.stats.uploads += 1;
+    }
+
+    /// Register a decoded image under a stable string key: the asset name,
+    /// hashed by [`crate::images::ImageKey::of`] on both sides of the seam.
+    /// `pixels` is straight RGBA8, row-major, `width * height * 4` bytes,
+    /// in encoded sRGB (what a PNG decode hands over).
+    ///
+    /// Returns whether anything changed. **A change does not repaint nodes
+    /// already uploaded**: their paint records were written before this key
+    /// resolved, so the embedder re-uploads the scene when this returns
+    /// true (the desktop's compositor does it by bumping its scene
+    /// generation). An image the atlas can never hold (larger than
+    /// [`crate::images::MAX_SIDE`], or a pixel buffer that does not match
+    /// its size) is refused and the nodes keep drawing their plain fill.
+    pub fn upload_image(
+        &mut self,
+        device: &gpu::Device,
+        queue: &gpu::Queue,
+        key: &str,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> bool {
+        match self
+            .images
+            .insert(crate::images::ImageKey::of(key), width, height, pixels)
+        {
+            Upload::Unchanged | Upload::Refused => false,
+            Upload::Region(rect) => {
+                crate::images::write_region(queue, &self.image_texture, rect, pixels);
+                true
+            }
+            Upload::Rebuilt => {
+                // The packing moved (usually growth): a new texture at the
+                // new side, every region rewritten, and a rebind because
+                // the bind group holds the old texture by reference.
+                let (texture, view) = crate::images::texture(device, self.images.side());
+                self.image_texture = texture;
+                self.image_view = view;
+                for (rect, bytes) in self.images.regions() {
+                    crate::images::write_region(queue, &self.image_texture, rect, bytes);
+                }
+                self.bind = Self::bind_group(
+                    device,
+                    &self.bind_layout,
+                    &self.uniform,
+                    &self.atlas_view,
+                    &self.sampler,
+                    &self.paint,
+                    &self.image_view,
+                );
+                true
+            }
+        }
     }
 
     /// Encode the blur jobs' offscreen passes, **before the main pass
@@ -350,6 +463,7 @@ impl Renderer {
         let atlas_view = &self.atlas_view;
         let sampler = &self.sampler;
         let paint = &self.paint;
+        let image_view = &self.image_view;
         self.blur.rebuild(
             device,
             queue,
@@ -358,7 +472,15 @@ impl Renderer {
             self.stats.uploads,
             &self.uniform,
             &|job_uniform| {
-                Self::bind_group(device, bind_layout, job_uniform, atlas_view, sampler, paint)
+                Self::bind_group(
+                    device,
+                    bind_layout,
+                    job_uniform,
+                    atlas_view,
+                    sampler,
+                    paint,
+                    image_view,
+                )
             },
         );
         self.blur.encode(
@@ -648,93 +770,5 @@ const fn blend_state(blend: Blend) -> gpu::BlendState {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::scene::{Node, Scene};
-
-    /// The pipeline's vertex layout has to match the ABI exactly. A silent
-    /// mismatch reads every instance at the wrong offset and draws garbage.
-    #[test]
-    fn eight_attributes_cover_the_whole_instance() {
-        let stride = core::mem::size_of::<Instance>();
-        assert_eq!(stride, 128);
-        let attributes = 8;
-        let vec4 = 16;
-        assert_eq!(
-            attributes * vec4,
-            stride,
-            "eight vec4s must cover the instance with nothing left over"
-        );
-    }
-
-    /// Growth doubles rather than fits exactly, so a file being built up one node
-    /// at a time does not reallocate the buffer on every frame.
-    #[test]
-    fn capacity_doubles_past_the_initial_size() {
-        let mut capacity = INITIAL_CAPACITY;
-        let needed = INITIAL_CAPACITY + 1;
-        while capacity < needed {
-            capacity *= 2;
-        }
-        assert_eq!(capacity, INITIAL_CAPACITY * 2);
-    }
-
-    /// The demo scene must exceed the initial capacity, or the growth path above
-    /// never runs outside this test.
-    #[test]
-    fn a_realistic_scene_exercises_buffer_growth() {
-        let mut scene = Scene::new();
-        for i in 0..4800 {
-            scene.push(Node {
-                rect: [i as f32, 0.0, 1.0, 1.0],
-                ..Node::default()
-            });
-        }
-        assert!(
-            scene.len() as u64 > INITIAL_CAPACITY,
-            "4,800 instances must cross the 4,096 initial capacity"
-        );
-    }
-
-    /// The normal path keeps the exact entry point and blend state it has
-    /// always had: byte-identical pixels for every document with no
-    /// `mix-blend-*` in it is the regression this pins.
-    #[test]
-    fn normal_is_untouched_by_the_blend_work() {
-        assert_eq!(entry_point(Blend::Normal), "fs");
-        assert_eq!(blend_state(Blend::Normal), gpu::BlendState::ALPHA_BLENDING);
-    }
-
-    /// Each real mode's factors, pinned against the derivation in
-    /// [`blend_state`]'s comment. A swapped factor still compiles, still
-    /// draws, and is wrong in a way only a render or this test can say.
-    #[test]
-    fn the_blend_factors_match_their_css_derivations() {
-        for blend in [Blend::Multiply, Blend::Screen, Blend::Plus] {
-            assert_eq!(
-                entry_point(blend),
-                "fs_premul",
-                "fixed-function factors assume a premultiplied source",
-            );
-        }
-        let multiply = blend_state(Blend::Multiply);
-        assert_eq!(multiply.color.src_factor, gpu::BlendFactor::Dst);
-        assert_eq!(
-            multiply.color.dst_factor,
-            gpu::BlendFactor::OneMinusSrcAlpha
-        );
-        let screen = blend_state(Blend::Screen);
-        assert_eq!(screen.color.src_factor, gpu::BlendFactor::One);
-        assert_eq!(screen.color.dst_factor, gpu::BlendFactor::OneMinusSrc);
-        assert_eq!(blend_state(Blend::Plus), gpu::BlendState::ADDITIVE);
-        // Blending changes colour, never coverage: alpha stays source-over
-        // for the separable modes (CSS Compositing, "the ao formula"), and
-        // sums only for the Porter-Duff plus.
-        for blend in [Blend::Multiply, Blend::Screen] {
-            assert_eq!(
-                blend_state(blend).alpha,
-                gpu::BlendState::ALPHA_BLENDING.alpha,
-            );
-        }
-    }
-}
+#[path = "render_tests.rs"]
+mod tests;

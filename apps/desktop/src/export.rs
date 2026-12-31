@@ -194,6 +194,32 @@ impl State {
                 clip: None,
                 glyph: None,
                 blend,
+                // The image fill and flips export as they draw. The export
+                // renderer is handed no image bytes yet (the asset pipeline
+                // slice owns that), so an image node exports its plain fill,
+                // the renderer's documented loading state; the moment the
+                // pipeline feeds the export's renderer, this flatten is
+                // already correct. The export does not compose group
+                // opacity, so the composite's own fade is 1, like the
+                // gradient's above.
+                image: crate::document_scene::image_of(
+                    &self.doc.editor,
+                    rect.node,
+                    rect.active,
+                    &library,
+                    &theme,
+                    1.0,
+                ),
+                flip: {
+                    let (x, y) = client::image::flips_with(
+                        &self.doc.editor,
+                        rect.node,
+                        rect.active,
+                        &library,
+                        &theme,
+                    );
+                    [x, y]
+                },
                 // Shadows and blurs stay out of an export for now, like the
                 // borders and clips this flatten already skips: a stated
                 // gap, not an oversight. The canvas flatten draws them.

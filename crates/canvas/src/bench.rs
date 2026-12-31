@@ -112,6 +112,8 @@ pub fn scene_of(count: usize) -> Scene {
             blur: None,
             backdrop_blur: None,
             stroke_style: crate::dash::StrokeStyle::Solid,
+            image: None,
+            flip: [false; 2],
         });
     }
     scene

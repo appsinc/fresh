@@ -87,6 +87,10 @@ pub(crate) struct CanvasCompositor {
     uploaded: bool,
     /// The generation `scene` was built at. `None` until the first frame.
     generation: Option<u64>,
+    /// The [`HasView::image_revision`] the atlas was last fed at. `None`
+    /// until the first frame, and again after a device change, because a new
+    /// device means a new renderer whose atlas starts empty.
+    image_revision: Option<u64>,
 }
 
 impl CanvasCompositor {
@@ -102,6 +106,7 @@ impl CanvasCompositor {
             renderer: None,
             uploaded: false,
             generation: None,
+            image_revision: None,
         }
     }
 
@@ -119,12 +124,49 @@ impl CanvasCompositor {
     }
 }
 
+/// One decoded image asset, ready for the renderer's atlas.
+///
+/// The upload seam between the flatten and the asset pipeline: the flatten
+/// puts only the asset's *name* on a node (hashed to a `canvas::ImageKey`),
+/// and whoever holds the bytes hands them over here, decoded to straight
+/// RGBA8. The two meet because `Renderer::upload_image` hashes the same name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ImageAsset {
+    /// The file name under the document's `assets/` directory, exactly as
+    /// `bg-[url(assets/<name>)]` spells it.
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    /// Straight RGBA8, row-major, `width * height * 4` bytes.
+    pub pixels: Vec<u8>,
+}
+
 /// How the compositor reads the viewport out of whatever state the app keeps.
 ///
 /// A trait rather than a concrete type because `crates/canvas` must not know
 /// about `apps/desktop`'s `State`, and the `Compositor` impl is generic over it.
 pub(crate) trait HasView {
     fn canvas_view(&self) -> View;
+
+    /// The decoded image assets the document references.
+    ///
+    /// **The asset pipeline's half of the image seam** (0045): it decodes
+    /// what the cache or R2 delivers and returns it here; the compositor
+    /// uploads each into the renderer's atlas and re-uploads the scene so
+    /// the standing paint records resolve their keys. Until that slice
+    /// lands, the default is none and every image fill draws its plain
+    /// fill, which is the renderer's documented loading state.
+    fn image_assets(&self) -> Vec<ImageAsset> {
+        Vec::new()
+    }
+
+    /// A number that moves exactly when [`HasView::image_assets`] would
+    /// return something new: the same revision-guard shape the glyph atlas
+    /// rides, so an unchanged asset set costs a compare per frame, not a
+    /// decode or an upload.
+    fn image_revision(&self) -> u64 {
+        0
+    }
 
     /// A number that changes exactly when the drawn scene would.
     ///
@@ -160,8 +202,10 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
             // Idempotent, so calling it per device change is safe.
             rune::gpu::register_wgsl_compiler();
             self.renderer = Some((key, Renderer::new(f.device)));
-            // A new device means a new buffer, so the instances go again.
+            // A new device means a new buffer, so the instances go again,
+            // and a new image atlas, so the decoded assets go again too.
             self.uploaded = false;
+            self.image_revision = None;
         }
         // The document changed, so the instances must be re-emitted. A pan
         // never reaches here, which is the whole point of the counter.
@@ -177,6 +221,28 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
         let Some((_, renderer)) = self.renderer.as_mut() else {
             return f.draw_ui();
         };
+
+        // The decoded image assets, into the renderer's atlas, guarded by
+        // the revision the way the glyph atlas is by its own. A key that
+        // actually landed invalidates the standing upload: its paint rows
+        // were written before the key resolved, and only a re-upload makes
+        // them point at the atlas.
+        let image_revision = f.rt.state.image_revision();
+        if self.image_revision != Some(image_revision) {
+            for asset in f.rt.state.image_assets() {
+                if renderer.upload_image(
+                    f.device,
+                    f.queue,
+                    &asset.name,
+                    asset.width,
+                    asset.height,
+                    &asset.pixels,
+                ) {
+                    self.uploaded = false;
+                }
+            }
+            self.image_revision = Some(image_revision);
+        }
 
         // Where Rune laid the slot out. Most scenes are gallery screens with no
         // canvas in them at all, so this is the common path, not the error path.

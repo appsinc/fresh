@@ -35,6 +35,7 @@ mod blur_pass;
 pub mod dash;
 pub mod gradient;
 pub mod image;
+pub mod images;
 pub mod offscreen;
 /// The presentation half: input to the drawable actually reaching the screen.
 pub mod photon;
@@ -46,6 +47,7 @@ pub mod view;
 pub use blur::BlurJob;
 pub use dash::StrokeStyle;
 pub use gradient::{Gradient, Kind as GradientKind, LayerBlend};
+pub use images::{Fit, ImageFill, ImageKey, ImageUpload};
 pub use photon::{Frame as TraceFrame, Missing, Report as PhotonReport};
 pub use render::{Renderer, Stats};
 pub use scene::{Blend, DrawList, Node, Run, Scene};

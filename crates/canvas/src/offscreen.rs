@@ -72,6 +72,24 @@ pub fn render_with(
     background: [f32; 4],
     atlas: Option<&typeset::atlas::Atlas>,
 ) -> Result<Image, String> {
+    render_full(gpu_ctx, scene, width, height, background, atlas, &[])
+}
+
+/// [`render_with`], with decoded images for a scene that has image fills.
+///
+/// The images go up **before** the scene, because the upload is what
+/// resolves each node's key into an atlas rect; handed over afterwards they
+/// would draw as the plain-fill loading state, which is exactly what a
+/// golden must be able to show on purpose by omitting them.
+pub fn render_full(
+    gpu_ctx: &Gpu,
+    scene: &Scene,
+    width: u32,
+    height: u32,
+    background: [f32; 4],
+    atlas: Option<&typeset::atlas::Atlas>,
+    images: &[crate::images::ImageUpload<'_>],
+) -> Result<Image, String> {
     let Gpu { device, queue, .. } = gpu_ctx;
 
     let texture = device.create_texture(&gpu::TextureDescriptor {
@@ -91,6 +109,16 @@ pub fn render_with(
     let view = texture.create_view(&gpu::TextureViewDescriptor::default());
 
     let mut renderer = Renderer::new(device);
+    for image in images {
+        renderer.upload_image(
+            device,
+            queue,
+            image.key,
+            image.width,
+            image.height,
+            image.pixels,
+        );
+    }
     renderer.upload(device, queue, &scene.draw_list());
     if let Some(atlas) = atlas {
         renderer.upload_glyphs(queue, atlas);

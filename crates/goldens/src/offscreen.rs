@@ -6,7 +6,7 @@
 
 use rune_gpu as gpu;
 
-pub use canvas::offscreen::{Gpu, render, render_with};
+pub use canvas::offscreen::{Gpu, render, render_full, render_with};
 
 /// Acquire a device, or say why not.
 ///

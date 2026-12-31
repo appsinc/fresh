@@ -26,6 +26,8 @@ fn node(x: f32, y: f32) -> Node {
         blur: None,
         backdrop_blur: None,
         stroke_style: crate::dash::StrokeStyle::Solid,
+        image: None,
+        flip: [false; 2],
     }
 }
 
@@ -471,6 +473,8 @@ mod glyph_tests {
             blur: None,
             backdrop_blur: None,
             stroke_style: crate::dash::StrokeStyle::Solid,
+            image: None,
+            flip: [false; 2],
         }
     }
 
@@ -504,5 +508,103 @@ mod glyph_tests {
     #[test]
     fn the_two_kinds_differ() {
         assert_ne!(rune_paint::KIND_RECT, rune_paint::KIND_GLYPH);
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+    use crate::images::{Fit, ImageFill, ImageKey, KIND_IMAGE};
+
+    fn image_fill() -> ImageFill {
+        ImageFill {
+            key: ImageKey::of("logo.png"),
+            fit: Fit::Contain,
+            position: [0.5, 1.0],
+            tile: false,
+            opacity: 1.0,
+        }
+    }
+
+    /// Rows 2 to 5 are shared between the two background-image kinds, so a
+    /// node carrying both must write only the image: handing the image's
+    /// fit words to the gradient reader would draw garbage stops.
+    #[test]
+    fn an_image_wins_over_a_gradient_in_the_record() {
+        let rec = Node {
+            image: Some(image_fill()),
+            gradient: Some(crate::gradient::Gradient {
+                kind: crate::gradient::Kind::Radial,
+                stops: [[1.0; 4]; 3],
+                positions: [0.0, 1.0, 0.0],
+                count: 2,
+                blend: crate::gradient::LayerBlend::Normal,
+                opacity: 1.0,
+            }),
+            ..node(0.0, 0.0)
+        }
+        .paint_rec();
+        assert_eq!(rec.words[1][0], KIND_IMAGE);
+        assert_eq!(rec.words[3], [1.0, 0.5, 1.0, 0.0], "fit words, not stops");
+        assert_eq!(rec.words[5], [0.0; 4], "no stop count leaks through");
+    }
+
+    /// A node with neither writes the zero record it always wrote: scenes
+    /// without images stay byte-identical.
+    #[test]
+    fn no_image_writes_nothing() {
+        let rec = node(0.0, 0.0).paint_rec();
+        assert_eq!(rec.words[1], [0.0; 4]);
+        assert_eq!(rec.words[2], [0.0; 4]);
+    }
+
+    /// The flip bits ride params[3]: x is bit 1, y is bit 2, and the
+    /// unflipped node writes the zero that word has always been.
+    #[test]
+    fn flips_encode_in_params_3() {
+        let base = node(0.0, 0.0);
+        assert_eq!(base.instance().params[3], 0.0);
+        for (flip, want) in [
+            ([true, false], 1.0),
+            ([false, true], 2.0),
+            ([true, true], 3.0),
+        ] {
+            let i = Node { flip, ..base }.instance();
+            assert_eq!(i.params[3], want, "{flip:?}");
+        }
+    }
+
+    /// A flip is pure fragment geometry: the quad's rect, angle and bounds
+    /// do not move, which is what keeps it free.
+    #[test]
+    fn a_flip_moves_no_geometry() {
+        let base = node(3.0, 4.0);
+        let flipped = Node {
+            flip: [true, true],
+            ..base
+        };
+        assert_eq!(base.instance().rect, flipped.instance().rect);
+        assert_eq!(base.bounds(), flipped.bounds());
+    }
+
+    /// The image refs index the emitted list, culled or not, exactly like
+    /// the blur jobs: a ref into pre-cull positions would patch the wrong
+    /// row once anything offscreen was dropped.
+    #[test]
+    fn image_refs_index_the_culled_list() {
+        let mut scene = Scene::new();
+        scene.push(node(-500.0, -500.0)); // culled
+        scene.push(node(10.0, 10.0));
+        scene.push(Node {
+            image: Some(image_fill()),
+            ..node(20.0, 20.0)
+        });
+        let list = scene.visible_draw_list(&View::default(), AT);
+        assert_eq!(list.instances.len(), 2, "the offscreen node is culled");
+        assert_eq!(list.images.len(), 1);
+        assert_eq!(list.images[0].at, 1, "the ref follows the culled index");
+        assert_eq!(list.images[0].key, ImageKey::of("logo.png"));
+        let full = scene.draw_list();
+        assert_eq!(full.images[0].at, 2, "unculled, the same node is third");
     }
 }
