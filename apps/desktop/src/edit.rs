@@ -122,6 +122,37 @@ impl State {
         let Some((name, tag, class)) = self.tool.seed(self.shape) else {
             return;
         };
+        let mut props = vec![
+            (client::tree::NAME.to_string(), name.to_string()),
+            (client::tree::TAG.to_string(), tag.to_string()),
+            (client::layout::CLASS.to_string(), class.to_string()),
+        ];
+        if let Some(text) = self.tool.placeholder() {
+            props.push((doc::jsx::node::key::TEXT.to_string(), text.to_string()));
+        }
+        if let Some(node) = self.insert_with_props(props) {
+            // D-18: the Text tool types immediately. The placeholder
+            // seeds the node (so a walk-away leaves something visible),
+            // and the editor opens with it selected, so the first
+            // keystroke replaces it the way typing over a selection
+            // always does.
+            if tag == doc::jsx::TEXT_TAG {
+                self.begin_text_edit(node);
+            }
+        }
+    }
+
+    /// Insert one node where a tool inserts, with the parent rule above.
+    /// Selects what it made, disarms back to Select, and records the ops
+    /// the way every other mutation does.
+    ///
+    /// Shared by [`Self::insert_here`] and the Image tool (0045), whose
+    /// class is computed from the placed bytes rather than being a `seed`
+    /// literal, so the two cannot disagree about where a new node lands.
+    pub(crate) fn insert_with_props(
+        &mut self,
+        props: Vec<(String, String)>,
+    ) -> Option<crdt::NodeId> {
         // **An empty document has no page, and that is where every file
         // starts.** This used to return here, which meant the one state every
         // real file opens in was the one state where no tool could create
@@ -149,38 +180,30 @@ impl State {
                 ) == client::tree::Kind::Frame
             })
             .unwrap_or(fallback);
-        let mut props = vec![
-            (client::tree::NAME.to_string(), name.to_string()),
-            (client::tree::TAG.to_string(), tag.to_string()),
-            (client::layout::CLASS.to_string(), class.to_string()),
-        ];
-        if let Some(text) = self.tool.placeholder() {
-            props.push((doc::jsx::node::key::TEXT.to_string(), text.to_string()));
+        let applied = self
+            .doc
+            .run(client::Command::Insert {
+                parent,
+                place: client::Place::Last,
+                props,
+            })
+            .ok()?;
+        let made = applied.ops.iter().find_map(|op| match op {
+            crdt::Op::InsertNode { node, .. } => Some(*node),
+            _ => None,
+        });
+        if let Some(node) = made {
+            self.doc.editor.selection_mut().select(node);
+            self.field = 0;
         }
-        if let Ok(applied) = self.doc.run(client::Command::Insert {
-            parent,
-            place: client::Place::Last,
-            props,
-        }) {
-            if let Some(node) = applied.ops.iter().find_map(|op| match op {
-                crdt::Op::InsertNode { node, .. } => Some(*node),
-                _ => None,
-            }) {
-                self.doc.editor.selection_mut().select(node);
-                self.field = 0;
-                // D-18: the Text tool types immediately. The placeholder
-                // seeds the node (so a walk-away leaves something visible),
-                // and the editor opens with it selected, so the first
-                // keystroke replaces it the way typing over a selection
-                // always does.
-                if tag == doc::jsx::TEXT_TAG {
-                    self.begin_text_edit(node);
-                }
-            }
-            // Back to Select, like every editor: a tool that stayed armed
-            // would put a second frame inside the first on the next click.
-            self.tool = crate::tools::Tool::Select;
-        }
+        // The agent sees a tool's insert like any other edit, and the bump
+        // is what runs the asset scan an image insert relies on.
+        self.agent.record(&applied.ops);
+        self.edits += 1;
+        // Back to Select, like every editor: a tool that stayed armed
+        // would put a second frame inside the first on the next click.
+        self.tool = crate::tools::Tool::Select;
+        made
     }
 }
 

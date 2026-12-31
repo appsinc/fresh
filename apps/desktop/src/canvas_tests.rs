@@ -182,7 +182,7 @@ fn a_tool_can_create_the_first_node_in_an_empty_document() {
 
     s.tool = crate::tools::Tool::Frame;
     s.pointer = Some((100.0, 100.0));
-    s.press_canvas();
+    s.press_canvas(&mut rune::Tx::default());
 
     let rows = client::tree::rows(&s.doc.editor);
     assert_eq!(rows.len(), 1, "the tool created the first node");

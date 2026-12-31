@@ -94,6 +94,18 @@ pub fn fill(classes: &ClassList) -> Option<ImageFill> {
             tile = true;
         } else if utility == "bg-no-repeat" {
             tile = false;
+        } else if utility == "bg-cover" {
+            // The background-shorthand spellings the subset also carries:
+            // `place_image` writes `bg-cover` and the Image tool follows it,
+            // so the reader treats them as the fit they mean. A document
+            // carrying one must draw the same as one carrying `object-cover`,
+            // or the MCP write and the control write would disagree on
+            // screen.
+            fit = Fit::Cover;
+        } else if utility == "bg-contain" {
+            fit = Fit::Contain;
+        } else if utility == "bg-center" {
+            position = [0.5, 0.5];
         }
     }
     Some(ImageFill {
@@ -274,6 +286,19 @@ mod tests {
         let merged = doc::layout::apply(&list, &["bg-no-repeat"], &Theme::default());
         let off = fill(&merged).expect("an image");
         assert!(!off.tile, "{}", merged.text());
+    }
+
+    /// The background-shorthand spellings resolve to the fit they mean:
+    /// `bg-cover` is what `place_image` writes, and a canvas that ignored it
+    /// would draw an agent's image stretched while calling it covered.
+    #[test]
+    fn the_bg_shorthand_spellings_resolve() {
+        let covered = fill(&classes("bg-[url(assets/a.png)] bg-cover")).expect("an image");
+        assert_eq!(covered.fit, Fit::Cover);
+        let contained = fill(&classes("bg-[url(assets/a.png)] bg-contain")).expect("an image");
+        assert_eq!(contained.fit, Fit::Contain);
+        let centred = fill(&classes("bg-[url(assets/a.png)] bg-center")).expect("an image");
+        assert_eq!(centred.position, [0.5, 0.5]);
     }
 
     /// A fit and a position are separate families: one never clears the other.

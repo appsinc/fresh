@@ -115,7 +115,10 @@ impl State {
     }
 
     /// What a press on the canvas does, which is whatever the tool says.
-    pub(crate) fn press_canvas(&mut self) {
+    ///
+    /// Takes the `Tx` because the Image tool's press opens a file dialog,
+    /// which only a transaction can ask for.
+    pub(crate) fn press_canvas(&mut self, tx: &mut rune::Tx) {
         // A press that reaches the canvas is a press outside the editor
         // overlay, so an in-place edit commits here, the way every editor
         // treats a click-away.
@@ -127,6 +130,8 @@ impl State {
         }
         if self.tool.inserts() {
             self.insert_here();
+        } else if self.tool == crate::tools::Tool::Image {
+            self.pick_image(tx);
         } else if self.tool == crate::tools::Tool::Comment {
             self.comment_here();
         } else {

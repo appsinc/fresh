@@ -31,6 +31,7 @@ mod gradient;
 mod hit;
 mod home;
 mod image_decode;
+mod images;
 mod input;
 mod inspector;
 mod keys;
@@ -502,6 +503,10 @@ struct State {
     /// Written by a handler that marks itself `live_only`, so tracking the
     /// mouse does not rebuild the element tree sixty times a second.
     pointer: Option<(f32, f32)>,
+    /// A paste the chord table resolved and could not carry out itself:
+    /// `chords` has no `Tx`, and reading the OS clipboard needs one (0045).
+    /// `on_key` settles it in the same keystroke.
+    paste_wanted: bool,
 }
 
 impl Default for State {
@@ -660,6 +665,7 @@ impl Default for State {
             rail_open: true,
             canvas_slot: (936.0, 834.0),
             pointer: None,
+            paste_wanted: false,
         }
     }
 }

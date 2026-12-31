@@ -155,7 +155,7 @@ fn the_custom_picker_applies_live_and_the_eyedropper_samples() {
     s.view.zoom = 1.0;
     s.view.pan = [0.0, 0.0];
     let selected_before = s.doc.editor.selection().key();
-    s.press_canvas();
+    s.press_canvas(&mut rune::Tx::default());
     assert!(!s.eyedropper, "one sample, then it disarms");
     assert_eq!(
         s.doc.editor.selection().key(),
