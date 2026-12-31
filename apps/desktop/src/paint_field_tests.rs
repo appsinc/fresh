@@ -267,3 +267,80 @@ fn the_stroke_sides_popover_mounts_when_sides_differ() {
         assert_eq!(count(&view, key), 1, "{key} is mounted exactly once");
     }
 }
+
+/// D-31's Effects and gradient controls write what the renderer draws:
+/// add, edit a part, recolour, remove; the gradient entry with its layer
+/// blend; every write a class the subset accepts.
+#[test]
+fn effects_and_gradient_controls_write_the_classes() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    let class_of = |s: &crate::State| {
+        s.doc
+            .editor
+            .document()
+            .get(frame, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+
+    // Shadows: add from the scale, edit a part (detaches to arbitrary),
+    // recolour keeping alpha, remove everywhere.
+    s.add_shadow(false);
+    assert!(class_of(&s).contains("shadow-md"), "{}", class_of(&s));
+    s.set_shadow_part(false, crate::effects::ShadowPart::Blur, 24.0);
+    let class = class_of(&s);
+    assert!(class.contains("shadow-["), "detached to arbitrary: {class}");
+    let layers =
+        client::shadow::shadows_with(&s.doc.editor, frame, doc::Active::light(), &library, &theme);
+    assert_eq!(layers[0].blur, 24.0, "the part landed: {layers:?}");
+    let alpha_before = layers[0].colour[3];
+    s.set_shadow_colour(false, [1.0, 0.0, 0.0, alpha_before]);
+    let layers =
+        client::shadow::shadows_with(&s.doc.editor, frame, doc::Active::light(), &library, &theme);
+    assert!(layers[0].colour[0] > 0.99, "{layers:?}");
+    s.add_shadow(true);
+    assert!(class_of(&s).contains("inset-shadow-sm"), "{}", class_of(&s));
+    s.remove_shadow(false);
+    let class = class_of(&s);
+    assert!(
+        !class.contains("shadow-[") && class.contains("inset-shadow-sm"),
+        "the outer family went, the inner stayed: {class}",
+    );
+
+    // Gradient: add defaults from the current fill, blend, remove.
+    s.add_gradient();
+    let class = class_of(&s);
+    assert!(
+        class.contains("bg-linear-to-b") && class.contains("to-transparent"),
+        "{class}",
+    );
+    let before = class.clone();
+    s.add_gradient();
+    assert_eq!(class_of(&s), before, "a second press changes nothing");
+    s.choose_layer_blend("multiply");
+    assert!(
+        class_of(&s).contains("bg-blend-multiply"),
+        "{}",
+        class_of(&s)
+    );
+    s.choose_layer_blend("normal");
+    assert!(!class_of(&s).contains("bg-blend"), "{}", class_of(&s));
+    s.remove_gradient();
+    let class = class_of(&s);
+    assert!(
+        !class.contains("bg-linear")
+            && !class.contains("from-")
+            && !class.contains("to-transparent"),
+        "the whole image layer went: {class}",
+    );
+
+    // Everything written along the way stayed inside the subset.
+    let (_, report) = doc::class::parse(&class_of(&s), &theme);
+    assert!(report.rejects().is_empty(), "{:?}", report.rejects());
+}

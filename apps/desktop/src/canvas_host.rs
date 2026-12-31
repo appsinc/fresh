@@ -283,7 +283,8 @@ mod tests {
     use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer as UiRenderer};
     use rune::{Env, Runtime};
 
-    use crate::{State, view};
+    use crate::State;
+    use crate::shell_view::view;
 
     /// Draws one frame through the compositor and returns the window's pixels.
     ///

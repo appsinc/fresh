@@ -33,6 +33,8 @@ pub(crate) enum Target {
     Stroke,
     /// One of the document's own colour variables.
     Token(String),
+    /// The first layer of a shadow family (D-31's Effects swatch).
+    Shadow { inset: bool },
 }
 
 /// The picker, or nothing when it is closed.
@@ -102,6 +104,8 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
                         Target::Fill => "Fill".to_owned(),
                         Target::Stroke => "Stroke".to_owned(),
                         Target::Token(name) => name.clone(),
+                        Target::Shadow { inset: false } => "Drop shadow".to_owned(),
+                        Target::Shadow { inset: true } => "Inner shadow".to_owned(),
                     })
                     .font(body_style())
                     .color(c(p.text))
@@ -169,6 +173,8 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
             .anchored_fit(
                 match &target {
                     Target::Stroke => "stroke-row",
+                    Target::Shadow { inset: false } => "fx-outer",
+                    Target::Shadow { inset: true } => "fx-inner",
                     _ => "fill-row",
                 },
                 rune::Side::Left,
@@ -270,6 +276,38 @@ impl State {
             Target::Token(name) => theme
                 .get(doc::theme::Namespace::Color, name)
                 .map(ToOwned::to_owned),
+            Target::Shadow { inset } => {
+                let library = client::component::library(&self.doc.editor);
+                let node = self.doc.editor.selection().key();
+                node.and_then(|node| {
+                    let layers = if *inset {
+                        client::shadow::inset_shadows_with(
+                            &self.doc.editor,
+                            node,
+                            doc::Active::light(),
+                            &library,
+                            &theme,
+                        )
+                    } else {
+                        client::shadow::shadows_with(
+                            &self.doc.editor,
+                            node,
+                            doc::Active::light(),
+                            &library,
+                            &theme,
+                        )
+                    };
+                    layers.first().map(|layer| {
+                        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                        format!(
+                            "{:02X}{:02X}{:02X}",
+                            byte(layer.colour[0]),
+                            byte(layer.colour[1]),
+                            byte(layer.colour[2]),
+                        )
+                    })
+                })
+            }
         };
         self.picker_hex.text = current
             .unwrap_or_default()
@@ -334,6 +372,41 @@ impl State {
             Some(Target::Stroke) => self.set_stroke_token(token),
             // Picking a token *for* a token is choosing which one to edit.
             Some(Target::Token(_)) => self.picker = Some(Target::Token(token.to_owned())),
+            // A shadow takes the token's colour and keeps its own alpha:
+            // the two are edited by different controls on purpose.
+            Some(Target::Shadow { inset }) => {
+                let theme = crate::document::theme(&self.doc.editor);
+                if let Some(rgba) = theme
+                    .get(doc::theme::Namespace::Color, token)
+                    .and_then(client::paint::rgba)
+                {
+                    let node = self.doc.editor.selection().key();
+                    let library = client::component::library(&self.doc.editor);
+                    let alpha = node
+                        .map(|node| {
+                            let layers = if inset {
+                                client::shadow::inset_shadows_with(
+                                    &self.doc.editor,
+                                    node,
+                                    doc::Active::light(),
+                                    &library,
+                                    &theme,
+                                )
+                            } else {
+                                client::shadow::shadows_with(
+                                    &self.doc.editor,
+                                    node,
+                                    doc::Active::light(),
+                                    &library,
+                                    &theme,
+                                )
+                            };
+                            layers.first().map_or(1.0, |l| l.colour[3])
+                        })
+                        .unwrap_or(1.0);
+                    self.set_shadow_colour(inset, [rgba[0], rgba[1], rgba[2], alpha]);
+                }
+            }
             None => {}
         }
         if matches!(self.picker, Some(Target::Fill)) {
@@ -393,6 +466,16 @@ impl State {
             Some(Target::Token(name)) => Some(name),
             Some(Target::Fill) => self.fill_token(),
             Some(Target::Stroke) => self.stroke_token(),
+            // A typed hex on a shadow goes through the colour setter, not
+            // a variable edit; alpha stays the layer's own.
+            Some(Target::Shadow { inset }) => {
+                if let Some(rgba) = client::paint::rgba(&format!("#{value}")) {
+                    self.set_shadow_colour(inset, rgba);
+                }
+                self.remember_colour(&value);
+                self.close_picker();
+                return;
+            }
             None => None,
         };
         if let Some(token) = token {
@@ -418,6 +501,11 @@ impl State {
             crate::picker::Target::Stroke => self.set_custom_class("border", &hex),
             crate::picker::Target::Token(name) => {
                 self.set_token_value(&name, &format!("#{hex}"));
+            }
+            crate::picker::Target::Shadow { inset } => {
+                let [h, s_, v, a] = self.picker_hsva;
+                let [r, g, b] = crate::picker_custom::hsv_to_rgb(h, s_, v);
+                self.set_shadow_colour(inset, [r, g, b, a]);
             }
         }
     }
@@ -614,7 +702,7 @@ impl State {
 /// `dark:bg-page-dark` both go. An exact name in the list (no trailing
 /// hyphen) matches the bare utility too, which is how `border` alone goes
 /// with `border-ink`.
-fn drop_family_everywhere(class: &str, families: &[&str]) -> String {
+pub(crate) fn drop_family_everywhere(class: &str, families: &[&str]) -> String {
     class
         .split_whitespace()
         .filter(|part| {

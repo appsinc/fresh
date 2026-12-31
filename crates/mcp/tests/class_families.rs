@@ -57,6 +57,10 @@ const FAMILIES: &[&str] = &[
     "mix-blend-screen",
     "mix-blend-plus-lighter",
     "absolute z-10",
+    "bg-linear-to-r from-accent to-accent-bright",
+    "bg-linear-45 from-accent via-50% to-accent-bright",
+    "bg-conic from-accent to-accent-bright bg-blend-overlay",
+    "shadow-[8px_12px_32px_-4px_rgb(0_0_0_/_0.55)]",
 ];
 
 #[test]
@@ -95,6 +99,8 @@ fn every_phase_a_family_round_trips_through_set_properties() {
   --spacing-0: 0px;
   --spacing-2: 8px;
   --spacing-4: 16px;
+  --color-accent: #006FEE;
+  --color-accent-bright: #338EF7;
 }
 ",
             );

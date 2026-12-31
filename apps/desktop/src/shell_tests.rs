@@ -3,7 +3,8 @@
 //! Split from `main.rs` when that file reached the 800-line cap, which is the
 //! same reason `scenes.rs` exists. Nothing here changed in the move.
 
-use super::{Handled, STAGE_H, STAGE_W, State, navigate, scenes::SCENES, screens::SCREENS, theme};
+use super::{Handled, State, navigate, scenes::SCENES, screens::SCREENS, theme};
+use crate::shell_view::{STAGE_H, STAGE_W};
 use rune::Key;
 use ui::tokens::container;
 
@@ -20,7 +21,7 @@ use ui::tokens::container;
 /// from pushing it off, the second stops a drag of the window corner.
 #[test]
 fn the_window_floor_leaves_room_for_the_rails_foot() {
-    let (w, h) = super::FLOOR;
+    let (w, h) = crate::shell_view::FLOOR;
     assert!(
         h >= TAB_BAR_H + container::RAIL_DOCK,
         "a {h}pt window cannot show a {}pt rail foot under a {TAB_BAR_H}pt tab bar",

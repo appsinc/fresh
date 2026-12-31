@@ -376,7 +376,10 @@ pub(super) fn fill_group(
                 .on_press(move |st: &mut crate::State| {
                     st.open_picker(crate::picker::Target::Fill);
                 }),
-        ],
+        ]
+        .into_iter()
+        .chain(gradient_rows(p, editor, node, active))
+        .collect(),
     )
 }
 
@@ -429,4 +432,144 @@ pub(super) fn theme_swatches(p: Palette, editor: &Editor, active: doc::Active) -
         );
     }
     list
+}
+
+/// D-31's gradient entry under the solid fill, with its Blend sub-row: the
+/// kind and stop count as the artboard words them, the minus that takes the
+/// whole image layer, and the bg-blend dropdown that composites the two
+/// background layers in-shader (the full CSS set; both colours are in hand).
+fn gradient_rows(p: Palette, editor: &Editor, node: crdt::NodeId, active: doc::Active) -> Vec<El> {
+    let theme = crate::document::theme(editor);
+    let library = client::component::library(editor);
+    let Some(gradient) = client::gradient::gradient_with(editor, node, active, &library, &theme)
+    else {
+        return Vec::new();
+    };
+    let kind = match gradient.kind {
+        client::gradient::Kind::Linear { .. } | client::gradient::Kind::LinearCorner(_) => "Linear",
+        client::gradient::Kind::Radial => "Radial",
+        client::gradient::Kind::Conic { .. } => "Conic",
+    };
+    let label = format!("{kind} · {} stops", gradient.stops.len());
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let from = gradient
+        .stops
+        .first()
+        .map_or([0.5, 0.5, 0.5, 1.0], |s| s.colour);
+    let blend = layer_blend_word(client::gradient::bg_blend_with(
+        editor, node, active, &library, &theme,
+    ));
+    vec![
+        row()
+            .key("grad-row")
+            .w_full()
+            .center_y()
+            .gap(space::S3)
+            .child(
+                el().key("gsw")
+                    .size(16.0, 16.0)
+                    .radius(3.0)
+                    .fill(rune::Color::srgba_u8(
+                        byte(from[0]),
+                        byte(from[1]),
+                        byte(from[2]),
+                        255,
+                    ))
+                    .border(1.0, c(p.line)),
+            )
+            .child(
+                text(label)
+                    .font(ui::control::body_style())
+                    .color(c(p.text))
+                    .grow(1.0),
+            )
+            .child(
+                ui::control::icon_cell("grad-del", &ui::icon::REMOVE, false, p)
+                    .on_press(|st: &mut crate::State| st.remove_gradient()),
+            ),
+        row()
+            .key("grad-blend")
+            .w_full()
+            .center_y()
+            .gap(space::S3)
+            .child(
+                text("Blend")
+                    .font(ui::control::label_style())
+                    .color(c(p.text_faint)),
+            )
+            .child(
+                row()
+                    .key("grad-blend-pick")
+                    .grow(1.0)
+                    .h(24.0)
+                    .center_y()
+                    .px(space::S3)
+                    .gap(space::S3)
+                    .radius(ui::tokens::radius::CONTROL)
+                    .fill(c(p.well))
+                    .child(
+                        text(blend)
+                            .font(ui::control::body_style())
+                            .color(c(p.text))
+                            .grow(1.0),
+                    )
+                    .child(rune::icon(&ui::icon::CHEVRON, 9.0).color(c(p.text_faint)))
+                    .on_press(move |_st: &mut crate::State, tx: &mut rune::Tx| {
+                        let menu = rune::PopupMenu::picker(LAYER_BLENDS.iter().copied(), blend);
+                        tx.popup_menu(
+                            menu,
+                            "grad-blend-pick",
+                            |st: &mut crate::State, picked, _| {
+                                if let Some(choice) = picked {
+                                    st.choose_layer_blend(choice);
+                                }
+                            },
+                        );
+                    }),
+            ),
+    ]
+}
+
+/// The bg-blend menu, every mode the shader composites. The ids are the
+/// class suffixes; the labels are Figma's words.
+const LAYER_BLENDS: [(&str, &str); 16] = [
+    ("normal", "Normal"),
+    ("multiply", "Multiply"),
+    ("screen", "Screen"),
+    ("overlay", "Overlay"),
+    ("darken", "Darken"),
+    ("lighten", "Lighten"),
+    ("color-dodge", "Colour dodge"),
+    ("color-burn", "Colour burn"),
+    ("hard-light", "Hard light"),
+    ("soft-light", "Soft light"),
+    ("difference", "Difference"),
+    ("exclusion", "Exclusion"),
+    ("hue", "Hue"),
+    ("saturation", "Saturation"),
+    ("color", "Colour"),
+    ("luminosity", "Luminosity"),
+];
+
+/// The word the Blend row shows for a resolved layer blend.
+fn layer_blend_word(blend: client::gradient::LayerBlend) -> &'static str {
+    use client::gradient::LayerBlend as B;
+    match blend {
+        B::Normal => "Normal",
+        B::Multiply => "Multiply",
+        B::Screen => "Screen",
+        B::Overlay => "Overlay",
+        B::Darken => "Darken",
+        B::Lighten => "Lighten",
+        B::ColorDodge => "Colour dodge",
+        B::ColorBurn => "Colour burn",
+        B::HardLight => "Hard light",
+        B::SoftLight => "Soft light",
+        B::Difference => "Difference",
+        B::Exclusion => "Exclusion",
+        B::Hue => "Hue",
+        B::Saturation => "Saturation",
+        B::Color => "Colour",
+        B::Luminosity => "Luminosity",
+    }
 }

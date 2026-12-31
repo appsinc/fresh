@@ -571,6 +571,8 @@ pub(crate) struct Live<'a> {
     pub colour_row: Option<usize>,
     /// D-29b: whether the stroke's per-side popover is held open.
     pub stroke_unlinked: bool,
+    /// D-31: which shadow family's part editor is open.
+    pub effect_open: Option<bool>,
     /// D-50: the comments sidebar, which takes the inspector's slot while
     /// it is up. Prebuilt by the caller for the reason Typography is.
     pub comments_panel: Option<El>,
@@ -619,6 +621,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         corners_unlinked,
         colour_row,
         stroke_unlinked,
+        effect_open,
         presence,
     } = v;
     col()
@@ -705,6 +708,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
                         corners_unlinked,
                         colour_row,
                         stroke_unlinked,
+                        effect_open,
                     ),
                 }),
         )

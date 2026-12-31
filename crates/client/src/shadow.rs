@@ -118,6 +118,46 @@ fn family(classes: &ClassList, theme: &Theme, prefix: &str, ns: Namespace) -> Ve
     chosen
 }
 
+/// The arbitrary utility a shadow list serialises to: the write half of
+/// the Effects controls. Underscores where CSS has spaces, which is
+/// Tailwind's own arbitrary-value spelling, and the exact string
+/// [`parse_list`] reads back, so edit, serialise, resolve is a fixed point.
+#[must_use]
+pub fn utility(layers: &[Shadow], inset: bool) -> String {
+    use core::fmt::Write as _;
+    let stem = if inset { "inset-shadow" } else { "shadow" };
+    let mut inner = String::new();
+    for (at, layer) in layers.iter().take(MAX_LAYERS).enumerate() {
+        if at > 0 {
+            inner.push(',');
+        }
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let a = (layer.colour[3].clamp(0.0, 1.0) * 100.0).round() / 100.0;
+        let _ = write!(
+            inner,
+            "{}px_{}px_{}px_{}px_rgb({}_{}_{}_/_{})",
+            trim(layer.offset[0]),
+            trim(layer.offset[1]),
+            trim(layer.blur),
+            trim(layer.spread),
+            byte(layer.colour[0]),
+            byte(layer.colour[1]),
+            byte(layer.colour[2]),
+            a,
+        );
+    }
+    alloc::format!("{stem}-[{inner}]")
+}
+
+/// A length with no trailing `.0`, so the class stays readable.
+fn trim(v: f32) -> String {
+    if (v - v.round()).abs() < f32::EPSILON {
+        alloc::format!("{}", v.round() as i64)
+    } else {
+        alloc::format!("{v}")
+    }
+}
+
 /// A CSS shadow list: comma-separated layers, [`MAX_LAYERS`] kept, the rest
 /// dropped. Commas inside `rgb(...)` do not split.
 #[must_use]
@@ -377,5 +417,46 @@ mod tests {
         ] {
             assert!(parse_list(css).is_empty(), "{css}");
         }
+    }
+}
+
+#[cfg(test)]
+mod serialise_tests {
+    use super::*;
+
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    /// Edit, serialise, resolve is a fixed point: what the controls write,
+    /// the reader hands back unchanged.
+    #[test]
+    fn utility_round_trips_through_parse_list() {
+        let layers = vec![
+            Shadow {
+                offset: [8.0, 12.0],
+                blur: 32.0,
+                spread: -4.0,
+                colour: [0.0, 0.0, 0.0, 0.55],
+            },
+            Shadow {
+                offset: [0.0, 2.0],
+                blur: 4.0,
+                spread: 0.0,
+                colour: [0.1, 0.2, 0.3, 1.0],
+            },
+        ];
+        let class = utility(&layers, false);
+        assert!(class.starts_with("shadow-["), "{class}");
+        let inner: String = class["shadow-[".len()..class.len() - 1]
+            .chars()
+            .map(|c| if c == '_' { ' ' } else { c })
+            .collect();
+        let back = parse_list(&inner);
+        assert_eq!(back.len(), 2, "{back:?}");
+        assert_eq!(back[0].offset, [8.0, 12.0]);
+        assert_eq!(back[0].blur, 32.0);
+        assert_eq!(back[0].spread, -4.0);
+        assert!((back[0].colour[3] - 0.55).abs() < 0.01, "{back:?}");
+        assert!(utility(&layers, true).starts_with("inset-shadow-["));
     }
 }

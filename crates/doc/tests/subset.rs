@@ -565,3 +565,21 @@ fn border_width_and_colour_merge_independently() {
     );
     assert!(!text.contains(&"border-accent"), "{text:?}");
 }
+
+/// The Effects editor's own writes: an arbitrary shadow list, per layer two
+/// to four lengths then a literal colour, is in the subset; shapes that are
+/// not a shadow are refused.
+#[test]
+fn arbitrary_shadow_lists_are_accepted_and_shapes_are_not() {
+    for ok in [
+        "shadow-[8px_12px_32px_-4px_rgb(0_0_0_/_0.55)]",
+        "shadow-[0px_4px_24px_-1px_rgb(0_0_0_/_0.1),0px_2px_4px_-2px_rgb(0_0_0_/_0.1)]",
+        "shadow-[0_2px_#11181C]",
+        "inset-shadow-[0px_2px_4px_0px_rgb(0_0_0_/_0.05)]",
+    ] {
+        let (_, report) = parse(ok);
+        assert!(report.rejects().is_empty(), "{ok}: {:?}", report.rejects());
+    }
+    rejected("shadow-[red_wine]");
+    rejected("shadow-[1px]");
+}

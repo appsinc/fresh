@@ -90,10 +90,18 @@ pub fn render(
     let _ = std::fs::remove_file(&shot);
     std::fs::write(&page, html).map_err(|e| format!("writing html: {e}"))?;
 
+    // Chrome's own scratch profile, under ours. Without it headless shares
+    // the default profile, and the run dies with exit status 2 the moment
+    // anyone on the machine has Chrome open interactively: the suite's
+    // verdict must not depend on who is browsing.
+    let profile = scratch.join("chrome-profile");
+    std::fs::create_dir_all(&profile).map_err(|e| format!("profile dir: {e}"))?;
     let status = Command::new(binary)
         .args([
             "--headless",
             "--disable-gpu",
+            "--no-first-run",
+            &format!("--user-data-dir={}", profile.display()),
             "--hide-scrollbars",
             // 1 device pixel per CSS pixel. Without it a HiDPI machine
             // screenshots at 2x and the comparison fails on size, which reads

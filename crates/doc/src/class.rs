@@ -426,6 +426,19 @@ fn check_value(
     theme: &Theme,
 ) -> Result<(), Reject> {
     if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+        // A shadow-shaped stem takes a whole shadow list as its arbitrary
+        // value (0043's Effects editor writes exactly this): layers split
+        // on commas, lengths and a colour split on the underscores
+        // Tailwind's arbitrary syntax uses for spaces.
+        if matches!(
+            spec,
+            ValueSpec::Length {
+                ns: Namespace::Shadow | Namespace::InsetShadow | Namespace::DropShadow,
+                ..
+            }
+        ) {
+            return check_arbitrary_shadow(raw, inner);
+        }
         return check_arbitrary(raw, inner);
     }
 
@@ -577,6 +590,52 @@ fn token_or_reject(raw: &str, ns: Namespace, value: &str, theme: &Theme) -> Resu
         name: value.to_string(),
         near: theme.near(ns, value),
     })
+}
+
+/// An arbitrary shadow list: per layer, two to four lengths then an
+/// optional colour, every token a literal. Deterministic like every other
+/// accepted arbitrary value (D-022), just a compound one.
+fn check_arbitrary_shadow(raw: &str, inner: &str) -> Result<(), Reject> {
+    let bad = || Reject::BadArbitrary {
+        class: raw.to_string(),
+        rule: "a shadow is two to four lengths then an optional literal colour, per layer",
+    };
+    // rgb() carries no commas in the slash-alpha form the serialiser
+    // writes, so layer splitting on commas is unambiguous for our own
+    // output; legacy comma rgb() inside an arbitrary value is refused.
+    for layer in inner.split(',') {
+        let mut lengths = 0usize;
+        let mut colour = false;
+        for part in layer.split('_').filter(|p| !p.is_empty()) {
+            if colour {
+                // Inside the colour function: its slash-alpha tokens arrived
+                // as underscores and the resolver validates them in full.
+                continue;
+            }
+            let numeric = part
+                .strip_suffix("px")
+                .unwrap_or(part)
+                .trim_start_matches('-')
+                .parse::<f32>()
+                .is_ok();
+            if numeric {
+                lengths += 1;
+                if lengths > 4 {
+                    return Err(bad());
+                }
+                continue;
+            }
+            if part.starts_with('#') || part.starts_with("rgb(") {
+                colour = true;
+                continue;
+            }
+            return Err(bad());
+        }
+        if lengths < 2 {
+            return Err(bad());
+        }
+    }
+    Ok(())
 }
 
 /// D-022's rule: a static arbitrary value is a deterministic lookup and is

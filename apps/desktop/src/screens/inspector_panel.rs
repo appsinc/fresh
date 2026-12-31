@@ -67,6 +67,7 @@ pub(super) fn live_inspector_renaming(
         false,
         None,
         false,
+        None,
     )
 }
 
@@ -92,6 +93,7 @@ pub(super) fn live_inspector_full(
     corners_unlinked: bool,
     colour_row: Option<usize>,
     stroke_unlinked: bool,
+    effect_open: Option<bool>,
 ) -> El {
     let Some(node) = editor.selection().key() else {
         return page_inspector(p, editor, active, zoom, presence);
@@ -175,7 +177,15 @@ pub(super) fn live_inspector_full(
         prop_header("ap-h", "Appearance", None, p),
         appearance_group(p, editor, node, field, offset, entry, corners_unlinked),
         inspector_rule("r-ap", p),
-        prop_header("fill-h", "Fill", None, p),
+        prop_header(
+            "fill-h",
+            "Fill",
+            Some(
+                ui::control::icon_cell("fill-add", &ui::icon::ADD, false, p)
+                    .on_press(|st: &mut crate::State| st.add_gradient()),
+            ),
+            p,
+        ),
         super::paint_panel::fill_group(p, editor, node, active),
         inspector_rule("r-fill", p),
         // **Ours, not D-16's.** The artboard puts Stroke, Effects and Export
@@ -190,10 +200,20 @@ pub(super) fn live_inspector_full(
         ),
         super::paint_panel::stroke_group(p, editor, node, active, stroke_unlinked),
         inspector_rule("r-st", p),
-        // **Effects stays a header** (D-31's other half): the format carries
-        // shadow tokens, but this renderer has no blur — a control that wrote
-        // an invisible shadow would be worse than one that says not yet.
-        ui::chrome::unbuilt(prop_header("fx-h", "Effects", None, p)),
+        // D-31's Effects, live: the renderer draws drop and inner shadows
+        // now, so the section grew its rows and its + menu. Blur joins the
+        // menu when its passes land.
+        prop_header(
+            "fx-h",
+            "Effects",
+            Some(super::effects_panel::effects_add(p)),
+            p,
+        ),
+    ]);
+    if let Some(body) = super::effects_panel::effects_group(p, editor, node, effect_open) {
+        sections.push(body);
+    }
+    sections.extend(vec![
         inspector_rule("r-fx", p),
         prop_header("th-h", "Theme", None, p),
         super::paint_panel::theme_swatches(p, editor, active),
