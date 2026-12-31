@@ -582,6 +582,8 @@ pub(crate) struct Live<'a> {
     pub effect_open: Option<crate::effects::Effect>,
     /// D-31: whether the gradient editor is open.
     pub gradient_open: bool,
+    /// 0045: whether the image fill's editor is open.
+    pub image_open: bool,
     /// D-50: the comments sidebar, which takes the inspector's slot while
     /// it is up. Prebuilt by the caller for the reason Typography is.
     pub comments_panel: Option<El>,
@@ -632,6 +634,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         stroke_unlinked,
         effect_open,
         gradient_open,
+        image_open,
         presence,
     } = v;
     col()
@@ -720,6 +723,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
                         stroke_unlinked,
                         effect_open,
                         gradient_open,
+                        image_open,
                     ),
                 }),
         )

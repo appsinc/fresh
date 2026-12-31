@@ -92,6 +92,7 @@ pub(super) fn fill_group(
     node: crdt::NodeId,
     active: doc::Active,
     gradient_open: bool,
+    image_open: bool,
 ) -> El {
     let library = client::component::library(editor);
     let theme = crate::document::theme(editor);
@@ -160,6 +161,9 @@ pub(super) fn fill_group(
         ]
         .into_iter()
         .chain(gradient_rows(p, editor, node, active, gradient_open))
+        .chain(super::image_panel::image_rows(
+            p, editor, node, active, image_open,
+        ))
         .collect(),
     )
 }

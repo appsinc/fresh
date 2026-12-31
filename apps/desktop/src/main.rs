@@ -193,6 +193,9 @@ struct State {
     effect_open: Option<crate::effects::Effect>,
     /// D-31: whether the gradient editor is open under its fill entry.
     gradient_open: bool,
+    /// 0045: whether the image fill's editor is open under its entry,
+    /// `gradient_open`'s shape exactly.
+    image_open: bool,
     /// D-18: whether the Typography section's "Case, decoration, OpenType"
     /// drill-in is open.
     type_details: bool,
@@ -630,6 +633,7 @@ impl Default for State {
             stroke_unlinked: false,
             effect_open: None,
             gradient_open: false,
+            image_open: false,
             type_details: false,
             text_editing: None,
             text_field: rune::TextEdit::default(),

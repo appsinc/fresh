@@ -151,3 +151,157 @@ fn undecodable_bytes_place_at_the_stated_box() {
     assert!(class.contains("h-[300px]"), "{class}");
     assert_eq!(s.assets.decoded().len(), 0, "nothing decoded");
 }
+
+// ---- D-31's image fill controls (0045) ----------------------------------
+
+fn image_fixture(label: &str) -> crate::State {
+    let mut s = fixture(label);
+    s.insert_image_bytes(png(40, 30), "image/png");
+    s
+}
+
+fn fill_of(s: &crate::State) -> client::image::ImageFill {
+    let node = s.doc.editor.selection().key().expect("the image");
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    client::image::fill_with(&s.doc.editor, node, doc::Active::light(), &library, &theme)
+        .expect("an image fill")
+}
+
+/// The Fit well's four words land as the classes the mapping names:
+/// Fill is cover, Fit is contain, Crop is none, Tile is repeat over the
+/// natural size.
+#[test]
+fn each_fit_word_writes_its_class() {
+    use client::image::Fit;
+    for (choice, want_fit, want_tile) in [
+        ("fill", Fit::Cover, false),
+        ("fit", Fit::Contain, false),
+        ("crop", Fit::None, false),
+        ("tile", Fit::None, true),
+    ] {
+        let mut s = image_fixture(&format!("fit-{choice}"));
+        s.choose_image_fit(choice);
+        let fill = fill_of(&s);
+        assert_eq!(fill.fit, want_fit, "{choice}");
+        assert_eq!(fill.tile, want_tile, "{choice}");
+        let node = s.doc.editor.selection().key().expect("the image");
+        let class = class_of(&s, node);
+        assert!(
+            !class.contains("bg-cover"),
+            "{choice}: the seed's spelling is replaced, not shadowed: {class}",
+        );
+        let theme = crate::document::theme(&s.doc.editor);
+        let (_, report) = doc::class::parse(&class, &theme);
+        assert!(report.rejects().is_empty(), "{choice}: {report:?}");
+    }
+}
+
+/// Leaving Tile for Fill drops the repeat, and leaving Crop drops the
+/// position it chose: a switch is a switch, not an accumulation.
+#[test]
+fn switching_fits_replaces_rather_than_accumulates() {
+    let mut s = image_fixture("fit-switch");
+    s.choose_image_fit("tile");
+    assert!(fill_of(&s).tile);
+    s.choose_image_fit("fill");
+    let fill = fill_of(&s);
+    assert!(!fill.tile, "the repeat went with the mode");
+    assert_eq!(fill.fit, client::image::Fit::Cover);
+
+    s.choose_image_fit("crop");
+    s.set_image_position("top-left");
+    assert_eq!(fill_of(&s).position, [0.0, 0.0]);
+    s.choose_image_fit("fit");
+    assert_eq!(
+        fill_of(&s).position,
+        [0.5, 0.5],
+        "leaving Crop discards the region",
+    );
+}
+
+/// The grid writes the v4 spellings, one position at a time, and refuses
+/// a keyword off the grid.
+#[test]
+fn the_position_grid_writes_v4_spellings() {
+    let mut s = image_fixture("fit-pos");
+    s.choose_image_fit("crop");
+    s.set_image_position("top-left");
+    let node = s.doc.editor.selection().key().expect("the image");
+    assert!(class_of(&s, node).contains("object-top-left"));
+
+    s.set_image_position("bottom-right");
+    let class = class_of(&s, node);
+    assert!(class.contains("object-bottom-right"), "{class}");
+    assert!(
+        !class.contains("object-top-left"),
+        "one position at a time: {class}",
+    );
+
+    s.set_image_position("left-top");
+    assert!(
+        !class_of(&s, node).contains("left-top"),
+        "the v3 spelling is refused",
+    );
+}
+
+/// The minus takes the whole family in every variant: the url, the fit in
+/// both spellings, the position, and the repeat switch.
+#[test]
+fn remove_takes_the_family_everywhere() {
+    let mut s = image_fixture("fit-remove");
+    s.choose_image_fit("crop");
+    s.set_image_position("top");
+    let node = s.doc.editor.selection().key().expect("the image");
+    // A variant-scoped member of the family, by hand: the remove must take
+    // it too, or the dark canvas keeps a tile the row says is gone.
+    let current = class_of(&s, node);
+    s.doc
+        .run(client::Command::Set {
+            node,
+            key: client::layout::CLASS.into(),
+            value: format!("{current} dark:bg-repeat"),
+        })
+        .expect("the variant class");
+
+    s.remove_image();
+    let class = class_of(&s, node);
+    assert!(!class.contains("bg-[url("), "{class}");
+    assert!(!class.contains("object-"), "{class}");
+    assert!(!class.contains("bg-repeat"), "{class}");
+    assert!(class.contains("w-[40px]"), "the box survives: {class}");
+    assert!(!s.image_open, "the editor closed with its fill");
+
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+    assert_eq!(
+        client::image::fill_with(&s.doc.editor, node, doc::Active::light(), &library, &theme),
+        None,
+    );
+}
+
+/// The live view mounts the image entry exactly once, the editor only
+/// while open, and the grid only while the fit is Crop.
+#[test]
+fn the_image_row_mounts_once_and_the_grid_only_in_crop() {
+    fn count(e: &rune::El, key: &str) -> usize {
+        usize::from(e.key.as_deref() == Some(key))
+            + e.children.iter().map(|c| count(c, key)).sum::<usize>()
+    }
+    let mut s = image_fixture("fit-mounts");
+    s.live = true;
+
+    let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+    assert_eq!(count(&view, "img-row"), 1, "one entry");
+    assert_eq!(count(&view, "img-fit"), 0, "closed: no well");
+
+    s.image_open = true;
+    let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+    assert_eq!(count(&view, "img-fit"), 1, "open: the well");
+    assert_eq!(count(&view, "img-pos"), 0, "no grid outside Crop");
+
+    s.choose_image_fit("crop");
+    let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+    assert_eq!(count(&view, "img-pos"), 1, "Crop: the grid");
+    assert_eq!(count(&view, "img-pos-4"), 1, "nine cells, one centre");
+}
