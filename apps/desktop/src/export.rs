@@ -209,7 +209,19 @@ impl State {
                     &library,
                     &theme,
                     1.0,
-                ),
+                )
+                .or_else(|| {
+                    // An svg node exports through the same raster key the
+                    // canvas draws, so the two cannot show different pixels.
+                    crate::svg_raster::fill_of(
+                        &self.doc.editor,
+                        rect.node,
+                        rect.active,
+                        &library,
+                        &theme,
+                        1.0,
+                    )
+                }),
                 flip: {
                     let (x, y) = client::image::flips_with(
                         &self.doc.editor,

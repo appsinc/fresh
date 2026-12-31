@@ -197,8 +197,8 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
     }
 
     if let Some(handled) = chords(s, k) {
-        // A `⌘V` in the table above can only *request* a paste — the table
-        // has no `Tx` — so the read happens here, where one exists.
+        // A `⌘V` in the table above can only *request* a paste (the table
+        // has no `Tx`), so the read happens here, where one exists.
         s.flush_paste(tx);
         return handled;
     }

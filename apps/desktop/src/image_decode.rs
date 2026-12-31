@@ -38,19 +38,28 @@ pub(crate) fn decode(name: &str, bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
             let decoded = rune_jpeg::decode_rgba8(bytes, limits).ok()?;
             Some((decoded.info.width, decoded.info.height, decoded.pixels))
         }
-        "svg" => {
-            let options = rune_svg::SvgOptions::default();
-            // The preflight reports rune-svg's 2x raster size, and that
-            // is the size we keep: double-density texels are what keeps a
-            // vector crisp on a retina canvas, and the node's box comes
-            // from its classes, not from the texture.
-            let (iw, ih) = rune_svg::preflight_svg_dimensions(bytes, &options).ok()?;
-            let px = iw.max(ih).clamp(1, MAX_SIDE);
-            let (w, h, _, rgba) = rune_svg::render_svg_rgba(bytes, px, &options).ok()?;
-            Some((w, h, rgba))
-        }
+        // An uploaded `.svg` asset rasterises with rune-svg's own default
+        // ink; a pasted svg *node* goes through [`rasterise`] below with the
+        // colour its classes resolved to (`crate::svg_raster`).
+        "svg" => rasterise(bytes, [0, 0, 0, 255]),
         _ => None,
     }
+}
+
+/// Rasterise SVG source at double density with a resolved `currentColor`.
+///
+/// The preflight reports rune-svg's 2x raster size, and that is the size we
+/// keep: double-density texels are what keeps a vector crisp on a retina
+/// canvas, and the node's box comes from its classes, not from the texture.
+pub(crate) fn rasterise(bytes: &[u8], current: [u8; 4]) -> Option<(u32, u32, Vec<u8>)> {
+    let options = rune_svg::SvgOptions {
+        current_color: current,
+        ..rune_svg::SvgOptions::default()
+    };
+    let (iw, ih) = rune_svg::preflight_svg_dimensions(bytes, &options).ok()?;
+    let px = iw.max(ih).clamp(1, MAX_SIDE);
+    let (w, h, _, rgba) = rune_svg::render_svg_rgba(bytes, px, &options).ok()?;
+    Some((w, h, rgba))
 }
 
 #[cfg(test)]

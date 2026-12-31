@@ -66,6 +66,7 @@ mod snap;
 mod splash;
 mod stacking;
 mod svg_paste;
+mod svg_raster;
 mod team;
 mod text_editing;
 mod theme;

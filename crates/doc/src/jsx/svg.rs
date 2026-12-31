@@ -138,7 +138,7 @@ impl Svg {
 /// Reassemble a complete SVG document from a node's properties, for the
 /// rasteriser. `fill` and `stroke` override (or add) the root attributes of
 /// the same name: the naive recolour for sources that never say
-/// `currentColor` — unfilled children inherit the root's paint, children
+/// `currentColor`: unfilled children inherit the root's paint, children
 /// with explicit paints keep them, which is the stated limit.
 #[must_use]
 pub fn assemble(

@@ -5,7 +5,7 @@
 //! editor or a design tool arrives as raw `<svg>` markup. The split lives
 //! here: a paste first *requests* (a flag a chord handler can set without a
 //! `Tx`), then [`State::flush_paste`] reads the system clipboard on the one
-//! seam that has a runtime, and the callback decides — SVG text becomes an
+//! seam that has a runtime, and the callback decides: SVG text becomes an
 //! svg node through `doc::jsx::svg`, anything else falls through to the
 //! internal paste exactly as before.
 //!
@@ -44,9 +44,9 @@ impl State {
 
     /// Create an svg node from read markup, where a paste lands.
     ///
-    /// Sized from `rune_svg::preflight_svg_dimensions / 2` — the preflight
+    /// Sized from `rune_svg::preflight_svg_dimensions / 2` (the preflight
     /// reports the double-density raster size, and the node's box is in CSS
-    /// pixels — with the source's own `width`/`height`/`viewBox` as the
+    /// pixels), with the source's own `width`/`height`/`viewBox` as the
     /// fallback and 24 as the last resort, an icon's conventional box.
     pub(crate) fn insert_svg(&mut self, svg: &doc::jsx::svg::Svg) {
         let mut props = svg.props();
