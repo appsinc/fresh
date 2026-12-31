@@ -165,6 +165,8 @@ pub struct Rect {
     pub gradient: Option<Gradient>,
     pub border_widths: [f32; 4],
     pub border: u32,
+    /// How the border's line is drawn; the twin writes the same keyword.
+    pub border_style: canvas::StrokeStyle,
     /// The rectangle this one is cut to, `[x0, y0, x1, y1]`, when an
     /// overflow-hidden ancestor clips it.
     pub clip: Option<[f32; 4]>,
@@ -196,6 +198,7 @@ impl Rect {
             gradient: None,
             border_widths: [0.0; 4],
             border: 0,
+            border_style: canvas::StrokeStyle::Solid,
             clip: None,
             blend: Blend::Normal,
             shadow: None,
@@ -274,6 +277,20 @@ impl Rect {
         self
     }
 
+    /// Dash the border, Chrome's measured pattern.
+    #[must_use]
+    pub const fn dashed(mut self) -> Self {
+        self.border_style = canvas::StrokeStyle::Dashed;
+        self
+    }
+
+    /// Dot the border: square dots, which is what Chrome paints.
+    #[must_use]
+    pub const fn dotted(mut self) -> Self {
+        self.border_style = canvas::StrokeStyle::Dotted;
+        self
+    }
+
     /// Fade the fill: a translucent background colour.
     #[must_use]
     pub const fn faded(mut self, alpha: f32) -> Self {
@@ -348,6 +365,7 @@ impl Case {
                 gradient: r.gradient.map(|g| g.paint()),
                 border_widths: r.border_widths,
                 border: srgb_to_rgba(r.border),
+                stroke_style: r.border_style,
                 clip: r.clip,
                 glyph: None,
                 blend: r.blend,
@@ -378,8 +396,13 @@ impl Case {
         for r in &self.rects {
             let [bt, br, bb, bl] = r.border_widths;
             let border = if bt > 0.0 || br > 0.0 || bb > 0.0 || bl > 0.0 {
+                let style = match r.border_style {
+                    canvas::StrokeStyle::Solid => "solid",
+                    canvas::StrokeStyle::Dashed => "dashed",
+                    canvas::StrokeStyle::Dotted => "dotted",
+                };
                 format!(
-                    "border-style:solid;border-color:{};border-width:{bt}px {br}px {bb}px {bl}px;box-sizing:border-box;",
+                    "border-style:{style};border-color:{};border-width:{bt}px {br}px {bb}px {bl}px;box-sizing:border-box;",
                     hex(r.border)
                 )
             } else {

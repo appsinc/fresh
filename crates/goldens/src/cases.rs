@@ -68,6 +68,43 @@ pub fn cases() -> Vec<Case> {
                     .bordered_sides([10.0, 10.0, 2.0, 2.0], 0x2563EB),
             ],
         },
+        // **The dash cases, square corners, both styles.** The pattern is
+        // Chrome's measured one (`canvas::dash` pins the numbers): the
+        // 4px dash at 8 on 4 off, the 2px dash held at 6 on by the 6px
+        // floor, and the dotted squares at w on w off, all fitted corner
+        // to corner with the gaps stretched. The geometries repeat the
+        // probes the pattern was measured from, so the fit under diff is
+        // the verified one. Rounded dashed corners are a documented cut
+        // (the pattern follows the side's axis, Chrome bends around the
+        // arc), so no rounded case stands here.
+        Case {
+            name: "border-dashed",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 200.0, 96.0, 0xECEDEE)
+                    .bordered(4.0, 0x11181C)
+                    .dashed(),
+                Rect::solid(228.0, 16.0, 20.0, 96.0, 0xFFFFFF)
+                    .bordered(2.0, 0x2563EB)
+                    .dashed(),
+            ],
+        },
+        Case {
+            name: "border-dotted",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 200.0, 96.0, 0xFFFFFF)
+                    .bordered(4.0, 0x11181C)
+                    .dotted(),
+                Rect::solid(228.0, 16.0, 20.0, 96.0, 0xFFFFFF)
+                    .bordered(6.0, 0xF31260)
+                    .dotted(),
+            ],
+        },
         // A child overflowing an overflow-hidden parent is visibly cut. The
         // child sticks out of the parent on the right and the bottom; the
         // overhang must not paint.
