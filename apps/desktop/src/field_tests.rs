@@ -188,6 +188,18 @@ fn every_layout_field_changes_the_document_when_pressed() {
             );
             continue;
         }
+        // The typography pair answers only a text node: a frame has no run
+        // to lead or track, so the honest step on one is no step at all.
+        if matches!(
+            field,
+            crate::inspector::Field::Leading | crate::inspector::Field::Tracking
+        ) {
+            assert_eq!(
+                before, after,
+                "{field:?} must refuse a frame; it writes on text nodes",
+            );
+            continue;
+        }
         assert_ne!(
             before, after,
             "pressing {field:?} left the class string untouched",
