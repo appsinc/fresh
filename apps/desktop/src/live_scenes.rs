@@ -205,6 +205,11 @@ pub(crate) fn scene_typography(s: &mut State) {
     }
     s.choose_tool(crate::tools::Tool::Text);
     s.insert_here();
+    // The Text tool opens the in-place editor, and an editing node draws
+    // the overlay instead of its glyphs — which a snap cannot place
+    // without a measured surface, so the capture showed an empty box.
+    // This scene is the resting selected state, not the editing one.
+    s.end_text_edit();
     if let Some(node) = s.doc.editor.selection().key() {
         let _ = s.doc.run(client::Command::Set {
             node,
