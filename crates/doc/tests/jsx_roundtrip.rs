@@ -34,6 +34,11 @@ fn attribute() -> impl Strategy<Value = String> {
         Just("title=\"CANVAS\"".to_string()),
         Just("label={label}".to_string()),
         Just("onClick={save}".to_string()),
+        // Editor chrome (D-103): guides on a page, layout grids on a frame.
+        // Both are data attributes in source and `prop:` keys in the tree,
+        // so the generator has to prove the mapping survives the round trip.
+        Just("data-guides=\"v204 h128 v396\"".to_string()),
+        Just("data-layout-grid=\"cols:12 gutter:24 margin:32 color:#FF00001A\"".to_string()),
         Just(String::new()),
     ]
 }
