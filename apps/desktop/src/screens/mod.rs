@@ -39,6 +39,7 @@ pub(crate) mod search_panel;
 pub(crate) mod settings_screens;
 pub(crate) mod share_modal;
 pub(crate) mod shell;
+pub(crate) mod stroke_panel;
 pub(crate) mod theme_panel;
 pub(crate) mod toasts;
 pub(crate) mod typography_panel;

@@ -551,35 +551,45 @@ pub(crate) fn scene_paint(s: &mut State) {
     crate::scenes::scene_live(s);
     let Some(page) = s.active_page() else { return };
     let frame = s.doc.editor.children(page)[0];
-    let Some(panel) = s.doc.editor.children(frame).get(1).copied() else {
-        return;
-    };
-    s.doc.editor.selection_mut().select(panel);
-    // Explicit, loud values rather than the + defaults: this capture is the
-    // proof the renderer draws what the rows say, so the gradient and the
-    // shadow must be unmissable in it.
-    let theme = crate::document::theme(&s.doc.editor);
-    let value = client::layout::rewrite(
-        &s.doc.editor,
-        panel,
-        &[
-            "bg-linear-to-r",
-            "from-[#2563EB]",
-            "to-[#17C964]",
-            "shadow-[0px_16px_32px_0px_rgb(0_0_0_/_0.5)]",
+    // A plain rect, inserted the way a tool would, carrying every paint
+    // family at once in explicit, loud values: this capture is the proof the
+    // renderer draws what the rows say, so the gradient, the shadow and the
+    // dashes must be unmissable in it. A non-flex leaf keeps the sections
+    // above Fill short, so Fill, Stroke and Effects sit on screen in the
+    // capture rather than below the resting scroll of the rail.
+    // Two of them, because the flatten gives a selected node's border slot
+    // to the selection ring: the first stays unselected so the dashes are
+    // really on screen, the second is selected so the panel shows every row.
+    let swatch = |name: &str, class: &str| client::Command::Insert {
+        parent: frame,
+        place: client::Place::Last,
+        props: vec![
+            (client::tree::NAME.to_string(), name.to_string()),
+            (client::tree::TAG.to_string(), "div".to_string()),
+            (client::layout::CLASS.to_string(), class.to_string()),
         ],
-        &theme,
-    );
-    let command = client::Command::Set {
-        node: panel,
-        key: client::layout::CLASS.into(),
-        value,
     };
-    if let Ok(applied) = s.doc.run(command) {
+    let loud = concat!(
+        "w-40 h-20 bg-linear-to-r from-[#2563EB] to-[#17C964] ",
+        "shadow-[0px_16px_32px_0px_rgb(0_0_0_/_0.5)] ",
+        "border-3 border-dashed border-[#18181B]",
+    );
+    if let Ok(applied) = s.doc.run(swatch("Dashes", loud)) {
         s.agent.record(&applied.ops);
         s.edits += 1;
     }
-    s.effect_open = Some(crate::effects::Effect::Drop);
+    let blurred = format!("{loud} blur-[2px] backdrop-blur-[12px]");
+    if let Ok(applied) = s.doc.run(swatch("Blur", &blurred)) {
+        s.agent.record(&applied.ops);
+        s.edits += 1;
+        if let Some(node) = applied.ops.iter().find_map(|op| match op {
+            crdt::Op::InsertNode { node, .. } => Some(*node),
+            _ => None,
+        }) {
+            s.doc.editor.selection_mut().select(node);
+        }
+    }
+    s.effect_open = Some(crate::effects::Effect::LayerBlur);
     s.gradient_open = true;
 }
 

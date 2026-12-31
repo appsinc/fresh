@@ -530,3 +530,45 @@ fn the_paint_sections_mount_once_each() {
     assert_eq!(count(&view, "fx-radius"), 1, "the Radius field is up");
     assert_eq!(count(&view, "fx-edit-o"), 0, "the shadow editor is not");
 }
+
+/// A gradient-only fill shows the solid row as Not set: the shape keyword
+/// lives in the same bg- namespace and once rendered as `000000
+/// linear-to-r 0%`, a colour that failed to parse dressed as a value.
+#[test]
+fn a_gradient_only_fill_does_not_wear_the_shape_keyword_as_a_colour() {
+    fn texts(e: &rune::El, out: &mut Vec<String>) {
+        if let Some(spec) = &e.text {
+            out.push(spec.content.to_string());
+        }
+        for child in &e.children {
+            texts(child, out);
+        }
+    }
+    fn find<'a>(e: &'a rune::El, key: &str) -> Option<&'a rune::El> {
+        if e.key.as_deref() == Some(key) {
+            return Some(e);
+        }
+        e.children.iter().find_map(|child| find(child, key))
+    }
+
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    s.remove_fill();
+    s.add_gradient();
+
+    let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+    let row = find(&view, "fill-row").expect("the solid fill row mounts");
+    let mut words = Vec::new();
+    texts(row, &mut words);
+    assert!(
+        words.iter().any(|w| w == crate::document::EMPTY),
+        "no solid colour reads as Not set: {words:?}",
+    );
+    assert!(
+        !words.iter().any(|w| w.contains("linear")),
+        "the gradient shape stays out of the solid row: {words:?}",
+    );
+}

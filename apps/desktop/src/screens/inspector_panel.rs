@@ -197,10 +197,10 @@ pub(super) fn live_inspector_full(
         prop_header(
             "st-h",
             "Stroke",
-            super::paint_panel::stroke_header_control(p, editor, node, active),
+            super::stroke_panel::stroke_header_control(p, editor, node, active),
             p,
         ),
-        super::paint_panel::stroke_group(p, editor, node, active, stroke_unlinked),
+        super::stroke_panel::stroke_group(p, editor, node, active, stroke_unlinked),
         inspector_rule("r-st", p),
         // D-31's Effects, live: the renderer draws drop and inner shadows
         // now, so the section grew its rows and its + menu. Blur joins the
