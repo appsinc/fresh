@@ -62,6 +62,7 @@ mod team;
 mod theme;
 mod theme_panel;
 mod toast;
+mod tokens;
 mod tools;
 mod typography;
 

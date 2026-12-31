@@ -552,8 +552,8 @@ mod tests {
     #[test]
     fn shadow_words_ride_rows_six_to_ten() {
         let plain = node(0.0, 0.0).paint_rec();
-        for row in 6..12 {
-            assert_eq!(plain.words[row], [0.0; 4], "row {row} must stay zero");
+        for (row, words) in plain.words.iter().enumerate().skip(6) {
+            assert_eq!(*words, [0.0; 4], "row {row} must stay zero");
         }
         let quad = Node {
             shadow: Shadow::Quad {
