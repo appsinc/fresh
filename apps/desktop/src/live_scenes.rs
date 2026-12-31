@@ -499,3 +499,26 @@ pub(crate) fn scene_corners(s: &mut State) {
     s.set_field_to(crate::inspector::Field::CornerTL, 8.0);
     s.set_field_to(crate::inspector::Field::CornerBR, 12.0);
 }
+
+/// Scene setup: a multiplied node, with bounds on its width.
+///
+/// One picture for the two remaining Phase A states: the blend word in the
+/// Appearance row and the min/max fields under W/H.
+pub(crate) fn scene_blend(s: &mut State) {
+    crate::scenes::scene_live(s);
+    let Some(page) = s.active_page() else { return };
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    s.choose_blend("multiply");
+    use doc::layout::Dim;
+    s.apply_change(client::layout::Change::Limit {
+        dim: Dim::Width,
+        max: false,
+        px: Some(320.0),
+    });
+    s.apply_change(client::layout::Change::Limit {
+        dim: Dim::Width,
+        max: true,
+        px: Some(1280.0),
+    });
+}
