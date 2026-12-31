@@ -95,7 +95,19 @@ fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32, in:
     var out: Out;
     out.position = vec4<f32>(ndc.x, -ndc.y, 0.0, 1.0);
     out.half_size = size_px * 0.5;
-    out.local = (corner - 0.5) * size_px;
+    // The flips (params.w, x is bit 1, y is bit 2) mirror the *local*
+    // coordinate about the centre, in the unrotated frame: scale before
+    // rotate, which is CSS's own transform order. The quad's position does
+    // not move (a centre-flip of a rect is the same rect); what mirrors is
+    // everything the fragment derives from `local`: gradients, images, the
+    // radii quadrant select and the per-side border split, exactly the set
+    // CSS `scale(-1)` mirrors.
+    let flip_bits = u32(in.params.w + 0.5);
+    let flip = vec2<f32>(
+        select(1.0, -1.0, (flip_bits & 1u) == 1u),
+        select(1.0, -1.0, (flip_bits & 2u) == 2u),
+    );
+    out.local = (corner - 0.5) * size_px * flip;
     // Radii are in canvas units, so they scale with zoom like everything else,
     // and none can exceed half the shorter side.
     let radius_cap = min(out.half_size.x, out.half_size.y);
@@ -716,7 +728,17 @@ fn shade(in: Out) -> vec4<f32> {
     // compositing them would not be CSS. A zero kind word is a plain solid
     // fill and this branch never runs, so an untouched scene stays
     // byte-identical.
-    if rec.words[1].x > 0.5 {
+    // Kind 4 is an image, sampled from the shared atlas and composited over
+    // the fill exactly the way the gradient layer is below: both are what a
+    // CSS background-image can be. Before its bytes arrive `image_at` is
+    // transparent and the composite leaves the plain fill, which is the
+    // documented loading state; the group opacity still applies, so a
+    // loading image node fades like a loaded one.
+    if rec.words[1].x > 3.5 {
+        let img = image_at(rec, in.local, in.half_size, view.transform.x);
+        colour = layered(u32(round(rec.words[1].w)), img, in.fill);
+        colour.a = colour.a * rec.words[1].z;
+    } else if rec.words[1].x > 0.5 {
         let grad = gradient_at(rec, in.local, in.half_size);
         colour = layered(u32(round(rec.words[1].w)), grad, in.fill);
         colour.a = colour.a * rec.words[1].z;

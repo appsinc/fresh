@@ -374,6 +374,8 @@ impl Case {
                 fill: rgba_with(r.fill, r.fill_alpha),
                 blur: r.blur,
                 backdrop_blur: r.backdrop_blur,
+                image: None,
+                flip: [false; 2],
                 gradient: r.gradient.map(|g| g.paint()),
                 border_widths: r.border_widths,
                 border: srgb_to_rgba(r.border),

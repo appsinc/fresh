@@ -346,6 +346,8 @@ pub(crate) fn scene(
             // it crosses to the GPU unhalved; the editor's chrome below
             // never blurs.
             blur: client::blur::layer_with(editor, rect.node, rect.active, &library, &theme),
+            image: None,
+            flip: [false; 2],
             backdrop_blur: client::blur::backdrop_with(
                 editor,
                 rect.node,

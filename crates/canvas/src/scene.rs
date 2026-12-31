@@ -74,10 +74,10 @@ pub struct Run {
 /// | row | words | owner |
 /// |-----|-------|-------|
 /// | 0   | border widths top, right, bottom, left (canvas units) | strokes |
-/// | 1   | x: paint kind (0 solid, 1 linear, 2 radial, 3 conic); y: angle in radians (linear direction or conic from); z: group opacity over the composite; w: bg-blend mode index | gradients |
-/// | 2   | gradient stop 0 colour rgba (sRGB, straight) | gradients |
-/// | 3   | gradient stop 1 colour rgba | gradients |
-/// | 4   | gradient stop 2 colour rgba | gradients |
+/// | 1   | x: paint kind (0 solid, 1 linear, 2 radial, 3 conic, 4 image); y: angle in radians (linear direction or conic from); z: group opacity over the composite; w: bg-blend mode index | gradients, images |
+/// | 2   | gradient stop 0 colour rgba (sRGB, straight); **kind 4**: the image's atlas rect u0, v0, u1, v1, written by the renderer at upload | gradients, images |
+/// | 3   | gradient stop 1 colour rgba; **kind 4**: x fit mode, y and z position fractions, w tile flag | gradients, images |
+/// | 4   | gradient stop 2 colour rgba; **kind 4**: x, y natural size in canvas units, written by the renderer at upload (zero until the key resolves, which paints the plain fill) | gradients, images |
 /// | 5   | x, y, z: stop positions 0..1; w: stop count (0 means not a gradient) | gradients |
 /// | 6   | x: 1.0 when this instance is a drop-shadow quad; y: sigma, z: pad (canvas units) | shadows |
 /// | 7   | inner shadow 1: offset x, offset y, sigma, spread (canvas units) | shadows |
@@ -120,6 +120,19 @@ pub struct DrawList {
     /// [`crate::blur::MAX_JOBS`]; nodes past the cap paint sharp, documented
     /// rather than silent.
     pub blurs: Vec<BlurJob>,
+    /// The image-filled nodes, indexing into `instances`. The scene cannot
+    /// know where an image sits in the atlas (or whether its bytes have
+    /// arrived at all), so the renderer resolves each key at upload and
+    /// writes the atlas rect and natural size into that row's paint record.
+    pub images: Vec<ImageRef>,
+}
+
+/// One instance that wants an image, by key. See [`DrawList::images`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageRef {
+    /// Index of the instance (and its paint record) in the draw list.
+    pub at: u32,
+    pub key: crate::images::ImageKey,
 }
 
 /// One canvas node. Rounded rectangle, optional border — which is most of what
@@ -145,6 +158,20 @@ pub struct Node {
     /// solid fill, and writes nothing to the paint record, so a scene with
     /// no gradients stays byte-identical to what it was.
     pub gradient: Option<crate::gradient::Gradient>,
+    /// An image painted over the fill, the other thing a CSS
+    /// `background-image` can be. The subset carries one background-image
+    /// layer, so when both this and `gradient` are set the image wins; the
+    /// flatten should not produce that state. Until the key's bytes are
+    /// uploaded the node draws its plain fill: the loading state is the
+    /// fill, documented rather than a hole.
+    pub image: Option<crate::images::ImageFill>,
+    /// Mirror the node's content about its own centre, x then y: the
+    /// `-scale-x-100` / `-scale-y-100` flips. Pure geometry: the shader
+    /// negates the local coordinate, so fills, gradients, images, radii and
+    /// per-side borders all mirror together, exactly what CSS `scale(-1)`
+    /// does. The quad itself does not move; a centre-flip of an
+    /// axis-aligned rect is the same rect.
+    pub flip: [bool; 2],
     /// Border widths in canvas units: top, right, bottom, left, CSS order.
     /// All zero draws no border; four equal values are the uniform case.
     pub border_widths: [f32; 4],
@@ -205,6 +232,8 @@ impl Default for Node {
             glyph: None,
             blend: Blend::Normal,
             gradient: None,
+            image: None,
+            flip: [false; 2],
             shadow: Shadow::None,
             blur: None,
             backdrop_blur: None,
@@ -241,7 +270,12 @@ impl Node {
         let mut rec = PaintRec::default();
         rec.words[0] = self.border_widths;
         rec.words[11][0] = self.stroke_style.index();
-        if let Some(gradient) = &self.gradient {
+        // One background-image layer, and the image is it: rows 2 to 5 are
+        // shared between the two kinds, so writing both would hand the
+        // image's fit words to the gradient reader.
+        if let Some(image) = &self.image {
+            image.write(&mut rec);
+        } else if let Some(gradient) = &self.gradient {
             gradient.write(&mut rec);
         }
         match self.shadow {
@@ -299,7 +333,12 @@ impl Node {
                     KIND_RECT
                 },
                 self.angle,
-                0.0,
+                // **`params[3]` is Rune's glyph coverage exponent** and the
+                // flip bits in ours (x is bit 1, y is bit 2), under the
+                // same bargain as the angle above: our shader never reads
+                // an exponent and our scene never writes one. An unflipped
+                // node writes the zero this word has always been.
+                f32::from(u8::from(self.flip[0])) + 2.0 * f32::from(u8::from(self.flip[1])),
             ],
             uv: self.glyph.unwrap_or([0.0; 4]),
             clip: self.clip.unwrap_or([0.0; 4]),
@@ -394,6 +433,11 @@ fn list<'a>(nodes: impl Iterator<Item = &'a Node>) -> DrawList {
         out.instances.push(node.instance());
         out.paint.push(node.paint_rec());
         let at = out.instances.len() as u32 - 1;
+        // The image refs, indexing this very list for the same reason the
+        // blur jobs do: a culled scene's refs point at the culled positions.
+        if let Some(image) = &node.image {
+            out.images.push(ImageRef { at, key: image.key });
+        }
         // The blur jobs, indexing this very list, so a culled scene's jobs
         // point at the culled positions. Backdrop before layer: the patch
         // beneath the node has to land before whatever replaces the node's
