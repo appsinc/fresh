@@ -349,6 +349,46 @@ fn the_alt_field_mounts_once_and_only_on_images() {
     assert_eq!(count(&view, "img-alt"), 0, "no field on a frame");
 }
 
+/// The status bar reports what the store still owes: one placed image
+/// offline is "1 upload pending", two are "2 uploads pending", and a store
+/// that owes nothing says nothing about uploads.
+#[test]
+fn the_status_bar_counts_pending_uploads() {
+    fn texts(e: &rune::El, out: &mut Vec<String>) {
+        if let Some(spec) = &e.text {
+            out.push(spec.content.to_string());
+        }
+        for child in &e.children {
+            texts(child, out);
+        }
+    }
+    fn strip_texts(s: &crate::State) -> Vec<String> {
+        let view = crate::live::live_view(s, ui::tokens::Palette::DARK, true);
+        let mut out = Vec::new();
+        texts(&view, &mut out);
+        out
+    }
+
+    let mut s = fixture("status-owed");
+    s.live = true;
+    assert!(
+        !strip_texts(&s).iter().any(|t| t.contains("pending")),
+        "nothing owed, nothing claimed",
+    );
+
+    s.insert_image_bytes(png(4, 4), "image/png");
+    assert!(
+        strip_texts(&s).iter().any(|t| t == "1 upload pending"),
+        "one placed image is one owed upload",
+    );
+
+    s.insert_image_bytes(png(5, 5), "image/png");
+    assert!(
+        strip_texts(&s).iter().any(|t| t == "2 uploads pending"),
+        "the count is the queue's, plural and live",
+    );
+}
+
 /// The live view mounts the image entry exactly once, the editor only
 /// while open, and the grid only while the fit is Crop.
 #[test]

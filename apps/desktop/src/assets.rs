@@ -187,10 +187,8 @@ impl Assets {
         }
     }
 
-    /// How many uploads are still owed.
-    // The status strip's "n uploads pending" chip reads this in the
-    // controls slice (0045).
-    #[allow(dead_code)]
+    /// How many uploads are still owed: what the status strip's
+    /// "n uploads pending" line reports (0045).
     pub(crate) fn owed(&self) -> usize {
         self.queue.pending().len() + usize::from(self.flight.is_some())
     }
