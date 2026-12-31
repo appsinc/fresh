@@ -580,4 +580,5 @@ pub(crate) fn scene_paint(s: &mut State) {
         s.edits += 1;
     }
     s.effect_open = Some(false);
+    s.gradient_open = true;
 }

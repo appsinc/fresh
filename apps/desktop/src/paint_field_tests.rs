@@ -388,3 +388,43 @@ fn the_gradient_editor_writes_kind_angle_and_stops() {
     let (_, report) = doc::class::parse(&class_of(&s), &theme);
     assert!(report.rejects().is_empty(), "{:?}", report.rejects());
 }
+
+/// The paint sections mount where a pointer can reach them: the gradient
+/// entry with its editor and blend row, and the effect row with its part
+/// editor. The capture shows the inspector's top fold, so the walk is the
+/// proof, as it is for the stroke popover.
+#[test]
+fn the_paint_sections_mount_once_each() {
+    fn count(e: &rune::El, key: &str) -> usize {
+        usize::from(e.key.as_deref() == Some(key))
+            + e.children
+                .iter()
+                .map(|child| count(child, key))
+                .sum::<usize>()
+    }
+
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    s.add_gradient();
+    s.add_shadow(false);
+    s.gradient_open = true;
+    s.effect_open = Some(false);
+
+    let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+    for key in [
+        "grad-row",
+        "grad-edit",
+        "grad-kind",
+        "grad-blend-pick",
+        "fx-outer",
+        "fx-edit-o",
+        "fx-x",
+        "fill-add",
+        "fx-add",
+    ] {
+        assert_eq!(count(&view, key), 1, "{key} is mounted exactly once");
+    }
+}
