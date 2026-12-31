@@ -183,6 +183,9 @@ struct State {
     effect_open: Option<crate::effects::Effect>,
     /// D-31: whether the gradient editor is open under its fill entry.
     gradient_open: bool,
+    /// D-18: whether the Typography section's "Case, decoration, OpenType"
+    /// drill-in is open.
+    type_details: bool,
     /// D-18: the text node being edited in place, and the field that edits
     /// it. The field is the truth while editing; the sync writes it into
     /// the document every frame it moves.
@@ -609,6 +612,7 @@ impl Default for State {
             stroke_unlinked: false,
             effect_open: None,
             gradient_open: false,
+            type_details: false,
             text_editing: None,
             text_field: rune::TextEdit::default(),
             text_overlay_placed: false,

@@ -288,3 +288,64 @@ fn the_anchor_pad_sets_both_axes_in_one_command() {
         "one press is one undo step: {class}",
     );
 }
+
+/// The typography lengths: written as exact arbitrary pixels, cleared back
+/// to the absence, and always a class the subset accepts.
+#[test]
+fn leading_tracking_and_indent_write_and_clear_their_families() {
+    let mut editor = Editor::new(1);
+    let node = add(&mut editor, ROOT, "flex p-2 leading-[20px]");
+    let theme = theme();
+
+    let run = |editor: &mut Editor, c: Change| {
+        let command = change(editor, node, c, &theme);
+        editor.run(command).expect("applies");
+    };
+    let class = |editor: &Editor| {
+        editor
+            .document()
+            .get(node, CLASS)
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    run(&mut editor, Change::Leading(Some(28.0)));
+    assert!(
+        class(&editor).contains("leading-[28px]"),
+        "{}",
+        class(&editor)
+    );
+    assert!(
+        !class(&editor).contains("leading-[20px]"),
+        "like replaced like: {}",
+        class(&editor),
+    );
+
+    run(&mut editor, Change::Tracking(Some(-0.5)));
+    assert!(
+        class(&editor).contains("tracking-[-0.5px]"),
+        "{}",
+        class(&editor)
+    );
+
+    run(&mut editor, Change::Indent(Some(24.0)));
+    assert!(
+        class(&editor).contains("indent-[24px]"),
+        "{}",
+        class(&editor)
+    );
+
+    // The parser's own verdict on every written token: a stored class the
+    // subset rejects is a write the canvas silently ignores.
+    let (_, report) = doc::class::parse(&class(&editor), &theme);
+    assert!(report.rejects().is_empty(), "{:?}", report.rejects());
+
+    // Zero tracking is CSS normal: the absence. None clears the others.
+    run(&mut editor, Change::Tracking(Some(0.0)));
+    assert!(!class(&editor).contains("tracking"), "{}", class(&editor));
+    run(&mut editor, Change::Leading(None));
+    assert!(!class(&editor).contains("leading"), "{}", class(&editor));
+    run(&mut editor, Change::Indent(None));
+    assert!(!class(&editor).contains("indent"), "{}", class(&editor));
+    assert!(class(&editor).contains("p-2"), "the padding survived");
+}

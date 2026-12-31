@@ -66,6 +66,17 @@ const FAMILIES: &[&str] = &[
     "backdrop-blur-[12px]",
     "border-2 border-dashed",
     "border-3 border-dotted border-accent",
+    // Phase C's typography families (0044 §10): everything the D-18 panel
+    // writes, one agent write each.
+    "leading-[24px] tracking-tight",
+    "leading-tight -tracking-[0.5px]",
+    "whitespace-nowrap uppercase",
+    "truncate",
+    "line-clamp-2 text-justify",
+    "underline decoration-accent",
+    "line-through align-middle",
+    "indent-4 capitalize",
+    "tabular-nums oldstyle-nums",
 ];
 
 #[test]
@@ -108,6 +119,8 @@ fn every_phase_a_family_round_trips_through_set_properties() {
   --color-accent-bright: #338EF7;
   --blur-sm: 8px;
   --blur-md: 12px;
+  --leading-tight: 1.25;
+  --tracking-tight: -0.025em;
 }
 ",
             );

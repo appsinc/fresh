@@ -19,7 +19,6 @@
 //! model may only express what the engine can solve. A control we cannot lower
 //! to a `LayoutStyle` does not ship.
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use crdt::NodeId;
@@ -34,6 +33,11 @@ use crate::editor::Editor;
 #[path = "layout_write.rs"]
 mod layout_write;
 pub use layout_write::{Change, change, place, reshape, rewrite, without};
+
+#[path = "text.rs"]
+mod text;
+pub(crate) use text::text_run;
+pub use text::{TextAlign, TextRun, TextVAlign};
 
 /// The property carrying a node's `className`.
 ///
@@ -202,12 +206,24 @@ pub fn solve_with(
     };
     store.compute_layout(root_slot, space.available(), |input, context, st| {
         let run = context.and_then(|at| runs.get(at)).and_then(Option::as_ref);
-        rune_layout::compute_leaf_layout(input, st, |_, _| {
-            run.and_then(|run| typeset::measure(&run.text, run.face, run.size))
-                .map_or(Size::ZERO, |e| Size {
-                    width: e.width,
-                    height: e.height,
+        rune_layout::compute_leaf_layout(input, st, |known, available| {
+            let Some(run) = run else { return Size::ZERO };
+            // The wrap width is the box the engine is measuring into: a
+            // known width when the node has one, the definite available
+            // space when the parent constrains it, no wrap under
+            // max-content, and wrap-at-every-word under min-content, which
+            // is what min-content *means* for a paragraph.
+            let wrap = if run.wrap {
+                known.width.or(match available.width {
+                    AvailableSpace::Definite(w) => Some(w),
+                    AvailableSpace::MinContent => Some(0.0),
+                    AvailableSpace::MaxContent => None,
                 })
+            } else {
+                None
+            };
+            let (width, height) = typeset::line::extent(&run.text, &run.options(), wrap);
+            Size { width, height }
         })
     });
 
@@ -258,102 +274,6 @@ fn anchor_root(style: &mut LayoutStyle, layout: &Layout, space: Space) {
         style.set_height(length(height));
     }
 }
-
-/// What a `#text` node needs measuring with.
-///
-/// Carried beside the flattened nodes rather than looked up inside the measure
-/// callback, because the callback runs under the layout store and cannot reach
-/// the document.
-#[derive(Debug, Clone)]
-pub struct TextRun {
-    pub text: String,
-    pub face: typeset::Face,
-    pub size: f32,
-    pub align: TextAlign,
-}
-
-/// Where a run sits in its box. `text-left` is the default and the absence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TextAlign {
-    #[default]
-    Left,
-    Center,
-    Right,
-}
-
-/// The text a node is, if it is a text node at all.
-///
-/// **The size and face come from the class string**, like everything else
-/// about a node's layout: `text-sm` and `font-medium` are what the document
-/// says, so measuring with anything else would lay out one way here and
-/// another way in a browser, which is the gap this product exists to close.
-pub(crate) fn text_run(
-    editor: &Editor,
-    node: NodeId,
-    classes: &doc::class::ClassList,
-    theme: &Theme,
-) -> Option<TextRun> {
-    if editor.document().get(node, crate::tree::TAG)? != doc::jsx::node::TEXT_TAG {
-        return None;
-    }
-    let text = editor
-        .document()
-        .get(node, doc::jsx::node::key::TEXT)
-        .unwrap_or_default()
-        .to_owned();
-    let mut size = DEFAULT_TEXT_SIZE;
-    let mut weight = 400u16;
-    let mut mono = false;
-    let mut align = TextAlign::default();
-    for class in classes.accepted() {
-        if let Some(step) = class.utility.strip_prefix("text-") {
-            // **The theme is the scale**, not a table here: `--text-xl: 20px`
-            // is what `text-xl` means in this document, and a hardcoded copy
-            // of Tailwind's numbers would be wrong the moment a designer
-            // retyped one in the Theme panel.
-            if let Some(found) = theme.get(doc::Namespace::Text, step).and_then(px) {
-                size = found;
-            }
-            match step {
-                "center" => align = TextAlign::Center,
-                "right" => align = TextAlign::Right,
-                "left" => align = TextAlign::Left,
-                _ => {}
-            }
-        } else if let Some(step) = class.utility.strip_prefix("font-") {
-            // A family first: `--font-mono` names a monospace face. Then a
-            // weight, from the theme or a bare hundred.
-            if let Some(family) = theme.get(doc::Namespace::Font, step) {
-                mono = family.to_lowercase().contains("mono");
-            } else if let Some(found) = theme
-                .get(doc::Namespace::FontWeight, step)
-                .and_then(|v| v.trim().parse::<u16>().ok())
-                .or_else(|| step.parse::<u16>().ok())
-            {
-                weight = found;
-            }
-        }
-    }
-    Some(TextRun {
-        text,
-        face: if mono {
-            typeset::Face::Mono
-        } else {
-            typeset::Face::from_weight(weight)
-        },
-        size,
-        align,
-    })
-}
-
-/// `20px` to `20.0`, or nothing for a value this renderer cannot read.
-fn px(value: &str) -> Option<f32> {
-    value.trim().strip_suffix("px")?.trim().parse().ok()
-}
-
-/// Tailwind's type scale, as the subset fixes it.
-/// What a text node is set at when its class string says nothing.
-const DEFAULT_TEXT_SIZE: f32 = 16.0;
 
 /// One node, flattened with its parent's index and its resolved layout.
 struct Flat {

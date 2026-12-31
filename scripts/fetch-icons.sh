@@ -92,6 +92,15 @@ CHEVRON_RIGHT:chevron-right:arrows
 SWITCH:chevrons-up-down:arrows
 LOGOUT:log-out:generic
 LEARN:book-open:files
+JUSTIFY:align-justify:editor
+TEXT_TOP:text-align-top:editor
+TEXT_MIDDLE:text-align-middle:editor
+TEXT_BOTTOM:text-align-bottom:editor
+UNDERLINE:underline:editor
+STRIKETHROUGH:strikethrough:editor
+UPPERCASE:uppercase:editor
+LOWERCASE:lowercase:editor
+TITLE_CASE:title-case:editor
 '
 
 tmp=$(mktemp); failed=$(mktemp)

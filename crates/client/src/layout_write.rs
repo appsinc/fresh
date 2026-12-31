@@ -120,6 +120,14 @@ pub enum Change {
     /// An absolute node's own position: the left and top insets.
     InsetX(f32),
     InsetY(f32),
+    /// The text's line height, px. `None` clears the family: the face's
+    /// natural height is the absence of the class, never a zero.
+    Leading(Option<f32>),
+    /// Letter spacing, px, negative allowed. `None` (and zero, which is
+    /// CSS `normal`) clears the family.
+    Tracking(Option<f32>),
+    /// First-line paragraph indent, px. `None` clears the family.
+    Indent(Option<f32>),
 }
 
 /// The command that applies `change` to `node`.
@@ -276,6 +284,18 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
             );
             return set(node, rewrite(editor, node, &[utility.as_str()], theme));
         }
+        Change::Leading(px) => {
+            return set(node, length_write(editor, node, "leading", px, theme));
+        }
+        Change::Tracking(px) => {
+            // Zero is CSS `normal`, which is the absence of the class.
+            let px = px.filter(|px| px.abs() >= 0.005);
+            return set(node, length_write(editor, node, "tracking", px, theme));
+        }
+        Change::Indent(px) => {
+            let px = px.filter(|px| *px > 0.0);
+            return set(node, length_write(editor, node, "indent", px, theme));
+        }
         _ => {}
     }
     let utility = match change {
@@ -288,7 +308,10 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
         | Change::Corner(..)
         | Change::StrokeWidth(_)
         | Change::StrokeSide(..)
-        | Change::Radius(_) => {
+        | Change::Radius(_)
+        | Change::Leading(_)
+        | Change::Tracking(_)
+        | Change::Indent(_) => {
             unreachable!("handled above")
         }
         Change::Gap(px) => doc::layout::spacing_utility("gap", px, theme),
@@ -322,6 +345,31 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
         Change::InsetY(px) => doc::layout::spacing_utility("top", px, theme),
     };
     set(node, rewrite(editor, node, &[utility.as_str()], theme))
+}
+
+/// A typography length write: an arbitrary pixel value on `stem`, or the
+/// family stripped when the value is the default. Arbitrary rather than a
+/// token because the scrubbed number is exact; a matching token is the
+/// Theme panel's business, not a guess made here.
+fn length_write(
+    editor: &Editor,
+    node: NodeId,
+    stem: &str,
+    px: Option<f32>,
+    theme: &Theme,
+) -> String {
+    let family = alloc::format!("{stem}-");
+    match px {
+        Some(px) => {
+            let utility = if (px - px.round()).abs() < f32::EPSILON {
+                alloc::format!("{stem}-[{}px]", px.round() as i64)
+            } else {
+                alloc::format!("{stem}-[{px}px]")
+            };
+            rewrite(editor, node, &[utility.as_str()], theme)
+        }
+        None => reshape(editor, node, &[family.as_str()], &[], theme),
+    }
 }
 
 /// The one command shape every layout edit lowers to.

@@ -367,7 +367,7 @@ pub(crate) fn scene(
                 atlas,
                 &run,
                 [rect.x + INSET, rect.y + INSET],
-                rect.w,
+                [rect.w, rect.h],
                 [ink[0], ink[1], ink[2], ink[3] * alpha],
                 content_clip,
                 &spin,

@@ -20,3 +20,4 @@ pub mod chrome;
 pub mod image;
 pub mod offscreen;
 pub mod scene;
+pub mod typo;
