@@ -15,7 +15,12 @@
 //! face is the one the artboards set for code and measurements.
 
 pub mod atlas;
+pub mod line;
 pub mod raster;
+
+#[cfg(test)]
+#[path = "line_tests.rs"]
+mod line_tests;
 
 use rune_font::FontRef;
 
@@ -96,6 +101,29 @@ pub fn measure(text: &str, face: Face, size: f32) -> Option<Extent> {
         height: metrics.ascent - metrics.descent,
         baseline: metrics.ascent,
     })
+}
+
+/// The face a `--font-*` family value resolves to on this machine, or `None`
+/// when this build embeds nothing that can honestly draw it.
+///
+/// **`None` is a signal, never a silent fallback.** The caller substitutes
+/// [`Face::Regular`] and *says so* (in the font dropdown and on the node)
+/// because a document naming a family we lack must look different from one
+/// naming a family we have (`0044`, missing-font handling).
+///
+/// Matching is deliberately loose: the value is CSS (`"Inter", sans-serif`),
+/// and any monospace family takes the embedded mono face the way `--font-mono`
+/// always has.
+#[must_use]
+pub fn family(value: &str) -> Option<Face> {
+    let lower = value.to_lowercase();
+    if lower.contains("mono") {
+        Some(Face::Mono)
+    } else if lower.contains("inter") {
+        Some(Face::Regular)
+    } else {
+        None
+    }
 }
 
 /// The parsed face, for a caller walking a string glyph by glyph.
