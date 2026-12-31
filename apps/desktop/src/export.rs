@@ -203,18 +203,16 @@ impl State {
             if let Some(run) =
                 client::layout::text_of(&self.doc.editor, rect.node, rect.active, &library, &theme)
             {
-                // The run at export scale: the atlas rasterises at the scaled
-                // size, so a 2x export has 2x glyphs rather than stretched 1x.
-                let scaled = client::layout::TextRun {
-                    size: run.size * scale,
-                    ..run
-                };
+                // The run at export scale: the atlas rasterises at the
+                // scaled size, and leading, tracking and indent ride along,
+                // so a 2x export is 2x typography rather than stretched 1x.
+                let scaled = run.scaled(scale);
                 crate::document_scene::glyphs(
                     &mut scene,
                     &mut atlas,
                     &scaled,
                     [(rect.x - origin_x) * scale, (rect.y - origin_y) * scale],
-                    rect.w * scale,
+                    [rect.w * scale, rect.h * scale],
                     client::paint::text_colour(
                         &self.doc.editor,
                         rect.node,
