@@ -23,6 +23,52 @@ use rune_paint::{KIND_GLYPH, KIND_RECT};
 
 use crate::view::{Placement, View};
 
+/// How a node composites over what is already painted beneath it.
+///
+/// **Only the modes a fixed-function blend unit can express.** The pass draws
+/// front-to-back into one target and never reads the destination back, so the
+/// CSS modes that need `B(Cb, Cs)` with both colours in hand (overlay, darken,
+/// the HSL family) cannot be rendered here. They resolve to [`Blend::Normal`]
+/// upstream rather than to an approximation: a wrong blend is a design
+/// decision made for the user.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Blend {
+    /// Source-over, CSS `normal`. The absence of a `mix-blend-*` class.
+    #[default]
+    Normal,
+    /// CSS `multiply`: the result darkens, white is the identity.
+    Multiply,
+    /// CSS `screen`: the result lightens, black is the identity.
+    Screen,
+    /// CSS `plus-lighter`: a clamped channel sum (Porter-Duff "plus").
+    Plus,
+}
+
+/// One consecutive stretch of instances sharing a blend mode.
+///
+/// **Document order is paint order**, so instances are never sorted by blend;
+/// they are split into runs and the renderer switches pipelines between them.
+/// An all-normal scene is exactly one run, which keeps it one draw call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Run {
+    pub blend: Blend,
+    /// Index of the run's first instance in the draw list.
+    pub start: u32,
+    /// How many instances the run covers.
+    pub count: u32,
+}
+
+/// Instances ready to upload, with the blend runs that partition them.
+///
+/// One type rather than a pair of slices, because the two only mean anything
+/// together: runs index into exactly this instance list, and handing the
+/// renderer one without the other is how an index goes stale.
+#[derive(Debug, Clone, Default)]
+pub struct DrawList {
+    pub instances: Vec<Instance>,
+    pub runs: Vec<Run>,
+}
+
 /// One canvas node. Rounded rectangle, optional border — which is most of what
 /// HTML and Tailwind content actually is.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,6 +105,10 @@ pub struct Node {
     /// instance buffer and the same draw call: text that needed its own pass
     /// would be text that cannot interleave with the boxes it sits in.
     pub glyph: Option<[f32; 4]>,
+    /// How this node composites over what is beneath it. Not part of the
+    /// 128-byte instance ABI: the blend unit is pipeline state, so it rides
+    /// beside the instances as [`Run`]s rather than inside them.
+    pub blend: Blend,
 }
 
 impl Node {
@@ -159,6 +209,20 @@ impl Scene {
         self.nodes.iter().map(Node::instance).collect()
     }
 
+    /// Every node as an instance with its blend runs, unculled. The exact path.
+    #[must_use]
+    pub fn draw_list(&self) -> DrawList {
+        list(self.nodes.iter())
+    }
+
+    /// [`Scene::visible_instances`], with the blend runs the draw needs.
+    #[must_use]
+    pub fn visible_draw_list(&self, view: &View, at: Placement) -> DrawList {
+        let [vx, vy, vw, vh] = view.visible(at);
+        let visible = [vx, vy, vx + vw, vy + vh];
+        list(self.nodes.iter().filter(|n| overlaps(n.bounds(), visible)))
+    }
+
     /// Instances for the nodes the view can see.
     ///
     /// A linear scan, and that is a deliberate starting point rather than an
@@ -175,6 +239,27 @@ impl Scene {
             .map(Node::instance)
             .collect()
     }
+}
+
+/// Instances and runs from one pass over the nodes, **in document order**.
+///
+/// A run extends while the blend holds and a new one opens where it changes:
+/// never a sort, because paint order is document order and reordering by
+/// blend would put a multiplied node under the sibling it is meant to sit on.
+fn list<'a>(nodes: impl Iterator<Item = &'a Node>) -> DrawList {
+    let mut out = DrawList::default();
+    for node in nodes {
+        out.instances.push(node.instance());
+        match out.runs.last_mut() {
+            Some(run) if run.blend == node.blend => run.count += 1,
+            _ => out.runs.push(Run {
+                blend: node.blend,
+                start: out.instances.len() as u32 - 1,
+                count: 1,
+            }),
+        }
+    }
+    out
 }
 
 /// Half-open overlap on both axes. A node exactly at the right or bottom edge is
@@ -205,6 +290,7 @@ mod tests {
             border: [0.0, 0.0, 0.0, 1.0],
             clip: None,
             glyph: None,
+            blend: Blend::Normal,
         }
     }
 
@@ -361,6 +447,126 @@ mod tests {
         let scene = Scene::new();
         assert!(scene.is_empty());
         assert!(scene.visible_instances(&View::default(), AT).is_empty());
+        let list = scene.draw_list();
+        assert!(list.instances.is_empty() && list.runs.is_empty());
+    }
+
+    /// The common case must stay one draw call: a scene with no `mix-blend-*`
+    /// in it is one run, exactly as it drew before blends existed.
+    #[test]
+    fn an_all_normal_scene_is_one_run() {
+        let mut scene = Scene::new();
+        for i in 0..5 {
+            scene.push(node(i as f32 * 12.0, 0.0));
+        }
+        let list = scene.draw_list();
+        assert_eq!(list.instances.len(), 5);
+        assert_eq!(
+            list.runs,
+            [Run {
+                blend: Blend::Normal,
+                start: 0,
+                count: 5,
+            }],
+            "no blend in the scene means no extra draw calls"
+        );
+    }
+
+    /// Runs split where the blend changes and nowhere else, **in document
+    /// order**: a sort by blend would be fewer pipeline switches and the wrong
+    /// picture, because paint order is document order.
+    #[test]
+    fn alternating_blends_split_into_ordered_runs() {
+        let blends = [
+            Blend::Normal,
+            Blend::Multiply,
+            Blend::Multiply,
+            Blend::Screen,
+            Blend::Normal,
+            Blend::Plus,
+        ];
+        let mut scene = Scene::new();
+        for (i, blend) in blends.into_iter().enumerate() {
+            scene.push(Node {
+                blend,
+                ..node(i as f32 * 12.0, 0.0)
+            });
+        }
+        let list = scene.draw_list();
+        assert_eq!(list.instances.len(), 6, "every node is still drawn");
+        assert_eq!(
+            list.runs,
+            [
+                Run {
+                    blend: Blend::Normal,
+                    start: 0,
+                    count: 1,
+                },
+                Run {
+                    blend: Blend::Multiply,
+                    start: 1,
+                    count: 2,
+                },
+                Run {
+                    blend: Blend::Screen,
+                    start: 3,
+                    count: 1,
+                },
+                Run {
+                    blend: Blend::Normal,
+                    start: 4,
+                    count: 1,
+                },
+                Run {
+                    blend: Blend::Plus,
+                    start: 5,
+                    count: 1,
+                },
+            ],
+        );
+        // The runs tile the instance list with no gap and no overlap, so a
+        // draw that walks them draws everything exactly once.
+        let mut next = 0;
+        for run in &list.runs {
+            assert_eq!(run.start, next);
+            next += run.count;
+        }
+        assert_eq!(next as usize, list.instances.len());
+        // And the instances kept document order: the x positions ascend.
+        for (i, instance) in list.instances.iter().enumerate() {
+            assert_eq!(instance.rect[0], i as f32 * 12.0);
+        }
+    }
+
+    /// Culling a run's middle out must not fuse what is left into a wrong run:
+    /// the visible list is rebuilt from the visible nodes alone.
+    #[test]
+    fn the_visible_list_splits_runs_over_what_survives_the_cull() {
+        let mut scene = Scene::new();
+        scene.push(Node {
+            blend: Blend::Multiply,
+            ..node(0.0, 0.0)
+        });
+        // Offscreen, so the two multiply nodes around it become one run.
+        scene.push(Node {
+            blend: Blend::Screen,
+            ..node(500.0, 500.0)
+        });
+        scene.push(Node {
+            blend: Blend::Multiply,
+            ..node(50.0, 50.0)
+        });
+        let list = scene.visible_draw_list(&View::default(), AT);
+        assert_eq!(list.instances.len(), 2);
+        assert_eq!(
+            list.runs,
+            [Run {
+                blend: Blend::Multiply,
+                start: 0,
+                count: 2,
+            }],
+            "the culled screen node must not leave a seam in the runs"
+        );
     }
 }
 
@@ -378,6 +584,7 @@ mod glyph_tests {
             border: [0.0; 4],
             clip: None,
             glyph: Some([0.25, 0.5, 0.3, 0.6]),
+            blend: Blend::Normal,
         }
     }
 

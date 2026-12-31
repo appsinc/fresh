@@ -13,6 +13,7 @@
 //! `canvas.png`, `chrome.png` and `diff.png` — because "golden mismatch" with
 //! no picture is a worse message than the pictures themselves.
 
+use canvas::Blend;
 use goldens::image::{Image, compare};
 use goldens::{chrome, offscreen, scene};
 
@@ -386,6 +387,172 @@ fn a_half_opacity_fill_blends_in_linear_light_to_bdc6f5() {
         assert!(
             (i32::from(got) - want).abs() <= 1,
             "a #2563EB fill at half opacity over white must blend to #BDC6F5; \
+             got #{r:02X}{g:02X}{b:02X}",
+        );
+    }
+}
+
+/// The three blend modes at mid values, where linear and encoded blending
+/// legitimately part ways: pinned by value, like the opacity golden above.
+///
+/// **The expected bytes are computed, not eyeballed**, through the same exact
+/// piecewise sRGB transform the shader uses. No browser in this one, and
+/// deliberately: the target is `Rgba8UnormSrgb`, so the blend unit multiplies,
+/// screens and sums **linear light**, while Chrome composites `mix-blend-mode`
+/// on the encoded bytes. For `#2563EB` over `#808080` that is #0D2E75 here
+/// against Chrome's #133276 (multiply), #8498F0 against #92B1F5 (screen), and
+/// #859EFF against #A5E3FF (plus-lighter). That divergence is a real, recorded
+/// limit of the exact path's blending today; the Chrome-diffed `blend-*` cases
+/// hold the two together where the spaces agree (channels of exactly 0 and 1),
+/// and this pins that our half never drifts silently.
+///
+/// The backdrop is a *drawn* rect, not the clear colour, so the GPU really
+/// does switch pipelines between two runs mid-pass: a run-splitting bug lands
+/// here as the wrong bytes, not only in the unit tests.
+#[test]
+fn blend_modes_blend_in_linear_light_to_their_computed_bytes() {
+    let gpu = offscreen::gpu().expect("a GPU");
+
+    let srgb_to_linear = |c: f64| {
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let linear_to_srgb = |c: f64| {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }
+    };
+    let channel = |byte: u32| srgb_to_linear(f64::from(byte) / 255.0);
+
+    // The CSS definitions, in linear light over an opaque mid-grey backdrop.
+    type Formula = fn(f64, f64) -> f64;
+    let cases: [(Blend, Formula, [u8; 3]); 3] = [
+        (Blend::Multiply, |s, d| s * d, [0x0D, 0x2E, 0x75]),
+        (Blend::Screen, |s, d| s + d - s * d, [0x84, 0x98, 0xF0]),
+        (Blend::Plus, |s, d| s + d, [0x85, 0x9E, 0xFF]),
+    ];
+    for (blend, formula, pinned) in cases {
+        let case = scene::Case {
+            name: "blend-value",
+            width: 64,
+            height: 64,
+            background: 0xFFFFFF,
+            rects: vec![
+                scene::Rect::solid(0.0, 0.0, 64.0, 64.0, 0x808080),
+                scene::Rect::solid(16.0, 16.0, 32.0, 32.0, 0x2563EB).blended(blend),
+            ],
+        };
+        let image = offscreen::render(
+            &gpu,
+            &case.scene(),
+            case.width,
+            case.height,
+            scene::srgb_to_rgba(case.background),
+        )
+        .expect("render");
+        let [r, g, b, _] = image.at(32, 32);
+
+        let want: Vec<i32> = [0x25_u32, 0x63, 0xEB]
+            .into_iter()
+            .map(|byte| {
+                (linear_to_srgb(formula(channel(byte), channel(0x80))) * 255.0).round() as i32
+            })
+            .collect();
+        assert_eq!(
+            want.iter()
+                .map(|w| u8::try_from(*w).unwrap())
+                .collect::<Vec<_>>(),
+            pinned,
+            "{blend:?}: the arithmetic itself moved",
+        );
+        // One step of slack for the GPU's own float rounding; a wrong factor
+        // or a colour-space bug is tens of steps.
+        for (got, want) in [r, g, b].into_iter().zip(want) {
+            assert!(
+                (i32::from(got) - want).abs() <= 1,
+                "{blend:?}: #2563EB over #808080 must reach \
+                 #{:02X}{:02X}{:02X}; got #{r:02X}{g:02X}{b:02X}",
+                pinned[0],
+                pinned[1],
+                pinned[2],
+            );
+        }
+        // And outside the blended rect the backdrop is untouched: a blend
+        // state that leaked into the normal run would show here.
+        let [r, g, b, _] = image.at(4, 4);
+        assert_eq!(
+            [r, g, b],
+            [0x80, 0x80, 0x80],
+            "{blend:?}: the backdrop outside the blend must stay #808080",
+        );
+    }
+}
+
+/// A translucent multiply: the alpha-handling half of the blend states.
+///
+/// **This case exists because every opaque case passes without it.** With
+/// `as = 1`, `OneMinusSrcAlpha` and `Zero` are both zero, so a multiply whose
+/// destination factor dropped the backdrop entirely sailed through the opaque
+/// tests when it was tried against them deliberately. Only a source with real
+/// alpha separates `lerp(Cb, Cs * Cb, as)`, the CSS answer, from `as * Cs *
+/// Cb`, the plausible-looking wrong one.
+///
+/// CSS multiply at `as = 0.5` over opaque `#808080`:
+/// `co = 0.5 * Cb + 0.5 * (Cs * Cb)` in linear light, which for `#2563EB`
+/// re-encodes to **#5D627B**.
+#[test]
+fn a_half_opacity_multiply_keeps_the_backdrop_underneath() {
+    let gpu = offscreen::gpu().expect("a GPU");
+
+    let case = scene::Case {
+        name: "blend-alpha",
+        width: 64,
+        height: 64,
+        background: 0xFFFFFF,
+        rects: vec![
+            scene::Rect::solid(0.0, 0.0, 64.0, 64.0, 0x808080),
+            scene::Rect::solid(16.0, 16.0, 32.0, 32.0, 0x2563EB).blended(Blend::Multiply),
+        ],
+    };
+    let mut scene = case.scene();
+    scene.nodes_mut()[1].fill[3] = 0.5;
+
+    let image =
+        offscreen::render(&gpu, &scene, 64, 64, scene::srgb_to_rgba(0xFFFFFF)).expect("render");
+    let [r, g, b, _] = image.at(32, 32);
+
+    let srgb_to_linear = |c: f64| {
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let linear_to_srgb = |c: f64| {
+        if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }
+    };
+    let expect = |byte: u32| {
+        let s = srgb_to_linear(f64::from(byte) / 255.0);
+        let d = srgb_to_linear(f64::from(0x80) / 255.0);
+        (linear_to_srgb(0.5 * d + 0.5 * (s * d)) * 255.0).round() as i32
+    };
+    let want = [expect(0x25), expect(0x63), expect(0xEB)];
+    assert_eq!(want, [0x5D, 0x62, 0x7B], "the arithmetic says #5D627B");
+
+    for (got, want) in [r, g, b].into_iter().zip(want) {
+        assert!(
+            (i32::from(got) - want).abs() <= 1,
+            "half-alpha multiply over #808080 must reach #5D627B; \
              got #{r:02X}{g:02X}{b:02X}",
         );
     }

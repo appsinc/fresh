@@ -144,6 +144,15 @@ impl State {
                 &library,
                 &theme,
             );
+            // The node's blend exports as it draws: a multiplied layer
+            // flattened to normal would be a picture of a different design.
+            let blend = crate::document_scene::blend_of(
+                &self.doc.editor,
+                rect.node,
+                rect.active,
+                &library,
+                &theme,
+            );
             scene.push(Node {
                 rect: [
                     (rect.x - origin_x) * scale,
@@ -168,6 +177,7 @@ impl State {
                 border: [0.0; 4],
                 clip: None,
                 glyph: None,
+                blend,
             });
             if let Some(run) =
                 client::layout::text_of(&self.doc.editor, rect.node, rect.active, &library, &theme)
@@ -197,6 +207,7 @@ impl State {
                     // And it renders the node flat; rotation is the canvas's
                     // presentation of the page, not the node's own pixels.
                     &crate::rotate::Spin::flat([0.0, 0.0]),
+                    blend,
                 );
             }
         }

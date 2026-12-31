@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 use rune_gpu as gpu;
 use rune_paint::Instance;
 
+use crate::scene::{Blend, DrawList, Run};
 use crate::view::{Placement, View, ViewUniform};
 
 const SHADER: &str = include_str!("canvas.wgsl");
@@ -38,9 +39,10 @@ pub struct Renderer {
     module: gpu::ShaderModule,
     layout: gpu::PipelineLayout,
     bind_layout: gpu::BindGroupLayout,
-    /// One pipeline per target format: a layer's format differs from the
-    /// window's, and the seam reports the format per site.
-    pipelines: Vec<(gpu::TextureFormat, gpu::RenderPipeline)>,
+    /// One pipeline per target format **and blend mode**: a layer's format
+    /// differs from the window's, and the blend unit is pipeline state, so a
+    /// scene mixing modes draws through one pipeline per run.
+    pipelines: Vec<((gpu::TextureFormat, Blend), gpu::RenderPipeline)>,
     uniform: gpu::Buffer,
     bind: gpu::BindGroup,
     /// The glyph atlas on the GPU, and the revision it was uploaded at.
@@ -49,6 +51,9 @@ pub struct Renderer {
     instances: gpu::Buffer,
     capacity: u64,
     count: u32,
+    /// The blend runs partitioning the uploaded instances, uploaded with them
+    /// so the two cannot drift apart between an edit and a draw.
+    runs: Vec<Run>,
     stats: Stats,
 }
 
@@ -177,6 +182,7 @@ impl Renderer {
             instances,
             capacity: INITIAL_CAPACITY,
             count: 0,
+            runs: Vec::new(),
             stats: Stats::default(),
         }
     }
@@ -193,9 +199,14 @@ impl Renderer {
     /// Replace the instance buffer's contents. **Stages one to four** — this is
     /// the edit path, and a pan must never reach it.
     ///
+    /// Takes a [`DrawList`] rather than bare instances because the blend runs
+    /// index into exactly this upload: separated arguments could be a frame
+    /// apart, and a stale run drawing fresh instances is a blend applied to
+    /// the wrong nodes.
+    ///
     /// Grows the buffer when it has to, which is why it needs the device.
-    pub fn upload(&mut self, device: &gpu::Device, queue: &gpu::Queue, instances: &[Instance]) {
-        let needed = instances.len() as u64;
+    pub fn upload(&mut self, device: &gpu::Device, queue: &gpu::Queue, list: &DrawList) {
+        let needed = list.instances.len() as u64;
         if needed > self.capacity {
             // Double until it fits, so a growing file does not reallocate per frame.
             let mut capacity = self.capacity.max(1);
@@ -205,8 +216,10 @@ impl Renderer {
             self.instances = Self::instance_buffer(device, capacity);
             self.capacity = capacity;
         }
-        queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(instances));
-        self.count = instances.len() as u32;
+        queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&list.instances));
+        self.count = list.instances.len() as u32;
+        self.runs.clear();
+        self.runs.extend_from_slice(&list.runs);
         self.stats.uploads += 1;
     }
 
@@ -264,19 +277,38 @@ impl Renderer {
             self.stats.drawn = 0;
             return;
         }
-        self.ensure_pipeline(device, format);
-        let Some((_, pipeline)) = self.pipelines.iter().find(|(f, _)| *f == format) else {
-            return;
-        };
-        pass.set_pipeline(pipeline);
+        for i in 0..self.runs.len() {
+            let blend = self.runs[i].blend;
+            self.ensure_pipeline(device, format, blend);
+        }
         pass.set_bind_group(0, Some(&self.bind), &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
-        pass.draw(0..4, 0..self.count);
-        self.stats.drawn = self.count;
+        // One draw per run, **in document order**: the runs tile the instance
+        // list, so an all-normal scene is one run and exactly the single draw
+        // call it always was. Never sorted by blend; paint order is document
+        // order, and batching across a blend change would reorder the paint.
+        let mut drawn = 0;
+        for run in &self.runs {
+            let Some((_, pipeline)) = self
+                .pipelines
+                .iter()
+                .find(|(key, _)| *key == (format, run.blend))
+            else {
+                continue;
+            };
+            pass.set_pipeline(pipeline);
+            pass.draw(0..4, run.start..run.start + run.count);
+            drawn += run.count;
+        }
+        self.stats.drawn = drawn;
     }
 
-    fn ensure_pipeline(&mut self, device: &gpu::Device, format: gpu::TextureFormat) {
-        if self.pipelines.iter().any(|(f, _)| *f == format) {
+    fn ensure_pipeline(&mut self, device: &gpu::Device, format: gpu::TextureFormat, blend: Blend) {
+        if self
+            .pipelines
+            .iter()
+            .any(|(key, _)| *key == (format, blend))
+        {
             return;
         }
         let stride = core::mem::size_of::<Instance>() as u64;
@@ -307,11 +339,11 @@ impl Renderer {
             },
             fragment: Some(gpu::FragmentState {
                 module: &self.module,
-                entry_point: Some("fs"),
+                entry_point: Some(entry_point(blend)),
                 compilation_options: Default::default(),
                 targets: &[Some(gpu::ColorTargetState {
                     format,
-                    blend: Some(gpu::BlendState::ALPHA_BLENDING),
+                    blend: Some(blend_state(blend)),
                     write_mask: gpu::ColorWrites::ALL,
                 })],
             }),
@@ -324,7 +356,7 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
-        self.pipelines.push((format, pipeline));
+        self.pipelines.push(((format, blend), pipeline));
         let _ = &self.bind_layout;
     }
 
@@ -344,6 +376,92 @@ impl Renderer {
     #[must_use]
     pub const fn capacity(&self) -> u64 {
         self.capacity
+    }
+}
+
+/// Which fragment entry a blend mode shades through.
+///
+/// Normal keeps `fs` (straight alpha) so the common case is byte-identical to
+/// what it drew before blend modes existed. The three real modes take
+/// `fs_premul`, the same shading with the colour premultiplied by its alpha,
+/// because their fixed-function factors below are only correct against a
+/// premultiplied source.
+const fn entry_point(blend: Blend) -> &'static str {
+    match blend {
+        Blend::Normal => "fs",
+        Blend::Multiply | Blend::Screen | Blend::Plus => "fs_premul",
+    }
+}
+
+/// The fixed-function blend state for each mode, derived from the CSS
+/// definitions rather than copied from anywhere.
+///
+/// Notation: `Cs` source colour, `as` source alpha, `Cb`/`ab` the backdrop,
+/// `P = as * Cs` the premultiplied source `fs_premul` emits. CSS Compositing
+/// gives the general composite as
+///
+/// ```text
+/// Co = as * (1 - ab) * Cs  +  ab * (1 - as) * Cb  +  as * ab * B(Cb, Cs)
+/// ```
+///
+/// Our pass draws over an opaque target (the clear is the page, `ab = 1`), so
+/// the first term drops and each mode below is `Co = (1 - as) * Cb +
+/// as * B(Cb, Cs)` rearranged into `src_factor * src + dst_factor * dst`.
+///
+/// The alpha channel is plain source-over for every mode but Plus, because
+/// CSS blending only changes colour: `ao = as + ab * (1 - as)` regardless of
+/// the mode. Plus is the Porter-Duff *plus* operator, where alpha sums and
+/// clamps like the colour does.
+///
+/// **The blending space differs from a browser's, and that is documented at
+/// the goldens rather than hidden.** This target is `Rgba8UnormSrgb`, so the
+/// blend unit works on linear light; Chrome composites `mix-blend-mode` on
+/// the encoded sRGB bytes. The two agree wherever every channel is 0 or 1
+/// (the transfer function fixes both ends), which is what the Chrome-diffed
+/// cases use; mid values diverge and are pinned by value instead
+/// (`crates/goldens/tests/golden.rs`).
+const fn blend_state(blend: Blend) -> gpu::BlendState {
+    const OVER: gpu::BlendComponent = gpu::BlendComponent {
+        src_factor: gpu::BlendFactor::One,
+        dst_factor: gpu::BlendFactor::OneMinusSrcAlpha,
+        operation: gpu::BlendOperation::Add,
+    };
+    match blend {
+        // Source-over on straight alpha, exactly the one state the renderer
+        // has always had: Co = as * Cs + (1 - as) * Cb.
+        Blend::Normal => gpu::BlendState::ALPHA_BLENDING,
+        // Multiply: B(Cb, Cs) = Cb * Cs, so
+        //   Co = (1 - as) * Cb + as * Cs * Cb
+        //      = P * Cb + (1 - as) * Cb
+        // with P premultiplied: src_factor Dst, dst_factor OneMinusSrcAlpha.
+        // An opaque source lands on Cs * Cb; a transparent one leaves Cb.
+        Blend::Multiply => gpu::BlendState {
+            color: gpu::BlendComponent {
+                src_factor: gpu::BlendFactor::Dst,
+                dst_factor: gpu::BlendFactor::OneMinusSrcAlpha,
+                operation: gpu::BlendOperation::Add,
+            },
+            alpha: OVER,
+        },
+        // Screen: B(Cb, Cs) = Cb + Cs - Cb * Cs, so
+        //   Co = (1 - as) * Cb + as * (Cb + Cs - Cb * Cs)
+        //      = Cb + as * Cs - as * Cs * Cb
+        //      = P * 1 + Cb * (1 - P)
+        // with P premultiplied: src_factor One, dst_factor OneMinusSrc. The
+        // classic "screen is multiply inverted" identity, and the one mode
+        // whose fixed-function form is exact for any backdrop alpha.
+        Blend::Screen => gpu::BlendState {
+            color: gpu::BlendComponent {
+                src_factor: gpu::BlendFactor::One,
+                dst_factor: gpu::BlendFactor::OneMinusSrc,
+                operation: gpu::BlendOperation::Add,
+            },
+            alpha: OVER,
+        },
+        // Plus-lighter is not a separable blend mode but the Porter-Duff
+        // *plus* compositing operator: Co = P + Pb and ao = as + ab, both
+        // clamped to 1, which the unorm target's saturation does for free.
+        Blend::Plus => gpu::BlendState::ADDITIVE,
     }
 }
 
@@ -394,11 +512,54 @@ mod tests {
                 border: [0.0; 4],
                 clip: None,
                 glyph: None,
+                blend: Blend::Normal,
             });
         }
         assert!(
             scene.len() as u64 > INITIAL_CAPACITY,
             "4,800 instances must cross the 4,096 initial capacity"
         );
+    }
+
+    /// The normal path keeps the exact entry point and blend state it has
+    /// always had: byte-identical pixels for every document with no
+    /// `mix-blend-*` in it is the regression this pins.
+    #[test]
+    fn normal_is_untouched_by_the_blend_work() {
+        assert_eq!(entry_point(Blend::Normal), "fs");
+        assert_eq!(blend_state(Blend::Normal), gpu::BlendState::ALPHA_BLENDING);
+    }
+
+    /// Each real mode's factors, pinned against the derivation in
+    /// [`blend_state`]'s comment. A swapped factor still compiles, still
+    /// draws, and is wrong in a way only a render or this test can say.
+    #[test]
+    fn the_blend_factors_match_their_css_derivations() {
+        for blend in [Blend::Multiply, Blend::Screen, Blend::Plus] {
+            assert_eq!(
+                entry_point(blend),
+                "fs_premul",
+                "fixed-function factors assume a premultiplied source",
+            );
+        }
+        let multiply = blend_state(Blend::Multiply);
+        assert_eq!(multiply.color.src_factor, gpu::BlendFactor::Dst);
+        assert_eq!(
+            multiply.color.dst_factor,
+            gpu::BlendFactor::OneMinusSrcAlpha
+        );
+        let screen = blend_state(Blend::Screen);
+        assert_eq!(screen.color.src_factor, gpu::BlendFactor::One);
+        assert_eq!(screen.color.dst_factor, gpu::BlendFactor::OneMinusSrc);
+        assert_eq!(blend_state(Blend::Plus), gpu::BlendState::ADDITIVE);
+        // Blending changes colour, never coverage: alpha stays source-over
+        // for the separable modes (CSS Compositing, "the ao formula"), and
+        // sums only for the Porter-Duff plus.
+        for blend in [Blend::Multiply, Blend::Screen] {
+            assert_eq!(
+                blend_state(blend).alpha,
+                gpu::BlendState::ALPHA_BLENDING.alpha,
+            );
+        }
     }
 }

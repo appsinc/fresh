@@ -62,6 +62,7 @@ pub(crate) fn demo_scene() -> Scene {
                 border: [1.0, 1.0, 1.0, 0.25],
                 clip: None,
                 glyph: None,
+                blend: canvas::Blend::Normal,
             });
         }
     }
@@ -219,8 +220,11 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
             // so the texture goes up before anything samples it. Guarded by
             // the atlas's own revision, so an unchanged one costs a compare.
             renderer.upload_glyphs(f.queue, &f.rt.state.glyph_atlas());
-            let instances = self.scene.visible_instances(&view, at);
-            renderer.upload(f.device, f.queue, &instances);
+            // Instances and their blend runs together: runs index into
+            // exactly this upload, and the renderer switches pipelines at
+            // each run boundary without ever reordering the paint.
+            let list = self.scene.visible_draw_list(&view, at);
+            renderer.upload(f.device, f.queue, &list);
             self.uploaded = true;
         }
 
