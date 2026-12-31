@@ -233,3 +233,37 @@ fn remove_fill_strips_the_family_and_undoes_whole() {
     s.undo();
     assert_eq!(class_of(&s), before, "undo brings the fill back whole");
 }
+
+/// The sides popover mounts exactly when the widths disagree (or the
+/// toggle holds it open), with all four fields where a pointer can reach
+/// them. The scene for this state would sit below the inspector's scroll
+/// fold in a capture, so the mount assertion is the honest proof instead.
+#[test]
+fn the_stroke_sides_popover_mounts_when_sides_differ() {
+    fn count(e: &rune::El, key: &str) -> usize {
+        usize::from(e.key.as_deref() == Some(key))
+            + e.children
+                .iter()
+                .map(|child| count(child, key))
+                .sum::<usize>()
+    }
+
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    s.set_field_to(crate::inspector::Field::StrokeWidth, 1.0);
+
+    let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+    assert_eq!(count(&view, "f-st-t"), 0, "uniform widths: no popover");
+
+    s.apply_change(client::layout::Change::StrokeSide(
+        doc::layout::Side::Top,
+        3.0,
+    ));
+    let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+    for key in ["f-st-t", "f-st-r", "f-st-b", "f-st-l", "f-stroke-sides"] {
+        assert_eq!(count(&view, key), 1, "{key} is mounted exactly once");
+    }
+}

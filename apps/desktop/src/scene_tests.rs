@@ -34,7 +34,7 @@ fn every_scene_renders_something_different() {
             "signin={} auth={:?} canvas={} live={} place={:?} screen={} dark={:?} shelf={:?} \
              list={} menu={:?} prompt={:?} typed={} selection={:?} \
              found={:?} archive={} members={} file={:?} splash={}/{:?} mode={} \
-             projects={} files={} edits={} field={} selected={:?} sort={:?}/{} scene={} sheet={} renaming={:?} rail={:?}/{} token={:?} find={}/{} palette={} insert={} export={} toasts={} peers={} share={}/{} code={} comments={}/{} preview={:?}",
+             projects={} files={} edits={} field={} selected={:?} class={:?} sort={:?}/{} scene={} sheet={} renaming={:?} rail={:?}/{} token={:?} find={}/{} palette={} insert={} export={} toasts={} peers={} share={}/{} code={} comments={}/{} preview={:?}",
             s.signin,
             // The splash's status line reads this, so two poses that are
             // otherwise identical still differ on screen.
@@ -66,6 +66,15 @@ fn every_scene_renders_something_different() {
             s.edits,
             s.field,
             s.doc.editor.selection().key(),
+            // The selected node's class string: two scenes making the same
+            // NUMBER of edits to the same selection still differ in what
+            // those edits wrote, and the inspector draws exactly this.
+            s.doc
+                .editor
+                .selection()
+                .key()
+                .and_then(|node| s.doc.editor.document().get(node, client::layout::CLASS))
+                .map(ToOwned::to_owned),
             // Two scenes that differ only in order still differ on screen.
             s.sort,
             s.sort_desc,
