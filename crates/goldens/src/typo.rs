@@ -11,6 +11,7 @@ use canvas::{Node, Scene};
 use crate::scene::srgb_to_rgba;
 
 /// One typography case: a text block in a box, and the canvas it paints on.
+#[derive(Debug)]
 pub struct TextCase {
     pub name: &'static str,
     /// The rendered canvas.
