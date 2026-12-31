@@ -61,6 +61,11 @@ const FAMILIES: &[&str] = &[
     "bg-linear-45 from-accent via-50% to-accent-bright",
     "bg-conic from-accent to-accent-bright bg-blend-overlay",
     "shadow-[8px_12px_32px_-4px_rgb(0_0_0_/_0.55)]",
+    "blur-md",
+    "blur-[6px] backdrop-blur-sm",
+    "backdrop-blur-[12px]",
+    "border-2 border-dashed",
+    "border-3 border-dotted border-accent",
 ];
 
 #[test]
@@ -101,6 +106,8 @@ fn every_phase_a_family_round_trips_through_set_properties() {
   --spacing-4: 16px;
   --color-accent: #006FEE;
   --color-accent-bright: #338EF7;
+  --blur-sm: 8px;
+  --blur-md: 12px;
 }
 ",
             );
