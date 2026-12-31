@@ -16,6 +16,7 @@
 
 pub mod atlas;
 pub mod line;
+pub mod list;
 pub mod raster;
 
 #[cfg(test)]

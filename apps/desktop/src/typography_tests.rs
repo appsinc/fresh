@@ -247,9 +247,48 @@ fn the_typography_section_mounts_its_rows() {
 
     s.type_details = true;
     let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
-    for key in ["ty-case", "ty-deco"] {
+    for key in ["ty-case", "ty-list", "ty-deco"] {
         assert_eq!(count(&view, key), 1, "{key} is mounted exactly once");
     }
+}
+
+/// The List cells (0045): Bulleted and Numbered replace each other and keep
+/// the position class beside them; None strips the whole family; the run
+/// reads back exactly what the control wrote.
+#[test]
+fn the_list_control_writes_and_clears_the_family() {
+    use typeset::list::Marker;
+    let (mut s, node) = text_fixture();
+
+    s.choose_list("disc");
+    assert!(class_of(&s, node).contains("list-disc"));
+    let run = s.selected_text_run().expect("a run");
+    assert_eq!(run.list.marker, Marker::Disc);
+    assert!(!run.list.inside, "outside is the default");
+
+    s.set_type("list-inside");
+    s.choose_list("decimal");
+    let class = class_of(&s, node);
+    assert!(class.contains("list-decimal"), "{class}");
+    assert!(
+        !class.contains("list-disc"),
+        "the markers are a conflict group: {class}",
+    );
+    assert!(
+        class.contains("list-inside"),
+        "switching the marker keeps the position: {class}",
+    );
+    let run = s.selected_text_run().expect("a run");
+    assert_eq!(run.list.marker, Marker::Decimal);
+    assert!(run.list.inside);
+
+    s.choose_list("none");
+    let class = class_of(&s, node);
+    assert!(!class.contains("list-"), "None is absence: {class}");
+    assert_eq!(
+        s.selected_text_run().expect("a run").list,
+        typeset::list::List::NONE,
+    );
 }
 
 /// A family this build cannot draw shows the fallback and says so, in the

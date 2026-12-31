@@ -53,6 +53,9 @@ pub struct TextRun {
     /// `truncate` is `Some(1)`; `line-clamp-n` is `Some(n)`.
     pub clamp: Option<u32>,
     pub figures: typeset::line::Figures,
+    /// The `list-*` classes: which marker each paragraph wears, and whether
+    /// it hangs outside the text or flows with it (0045).
+    pub list: typeset::list::List,
     pub decorations: typeset::line::Decorations,
     /// `decoration-<colour>`: the rules' own ink. `None` draws them in the
     /// text colour, which is CSS's `currentColor` default.
@@ -75,6 +78,7 @@ impl TextRun {
             indent: self.indent,
             clamp: self.clamp,
             figures: self.figures,
+            list: self.list,
         }
     }
 
@@ -125,6 +129,7 @@ pub(crate) fn text_run(
     let mut wrap = true;
     let mut clamp: Option<u32> = None;
     let mut figures = typeset::line::Figures::default();
+    let mut list = typeset::list::List::NONE;
     let mut decorations = typeset::line::Decorations::default();
     let mut case: Option<Case> = None;
     // Size-relative values resolve after the loop, when the size is final.
@@ -215,6 +220,11 @@ pub(crate) fn text_run(
                 "proportional-nums" => figures.proportional = true,
                 "lining-nums" => figures.lining = true,
                 "oldstyle-nums" => figures.oldstyle = true,
+                "list-none" => list.marker = typeset::list::Marker::None,
+                "list-disc" => list.marker = typeset::list::Marker::Disc,
+                "list-decimal" => list.marker = typeset::list::Marker::Decimal,
+                "list-inside" => list.inside = true,
+                "list-outside" => list.inside = false,
                 _ => {}
             }
         }
@@ -252,6 +262,7 @@ pub(crate) fn text_run(
         indent,
         clamp,
         figures,
+        list,
         decorations,
         decoration_colour,
         missing,
@@ -503,6 +514,18 @@ mod tests {
     fn indent_reads_the_spacing_scale_and_arbitrary_px() {
         assert_eq!(run_of("indent-6").indent, 24.0);
         assert_eq!(run_of("indent-[17px]").indent, 17.0);
+    }
+
+    #[test]
+    fn list_classes_set_the_marker_and_position() {
+        use typeset::list::Marker;
+        assert_eq!(run_of("").list, typeset::list::List::NONE);
+        assert_eq!(run_of("list-disc").list.marker, Marker::Disc);
+        assert!(!run_of("list-disc").list.inside, "outside is the default");
+        assert_eq!(run_of("list-decimal").list.marker, Marker::Decimal);
+        assert!(run_of("list-disc list-inside").list.inside);
+        assert!(!run_of("list-disc list-outside").list.inside);
+        assert_eq!(run_of("list-none").list.marker, Marker::None);
     }
 
     #[test]

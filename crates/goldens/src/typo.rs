@@ -177,5 +177,29 @@ pub fn cases() -> Vec<TextCase> {
             decorations: typeset::line::Decorations::default(),
             ink: 0x11181C,
         },
+        // 0045's list markers: three numbered items, the second long enough
+        // to wrap, so the hanging indent is in the picture. Appended after
+        // the originals so every existing case index stays what it was.
+        TextCase {
+            name: "typo-list-markers",
+            width: 244,
+            height: 112,
+            text: "First item\nSecond item that wraps to another line\nThird",
+            options: typeset::line::Options {
+                leading: Some(24.0),
+                list: typeset::list::List {
+                    marker: typeset::list::Marker::Decimal,
+                    inside: false,
+                },
+                ..base
+            },
+            wrap: Some(220.0),
+            at: [12.0, 8.0],
+            box_size: [220.0, 96.0],
+            align: typeset::line::Align::Left,
+            valign: typeset::line::VAlign::Top,
+            decorations: typeset::line::Decorations::default(),
+            ink: 0x11181C,
+        },
     ]
 }
