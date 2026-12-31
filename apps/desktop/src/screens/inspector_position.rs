@@ -34,6 +34,9 @@ pub(crate) fn position_group(
     };
     let x = shown(8, &info.x);
     let y = shown(9, &info.y);
+    // The artboard's grey state carries its reason (0042): hover says why
+    // the pair refuses the keys instead of just looking broken.
+    let reason = "Set by the parent's auto layout. Turn on Absolute position to edit.";
     let theme = crate::document::theme(editor);
     let degrees = crate::rotate::own_degrees(
         editor,
@@ -48,32 +51,46 @@ pub(crate) fn position_group(
             .key("xy")
             .w_full()
             .gap(space::S3)
-            .child(stepper(
-                "f-x",
-                &NumField {
-                    lead: Lead::Letter("X"),
-                    value: &x,
-                    // The artboard's greyed pair: a flow child's place
-                    // belongs to its parent until Absolute is on.
-                    disabled: !info.editable,
-                    focused: focused_now(8),
-                    ..NumField::default()
-                },
-                Field::X,
-                p,
-            ))
-            .child(stepper(
-                "f-y",
-                &NumField {
-                    lead: Lead::Letter("Y"),
-                    value: &y,
-                    disabled: !info.editable,
-                    focused: focused_now(9),
-                    ..NumField::default()
-                },
-                Field::Y,
-                p,
-            )),
+            .child({
+                let field_x = stepper(
+                    "f-x",
+                    &NumField {
+                        lead: Lead::Letter("X"),
+                        value: &x,
+                        // The artboard's greyed pair: a flow child's place
+                        // belongs to its parent until Absolute is on.
+                        disabled: !info.editable,
+                        focused: focused_now(8),
+                        ..NumField::default()
+                    },
+                    Field::X,
+                    p,
+                );
+                if info.editable {
+                    field_x
+                } else {
+                    field_x.help(reason)
+                }
+            })
+            .child({
+                let field_y = stepper(
+                    "f-y",
+                    &NumField {
+                        lead: Lead::Letter("Y"),
+                        value: &y,
+                        disabled: !info.editable,
+                        focused: focused_now(9),
+                        ..NumField::default()
+                    },
+                    Field::Y,
+                    p,
+                );
+                if info.editable {
+                    field_y
+                } else {
+                    field_y.help(reason)
+                }
+            }),
         row()
             .key("rot")
             .w_full()
