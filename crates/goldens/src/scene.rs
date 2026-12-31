@@ -9,6 +9,20 @@
 
 use canvas::{Blend, Node, Scene};
 
+/// One shadow, in the terms both renderers understand: CSS `box-shadow`
+/// lengths plus a colour and its alpha. Whether it is outer or inset is the
+/// field it sits in on [`Rect`].
+#[derive(Clone, Copy, Debug)]
+pub struct Drop {
+    pub dx: f32,
+    pub dy: f32,
+    pub blur: f32,
+    pub spread: f32,
+    /// sRGB, as a designer writes it.
+    pub colour: u32,
+    pub alpha: f32,
+}
+
 /// One rectangle, in the terms both renderers understand.
 #[derive(Clone, Copy, Debug)]
 pub struct Rect {
@@ -30,6 +44,10 @@ pub struct Rect {
     pub clip: Option<[f32; 4]>,
     /// How this rect composites, CSS `mix-blend-mode` on the browser side.
     pub blend: Blend,
+    /// An outer `box-shadow`, drawn as its own quad under the rect.
+    pub shadow: Option<Drop>,
+    /// An `inset` shadow, shaded on the rect's own fragment.
+    pub inset: Option<Drop>,
 }
 
 impl Rect {
@@ -47,6 +65,8 @@ impl Rect {
             border: 0,
             clip: None,
             blend: Blend::Normal,
+            shadow: None,
+            inset: None,
         }
     }
 
@@ -97,6 +117,20 @@ impl Rect {
         self.blend = blend;
         self
     }
+
+    /// Cast an outer box shadow.
+    #[must_use]
+    pub const fn shadowed(mut self, shadow: Drop) -> Self {
+        self.shadow = Some(shadow);
+        self
+    }
+
+    /// Shade an inset shadow.
+    #[must_use]
+    pub const fn inset_shadowed(mut self, inset: Drop) -> Self {
+        self.inset = Some(inset);
+        self
+    }
 }
 
 /// The CSS `mix-blend-mode` keyword for each renderable mode.
@@ -126,6 +160,21 @@ impl Case {
     pub fn scene(&self) -> Scene {
         let mut scene = Scene::new();
         for r in &self.rects {
+            // The shadow quad goes first, exactly as the desktop flatten
+            // emits it: under its rect, over everything painted earlier,
+            // built by the same constructor so the two cannot disagree.
+            if let Some(shadow) = r.shadow {
+                scene.push(canvas::shadow::quad(
+                    [r.x, r.y, r.w, r.h],
+                    r.radii,
+                    r.angle.to_radians(),
+                    [shadow.dx, shadow.dy],
+                    shadow.blur,
+                    shadow.spread,
+                    rgba_with(shadow.colour, shadow.alpha),
+                    r.clip,
+                ));
+            }
             scene.push(Node {
                 rect: [r.x, r.y, r.w, r.h],
                 radii: r.radii,
@@ -136,6 +185,17 @@ impl Case {
                 clip: r.clip,
                 glyph: None,
                 blend: r.blend,
+                shadow: r.inset.map_or(canvas::Shadow::None, |inset| {
+                    canvas::Shadow::Inner([
+                        canvas::InnerShadow {
+                            offset: [inset.dx, inset.dy],
+                            sigma: canvas::shadow::sigma(inset.blur),
+                            spread: inset.spread,
+                            colour: rgba_with(inset.colour, inset.alpha),
+                        },
+                        canvas::InnerShadow::NONE,
+                    ])
+                }),
             });
         }
         scene
@@ -172,12 +232,27 @@ impl Case {
                 Blend::Normal => String::new(),
                 other => format!("mix-blend-mode:{};", css_blend(other)),
             };
+            // box-shadow only where a shadow exists, for the same reason.
+            // Outer first, inset after it, matching the scene's emission.
+            let shadow = match (r.shadow, r.inset) {
+                (None, None) => String::new(),
+                (outer, inset) => {
+                    let mut layers = Vec::new();
+                    if let Some(d) = outer {
+                        layers.push(css_shadow(&d, false));
+                    }
+                    if let Some(d) = inset {
+                        layers.push(css_shadow(&d, true));
+                    }
+                    format!("box-shadow:{};", layers.join(", "))
+                }
+            };
             // A clipped rect nests inside an overflow:hidden wrapper at the
             // clip rect, repositioned relative to it: exactly the structure
             // the canvas's flatten derived the clip from.
             let div = format!(
                 "<div style=\"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;\
-                 background:{};border-radius:{}px {}px {}px {}px;{border}{transform}{blend}\"></div>",
+                 background:{};border-radius:{}px {}px {}px {}px;{border}{transform}{blend}{shadow}\"></div>",
                 r.clip.map_or(r.x, |c| r.x - c[0]),
                 r.clip.map_or(r.y, |c| r.y - c[1]),
                 r.w,
@@ -208,6 +283,31 @@ impl Case {
             bg = hex(self.background),
         )
     }
+}
+
+/// One shadow as CSS writes it, with the colour in `rgba()` so the alpha
+/// survives the trip.
+fn css_shadow(d: &Drop, inset: bool) -> String {
+    format!(
+        "{}{}px {}px {}px {}px rgba({}, {}, {}, {})",
+        if inset { "inset " } else { "" },
+        d.dx,
+        d.dy,
+        d.blur,
+        d.spread,
+        (d.colour >> 16) & 0xFF,
+        (d.colour >> 8) & 0xFF,
+        d.colour & 0xFF,
+        d.alpha,
+    )
+}
+
+/// `0xRRGGBB` plus an explicit alpha, as straight sRGB floats.
+#[must_use]
+pub fn rgba_with(colour: u32, alpha: f32) -> [f32; 4] {
+    let mut out = srgb_to_rgba(colour);
+    out[3] = alpha;
+    out
 }
 
 /// `0xRRGGBB` as a CSS hex string.
@@ -362,6 +462,92 @@ pub fn cases() -> Vec<Case> {
                 Rect::solid(72.0, 32.0, 168.0, 64.0, 0x00FF00).blended(Blend::Plus),
             ],
         },
+        // **The shadow cases.** The drop shadows keep their blur small and
+        // their colour opaque on purpose: the blend unit composites in
+        // linear light while Chrome composites in sRGB bytes (the same split
+        // the blend cases document above), and the two agree only where the
+        // composite lands on a channel's 0 or 1. An opaque black shadow
+        // agrees in its umbra and in the clear, so what diverges is the
+        // falloff band alone, and a small sigma keeps that band inside the
+        // harness's pixel budget. The translucent, wide-blur shapes real
+        // documents use are pinned by value in `tests/golden.rs` instead.
+        //
+        // A drop shadow on a rounded rect over white: offset down-right, the
+        // node covering the shadow's own footprint except the visible wing.
+        Case {
+            name: "shadow-drop",
+            width: 512,
+            height: 224,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(96.0, 48.0, 96.0, 96.0, 0xECEDEE)
+                    .rounded(12.0)
+                    .shadowed(Drop {
+                        dx: 6.0,
+                        dy: 6.0,
+                        blur: 4.0,
+                        spread: 0.0,
+                        colour: 0x000000,
+                        alpha: 1.0,
+                    }),
+                Rect::solid(304.0, 48.0, 96.0, 96.0, 0x2563EB)
+                    .rounded(24.0)
+                    .shadowed(Drop {
+                        dx: 0.0,
+                        dy: 8.0,
+                        blur: 3.0,
+                        spread: 0.0,
+                        colour: 0x000000,
+                        alpha: 1.0,
+                    }),
+            ],
+        },
+        // Offset plus spread: the shadow box is a different size from the
+        // node, which is the geometry a diff can catch and a unit test on
+        // the constructor cannot prove reached the browser's own notion.
+        Case {
+            name: "shadow-offset-spread",
+            width: 512,
+            height: 256,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(128.0, 48.0, 96.0, 96.0, 0xECEDEE)
+                    .rounded(16.0)
+                    .shadowed(Drop {
+                        dx: 14.0,
+                        dy: 12.0,
+                        blur: 4.0,
+                        spread: 6.0,
+                        colour: 0x000000,
+                        alpha: 1.0,
+                    }),
+            ],
+        },
+        // An inner shadow. Unlike the drop quads, the inner layer composites
+        // over the fill **in the shader, in sRGB values**, which is the same
+        // space Chrome uses, so a strong translucent black is honest here.
+        // One rect, at a modest radius: the measured residual against Chrome
+        // is the analytic corner approximation, which grows with radius, so
+        // the aggressive radius-24 spread-and-offset shape is pinned by
+        // value in `tests/golden.rs` instead of hiding behind the bar here.
+        Case {
+            name: "shadow-inset",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 96.0, 96.0, 0xECEDEE)
+                    .rounded(12.0)
+                    .inset_shadowed(Drop {
+                        dx: 0.0,
+                        dy: 6.0,
+                        blur: 12.0,
+                        spread: 0.0,
+                        colour: 0x000000,
+                        alpha: 0.5,
+                    }),
+            ],
+        },
         // A rotated, filled, bordered rect against Chrome's transform render
         // of the same. The pivot convention, the direction of positive and the
         // border staying inside the turned edge are all only checkable here:
@@ -419,6 +605,7 @@ pub fn text_case() -> (Scene, typeset::atlas::Atlas, u32, u32) {
                 clip: None,
                 glyph: Some(p.uv),
                 blend: Blend::Normal,
+                shadow: canvas::Shadow::None,
             });
         }
         pen += font.advance_width(gid, Some(SIZE), &[]).unwrap_or(0.0);

@@ -546,6 +546,42 @@ mod tests {
         );
     }
 
+    /// The shadow words ride rows 6 to 10 of the paint record, and a node
+    /// with no shadow leaves them zero: byte-identical paint words are what
+    /// keeps every existing scene drawing exactly what it drew.
+    #[test]
+    fn shadow_words_ride_rows_six_to_ten() {
+        let plain = node(0.0, 0.0).paint_rec();
+        for row in 6..12 {
+            assert_eq!(plain.words[row], [0.0; 4], "row {row} must stay zero");
+        }
+        let quad = Node {
+            shadow: Shadow::Quad {
+                sigma: 2.0,
+                pad: 6.0,
+            },
+            ..node(0.0, 0.0)
+        };
+        assert_eq!(quad.paint_rec().words[6], [1.0, 2.0, 6.0, 0.0]);
+        let inner = Node {
+            shadow: Shadow::Inner([
+                InnerShadow {
+                    offset: [1.0, 2.0],
+                    sigma: 3.0,
+                    spread: 4.0,
+                    colour: [0.1, 0.2, 0.3, 0.4],
+                },
+                InnerShadow::NONE,
+            ]),
+            ..node(0.0, 0.0)
+        };
+        let rec = inner.paint_rec();
+        assert_eq!(rec.words[7], [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(rec.words[8], [0.1, 0.2, 0.3, 0.4]);
+        assert_eq!(rec.words[9], [0.0; 4], "one layer leaves the second zero");
+        assert_eq!(rec.words[10], [0.0; 4]);
+    }
+
     #[test]
     fn an_empty_scene_emits_nothing() {
         let scene = Scene::new();
