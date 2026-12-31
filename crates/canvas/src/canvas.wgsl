@@ -140,8 +140,10 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, c <= vec3<f32>(0.04045));
 }
 
-@fragment
-fn fs(in: Out) -> @location(0) vec4<f32> {
+// The whole fragment, shared by both entry points below. Returns straight
+// (non-premultiplied) alpha, in linear light when the target encodes sRGB on
+// write and in sRGB when it does not, exactly as `fs` always has.
+fn shade(in: Out) -> vec4<f32> {
     // The clip cuts glyphs and boxes alike: text inside an overflow-hidden
     // frame is content like any other.
     let clipped = clip_coverage(in.clip, in.position.xy);
@@ -198,4 +200,27 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     // chrome in the same image was pixel-exact.
     let rgb = select(colour.rgb, srgb_to_linear(colour.rgb), view.flags.x > 0.5);
     return vec4<f32>(rgb, colour.a * coverage * clipped);
+}
+
+// The normal (source-over) pipelines: straight alpha, blended by the
+// fixed-function `ALPHA_BLENDING` state. Untouched by the blend-mode work so
+// the common case stays byte-identical to what it drew before.
+@fragment
+fn fs(in: Out) -> @location(0) vec4<f32> {
+    return shade(in);
+}
+
+// The blend-mode pipelines: the same shading, **premultiplied**.
+//
+// Multiply, screen and plus-lighter are fixed-function blend states, and their
+// factors only come out right when the source colour already carries its
+// alpha: `Dst` as a source factor multiplies the destination by the *colour*,
+// so a half-transparent multiply node must arrive as half its colour, not as
+// full colour with the alpha alongside. The premultiply happens here, in the
+// same space the blend unit works in (linear on an sRGB target), so it is one
+// multiply the fixed-function math can rely on.
+@fragment
+fn fs_premul(in: Out) -> @location(0) vec4<f32> {
+    let c = shade(in);
+    return vec4<f32>(c.rgb * c.a, c.a);
 }

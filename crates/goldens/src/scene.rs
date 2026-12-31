@@ -7,7 +7,7 @@
 //! indistinguishable from a rendering bug — which is the failure this whole
 //! file exists to avoid.
 
-use canvas::{Node, Scene};
+use canvas::{Blend, Node, Scene};
 
 /// One rectangle, in the terms both renderers understand.
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +28,8 @@ pub struct Rect {
     /// The rectangle this one is cut to, `[x0, y0, x1, y1]`, when an
     /// overflow-hidden ancestor clips it.
     pub clip: Option<[f32; 4]>,
+    /// How this rect composites, CSS `mix-blend-mode` on the browser side.
+    pub blend: Blend,
 }
 
 impl Rect {
@@ -44,6 +46,7 @@ impl Rect {
             border_width: 0.0,
             border: 0,
             clip: None,
+            blend: Blend::Normal,
         }
     }
 
@@ -79,6 +82,24 @@ impl Rect {
         self.angle = degrees;
         self
     }
+
+    /// Composite with a blend mode instead of plain source-over.
+    #[must_use]
+    pub const fn blended(mut self, blend: Blend) -> Self {
+        self.blend = blend;
+        self
+    }
+}
+
+/// The CSS `mix-blend-mode` keyword for each renderable mode.
+#[must_use]
+pub const fn css_blend(blend: Blend) -> &'static str {
+    match blend {
+        Blend::Normal => "normal",
+        Blend::Multiply => "multiply",
+        Blend::Screen => "screen",
+        Blend::Plus => "plus-lighter",
+    }
 }
 
 /// A named case: a background and some rectangles.
@@ -106,6 +127,7 @@ impl Case {
                 border: srgb_to_rgba(r.border),
                 clip: r.clip,
                 glyph: None,
+                blend: r.blend,
             });
         }
         scene
@@ -136,12 +158,18 @@ impl Case {
             } else {
                 format!("transform:rotate({}deg);", r.angle)
             };
+            // mix-blend-mode only where it is not the default, so every
+            // other case's HTML stays byte-identical to what it was.
+            let blend = match r.blend {
+                Blend::Normal => String::new(),
+                other => format!("mix-blend-mode:{};", css_blend(other)),
+            };
             // A clipped rect nests inside an overflow:hidden wrapper at the
             // clip rect, repositioned relative to it: exactly the structure
             // the canvas's flatten derived the clip from.
             let div = format!(
                 "<div style=\"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;\
-                 background:{};border-radius:{}px {}px {}px {}px;{border}{transform}\"></div>",
+                 background:{};border-radius:{}px {}px {}px {}px;{border}{transform}{blend}\"></div>",
                 r.clip.map_or(r.x, |c| r.x - c[0]),
                 r.clip.map_or(r.y, |c| r.y - c[1]),
                 r.w,
@@ -265,6 +293,48 @@ pub fn cases() -> Vec<Case> {
                     .bordered(4.0, 0x006FEE),
             ],
         },
+        // **The blend cases, on channel values of exactly 0 and 1.** Chrome
+        // composites `mix-blend-mode` on encoded sRGB bytes while our target
+        // blends in linear light; the transfer function fixes both 0.0 and
+        // 1.0, so these colours agree byte-for-byte in both spaces and the
+        // diff tests blending without testing the colour space. Mid values
+        // diverge by design and are pinned by value in `tests/golden.rs`.
+        //
+        // Multiply: yellow over magenta keeps only the shared red channel.
+        Case {
+            name: "blend-multiply",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 120.0, 96.0, 0xFF00FF),
+                Rect::solid(72.0, 32.0, 168.0, 64.0, 0xFFFF00).blended(Blend::Multiply),
+            ],
+        },
+        // Screen: red over blue lightens the overlap to magenta; over the
+        // black background, screen is the identity.
+        Case {
+            name: "blend-screen",
+            width: 256,
+            height: 128,
+            background: 0x000000,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 120.0, 96.0, 0xFF0000),
+                Rect::solid(72.0, 32.0, 168.0, 64.0, 0x0000FF).blended(Blend::Screen),
+            ],
+        },
+        // Plus-lighter: red plus green sums to yellow; red plus magenta
+        // saturates the red channel, which is the clamp both sides share.
+        Case {
+            name: "blend-plus",
+            width: 256,
+            height: 128,
+            background: 0x000000,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 120.0, 96.0, 0xFF0000),
+                Rect::solid(72.0, 32.0, 168.0, 64.0, 0x00FF00).blended(Blend::Plus),
+            ],
+        },
         // A rotated, filled, bordered rect against Chrome's transform render
         // of the same. The pivot convention, the direction of positive and the
         // border staying inside the turned edge are all only checkable here:
@@ -321,6 +391,7 @@ pub fn text_case() -> (Scene, typeset::atlas::Atlas, u32, u32) {
                 border: [0.0; 4],
                 clip: None,
                 glyph: Some(p.uv),
+                blend: Blend::Normal,
             });
         }
         pen += font.advance_width(gid, Some(SIZE), &[]).unwrap_or(0.0);

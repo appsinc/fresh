@@ -24,6 +24,7 @@ mod edit;
 mod export;
 mod field_edit;
 mod frame;
+mod glyph_scene;
 mod home;
 mod input;
 mod inspector;

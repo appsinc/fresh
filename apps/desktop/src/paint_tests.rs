@@ -234,6 +234,49 @@ fn opacity_100_is_identity() {
     assert_eq!(node_of(&scene, &s, node).expect("drawn").fill[3], 1.0);
 }
 
+/// A `mix-blend-*` class reaches the scene as the node's blend, and only the
+/// node's: siblings keep composing source-over.
+#[test]
+fn mix_blend_classes_reach_the_scene_as_blend_modes() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    // Distinct sizes, because `node_of` finds a node by its solved rect and
+    // four identical siblings in an unlaid frame would all match the first.
+    let multiplied = add(&mut s, frame, "w-[31px] h-10 bg-ink mix-blend-multiply");
+    let screened = add(&mut s, frame, "w-[32px] h-10 bg-ink mix-blend-screen");
+    let plussed = add(&mut s, frame, "w-[33px] h-10 bg-ink mix-blend-plus-lighter");
+    let plain = add(&mut s, frame, "w-[34px] h-10 bg-ink");
+
+    let scene = scene_of(&mut s);
+    let blend_of = |node| node_of(&scene, &s, node).expect("drawn").blend;
+    assert_eq!(blend_of(multiplied), canvas::Blend::Multiply);
+    assert_eq!(blend_of(screened), canvas::Blend::Screen);
+    assert_eq!(blend_of(plussed), canvas::Blend::Plus);
+    assert_eq!(blend_of(plain), canvas::Blend::Normal);
+    assert_eq!(
+        blend_of(frame),
+        canvas::Blend::Normal,
+        "a blend does not leak to the parent",
+    );
+}
+
+/// A mode the pass cannot render draws as normal, not as the nearest thing
+/// that compiles: overlay needs a destination read the pipeline does not have.
+#[test]
+fn an_unrenderable_blend_mode_draws_as_normal() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(&mut s, frame, "w-10 h-10 bg-ink mix-blend-overlay");
+
+    let scene = scene_of(&mut s);
+    assert_eq!(
+        node_of(&scene, &s, node).expect("drawn").blend,
+        canvas::Blend::Normal,
+    );
+}
+
 /// The selection ring stays at full alpha on a faded node: the ring is the
 /// editor speaking, and chrome that fades with the artwork stops reading.
 #[test]

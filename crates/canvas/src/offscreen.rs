@@ -91,8 +91,7 @@ pub fn render_with(
     let view = texture.create_view(&gpu::TextureViewDescriptor::default());
 
     let mut renderer = Renderer::new(device);
-    let instances: Vec<_> = scene.nodes().iter().map(crate::Node::instance).collect();
-    renderer.upload(device, queue, &instances);
+    renderer.upload(device, queue, &scene.draw_list());
     if let Some(atlas) = atlas {
         renderer.upload_glyphs(queue, atlas);
     }

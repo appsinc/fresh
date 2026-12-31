@@ -40,5 +40,5 @@ pub mod view;
 
 pub use photon::{Frame as TraceFrame, Missing, Report as PhotonReport};
 pub use render::{Renderer, Stats};
-pub use scene::{Node, Scene};
+pub use scene::{Blend, DrawList, Node, Run, Scene};
 pub use view::{Placement, View, ViewUniform};
