@@ -480,7 +480,20 @@ pub const STEMS: &[Stem] = &[
     ),
     stem(
         "object",
-        ValueSpec::Enum(&["top", "right", "bottom", "left", "center"]),
+        // The nine object-position keywords. The corners are Tailwind v4's
+        // spellings (verified against its object-position docs 2026-12-31):
+        // vertical first, `object-top-left`, not v3's `object-left-top`.
+        ValueSpec::Enum(&[
+            "top",
+            "right",
+            "bottom",
+            "left",
+            "center",
+            "top-left",
+            "top-right",
+            "bottom-left",
+            "bottom-right",
+        ]),
         Section::Fill,
         false,
     ),

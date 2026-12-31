@@ -86,6 +86,9 @@ pub const BARE: &[(&str, Section)] = &[
     ("object-cover", Section::Fill),
     ("object-fill", Section::Fill),
     ("object-none", Section::Fill),
+    // The fifth object-fit keyword. `conflict.rs` already listed it in the
+    // object-fit group; without this entry the parser rejected it anyway.
+    ("object-scale-down", Section::Fill),
     // Appearance
     ("hidden", Section::Appearance),
     ("block", Section::Appearance),
