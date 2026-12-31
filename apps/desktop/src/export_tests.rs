@@ -123,3 +123,95 @@ fn the_export_dialog_knows_its_targets() {
     s.open_export();
     assert!(!s.export_open, "nothing to export, nothing to open");
 }
+
+/// The export carries the atlas (0045): the same frame, with an image fill
+/// and a recoloured svg node, exported twice is the same bytes twice.
+///
+/// Determinism is the claim worth a test of its own: a nondeterministic
+/// export means a clean git diff can never be trusted to mean "nothing
+/// changed". Skipped only where no GPU exists, the same guard
+/// `an_export_writes_real_pixels` uses; on CI this runs in the goldens job.
+#[test]
+fn an_export_with_assets_is_byte_deterministic() {
+    let mut s = crate::live::fixture::empty_file();
+    s.assets = crate::assets::Assets::at(Some(crate::assets::scratch_dir("export-det")));
+    s.insert_frame(200.0, 100.0);
+    let frame = s.doc.editor.selection().key().expect("the frame");
+
+    // An image-filled child, bytes through the real store.
+    let png = canvas::image::Image {
+        width: 2,
+        height: 2,
+        pixels: vec![
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+        ],
+    }
+    .to_png();
+    let name = s
+        .assets
+        .place("file_1", png, "image/png")
+        .expect("a known type");
+    s.doc
+        .run(client::Command::Insert {
+            parent: frame,
+            place: client::Place::Last,
+            props: vec![(
+                client::layout::CLASS.to_string(),
+                format!("bg-[url(assets/{name})] w-[64px] h-[64px]"),
+            )],
+        })
+        .expect("an image child");
+
+    // A recoloured currentColor svg beside it.
+    s.doc.editor.selection_mut().select(frame);
+    let svg = doc::jsx::svg::read(
+        r#"<svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 2h20v20H2z"/></svg>"#,
+    )
+    .expect("reads");
+    s.insert_svg(&svg);
+    let vector = s.doc.editor.selection().key().expect("the svg node");
+    s.doc
+        .run(client::Command::Set {
+            node: vector,
+            key: client::layout::CLASS.to_string(),
+            value: "w-[24px] h-[24px] fill-[#17C964]".to_owned(),
+        })
+        .expect("a recolour");
+
+    // The two passes the frame scan drives, so the store holds both.
+    assert!(s.assets.decode_pass(std::slice::from_ref(&name)));
+    let jobs = crate::svg_raster::jobs(&s.doc.editor, s.active());
+    assert!(s.assets.raster_pass(&jobs));
+    assert_eq!(s.assets.images().len(), 2, "the decode and the raster");
+
+    let dir = std::env::temp_dir().join("fresh-export-determinism");
+    std::fs::create_dir_all(&dir).expect("a scratch dir");
+    let once = dir.join("once.png");
+    let twice = dir.join("twice.png");
+    match s.write_png(frame, 1, &once) {
+        Ok(bytes) => {
+            assert!(bytes > 0);
+            s.write_png(frame, 1, &twice).expect("the second export");
+            let a = std::fs::read(&once).expect("the first file");
+            let b = std::fs::read(&twice).expect("the second file");
+            assert_eq!(a, b, "the same frame twice is the same bytes twice");
+
+            // And it is not deterministically empty: the recoloured svg's
+            // own green reaches the file, which is the value the raster
+            // resolved from `fill-[#17C964]`.
+            let (_, _, pixels) = crate::image_decode::decode("once.png", &a).expect("decodes");
+            let green = pixels
+                .chunks(4)
+                .filter(|px| px[0] == 0x17 && px[1] == 0xC9 && px[2] == 0x64)
+                .count();
+            assert!(green > 100, "the svg's fill is in the export: {green} px");
+        }
+        Err(why) => {
+            assert!(
+                why.contains("GPU") || why.contains("adapter"),
+                "only a missing GPU excuses this test: {why}",
+            );
+            eprintln!("skipped: {why}");
+        }
+    }
+}
