@@ -111,6 +111,7 @@ pub fn scene_of(count: usize) -> Scene {
             shadow: crate::shadow::Shadow::None,
             blur: None,
             backdrop_blur: None,
+            stroke_style: crate::dash::StrokeStyle::Solid,
         });
     }
     scene

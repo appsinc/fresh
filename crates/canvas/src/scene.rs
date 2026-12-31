@@ -84,11 +84,12 @@ pub struct Run {
 /// | 8   | inner shadow 1 colour rgba (sRGB; zero alpha means no layer) | shadows |
 /// | 9   | inner shadow 2: offset x, offset y, sigma, spread | shadows |
 /// | 10  | inner shadow 2 colour rgba | shadows |
-/// | 11  | reserved | nobody |
+/// | 11  | x: border style (0 solid, 1 dashed, 2 dotted); y, z, w: reserved | strokes |
 ///
 /// Rows 6 to 11 were added for shadows: two rows cannot hold a drop-shadow
 /// control word plus two inner layers (eight floats each), and squatting on
 /// the gradient rows would collide with the work being built beside this.
+/// Row 11 was the reserve, and the dash work took its x word.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct PaintRec {
@@ -148,6 +149,11 @@ pub struct Node {
     /// All zero draws no border; four equal values are the uniform case.
     pub border_widths: [f32; 4],
     pub border: [f32; 4],
+    /// How the border's line is drawn: solid (the default, and the zero
+    /// paint word, so every existing scene is byte-identical), or Chrome's
+    /// measured dash and square-dot patterns (`crate::dash` owns the
+    /// numbers and the corner cut).
+    pub stroke_style: crate::dash::StrokeStyle,
     /// The rectangle this node is cut to, `[x0, y0, x1, y1]` in canvas space,
     /// when an `overflow-hidden` ancestor clips it. `None` draws unclipped.
     ///
@@ -202,6 +208,7 @@ impl Default for Node {
             shadow: Shadow::None,
             blur: None,
             backdrop_blur: None,
+            stroke_style: crate::dash::StrokeStyle::Solid,
         }
     }
 }
@@ -233,6 +240,7 @@ impl Node {
     pub fn paint_rec(&self) -> PaintRec {
         let mut rec = PaintRec::default();
         rec.words[0] = self.border_widths;
+        rec.words[11][0] = self.stroke_style.index();
         if let Some(gradient) = &self.gradient {
             gradient.write(&mut rec);
         }

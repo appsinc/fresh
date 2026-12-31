@@ -25,6 +25,7 @@ fn node(x: f32, y: f32) -> Node {
         shadow: Shadow::None,
         blur: None,
         backdrop_blur: None,
+        stroke_style: crate::dash::StrokeStyle::Solid,
     }
 }
 
@@ -469,6 +470,7 @@ mod glyph_tests {
             shadow: Shadow::None,
             blur: None,
             backdrop_blur: None,
+            stroke_style: crate::dash::StrokeStyle::Solid,
         }
     }
 
