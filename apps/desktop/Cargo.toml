@@ -15,6 +15,9 @@ doc.workspace = true
 crdt.workspace = true
 mcp.workspace = true
 rune.workspace = true
+rune-codecs.workspace = true
+rune-jpeg.workspace = true
+rune-svg.workspace = true
 platform.workspace = true
 # The document's socket to its Durable Object (D-086). The state machine over
 # it is `client::Live`, shared with `apps/web`: neither shell may fork the

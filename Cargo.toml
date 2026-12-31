@@ -41,6 +41,9 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1
 # type crossing it is a `rune_gpu::` one.
 rune-gpu = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
 rune-paint = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
+rune-codecs = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
+rune-jpeg = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
+rune-svg = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
 bytemuck = { version = "1", features = ["derive"] }
 # The layout engine. Zero-dependency and `forbid(unsafe_code)` at the pinned
 # rev — verified by reading its Cargo.toml, which has an empty [dependencies].

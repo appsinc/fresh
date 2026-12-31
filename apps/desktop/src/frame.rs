@@ -216,7 +216,10 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                     names.extend(doc::assets::names_in(class).iter().map(|n| (*n).to_owned()));
                 }
             }
-            s.assets.request(&file, names);
+            s.assets.request(&file, names.clone());
+            // New texels feed the compositor through image_revision alone:
+            // it re-uploads the atlas and the scene when that moves.
+            let _ = s.assets.decode_pass(&names);
         }
     }
     let waker = s.waker.clone();

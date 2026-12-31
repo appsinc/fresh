@@ -30,6 +30,7 @@ mod glyph_scene;
 mod gradient;
 mod hit;
 mod home;
+mod image_decode;
 mod input;
 mod inspector;
 mod keys;

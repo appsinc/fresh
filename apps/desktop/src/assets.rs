@@ -30,6 +30,17 @@ pub(crate) struct Assets {
     wanted: Vec<(String, String)>,
     /// The fetch in flight, reporting each name's bytes as it lands them.
     fetching: Option<Receiver<Vec<(String, Vec<u8>)>>>,
+    /// Every referenced asset this build has decoded, ready for the
+    /// renderer's atlas. Grows monotonically for the open document; a
+    /// decoded image is a handful of megabytes at worst and the scan only
+    /// decodes names the document actually references.
+    decoded: Vec<crate::canvas_host::ImageAsset>,
+    /// Names the cache holds but [`crate::image_decode::decode`] refused
+    /// (webp, gif, corrupt bytes), kept so a refusal costs one attempt,
+    /// not one per scan.
+    undecodable: std::collections::HashSet<String>,
+    /// Moves exactly when `decoded` does: the compositor's cheap compare.
+    revision: u64,
 }
 
 /// Where the cache lives on this machine.
@@ -61,7 +72,51 @@ impl Assets {
             flight: None,
             wanted: Vec::new(),
             fetching: None,
+            decoded: Vec::new(),
+            undecodable: std::collections::HashSet::new(),
+            revision: 0,
         }
+    }
+
+    /// The decoded assets and the revision that moves with them: the two
+    /// halves of [`crate::canvas_host::HasView`]'s image seam.
+    pub(crate) fn decoded(&self) -> &[crate::canvas_host::ImageAsset] {
+        &self.decoded
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Decode any referenced name the cache can serve that is not already
+    /// decoded or known-undecodable. Called from the same edit-driven scan
+    /// that files fetches, never per frame.
+    pub(crate) fn decode_pass(&mut self, names: &[String]) -> bool {
+        let mut changed = false;
+        for name in names {
+            if self.undecodable.contains(name) || self.decoded.iter().any(|a| a.name == *name) {
+                continue;
+            }
+            let Some(bytes) = self.read(name) else {
+                continue;
+            };
+            match crate::image_decode::decode(name, &bytes) {
+                Some((width, height, pixels)) => {
+                    self.decoded.push(crate::canvas_host::ImageAsset {
+                        name: name.clone(),
+                        width,
+                        height,
+                        pixels,
+                    });
+                    self.revision += 1;
+                    changed = true;
+                }
+                None => {
+                    self.undecodable.insert(name.clone());
+                }
+            }
+        }
+        changed
     }
 
     /// Place image bytes: cache them, queue the upload, return the name.
@@ -111,9 +166,6 @@ impl Assets {
     }
 
     /// The cached bytes, if the cache has them.
-    // The renderer slice draws image fills from this (0045); the client
-    // layer ships first, so the production caller is one slice away.
-    #[allow(dead_code)]
     pub(crate) fn read(&self, name: &str) -> Option<Vec<u8>> {
         std::fs::read(self.path(name)?).ok()
     }
@@ -187,9 +239,14 @@ impl Assets {
         if let Some(rx) = &self.fetching {
             match rx.try_recv() {
                 Ok(fetched) => {
+                    let names: Vec<String> = fetched.iter().map(|(n, _)| n.clone()).collect();
                     for (name, bytes) in fetched {
                         let _ = self.cache(&name, &bytes);
                     }
+                    // Another machine's upload just landed; the canvas
+                    // should not wait for this machine's next edit to see
+                    // it.
+                    self.decode_pass(&names);
                     self.fetching = None;
                     changed = true;
                 }
@@ -309,5 +366,44 @@ mod tests {
         let changed = assets.poll(None, None);
         assert!(!changed);
         assert_eq!(assets.owed(), 1, "still owed, nothing dropped");
+    }
+}
+
+#[cfg(test)]
+mod decode_tests {
+    use super::{Assets, scratch_dir};
+
+    /// The image seam end to end on the store's side: placed bytes decode
+    /// once, move the revision once, and a refusal is remembered rather
+    /// than retried.
+    #[test]
+    fn a_decode_pass_feeds_the_seam_once() {
+        let mut assets = Assets::at(Some(scratch_dir("decode")));
+        let png = canvas::image::Image {
+            width: 2,
+            height: 1,
+            pixels: vec![255, 0, 0, 255, 0, 255, 0, 255],
+        }
+        .to_png();
+        let name = assets
+            .place("file_1", png, "image/png")
+            .expect("a known type");
+
+        assert!(assets.decode_pass(std::slice::from_ref(&name)));
+        assert_eq!(assets.decoded().len(), 1);
+        assert_eq!(assets.revision(), 1);
+        assert_eq!(assets.decoded()[0].width, 2);
+
+        // A second pass over the same name is a no-op compare.
+        assert!(!assets.decode_pass(std::slice::from_ref(&name)));
+        assert_eq!(assets.revision(), 1);
+
+        // Bytes the build cannot draw refuse once and stay refused.
+        let bad = assets
+            .place("file_1", vec![0; 16], "image/webp")
+            .expect("webp is a pipeline type");
+        assert!(!assets.decode_pass(std::slice::from_ref(&bad)));
+        assert!(!assets.decode_pass(std::slice::from_ref(&bad)));
+        assert_eq!(assets.decoded().len(), 1, "the refusal is not a decode");
     }
 }

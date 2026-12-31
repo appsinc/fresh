@@ -61,6 +61,14 @@ impl canvas_host::HasView for State {
         self.atlas.borrow()
     }
 
+    fn image_assets(&self) -> Vec<canvas_host::ImageAsset> {
+        self.assets.decoded().to_vec()
+    }
+
+    fn image_revision(&self) -> u64 {
+        self.assets.revision()
+    }
+
     fn scene_generation(&self) -> u64 {
         if self.live {
             // **Everything the scene draws has to move this.** It counted
