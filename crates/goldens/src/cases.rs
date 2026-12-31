@@ -5,7 +5,7 @@
 
 use canvas::{Blend, LayerBlend, Node, Scene};
 
-use crate::scene::{Case, Drop, Gradient, Rect, Shape, srgb_to_rgba};
+use crate::scene::{Case, Drop, Gradient, Img, Rect, Shape, srgb_to_rgba};
 
 pub fn cases() -> Vec<Case> {
     vec![
@@ -450,6 +450,109 @@ pub fn cases() -> Vec<Case> {
                     )
                     .blended(LayerBlend::Multiply),
                 ),
+            ],
+        },
+        // **The image-fill cases, one per fit mode, against Chrome's own
+        // background-size arithmetic.** The pixels are the shared ramp
+        // (`crate::test_image`): the canvas samples the uploaded copy, the
+        // twin a data URI of the same bytes, so the diff compares the fit,
+        // position, tile and flip arithmetic rather than a codec. The 64x48
+        // natural size never divides the 120x96 box evenly, so a swapped
+        // axis or an off-by-one scale moves whole marker blocks.
+        //
+        // Fill: stretched to the box, both axes, aspect gone.
+        Case {
+            name: "image-fill",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 120.0, 96.0, 0xECEDEE)
+                    .with_image(Img::fitted(canvas::Fit::Fill)),
+            ],
+        },
+        // Contain: 64x48 into 120x96 scales by 1.875 to 120x90, letterboxed
+        // three pixels top and bottom, where the node's own fill must show.
+        Case {
+            name: "image-contain",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 120.0, 96.0, 0x2563EB)
+                    .with_image(Img::fitted(canvas::Fit::Contain)),
+            ],
+        },
+        // Cover: the same box scales by 2 to 128x96 and crops four pixels
+        // off each horizontal end.
+        Case {
+            name: "image-cover",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 120.0, 96.0, 0xECEDEE)
+                    .with_image(Img::fitted(canvas::Fit::Cover)),
+            ],
+        },
+        // None: the natural 64x48, centred in the box, fill around it.
+        Case {
+            name: "image-none",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 120.0, 96.0, 0x17C964)
+                    .with_image(Img::fitted(canvas::Fit::None)),
+            ],
+        },
+        // Scale-down, both halves of its min(), at an off-centre position:
+        // in the large box it is `none` (natural size, parked bottom-right);
+        // in the 40x24 box it is `contain` (halved to 32x24, flush right).
+        Case {
+            name: "image-scale-down",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 120.0, 96.0, 0xECEDEE)
+                    .with_image(Img::fitted(canvas::Fit::ScaleDown).at(1.0, 1.0)),
+                Rect::solid(160.0, 16.0, 40.0, 24.0, 0xF5A524)
+                    .with_image(Img::fitted(canvas::Fit::ScaleDown).at(1.0, 1.0)),
+            ],
+        },
+        // Tile: the natural size repeated from the top-left corner, with
+        // partial tiles cut at the right and bottom edges.
+        Case {
+            name: "image-tile",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 224.0, 96.0, 0xFFFFFF)
+                    .with_image(Img::fitted(canvas::Fit::None).at(0.0, 0.0).tiled()),
+            ],
+        },
+        // The flips, on an image whose four corners are four different
+        // colours: each mirror moves two marker blocks, so a flip that did
+        // nothing (or flipped the wrong axis) is a solid block of the wrong
+        // colour, never a subtle shift. Fill fit, so the gradient ramp
+        // mirrors too.
+        Case {
+            name: "image-flip",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(8.0, 16.0, 72.0, 56.0, 0xECEDEE)
+                    .with_image(Img::fitted(canvas::Fit::Fill))
+                    .flipped(true, false),
+                Rect::solid(96.0, 16.0, 72.0, 56.0, 0xECEDEE)
+                    .with_image(Img::fitted(canvas::Fit::Fill))
+                    .flipped(false, true),
+                Rect::solid(176.0, 16.0, 72.0, 56.0, 0xECEDEE)
+                    .with_image(Img::fitted(canvas::Fit::Fill))
+                    .flipped(true, true),
             ],
         },
     ]
