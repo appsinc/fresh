@@ -208,6 +208,15 @@ fn print_node(node: &Node, depth: usize, out: &mut String) {
         format!("{pad}<{tag} {inline}")
     };
 
+    // An svg node's markup is stored verbatim (`key::SVG`), so it prints
+    // verbatim between the tags: the parser captured exactly these bytes,
+    // and emitting them unchanged is what makes the round-trip byte-stable
+    // for content the subset does not model.
+    if let Some(inner) = node.get(key::SVG) {
+        out.push_str(&format!("{head}>{inner}</{tag}>\n"));
+        return;
+    }
+
     if children.is_empty() {
         out.push_str(&format!("{head} />\n"));
         return;

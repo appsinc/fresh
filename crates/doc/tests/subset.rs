@@ -85,6 +85,31 @@ fn mix_blend_accepts_plus_lighter_and_bg_blend_does_not() {
     assert!(!parse("mix-blend-plus-darker").1.is_authorable());
 }
 
+/// The svg recolour stems (0045): `fill-*` and `stroke-*` take a colour
+/// token, an arbitrary colour, or the two keywords, and each is its own
+/// conflict group, so the last write per stem wins and the two never fight
+/// each other or `border-*`.
+#[test]
+fn fill_and_stroke_take_colours_and_last_wins() {
+    assert!(parse("fill-accent stroke-text").1.is_authorable());
+    assert!(parse("fill-[#17C964] stroke-[#0D99FF]").1.is_authorable());
+    assert!(parse("fill-none stroke-current").1.is_authorable());
+    assert!(!parse("fill-nonsense").1.is_authorable());
+
+    let merged = doc::layout::apply(
+        &parse("fill-accent stroke-text border-accent").0,
+        &["fill-bg"],
+        &theme(),
+    );
+    let text = merged.text();
+    assert!(text.contains("fill-bg"), "{text}");
+    assert!(!text.contains("fill-accent"), "one fill per node: {text}");
+    assert!(
+        text.contains("stroke-text") && text.contains("border-accent"),
+        "stroke and border are separate groups: {text}",
+    );
+}
+
 // --- gradients --------------------------------------------------------------
 
 /// The three gradient shapes, in Tailwind v4's spellings: `bg-linear-to-*`

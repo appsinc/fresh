@@ -38,9 +38,17 @@ fn attribute() -> impl Strategy<Value = String> {
     ]
 }
 
-/// A leaf: either a self-closing element or one with a text child.
+/// Verbatim svg bodies: stored under the node's `svg` key, never walked.
+const SVGS: &[&str] = &[
+    r#"<path d="M5 12h14"/>"#,
+    r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#,
+    r##"<circle cx="12" cy="12" r="9" fill="#17C964"/>"##,
+];
+
+/// A leaf: a self-closing element, one with a text child, or an svg whose
+/// markup rides verbatim.
 fn leaf() -> impl Strategy<Value = String> {
-    (
+    let plain = (
         prop_oneof![
             proptest::sample::select(ELEMENTS),
             proptest::sample::select(COMPONENTS)
@@ -58,7 +66,16 @@ fn leaf() -> impl Strategy<Value = String> {
                 Some(t) => format!("{head}>{t}</{tag}>"),
                 None => format!("{head} />"),
             }
-        })
+        });
+    let svg = (attribute(), proptest::sample::select(SVGS)).prop_map(|(attr, body)| {
+        let head = if attr.is_empty() {
+            "<svg".to_string()
+        } else {
+            format!("<svg {attr}")
+        };
+        format!("{head} viewBox=\"0 0 24 24\">{body}</svg>")
+    });
+    prop_oneof![3 => plain, 1 => svg]
 }
 
 /// A tree: a root element wrapping up to four leaves.
