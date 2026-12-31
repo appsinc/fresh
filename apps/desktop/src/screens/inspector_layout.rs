@@ -18,6 +18,110 @@ use client::Editor;
 /// Every value here is the node's real layout (0034), so the panel cannot
 /// disagree with the canvas: both read the same class string.
 #[allow(clippy::too_many_arguments)]
+/// Whether the node sits inside an auto-layout parent: what decides if the
+/// child-level row (Self, Order) has anything to say.
+fn parent_is_flex(editor: &Editor, node: crdt::NodeId) -> bool {
+    let theme = crate::document::theme(editor);
+    let library = client::component::library(editor);
+    let Some((parent, _)) = editor.document().placement(node) else {
+        return false;
+    };
+    if parent == client::ROOT {
+        return false;
+    }
+    client::layout::layout_of_with(
+        editor,
+        parent,
+        client::layout::parent_axis(editor, parent, &theme),
+        doc::Active::light(),
+        &library,
+        &theme,
+    )
+    .flex
+}
+
+/// D-29b's child row: the Self override and the Order among siblings.
+/// `None` when the node is not inside an auto-layout parent, because a
+/// cross-axis override on a free child means nothing.
+fn self_order_row(
+    editor: &Editor,
+    node: crdt::NodeId,
+    layout: &doc::layout::Layout,
+    field: usize,
+    offset: usize,
+    entry: Option<&str>,
+    p: Palette,
+) -> Option<El> {
+    use doc::layout::Align;
+    use ui::control::{Lead, NumField};
+    if !parent_is_flex(editor, node) {
+        return None;
+    }
+    let self_word = match layout.align_self {
+        None => "Auto",
+        Some(Align::Start) => "Start",
+        Some(Align::Center) => "Centre",
+        Some(Align::End) => "End",
+        Some(Align::Stretch) => "Stretch",
+        Some(Align::Baseline) => "Baseline",
+    };
+    let order_shown = if let (Some(entry), true) = (entry, 19 + offset == field) {
+        format!("{entry}_")
+    } else {
+        layout
+            .order
+            .map_or_else(|| crate::document::EMPTY.to_owned(), |n| format!("{n}"))
+    };
+    let selected = self_word.to_lowercase();
+    let self_field = ui::control::num_field(
+        "f-self",
+        &NumField {
+            lead: Lead::Letter("Self"),
+            value: self_word,
+            dropdown: true,
+            ..NumField::default()
+        },
+        p,
+    )
+    .on_press(move |_st: &mut crate::State, tx: &mut rune::Tx| {
+        let menu = rune::PopupMenu::picker(
+            [
+                ("auto", "Auto"),
+                ("start", "Start"),
+                ("center", "Centre"),
+                ("end", "End"),
+                ("stretch", "Stretch"),
+                ("baseline", "Baseline"),
+            ],
+            &selected,
+        );
+        tx.popup_menu(menu, "f-self", |st: &mut crate::State, picked, _| {
+            if let Some(choice) = picked {
+                st.choose_align_self(choice);
+            }
+        });
+    });
+    Some(
+        row()
+            .key("al-child")
+            .w_full()
+            .gap(space::S3)
+            .child(self_field)
+            .child(stepper(
+                "f-order",
+                &NumField {
+                    lead: Lead::Letter("Order"),
+                    value: &order_shown,
+                    focused: 19 + offset == field,
+                    ..NumField::default()
+                },
+                Field::Order,
+                p,
+            )),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn auto_layout_group(
     p: Palette,
     editor: &Editor,
@@ -67,18 +171,19 @@ pub(crate) fn auto_layout_group(
     // A frame that is not auto layout has no direction or gap, and showing
     // zeroes would invent values it does not have.
     if rows.len() == 1 {
-        return ui::chrome::prop_group(
-            "al",
-            vec![num_field(
-                "f-none",
-                &NumField {
-                    value: "None",
-                    disabled: true,
-                    ..NumField::default()
-                },
-                p,
-            )],
-        );
+        let mut body = vec![num_field(
+            "f-none",
+            &NumField {
+                value: "None",
+                disabled: true,
+                ..NumField::default()
+            },
+            p,
+        )];
+        if let Some(child_row) = self_order_row(editor, node, &layout, field, offset, entry, p) {
+            body.push(child_row);
+        }
+        return ui::chrome::prop_group("al", body);
     }
     let focused = |index: usize| index + offset == field;
     ui::chrome::prop_group(
@@ -145,6 +250,8 @@ pub(crate) fn auto_layout_group(
                     p,
                 )),
             bounds_block(&layout, field, offset, entry, p),
+            self_order_row(editor, node, &layout, field, offset, entry, p)
+                .unwrap_or_else(|| col().key("al-child")),
             {
                 let info = crate::position::info(editor, node);
                 check_row("f-abs", "Absolute position", info.absolute, p)
@@ -488,6 +595,35 @@ fn anchor_pad(layout: &doc::layout::Layout, focused: bool, p: Palette) -> El {
             line = line.child(cell);
         }
         pad_box = pad_box.child(line);
+    }
+    // D-29b's baseline bar, only on a horizontal run: baseline on a column
+    // is not a thing CSS does with items-*. Lit means items-baseline; off
+    // returns to Start, the pad's own first row.
+    if !column {
+        let on = layout.align == Align::Baseline;
+        let mut bar = row()
+            .key("pad-baseline")
+            .center()
+            .w_full()
+            .h(18.0)
+            .mt(2.0)
+            .radius(2.0)
+            .child(rune::icon(&ui::icon::BASELINE, 12.0).color(if on {
+                c(p.on_accent)
+            } else {
+                c(p.text_dim)
+            }))
+            .on_press(move |st: &mut crate::State| {
+                st.apply_change(Change::Align(if on {
+                    Align::Start
+                } else {
+                    Align::Baseline
+                }));
+            });
+        if on {
+            bar = bar.fill(c(p.accent));
+        }
+        pad_box = pad_box.child(bar);
     }
     pad_box
 }

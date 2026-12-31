@@ -94,6 +94,13 @@ pub(crate) enum Field {
     MaxW,
     MinH,
     MaxH,
+    /// D-29b's Order field: the child's place among its siblings.
+    Order,
+    /// D-29b's per-corner radii, by `client::radius`'s order: tl, tr, br, bl.
+    CornerTL,
+    CornerTR,
+    CornerBR,
+    CornerBL,
 }
 
 impl Field {
@@ -117,6 +124,11 @@ impl Field {
         Self::MaxW,
         Self::MinH,
         Self::MaxH,
+        Self::Order,
+        Self::CornerTL,
+        Self::CornerTR,
+        Self::CornerBR,
+        Self::CornerBL,
     ];
 
     /// How far one press of `[` or `]` moves a length, in pixels.
@@ -147,6 +159,9 @@ impl Field {
                 .editable
                 .then(|| crate::position::info(editor, node).y.parse().ok())
                 .flatten(),
+            Self::CornerTL | Self::CornerTR | Self::CornerBR | Self::CornerBL => {
+                Some(crate::document::radii_of(editor, node)[self.corner()?])
+            }
             Self::Rotation => Some(crate::rotate::own_degrees(
                 editor,
                 node,
@@ -184,6 +199,7 @@ impl Field {
                         let (dim, max) = self.bound()?;
                         bound_of(&layout, dim, max)
                     }
+                    Self::Order => Some(layout.order.unwrap_or(0) as f32),
                     _ => None,
                 }
             }
@@ -198,6 +214,17 @@ impl Field {
             Self::MaxW => Some((Dim::Width, true)),
             Self::MinH => Some((Dim::Height, false)),
             Self::MaxH => Some((Dim::Height, true)),
+            _ => None,
+        }
+    }
+
+    /// The corner a radius field writes, as `client::radius`'s index.
+    pub(crate) const fn corner(self) -> Option<usize> {
+        match self {
+            Self::CornerTL => Some(0),
+            Self::CornerTR => Some(1),
+            Self::CornerBR => Some(2),
+            Self::CornerBL => Some(3),
             _ => None,
         }
     }
@@ -243,6 +270,12 @@ impl Field {
             });
         }
 
+        // A corner is appearance too: any node has four of them.
+        if let Some(corner) = self.corner() {
+            let radii = crate::document::radii_of(editor, node);
+            let step = if forward { Self::STEP } else { -Self::STEP };
+            return Some(Change::Corner(corner, (radii[corner] + step).max(0.0)));
+        }
         // Appearance applies to any node; only the layout fields below need
         // a flex container behind them.
         if matches!(self, Self::Opacity | Self::Radius) {
@@ -301,6 +334,10 @@ impl Field {
                     px: (next > 0.0).then_some(next),
                 }
             }
+            Self::Order => {
+                let next = layout.order.unwrap_or(0) + if forward { 1 } else { -1 };
+                Change::Order((next >= 0).then_some(next.clamp(0, 12)))
+            }
             Self::Align => Change::Align(cycle(
                 &[
                     Align::Start,
@@ -315,7 +352,15 @@ impl Field {
             Self::Width => Change::Size(Dim::Width, size_step(layout.width, forward)),
             Self::Height => Change::Size(Dim::Height, size_step(layout.height, forward)),
             // Answered above, before the flex guard.
-            Self::Opacity | Self::Radius | Self::X | Self::Y | Self::Rotation => return None,
+            Self::Opacity
+            | Self::Radius
+            | Self::X
+            | Self::Y
+            | Self::Rotation
+            | Self::CornerTL
+            | Self::CornerTR
+            | Self::CornerBR
+            | Self::CornerBL => return None,
         })
     }
 }
@@ -399,6 +444,9 @@ impl Field {
             });
         }
         let value = value.max(0.0);
+        if let Some(corner) = self.corner() {
+            return Some(client::layout::Change::Corner(corner, value));
+        }
         if matches!(self, Self::Opacity | Self::Radius) {
             return Some(match self {
                 Self::Opacity => Change::Opacity(value.min(100.0)),
@@ -432,6 +480,7 @@ impl Field {
                     px: (value > 0.0).then_some(value),
                 }
             }
+            Self::Order => Change::Order((value >= 0.0).then(|| (value as i32).clamp(0, 12))),
             Self::Width => Change::Size(Dim::Width, Sizing::Fixed(value)),
             Self::Height => Change::Size(Dim::Height, Sizing::Fixed(value)),
             Self::Direction
@@ -440,7 +489,11 @@ impl Field {
             | Self::Radius
             | Self::X
             | Self::Y
-            | Self::Rotation => {
+            | Self::Rotation
+            | Self::CornerTL
+            | Self::CornerTR
+            | Self::CornerBR
+            | Self::CornerBL => {
                 return None;
             }
         })

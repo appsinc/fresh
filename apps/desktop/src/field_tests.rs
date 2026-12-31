@@ -460,3 +460,69 @@ fn the_size_menu_freezes_and_bounds_the_dimension() {
         "zero clears the bound to absence: {class}",
     );
 }
+
+/// D-29b's child row, corners popover and baseline bar all write classes.
+#[test]
+fn self_order_corners_and_baseline_write_the_classes() {
+    use crate::inspector::Field;
+    use client::layout::Change;
+    use doc::layout::Align;
+
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    let child = s.doc.editor.children(frame)[0];
+    let class_of = |s: &crate::State, node: crdt::NodeId| {
+        s.doc
+            .editor
+            .document()
+            .get(node, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    // Self: a pick writes self-*, Auto removes the family.
+    s.doc.editor.selection_mut().select(child);
+    s.choose_align_self("center");
+    assert!(class_of(&s, child).contains("self-center"));
+    s.choose_align_self("auto");
+    assert!(!class_of(&s, child).contains("self-"));
+
+    // Order: a step writes order-1, below zero clears it.
+    s.step_layout(Field::Order, true);
+    assert!(
+        class_of(&s, child).contains("order-1"),
+        "{}",
+        class_of(&s, child)
+    );
+    s.step_layout(Field::Order, false);
+    s.step_layout(Field::Order, false);
+    assert!(
+        !class_of(&s, child).contains("order-"),
+        "{}",
+        class_of(&s, child)
+    );
+
+    // Corners: one corner alone, then the uniform write retires it.
+    s.doc.editor.selection_mut().select(frame);
+    s.set_field_to(Field::CornerTL, 12.0);
+    let class = class_of(&s, frame);
+    assert!(class.contains("rounded-tl-"), "{class}");
+    let radii = crate::document::radii_of(&s.doc.editor, frame);
+    assert_eq!(radii[0].round(), 12.0, "the canvas reads the corner back");
+    s.set_field_to(Field::Radius, 4.0);
+    let class = class_of(&s, frame);
+    assert!(
+        !class.contains("rounded-tl-"),
+        "one uniform number means all four corners: {class}",
+    );
+
+    // Baseline: the bar's own change, on a horizontal frame.
+    let header = s.doc.editor.children(frame)[0];
+    s.doc.editor.selection_mut().select(header);
+    s.apply_change(Change::Align(Align::Baseline));
+    assert!(class_of(&s, header).contains("items-baseline"));
+    s.apply_change(Change::Align(Align::Start));
+    assert!(!class_of(&s, header).contains("items-baseline"));
+}

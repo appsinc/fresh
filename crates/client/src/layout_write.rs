@@ -98,6 +98,13 @@ pub enum Change {
         max: bool,
         px: Option<f32>,
     },
+    /// A child's own cross-axis override. `None` is Auto: no class at all.
+    AlignSelf(Option<Align>),
+    /// A child's place among its siblings. `None` clears it back to the
+    /// document order.
+    Order(Option<i32>),
+    /// One corner's radius, by `client::radius`'s index: tl, tr, br, bl.
+    Corner(usize, f32),
     /// Appearance, through the same pipe: a field edit is a class write
     /// whatever section it lives in.
     Opacity(f32),
@@ -166,10 +173,77 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
                 ),
             );
         }
+        Change::AlignSelf(align) => {
+            let value = match align {
+                Some(align) => {
+                    let utility = match align {
+                        Align::Start => "self-start",
+                        Align::Center => "self-center",
+                        Align::End => "self-end",
+                        Align::Stretch => "self-stretch",
+                        Align::Baseline => "self-baseline",
+                    };
+                    rewrite(editor, node, &[utility], theme)
+                }
+                None => reshape(editor, node, &["self-"], &[], theme),
+            };
+            return set(node, value);
+        }
+        Change::Order(order) => {
+            let value = match order {
+                Some(n) => {
+                    let utility = alloc::format!("order-{}", n.clamp(0, 12));
+                    reshape(editor, node, &["order-"], &[utility.as_str()], theme)
+                }
+                None => reshape(editor, node, &["order-"], &[], theme),
+            };
+            return set(node, value);
+        }
+        Change::Radius(px) => {
+            // The uniform write also retires every per-corner and per-side
+            // refinement: a designer typing one number means all four.
+            let corners: &[&str] = &[
+                "rounded-t-",
+                "rounded-r-",
+                "rounded-b-",
+                "rounded-l-",
+                "rounded-tl-",
+                "rounded-tr-",
+                "rounded-br-",
+                "rounded-bl-",
+            ];
+            let utility =
+                doc::layout::radius_utility(px, theme).unwrap_or_else(|| "rounded-none".into());
+            return set(
+                node,
+                reshape(editor, node, corners, &[utility.as_str()], theme),
+            );
+        }
+        Change::Corner(corner, px) => {
+            let stem = match corner {
+                0 => "rounded-tl",
+                1 => "rounded-tr",
+                2 => "rounded-br",
+                _ => "rounded-bl",
+            };
+            let px = px.max(0.0);
+            let utility = doc::layout::radius_utility(px, theme).map_or_else(
+                || alloc::format!("{stem}-[0px]"),
+                |uniform| uniform.replacen("rounded-", &alloc::format!("{stem}-"), 1),
+            );
+            return set(node, rewrite(editor, node, &[utility.as_str()], theme));
+        }
         _ => {}
     }
     let utility = match change {
-        Change::Direction(_) | Change::Wrap(_) | Change::Anchor(..) | Change::Limit { .. } => {
+        Change::Direction(_)
+        | Change::Wrap(_)
+        | Change::Anchor(..)
+        | Change::Limit { .. }
+        | Change::AlignSelf(_)
+        | Change::Order(_)
+        | Change::Corner(..)
+        | Change::Radius(_) => {
             unreachable!("handled above")
         }
         Change::Gap(px) => doc::layout::spacing_utility("gap", px, theme),
@@ -198,9 +272,7 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
         Change::Opacity(percent) => {
             doc::layout::opacity_utility(percent).unwrap_or_else(|| "opacity-100".to_string())
         }
-        Change::Radius(px) => {
-            doc::layout::radius_utility(px, theme).unwrap_or_else(|| "rounded-none".to_string())
-        }
+
         Change::InsetX(px) => doc::layout::spacing_utility("left", px, theme),
         Change::InsetY(px) => doc::layout::spacing_utility("top", px, theme),
     };

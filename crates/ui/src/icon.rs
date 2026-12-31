@@ -337,6 +337,18 @@ pub static WRAP: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.25" width="4.5" height="4.5" rx="1"/>    <rect x="9.25" y="2.25" width="4.5" height="4.5" rx="1"/>    <rect x="2.25" y="9.25" width="4.5" height="4.5" rx="1"/>    <path d="M13.25 9.5 V10.25 A2 2 0 0 1 11.25 12.25 H9.5"/>    <path d="M11 10.75 L9.5 12.25 L11 13.75"/>  </g></svg>"##,
 );
 
+/// `editor/baseline`
+pub static BASELINE: Icon = Icon::svg(
+    "baseline",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M3.5 12.75 L8 2.25 L12.5 12.75"/>    <line x1="5.125" y1="9" x2="10.875" y2="9"/>    <line x1="1.75" y1="12.75" x2="14.25" y2="12.75"/>  </g></svg>"##,
+);
+
+/// `editor/independent-corners`
+pub static CORNERS: Icon = Icon::svg(
+    "independent-corners",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M2.5 6.75 A4.25 4.25 0 0 1 6.75 2.5"/>    <path d="M9.75 2.5 H12.5 A1 1 0 0 1 13.5 3.5 V6.25"/>    <path d="M13.5 9.25 V11 A2.5 2.5 0 0 1 11 13.5 H9.25"/>    <path d="M6.25 13.5 L2.5 13.5 L2.5 9.75"/>  </g></svg>"##,
+);
+
 /// `generic/link`
 pub static LINK: Icon = Icon::svg(
     "link",

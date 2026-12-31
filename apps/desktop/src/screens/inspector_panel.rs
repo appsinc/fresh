@@ -63,6 +63,7 @@ pub(super) fn live_inspector_renaming(
         None,
         None,
         false,
+        false,
     )
 }
 
@@ -85,6 +86,7 @@ pub(super) fn live_inspector_full(
     presence: Option<El>,
     entry: Option<&str>,
     padding_unlinked: bool,
+    corners_unlinked: bool,
 ) -> El {
     let Some(node) = editor.selection().key() else {
         return page_inspector(p, editor, active, zoom, presence);
@@ -154,7 +156,7 @@ pub(super) fn live_inspector_full(
         ),
         inspector_rule("r-al", p),
         prop_header("ap-h", "Appearance", None, p),
-        appearance_group(p, editor, node, field, offset, entry),
+        appearance_group(p, editor, node, field, offset, entry, corners_unlinked),
         inspector_rule("r-ap", p),
         prop_header("fill-h", "Fill", None, p),
         super::paint_panel::fill_group(p, editor, node, active),
@@ -577,6 +579,7 @@ fn position_group(
 }
 
 /// Opacity and corner radius.
+#[allow(clippy::too_many_arguments)]
 fn appearance_group(
     p: Palette,
     editor: &Editor,
@@ -584,47 +587,115 @@ fn appearance_group(
     field: usize,
     offset: usize,
     entry: Option<&str>,
+    corners_unlinked: bool,
 ) -> El {
     use ui::control::{Lead, NumField};
     let (opacity, radius) = crate::document::appearance_of(editor, node);
+    let radii = crate::document::radii_of(editor, node);
+    let uniform = radii.iter().all(|r| (r - radii[0]).abs() < 0.5);
+    let open = corners_unlinked || !uniform;
     let focused_now = |index: usize| index + offset == field;
     let shown = |index: usize, value: String| match (entry, focused_now(index)) {
         (Some(entry), true) => format!("{entry}_"),
         _ => value,
     };
     let opacity = shown(6, format!("{}%", opacity.round() as i32));
-    let radius = shown(7, format!("{}", radius.round() as i32));
-    ui::chrome::prop_group(
-        "ap",
-        vec![
+    let radius = shown(
+        7,
+        if uniform {
+            format!("{}", radius.round() as i32)
+        } else {
+            // The word, not a number that is only one corner's truth.
+            "Mixed".to_owned()
+        },
+    );
+
+    // D-29b's corners toggle, lit while the popover is the editor.
+    let mut corners_toggle = row()
+        .key("f-corners")
+        .center()
+        .size(22.0, 22.0)
+        .radius(ui::tokens::radius::CONTROL)
+        .child(rune::icon(&ui::icon::CORNERS, 11.0).color(if open {
+            c(p.text)
+        } else {
+            c(p.text_dim)
+        }))
+        .on_press(|st: &mut crate::State| st.toggle_corners());
+    if open {
+        corners_toggle = corners_toggle.fill(c(p.well));
+    }
+
+    let mut rows = vec![
+        row()
+            .key("ap-row")
+            .w_full()
+            .gap(space::S3)
+            .child(stepper(
+                "f-op",
+                &NumField {
+                    lead: Lead::Glyph(&ui::icon::OPACITY),
+                    value: &opacity,
+                    focused: focused_now(6),
+                    ..NumField::default()
+                },
+                Field::Opacity,
+                p,
+            ))
+            .child(
+                row()
+                    .key("rad-pair")
+                    .grow(1.0)
+                    .gap(space::S2)
+                    .child(stepper(
+                        "f-rad",
+                        &NumField {
+                            lead: Lead::Glyph(&ui::icon::RADIUS),
+                            value: &radius,
+                            focused: focused_now(7),
+                            ..NumField::default()
+                        },
+                        Field::Radius,
+                        p,
+                    ))
+                    .child(corners_toggle),
+            ),
+    ];
+    if open {
+        let corner = |key: &'static str, letters: &'static str, which: Field, index: usize| {
+            stepper(
+                key,
+                &NumField {
+                    lead: Lead::Letter(letters),
+                    value: &shown(
+                        index,
+                        format!("{}", radii[which.corner().unwrap_or(0)].round() as i32),
+                    ),
+                    focused: focused_now(index),
+                    ..NumField::default()
+                },
+                which,
+                p,
+            )
+        };
+        rows.push(
             row()
-                .key("ap-row")
+                .key("ap-corners-top")
                 .w_full()
                 .gap(space::S3)
-                .child(stepper(
-                    "f-op",
-                    &NumField {
-                        lead: Lead::Glyph(&ui::icon::OPACITY),
-                        value: &opacity,
-                        focused: focused_now(6),
-                        ..NumField::default()
-                    },
-                    Field::Opacity,
-                    p,
-                ))
-                .child(stepper(
-                    "f-rad",
-                    &NumField {
-                        lead: Lead::Glyph(&ui::icon::RADIUS),
-                        value: &radius,
-                        focused: focused_now(7),
-                        ..NumField::default()
-                    },
-                    Field::Radius,
-                    p,
-                )),
-        ],
-    )
+                .child(corner("f-ctl", "TL", Field::CornerTL, 20))
+                .child(corner("f-ctr", "TR", Field::CornerTR, 21)),
+        );
+        rows.push(
+            row()
+                .key("ap-corners-bottom")
+                .w_full()
+                .gap(space::S3)
+                .child(corner("f-cbl", "BL", Field::CornerBL, 23))
+                .child(corner("f-cbr", "BR", Field::CornerBR, 22)),
+        );
+    }
+    ui::chrome::prop_group("ap", rows)
 }
 
 /// What the 63 static screens pass for focus.

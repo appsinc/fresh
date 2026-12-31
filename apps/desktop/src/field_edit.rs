@@ -79,6 +79,41 @@ impl State {
         self.apply_change(change);
     }
 
+    /// One pick from D-29b's Self menu: a cross-axis override, or Auto,
+    /// which is the absence of any self- class at all.
+    pub(crate) fn choose_align_self(&mut self, choice: &str) {
+        use doc::layout::Align;
+        let align = match choice {
+            "auto" => None,
+            "start" => Some(Align::Start),
+            "center" => Some(Align::Center),
+            "end" => Some(Align::End),
+            "stretch" => Some(Align::Stretch),
+            "baseline" => Some(Align::Baseline),
+            _ => return,
+        };
+        self.apply_change(client::layout::Change::AlignSelf(align));
+    }
+
+    /// D-29b's corners toggle. Opening is free; closing while the corners
+    /// disagree is a real edit, the same bargain the padding link strikes:
+    /// the top-left value wins and one rounded- write spreads it.
+    pub(crate) fn toggle_corners(&mut self) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let radii = crate::document::radii_of(&self.doc.editor, node);
+        let uniform = radii.iter().all(|r| (r - radii[0]).abs() < 0.5);
+        if self.corners_unlinked || !uniform {
+            self.corners_unlinked = false;
+            if !uniform {
+                self.apply_change(client::layout::Change::Radius(radii[0]));
+            }
+        } else {
+            self.corners_unlinked = true;
+        }
+    }
+
     /// Set one field to an exact value: what a typed entry commits and what
     /// a scrub streams. Rotation routes to its own write path so the field
     /// and the gesture cannot serialise differently.

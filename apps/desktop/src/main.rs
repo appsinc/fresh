@@ -160,6 +160,7 @@ struct State {
     /// opens itself whenever the four sides differ.
     field_entry: Option<String>,
     padding_unlinked: bool,
+    corners_unlinked: bool,
     /// D-54: whether the command palette is up, and what is typed in it.
     palette_open: bool,
     palette_field: rune::TextEdit,
@@ -569,6 +570,7 @@ impl Default for State {
             picker: None,
             drag_start: (0.0, 0.0),
             padding_unlinked: false,
+            corners_unlinked: false,
             guides: (None, None),
             rail_tab: RailTab::Design,
             inspector_code: false,

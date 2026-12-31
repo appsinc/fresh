@@ -413,6 +413,13 @@ pub(crate) fn layout_fields(
 /// means, which a glyph leaves the reader to infer.
 pub(crate) const EMPTY: &str = "Not set";
 
+/// A node's four corner radii, resolved the way the canvas paints them.
+pub(crate) fn radii_of(editor: &Editor, node: NodeId) -> client::radius::Radii {
+    let theme = theme(editor);
+    let library = client::component::library(editor);
+    client::radius::radii_with(editor, node, Active::light(), &library, &theme)
+}
+
 /// The Appearance pair, read out of the node's resolved classes.
 ///
 /// Returns display strings: opacity as a bare percentage, radius in pixels,
