@@ -292,3 +292,120 @@ fn the_selection_ring_does_not_fade_with_the_node() {
     assert_eq!(drawn.fill[3], 0.5, "the fill fades");
     assert_eq!(drawn.border[3], 1.0, "the ring does not");
 }
+
+/// The index of a node's own instance in the scene, by its solved rect.
+fn index_of(scene: &canvas::Scene, s: &crate::State, node: crdt::NodeId) -> Option<usize> {
+    let page = s.active_page().expect("a page");
+    let rect = crate::document_scene::rects(&s.doc.editor, page, s.active())
+        .into_iter()
+        .find(|r| r.node == node)?;
+    let at = [
+        rect.x + crate::document_scene::INSET,
+        rect.y + crate::document_scene::INSET,
+        rect.w,
+        rect.h,
+    ];
+    scene.nodes().iter().position(|n| n.rect == at)
+}
+
+/// A `shadow-*` class emits drop-shadow quads immediately before its node:
+/// under the node, over everything painted earlier.
+///
+/// **Through the document's own theme**: `shadow-md` is Tailwind's two-layer
+/// value because the seeded `--shadow-md` says so. CSS paints the first layer
+/// on top, so the quad nearest the node is the list's first.
+#[test]
+fn a_shadow_class_emits_quads_under_the_node() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(&mut s, frame, "w-[40px] h-[40px] shadow-md");
+
+    let scene = scene_of(&mut s);
+    let at = index_of(&scene, &s, node).expect("the node is drawn");
+    assert!(at >= 2, "two quads must precede the node");
+    let nodes = scene.nodes();
+
+    // The quad nearest the node is --shadow-md's first layer:
+    // 0 4px 6px -1px rgb(0 0 0 / 0.1), so sigma 3 and pad 9.
+    let first = nodes[at - 1];
+    assert_eq!(
+        first.shadow,
+        canvas::Shadow::Quad {
+            sigma: 3.0,
+            pad: 9.0
+        },
+    );
+    assert_eq!(first.fill, [0.0, 0.0, 0.0, 0.1]);
+    // The node is 40 by 40; the quad is that offset 4 down, shrunk by the
+    // minus-one spread, grown by the pad on every side.
+    let own = nodes[at].rect;
+    assert_eq!(first.rect[2], 40.0 - 2.0 + 18.0);
+    assert_eq!(first.rect[0], own[0] + 1.0 - 9.0);
+    assert_eq!(first.rect[1], own[1] + 4.0 + 1.0 - 9.0);
+
+    // The second layer sits under the first: 0 2px 4px -2px, sigma 2, pad 6.
+    let second = nodes[at - 2];
+    assert_eq!(
+        second.shadow,
+        canvas::Shadow::Quad {
+            sigma: 2.0,
+            pad: 6.0
+        },
+    );
+
+    // And the node itself casts no inner shadow and keeps zero rows.
+    assert_eq!(nodes[at].shadow, canvas::Shadow::None);
+}
+
+/// An `inset-shadow-*` class rides the node's own record rather than a quad:
+/// the inner shadow shades the node's own fragment.
+#[test]
+fn an_inset_shadow_rides_the_nodes_own_record() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(&mut s, frame, "w-[40px] h-[40px] inset-shadow-sm");
+
+    let scene = scene_of(&mut s);
+    let at = index_of(&scene, &s, node).expect("the node is drawn");
+    // --inset-shadow-sm: inset 0 2px 4px rgb(0 0 0 / 0.05): sigma 2.
+    assert_eq!(
+        scene.nodes()[at].shadow,
+        canvas::Shadow::Inner([
+            canvas::InnerShadow {
+                offset: [0.0, 2.0],
+                sigma: 2.0,
+                spread: 0.0,
+                colour: [0.0, 0.0, 0.0, 0.05],
+            },
+            canvas::InnerShadow::NONE,
+        ]),
+    );
+    // No quad was emitted for it: the thing before the node is the frame.
+    assert_eq!(scene.nodes()[at - 1].shadow, canvas::Shadow::None);
+}
+
+/// A clipped node's shadow is clipped by the same ancestor rect: a shadow
+/// leaking out of an overflow-hidden frame its node cannot leave would be
+/// paint outside the box the designer closed.
+#[test]
+fn a_clipped_nodes_shadow_is_cut_by_the_same_rect() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let parent = add(
+        &mut s,
+        frame,
+        "flex flex-col w-[80px] h-[80px] overflow-hidden",
+    );
+    let node = add(&mut s, parent, "w-[40px] h-[40px] shadow-2xl");
+
+    let scene = scene_of(&mut s);
+    let at = index_of(&scene, &s, node).expect("the node is drawn");
+    let nodes = scene.nodes();
+    let quad = nodes[at - 1];
+    assert!(matches!(quad.shadow, canvas::Shadow::Quad { .. }));
+    assert!(nodes[at].clip.is_some(), "the node is clipped");
+    assert_eq!(quad.clip, nodes[at].clip, "and its shadow is cut the same");
+}

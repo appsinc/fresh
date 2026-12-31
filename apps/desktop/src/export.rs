@@ -178,6 +178,10 @@ impl State {
                 clip: None,
                 glyph: None,
                 blend,
+                // Shadows stay out of an export for now, like the borders
+                // and clips this flatten already skips: a stated gap, not an
+                // oversight. The canvas flatten is the one that draws them.
+                shadow: canvas::Shadow::None,
             });
             if let Some(run) =
                 client::layout::text_of(&self.doc.editor, rect.node, rect.active, &library, &theme)

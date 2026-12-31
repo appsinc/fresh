@@ -52,6 +52,7 @@ mod search;
 mod select;
 mod session;
 mod settings;
+mod shadow_scene;
 mod share;
 mod signin;
 mod snap;

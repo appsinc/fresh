@@ -89,6 +89,51 @@ pub(crate) const NEW_FILE_TOKENS: &[(Namespace, &str, &str)] = &[
     (Namespace::Radius, "xl", "12px"),
     (Namespace::Radius, "2xl", "16px"),
     (Namespace::Radius, "3xl", "24px"),
+    // The shadow scale, Tailwind v4's own values. Without these every
+    // `shadow-*` and `inset-shadow-*` token class is rejected by the subset,
+    // exactly as `rounded-*` was before the radius scale above landed.
+    (Namespace::Shadow, "2xs", "0 1px rgb(0 0 0 / 0.05)"),
+    (Namespace::Shadow, "xs", "0 1px 2px 0 rgb(0 0 0 / 0.05)"),
+    (
+        Namespace::Shadow,
+        "sm",
+        "0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)",
+    ),
+    (
+        Namespace::Shadow,
+        "md",
+        "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
+    ),
+    (
+        Namespace::Shadow,
+        "lg",
+        "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)",
+    ),
+    (
+        Namespace::Shadow,
+        "xl",
+        "0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)",
+    ),
+    (
+        Namespace::Shadow,
+        "2xl",
+        "0 25px 50px -12px rgb(0 0 0 / 0.25)",
+    ),
+    (
+        Namespace::InsetShadow,
+        "2xs",
+        "inset 0 1px rgb(0 0 0 / 0.05)",
+    ),
+    (
+        Namespace::InsetShadow,
+        "xs",
+        "inset 0 1px 1px rgb(0 0 0 / 0.05)",
+    ),
+    (
+        Namespace::InsetShadow,
+        "sm",
+        "inset 0 2px 4px rgb(0 0 0 / 0.05)",
+    ),
 ];
 
 pub(crate) const TOKENS: &[(Namespace, &str, &str)] = &[
@@ -146,6 +191,51 @@ pub(crate) const TOKENS: &[(Namespace, &str, &str)] = &[
     (Namespace::FontWeight, "bold", "700"),
     (Namespace::Font, "sans", "\"Inter\""),
     (Namespace::Font, "mono", "\"JetBrains Mono\""),
+    // The shadow scale, Tailwind v4's own values. Without these every
+    // `shadow-*` and `inset-shadow-*` token class is rejected by the subset,
+    // exactly as `rounded-*` was before the radius scale above landed.
+    (Namespace::Shadow, "2xs", "0 1px rgb(0 0 0 / 0.05)"),
+    (Namespace::Shadow, "xs", "0 1px 2px 0 rgb(0 0 0 / 0.05)"),
+    (
+        Namespace::Shadow,
+        "sm",
+        "0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)",
+    ),
+    (
+        Namespace::Shadow,
+        "md",
+        "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
+    ),
+    (
+        Namespace::Shadow,
+        "lg",
+        "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)",
+    ),
+    (
+        Namespace::Shadow,
+        "xl",
+        "0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)",
+    ),
+    (
+        Namespace::Shadow,
+        "2xl",
+        "0 25px 50px -12px rgb(0 0 0 / 0.25)",
+    ),
+    (
+        Namespace::InsetShadow,
+        "2xs",
+        "inset 0 1px rgb(0 0 0 / 0.05)",
+    ),
+    (
+        Namespace::InsetShadow,
+        "xs",
+        "inset 0 1px 1px rgb(0 0 0 / 0.05)",
+    ),
+    (
+        Namespace::InsetShadow,
+        "sm",
+        "inset 0 2px 4px rgb(0 0 0 / 0.05)",
+    ),
 ];
 
 /// The seeded document's theme, read back out of the document.

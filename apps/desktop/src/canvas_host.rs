@@ -63,6 +63,7 @@ pub(crate) fn demo_scene() -> Scene {
                 clip: None,
                 glyph: None,
                 blend: canvas::Blend::Normal,
+                shadow: canvas::Shadow::None,
             });
         }
     }

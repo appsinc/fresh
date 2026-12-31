@@ -11,7 +11,7 @@
 //! would select the node 48 points away from the one under the pointer, which
 //! looks like a selection bug and is an arithmetic one.
 
-use canvas::{Blend, Node, Scene};
+use canvas::{Blend, Node, Scene, Shadow};
 use client::Editor;
 use client::layout::Space;
 use crdt::NodeId;
@@ -404,6 +404,26 @@ pub(crate) fn scene(
         // not inherited: CSS blends an element against what is beneath it,
         // and its children blend for themselves.
         let blend = blend_of(editor, rect.node, rect.active, &library, &theme);
+        // The document's own corners (0004's `rounded-*` family), resolved
+        // the same way its fill is: through the classes in force and the
+        // file's own theme. Once, because the shadow quads below share them.
+        let radii = client::radius::radii_with(editor, rect.node, rect.active, &library, &theme);
+        // The node's drop shadows, as quads under it: emitted first so they
+        // sit beneath the node and over everything painted earlier. Cut by
+        // the same clip the node is, faded by the same group opacity.
+        crate::shadow_scene::drop_shadows(
+            &mut scene,
+            editor,
+            rect.node,
+            rect.active,
+            &library,
+            &theme,
+            &spin,
+            (rect.w, rect.h),
+            radii,
+            clip,
+            alpha,
+        );
         scene.push(Node {
             // Centred where the composition put it; the shader turns the quad
             // about this very centre, so the two agree by construction.
@@ -413,10 +433,7 @@ pub(crate) fn scene(
                 rect.w,
                 rect.h,
             ],
-            // The document's own corners (0004's `rounded-*` family), resolved
-            // the same way its fill is: through the classes in force and the
-            // file's own theme.
-            radii: client::radius::radii_with(editor, rect.node, rect.active, &library, &theme),
+            radii,
             angle: spin.angle,
             fill: [fill[0], fill[1], fill[2], fill[3] * alpha],
             // The selected node gets a ring, which is the only thing on the
@@ -440,6 +457,16 @@ pub(crate) fn scene(
             clip,
             glyph: None,
             blend,
+            // Inner shadows shade the node's own fragment, resolved like its
+            // fill; the editor's chrome below never sets this.
+            shadow: crate::shadow_scene::inner_of(
+                editor,
+                rect.node,
+                rect.active,
+                &library,
+                &theme,
+                alpha,
+            ),
         });
         // The node's text, laid out along its own box. Cut by the node's own
         // content clip rather than the inherited one: text is this node's
@@ -485,6 +512,7 @@ pub(crate) fn scene(
             clip: None,
             glyph: None,
             blend: Blend::Normal,
+            shadow: Shadow::None,
         });
     }
     // **What the resize snapped to.** A size that jumped without saying why
@@ -510,6 +538,7 @@ pub(crate) fn scene(
             clip: None,
             glyph: None,
             blend: Blend::Normal,
+            shadow: Shadow::None,
         });
     }
     scene
@@ -621,6 +650,7 @@ fn guide(rect: [f32; 4]) -> Node {
         clip: None,
         glyph: None,
         blend: Blend::Normal,
+        shadow: Shadow::None,
     }
 }
 
@@ -724,6 +754,7 @@ fn handles(scene: &mut Scene, spin: &crate::rotate::Spin, w: f32, h: f32) {
             clip: None,
             glyph: None,
             blend: Blend::Normal,
+            shadow: Shadow::None,
         });
     }
 }
