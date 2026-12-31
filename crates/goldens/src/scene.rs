@@ -7,7 +7,125 @@
 //! indistinguishable from a rendering bug — which is the failure this whole
 //! file exists to avoid.
 
-use canvas::{Blend, Node, Scene};
+use canvas::{Blend, LayerBlend, Node, Scene};
+
+/// A gradient's shape, in the terms both renderers understand.
+#[derive(Clone, Copy, Debug)]
+pub enum Shape {
+    /// An explicit angle, CSS degrees: `linear-gradient(45deg in oklab, ...)`.
+    Linear { angle: f32 },
+    /// A side keyword: the twin says `to right` so Chrome parses its own
+    /// keyword, while the canvas gets the side's exact angle.
+    LinearTo { side: &'static str, angle: f32 },
+    /// `radial-gradient(in oklab, ...)`: the CSS default, farthest-corner
+    /// centred.
+    Radial,
+    /// `conic-gradient(from <deg> in oklab, ...)`.
+    Conic { from: f32 },
+}
+
+/// A gradient fill: shape, two or three stops, and the blend against the
+/// solid fill under it.
+///
+/// **The twin declares `in oklab` explicitly**, which is also what Tailwind
+/// v4 emits for every gradient utility, so the diff compares the same
+/// interpolation space on both sides rather than whatever a browser default
+/// happens to be.
+#[derive(Clone, Copy, Debug)]
+pub struct Gradient {
+    pub shape: Shape,
+    /// `(colour, position 0..=1)`; only the first `count` are read.
+    pub stops: [(u32, f32); 3],
+    pub count: u32,
+    /// CSS `background-blend-mode` between the fill colour and this layer.
+    pub blend: LayerBlend,
+}
+
+impl Gradient {
+    #[must_use]
+    pub const fn two(shape: Shape, from: u32, to: u32) -> Self {
+        Self {
+            shape,
+            stops: [(from, 0.0), (to, 1.0), (0, 0.0)],
+            count: 2,
+            blend: LayerBlend::Normal,
+        }
+    }
+
+    #[must_use]
+    pub const fn blended(mut self, blend: LayerBlend) -> Self {
+        self.blend = blend;
+        self
+    }
+
+    /// This gradient as the canvas paint. Angles become radians here; the
+    /// reference stays in the degrees CSS writes.
+    #[must_use]
+    pub fn paint(&self) -> canvas::Gradient {
+        let kind = match self.shape {
+            Shape::Linear { angle } | Shape::LinearTo { angle, .. } => {
+                canvas::GradientKind::Linear {
+                    angle: angle.to_radians(),
+                }
+            }
+            Shape::Radial => canvas::GradientKind::Radial,
+            Shape::Conic { from } => canvas::GradientKind::Conic {
+                from: from.to_radians(),
+            },
+        };
+        canvas::Gradient {
+            kind,
+            stops: self.stops.map(|(colour, _)| srgb_to_rgba(colour)),
+            positions: self.stops.map(|(_, position)| position),
+            count: self.count,
+            blend: self.blend,
+            opacity: 1.0,
+        }
+    }
+
+    /// The same gradient as the CSS the twin declares.
+    #[must_use]
+    pub fn css(&self) -> String {
+        let stops = self
+            .stops
+            .iter()
+            .take(self.count as usize)
+            .map(|(colour, position)| format!("{} {}%", hex(*colour), position * 100.0))
+            .collect::<Vec<_>>()
+            .join(", ");
+        match self.shape {
+            Shape::Linear { angle } => format!("linear-gradient({angle}deg in oklab, {stops})"),
+            Shape::LinearTo { side, .. } => {
+                format!("linear-gradient(to {side} in oklab, {stops})")
+            }
+            Shape::Radial => format!("radial-gradient(in oklab, {stops})"),
+            Shape::Conic { from } => format!("conic-gradient(from {from}deg in oklab, {stops})"),
+        }
+    }
+}
+
+/// The CSS `background-blend-mode` keyword for each layer blend.
+#[must_use]
+pub const fn css_layer_blend(blend: LayerBlend) -> &'static str {
+    match blend {
+        LayerBlend::Normal => "normal",
+        LayerBlend::Multiply => "multiply",
+        LayerBlend::Screen => "screen",
+        LayerBlend::Overlay => "overlay",
+        LayerBlend::Darken => "darken",
+        LayerBlend::Lighten => "lighten",
+        LayerBlend::ColorDodge => "color-dodge",
+        LayerBlend::ColorBurn => "color-burn",
+        LayerBlend::HardLight => "hard-light",
+        LayerBlend::SoftLight => "soft-light",
+        LayerBlend::Difference => "difference",
+        LayerBlend::Exclusion => "exclusion",
+        LayerBlend::Hue => "hue",
+        LayerBlend::Saturation => "saturation",
+        LayerBlend::Color => "color",
+        LayerBlend::Luminosity => "luminosity",
+    }
+}
 
 /// One rectangle, in the terms both renderers understand.
 #[derive(Clone, Copy, Debug)]
@@ -23,6 +141,9 @@ pub struct Rect {
     pub angle: f32,
     /// sRGB, as a designer writes it.
     pub fill: u32,
+    /// A gradient layered over the fill, CSS background-image over
+    /// background-color.
+    pub gradient: Option<Gradient>,
     pub border_widths: [f32; 4],
     pub border: u32,
     /// The rectangle this one is cut to, `[x0, y0, x1, y1]`, when an
@@ -43,6 +164,7 @@ impl Rect {
             radii: [0.0; 4],
             angle: 0.0,
             fill,
+            gradient: None,
             border_widths: [0.0; 4],
             border: 0,
             clip: None,
@@ -75,6 +197,13 @@ impl Rect {
     pub const fn bordered_sides(mut self, widths: [f32; 4], colour: u32) -> Self {
         self.border_widths = widths;
         self.border = colour;
+        self
+    }
+
+    /// A gradient over the fill. The twin layers it as background-image.
+    #[must_use]
+    pub const fn with_gradient(mut self, gradient: Gradient) -> Self {
+        self.gradient = Some(gradient);
         self
     }
 
@@ -131,6 +260,7 @@ impl Case {
                 radii: r.radii,
                 angle: r.angle.to_radians(),
                 fill: srgb_to_rgba(r.fill),
+                gradient: r.gradient.map(|g| g.paint()),
                 border_widths: r.border_widths,
                 border: srgb_to_rgba(r.border),
                 clip: r.clip,
@@ -172,17 +302,28 @@ impl Case {
                 Blend::Normal => String::new(),
                 other => format!("mix-blend-mode:{};", css_blend(other)),
             };
+            // The background: the solid colour, with a gradient image layered
+            // over it and the layer blend between them when the rect has
+            // one, which is exactly the structure the shader composites.
+            let background = match r.gradient {
+                None => format!("background:{};", hex(r.fill)),
+                Some(g) => format!(
+                    "background-color:{};background-image:{};background-blend-mode:{};",
+                    hex(r.fill),
+                    g.css(),
+                    css_layer_blend(g.blend),
+                ),
+            };
             // A clipped rect nests inside an overflow:hidden wrapper at the
             // clip rect, repositioned relative to it: exactly the structure
             // the canvas's flatten derived the clip from.
             let div = format!(
                 "<div style=\"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;\
-                 background:{};border-radius:{}px {}px {}px {}px;{border}{transform}{blend}\"></div>",
+                 {background}border-radius:{}px {}px {}px {}px;{border}{transform}{blend}\"></div>",
                 r.clip.map_or(r.x, |c| r.x - c[0]),
                 r.clip.map_or(r.y, |c| r.y - c[1]),
                 r.w,
                 r.h,
-                hex(r.fill),
                 r.radii[0],
                 r.radii[1],
                 r.radii[2],
@@ -378,6 +519,100 @@ pub fn cases() -> Vec<Case> {
                     .rotated(30.0),
             ],
         },
+        // **The gradient cases, one per kind, diffed against Chrome in the
+        // very space the CSS declares (`in oklab`).** The midpoints are where
+        // a wrong interpolation space is unmissable: sRGB-mixed and
+        // oklab-mixed mids differ by tens of steps for these pairs, so the
+        // diff tests the space as well as the geometry. The same mids are
+        // pinned by value in `tests/gradient.rs`, browser-free.
+        Case {
+            name: "gradient-linear-side",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 224.0, 96.0, 0xFFFFFF).with_gradient(Gradient::two(
+                    Shape::LinearTo {
+                        side: "right",
+                        angle: 90.0,
+                    },
+                    0x2563EB,
+                    0x17C964,
+                )),
+            ],
+        },
+        // An explicit angle with three positioned stops: the angle
+        // convention (0 up, clockwise), the gradient line's length and the
+        // stop positions are all under test at once.
+        Case {
+            name: "gradient-linear-angle",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 224.0, 96.0, 0xFFFFFF).with_gradient(Gradient {
+                    shape: Shape::Linear { angle: 45.0 },
+                    stops: [(0xF5A524, 0.1), (0x7828C8, 0.5), (0x006FEE, 0.9)],
+                    count: 3,
+                    blend: LayerBlend::Normal,
+                }),
+            ],
+        },
+        // The default radial: a farthest-corner ellipse centred in the box.
+        // A wrong radius convention (farthest side, a circle) changes where
+        // every ring lands.
+        Case {
+            name: "gradient-radial",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 224.0, 96.0, 0xFFFFFF).with_gradient(Gradient::two(
+                    Shape::Radial,
+                    0x17C964,
+                    0x11181C,
+                )),
+            ],
+        },
+        // Conic from 45 degrees. The seam where the sweep closes is the one
+        // place the two rasterisers legitimately disagree by a pixel, and it
+        // is a line, well inside the differing-pixel budget.
+        Case {
+            name: "gradient-conic",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 224.0, 96.0, 0xFFFFFF).with_gradient(Gradient::two(
+                    Shape::Conic { from: 45.0 },
+                    0x2563EB,
+                    0xF5A524,
+                )),
+            ],
+        },
+        // background-blend-mode between the solid fill and the gradient, at
+        // mid values on both layers: this is the case that proves the blend
+        // runs in the space Chrome runs it in (encoded sRGB), because mid
+        // values are exactly where a wrong space shows.
+        Case {
+            name: "gradient-blend",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 224.0, 96.0, 0x808080).with_gradient(
+                    Gradient::two(
+                        Shape::LinearTo {
+                            side: "right",
+                            angle: 90.0,
+                        },
+                        0x2563EB,
+                        0xF31260,
+                    )
+                    .blended(LayerBlend::Multiply),
+                ),
+            ],
+        },
     ]
 }
 
@@ -414,6 +649,7 @@ pub fn text_case() -> (Scene, typeset::atlas::Atlas, u32, u32) {
                 radii: [0.0; 4],
                 angle: 0.0,
                 fill: srgb_to_rgba(0x11181C),
+                gradient: None,
                 border_widths: [0.0; 4],
                 border: [0.0; 4],
                 clip: None,
