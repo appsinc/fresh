@@ -183,6 +183,14 @@ pub(crate) fn auto_layout_group(
         if let Some(child_row) = self_order_row(editor, node, &layout, field, offset, entry, p) {
             body.push(child_row);
         }
+        // Clip content is not an auto-layout fact: Figma offers it on plain
+        // frames too, and `overflow-hidden` means the same thing either way.
+        // Same row, same write, so the two states cannot drift (0045).
+        let clipped = crate::position::info(editor, node).clipped;
+        body.push(
+            check_row("f-clip", "Clip content", clipped, p)
+                .on_press(|st: &mut crate::State| st.toggle_clip()),
+        );
         return ui::chrome::prop_group("al", body);
     }
     let focused = |index: usize| index + offset == field;
