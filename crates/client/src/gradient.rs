@@ -302,10 +302,7 @@ fn read_stop(value: &str, theme: &Theme, stop: &mut (Option<Rgba>, Option<f32>))
     let found = value
         .strip_prefix('[')
         .and_then(|v| v.strip_suffix(']'))
-        .map_or_else(
-            || theme.get(Namespace::Color, value).and_then(rgba),
-            rgba,
-        );
+        .map_or_else(|| theme.get(Namespace::Color, value).and_then(rgba), rgba);
     if let Some(colour) = found {
         stop.0 = Some(colour);
     }
