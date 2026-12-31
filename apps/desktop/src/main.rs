@@ -56,6 +56,7 @@ mod share;
 mod signin;
 mod snap;
 mod splash;
+mod stacking;
 mod team;
 mod theme;
 mod theme_panel;

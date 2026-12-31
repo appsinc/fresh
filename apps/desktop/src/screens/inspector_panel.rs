@@ -534,6 +534,36 @@ fn appearance_group(
         corners_toggle = corners_toggle.fill(c(p.well));
     }
 
+    // D-29b's blend menu: only what the canvas renders is offered, so a
+    // mode that would silently draw as Normal is refused by absence. The
+    // rest of the CSS set sits in the parity-gap table with its reason.
+    let blend = crate::document::blend_word(editor, node);
+    let blend_field = ui::control::num_field(
+        "f-blend",
+        &NumField {
+            value: blend,
+            dropdown: true,
+            ..NumField::default()
+        },
+        p,
+    )
+    .on_press(move |_st: &mut crate::State, tx: &mut rune::Tx| {
+        let menu = rune::PopupMenu::picker(
+            [
+                ("normal", "Normal"),
+                ("multiply", "Multiply"),
+                ("screen", "Screen"),
+                ("plus-lighter", "Plus lighter"),
+            ],
+            blend,
+        );
+        tx.popup_menu(menu, "f-blend", |st: &mut crate::State, picked, _| {
+            if let Some(choice) = picked {
+                st.choose_blend(choice);
+            }
+        });
+    });
+
     let mut rows = vec![
         row()
             .key("ap-row")
@@ -550,24 +580,23 @@ fn appearance_group(
                 Field::Opacity,
                 p,
             ))
-            .child(
-                row()
-                    .key("rad-pair")
-                    .grow(1.0)
-                    .gap(space::S2)
-                    .child(stepper(
-                        "f-rad",
-                        &NumField {
-                            lead: Lead::Glyph(&ui::icon::RADIUS),
-                            value: &radius,
-                            focused: focused_now(7),
-                            ..NumField::default()
-                        },
-                        Field::Radius,
-                        p,
-                    ))
-                    .child(corners_toggle),
-            ),
+            .child(blend_field),
+        row()
+            .key("ap-rad-row")
+            .w_full()
+            .gap(space::S2)
+            .child(stepper(
+                "f-rad",
+                &NumField {
+                    lead: Lead::Glyph(&ui::icon::RADIUS),
+                    value: &radius,
+                    focused: focused_now(7),
+                    ..NumField::default()
+                },
+                Field::Radius,
+                p,
+            ))
+            .child(corners_toggle),
     ];
     if open {
         let corner = |key: &'static str, letters: &'static str, which: Field, index: usize| {

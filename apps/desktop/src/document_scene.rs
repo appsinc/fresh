@@ -297,7 +297,7 @@ fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 /// The seeded document as a canvas scene, in the mode in force.
 ///
 /// The whole pipeline in one function: the document's class strings are
-/// resolved against the mode, read as layout, solved by `rune-layout`, and the
+/// resolved against the mode, read as layout, solved by `rune-layout`, and the/// resolved against the mode, read as layout, solved by `rune-layout`, and the
 /// rectangles that come back become GPU instances with colours the document's
 /// own variables supply. Nothing between the token panel and the pixels is
 /// faked, which is what makes a mode switch in a screenshot evidence rather
@@ -339,6 +339,7 @@ pub(crate) fn scene(
     // drawn about once every ancestor has turned (`crate::rotate`). A
     // rotation mid-gesture rides in as the overlay's preview.
     let spins = crate::rotate::spins(editor, &solved, &library, &theme, overlay.spin);
+    let solved = crate::stacking::stacked(editor, solved, active, &library, &theme);
     for rect in &solved {
         let spin = spins.get(&rect.node).copied().unwrap_or_else(|| {
             crate::rotate::Spin::flat([

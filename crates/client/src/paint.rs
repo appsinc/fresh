@@ -283,6 +283,35 @@ pub fn blend_with(
     ))
 }
 
+/// A node's `z-*` value, for paint order among absolute siblings.
+///
+/// `None` when the class is absent or `z-auto`: the node paints in document
+/// order. Only an absolutely positioned node honours it, like CSS, which is
+/// why the caller gates on the resolved layout rather than this reader.
+#[must_use]
+pub fn z_index(classes: &ClassList) -> Option<i32> {
+    classes
+        .accepted()
+        .iter()
+        .filter_map(|class| class.utility.strip_prefix("z-"))
+        .next_back()
+        .and_then(|value| value.parse().ok())
+}
+
+/// [`z_index`], resolving an instance against a library.
+#[must_use]
+pub fn z_index_with(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> Option<i32> {
+    z_index(&crate::layout::classes_with(
+        editor, node, active, library, theme,
+    ))
+}
+
 fn opacity_value(value: &str) -> Option<f32> {
     let fraction = if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
         match inner.strip_suffix('%') {

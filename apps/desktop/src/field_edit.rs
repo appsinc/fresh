@@ -46,6 +46,36 @@ impl State {
         self.focus_layout(field);
     }
 
+    /// One pick from D-29b's blend menu. The menu lists only what the
+    /// canvas renders (0042): a mode that would silently draw as Normal is
+    /// refused by never being offered. Normal is the absence of the class.
+    pub(crate) fn choose_blend(&mut self, choice: &str) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let utility = match choice {
+            "normal" => None,
+            "multiply" => Some("mix-blend-multiply"),
+            "screen" => Some("mix-blend-screen"),
+            "plus-lighter" => Some("mix-blend-plus-lighter"),
+            _ => return,
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let value = match utility {
+            Some(utility) => client::layout::rewrite(&self.doc.editor, node, &[utility], &theme),
+            None => client::layout::without(&self.doc.editor, node, &["mix-blend-"], &theme),
+        };
+        let command = client::Command::Set {
+            node,
+            key: client::layout::CLASS.into(),
+            value,
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
     /// One pick from D-29b's size menu: a sizing mode, or a new bound.
     ///
     /// "Fixed" and the bounds freeze the dimension the canvas shows right

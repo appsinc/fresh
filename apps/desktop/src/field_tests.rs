@@ -526,3 +526,90 @@ fn self_order_corners_and_baseline_write_the_classes() {
     s.apply_change(Change::Align(Align::Start));
     assert!(!class_of(&s, header).contains("items-baseline"));
 }
+
+/// The blend menu writes mix-blend-* and Normal removes the family; z-*
+/// lifts an absolute node's paint order, subtree and all.
+#[test]
+fn blend_and_stacking_reach_the_scene() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    let class_of = |s: &crate::State, node: crdt::NodeId| {
+        s.doc
+            .editor
+            .document()
+            .get(node, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    s.doc.editor.selection_mut().select(frame);
+    s.choose_blend("multiply");
+    assert!(class_of(&s, frame).contains("mix-blend-multiply"));
+    assert_eq!(
+        crate::document::blend_word(&s.doc.editor, frame),
+        "Multiply"
+    );
+    s.choose_blend("normal");
+    assert!(
+        !class_of(&s, frame).contains("mix-blend"),
+        "Normal is the absence of the class: {}",
+        class_of(&s, frame),
+    );
+
+    // z-10 on an absolute first child paints it after its later sibling.
+    let first = s.doc.editor.children(frame)[0];
+    s.doc.editor.selection_mut().select(first);
+    s.toggle_absolute();
+    let theme = crate::document::theme(&s.doc.editor);
+    let value = client::layout::rewrite(&s.doc.editor, first, &["z-10"], &theme);
+    s.doc
+        .run(client::Command::Set {
+            node: first,
+            key: client::layout::CLASS.into(),
+            value,
+        })
+        .expect("z write");
+
+    let scene = crate::document_scene::scene(
+        &s.doc.editor,
+        page,
+        s.active(),
+        [0.0, 0.0, 0.0, 1.0],
+        &mut s.atlas.borrow_mut(),
+        crate::document_scene::Overlay::default(),
+    );
+    let _ = &scene;
+    let rects = {
+        let library = client::component::library(&s.doc.editor);
+        crate::stacking::stacked(
+            &s.doc.editor,
+            client::layout::solve_with(
+                &s.doc.editor,
+                page,
+                client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
+                doc::Active::light(),
+                &library,
+                &theme,
+            ),
+            s.active(),
+            &library,
+            &theme,
+        )
+    };
+    let position =
+        |node: crdt::NodeId| rects.iter().position(|r| r.node == node).expect("in scene");
+    let sibling = *s.doc.editor.children(frame).last().expect("siblings");
+    assert!(
+        position(first) > position(sibling),
+        "z-10 paints the first child after its later siblings",
+    );
+    let child_of_first = s.doc.editor.children(first).first().copied();
+    if let Some(child) = child_of_first {
+        assert!(
+            position(child) > position(first),
+            "the lift carries the subtree, parent still first",
+        );
+    }
+}

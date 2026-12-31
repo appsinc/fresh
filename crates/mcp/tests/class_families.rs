@@ -53,6 +53,10 @@ const FAMILIES: &[&str] = &[
     "rotate-45",
     "-rotate-12",
     "rotate-[33.5deg]",
+    "mix-blend-multiply",
+    "mix-blend-screen",
+    "mix-blend-plus-lighter",
+    "absolute z-10",
 ];
 
 #[test]

@@ -413,6 +413,18 @@ pub(crate) fn layout_fields(
 /// means, which a glyph leaves the reader to infer.
 pub(crate) const EMPTY: &str = "Not set";
 
+/// The word the blend dropdown shows, resolved the way the canvas draws.
+pub(crate) fn blend_word(editor: &Editor, node: NodeId) -> &'static str {
+    let theme = theme(editor);
+    let library = client::component::library(editor);
+    match client::paint::blend_with(editor, node, Active::light(), &library, &theme) {
+        client::paint::Blend::Normal => "Normal",
+        client::paint::Blend::Multiply => "Multiply",
+        client::paint::Blend::Screen => "Screen",
+        client::paint::Blend::Plus => "Plus lighter",
+    }
+}
+
 /// A node's four corner radii, resolved the way the canvas paints them.
 pub(crate) fn radii_of(editor: &Editor, node: NodeId) -> client::radius::Radii {
     let theme = theme(editor);
