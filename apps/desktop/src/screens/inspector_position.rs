@@ -107,14 +107,30 @@ pub(crate) fn position_group(
                 Field::Rotation,
                 p,
             ))
-            .child(ui::chrome::unbuilt(
+            .child({
+                // The artboard's two flip buttons beside rotation (parity
+                // §2), live (0045): lit while the class is on, pressed to
+                // toggle it through the one merge every write shares.
+                let (fx, fy) = client::layout::flips_with(
+                    editor,
+                    node,
+                    doc::Active::light(),
+                    &client::component::library(editor),
+                    &theme,
+                );
                 row()
                     .key("flips")
                     .center_y()
                     .gap(space::S1)
-                    .child(icon_cell("flip-h", &ui::icon::FLIP_H, false, p))
-                    .child(icon_cell("flip-v", &ui::icon::FLIP_V, false, p)),
-            )),
+                    .child(
+                        icon_cell("flip-h", &ui::icon::FLIP_H, fx, p)
+                            .on_press(|st: &mut crate::State| st.toggle_flip(true)),
+                    )
+                    .child(
+                        icon_cell("flip-v", &ui::icon::FLIP_V, fy, p)
+                            .on_press(|st: &mut crate::State| st.toggle_flip(false)),
+                    )
+            }),
     ];
     if info.editable {
         rows.push(constraints_block(editor, node, p));
