@@ -534,3 +534,13 @@ pub(crate) fn scene_colours(s: &mut State) {
     s.doc.editor.selection_mut().set(picked);
     s.colour_row = Some(0);
 }
+
+/// Scene setup: the picker's Custom tab over the selection's fill (D-31).
+pub(crate) fn scene_picker(s: &mut State) {
+    crate::scenes::scene_live(s);
+    let Some(page) = s.active_page() else { return };
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    s.open_picker(crate::picker::Target::Fill);
+    s.picker_hsva = [0.58, 1.0, 0.93, 0.8];
+}

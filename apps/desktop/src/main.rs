@@ -42,6 +42,7 @@ mod optimistic;
 mod pages;
 mod palette;
 mod picker;
+mod picker_custom;
 mod position;
 mod presence;
 mod rail;
@@ -165,6 +166,11 @@ struct State {
     corners_unlinked: bool,
     /// D-32: which Selection colours row is chosen, with its replace row up.
     colour_row: Option<usize>,
+    /// The picker's Custom tab state: hue, saturation, value, alpha in
+    /// 0..=1, which tab is up, and whether the eyedropper is armed.
+    picker_hsva: [f32; 4],
+    picker_tab: u8,
+    eyedropper: bool,
     /// D-54: whether the command palette is up, and what is typed in it.
     palette_open: bool,
     palette_field: rune::TextEdit,
@@ -576,6 +582,9 @@ impl Default for State {
             padding_unlinked: false,
             corners_unlinked: false,
             colour_row: None,
+            picker_hsva: [0.0, 0.0, 1.0, 1.0],
+            picker_tab: 0,
+            eyedropper: false,
             guides: (None, None),
             rail_tab: RailTab::Design,
             inspector_code: false,

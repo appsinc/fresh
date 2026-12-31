@@ -116,6 +116,11 @@ impl State {
 
     /// What a press on the canvas does, which is whatever the tool says.
     pub(crate) fn press_canvas(&mut self) {
+        // An armed eyedropper owns the next canvas press outright: sampling
+        // must not also change the selection under the open picker.
+        if self.sample_under_pointer() {
+            return;
+        }
         if self.tool.inserts() {
             self.insert_here();
         } else if self.tool == crate::tools::Tool::Comment {

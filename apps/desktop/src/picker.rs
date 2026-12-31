@@ -109,7 +109,32 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
                 ),
         )
         .child(el().key("pick-rule").w_full().h(1.0).fill(c(p.line)))
+        // D-31's tabs: Custom, Tokens, Library. Library waits for shared
+        // libraries and says so; the other two are real.
         .child(
+            row()
+                .key("pick-tabs")
+                .w_full()
+                .px(space::S3)
+                .pt(space::S3)
+                .gap(space::S1)
+                .child(picker_tab(s, p, 0, "Custom"))
+                .child(picker_tab(s, p, 1, "Tokens"))
+                .child(
+                    picker_tab(s, p, 2, "Library")
+                        .help("Shared libraries arrive with team workspaces."),
+                ),
+        )
+        .child(if s.picker_tab == 0 {
+            col()
+                .key("pick-body")
+                .w_full()
+                .px(space::S3)
+                .py(space::S3)
+                .gap(space::S3)
+                .child(crate::picker_custom::custom_tab(s, p))
+                .children(recents(s, p))
+        } else {
             col()
                 .key("pick-body")
                 .w_full()
@@ -132,23 +157,54 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
                         .on_submit(|st: &mut State, _| st.commit_hex()),
                 ))
                 .child(swatches)
-                .children(recents(s, p)),
-        );
+                .children(recents(s, p))
+        });
 
     Some(
         panel
-            .anchored(
+            // To the left of the row, over the canvas, which is where D-31
+            // draws it: the Custom tab is taller than the space under a low
+            // fill row, and the canvas side always has the height. Fit keeps
+            // it inside the window when the row sits near an edge.
+            .anchored_fit(
                 match &target {
                     Target::Stroke => "stroke-row",
                     _ => "fill-row",
                 },
-                rune::Side::Bottom,
-                rune::Align::Start,
-                4.0,
+                rune::Side::Left,
+                rune::Align::End,
+                8.0,
             )
             .modal(true, |st: &mut State| st.close_picker())
             .on_escape(|st: &mut State, _| st.close_picker()),
     )
+}
+
+/// One of the picker's three tabs. Library is drawn dim and disabled: the
+/// tab exists in the artboard and the honest state today is "not yet".
+fn picker_tab(s: &State, p: Palette, index: u8, label: &'static str) -> El {
+    let lit = s.picker_tab == index;
+    let disabled = index == 2;
+    let mut tab = row()
+        .key(label)
+        .grow(1.0)
+        .h(24.0)
+        .center()
+        .radius(radius::CONTROL)
+        .child(text(label).font(body_style()).color(c(if disabled {
+            p.text_faint
+        } else if lit {
+            p.text
+        } else {
+            p.text_dim
+        })));
+    if lit {
+        tab = tab.fill(c(p.well));
+    }
+    if !disabled {
+        tab = tab.on_press(move |st: &mut State| st.picker_tab = index);
+    }
+    tab
 }
 
 /// The recents row, or nothing until this session has chosen a colour.
@@ -232,11 +288,19 @@ impl State {
         // caret, and every keystroke dropped on the floor.
         self.picker_hex.focused = true;
         self.focus_field = Some("pick-hex");
+        // The Custom tab starts on the colour that is there, like the field.
+        if let Some(rgba) = client::paint::rgba(&format!("#{}", self.picker_hex.text)) {
+            let [h, s, v] = crate::picker_custom::rgb_to_hsv(rgba[0], rgba[1], rgba[2]);
+            self.picker_hsva = [h, s, v, rgba[3]];
+        }
+        self.picker_tab = 0;
+        self.eyedropper = false;
         self.picker = Some(target);
     }
 
     pub(crate) fn close_picker(&mut self) {
         self.picker = None;
+        self.eyedropper = false;
         self.focus_field = None;
         self.picker_hex.text.clear();
         self.picker_hex.focused = false;
@@ -336,6 +400,75 @@ impl State {
         }
         self.remember_colour(&value);
         self.close_picker();
+    }
+
+    /// Apply the Custom tab's current pick to the target, live.
+    ///
+    /// Fill and stroke write the arbitrary class (`bg-[#...]`): choosing a
+    /// custom value is leaving the token, and `replace_colour` is the road
+    /// back. Editing a variable writes the variable, alpha and all.
+    pub(crate) fn apply_custom_colour(&mut self) {
+        let Some(target) = self.picker.clone() else {
+            return;
+        };
+        let hex = crate::picker_custom::hex_of(self.picker_hsva);
+        self.picker_hex.text = hex.clone();
+        match target {
+            crate::picker::Target::Fill => self.set_custom_class("bg", &hex),
+            crate::picker::Target::Stroke => self.set_custom_class("border", &hex),
+            crate::picker::Target::Token(name) => {
+                self.set_token_value(&name, &format!("#{hex}"));
+            }
+        }
+    }
+
+    /// One arbitrary-colour class write, through the same merge every other
+    /// edit takes.
+    fn set_custom_class(&mut self, stem: &str, hex: &str) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let utility = format!("{stem}-[#{hex}]");
+        let value = client::layout::rewrite(&self.doc.editor, node, &[utility.as_str()], &theme);
+        let command = client::Command::Set {
+            node,
+            key: client::layout::CLASS.into(),
+            value,
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
+    /// The eyedropper's sample: the fill under the canvas pointer becomes
+    /// the pick. Armed from the picker; one sample, then it disarms, the
+    /// way every eyedropper behaves.
+    pub(crate) fn sample_under_pointer(&mut self) -> bool {
+        if !self.eyedropper {
+            return false;
+        }
+        self.eyedropper = false;
+        let Some((x, y)) = self.pointer else {
+            return true;
+        };
+        let (cx, cy) = self.to_canvas(x, y);
+        let Some(page) = self.active_page() else {
+            return true;
+        };
+        let Some(node) = crate::document_scene::hit(&self.doc.editor, page, self.active(), cx, cy)
+        else {
+            return true;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        let rgba =
+            client::paint::fill_with(&self.doc.editor, node, self.active(), &library, &theme);
+        let [h, s, v] = crate::picker_custom::rgb_to_hsv(rgba[0], rgba[1], rgba[2]);
+        self.picker_hsva = [h, s, v, rgba[3]];
+        self.apply_custom_colour();
+        true
     }
 
     /// Put a colour at the front of the recents, without duplicating it.

@@ -715,3 +715,61 @@ fn the_stroke_width_field_writes_beside_the_colour() {
     assert!(class.contains("border-0"), "{class}");
     assert!(class.contains(&format!("border-{token}")), "{class}");
 }
+
+/// The Custom tab's pick lands as an arbitrary class, live, and the
+/// eyedropper samples the fill under the pointer into the same pipe.
+#[test]
+fn the_custom_picker_applies_live_and_the_eyedropper_samples() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    s.open_picker(crate::picker::Target::Fill);
+
+    // A drag on the square would set these; set them as the handler does.
+    s.picker_hsva = crate::picker_custom::rgb_to_hsv(0.145, 0.788, 0.392)
+        .into_iter()
+        .chain([1.0])
+        .collect::<Vec<f32>>()
+        .try_into()
+        .expect("four");
+    s.apply_custom_colour();
+    let class = s
+        .doc
+        .editor
+        .document()
+        .get(frame, client::layout::CLASS)
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        class.contains("bg-[#25C964]") || class.contains("bg-[#25C963]"),
+        "the pick landed as the arbitrary class: {class}",
+    );
+
+    // Half alpha grows the hex to eight digits.
+    s.picker_hsva[3] = 0.5;
+    s.apply_custom_colour();
+    let class = s
+        .doc
+        .editor
+        .document()
+        .get(frame, client::layout::CLASS)
+        .unwrap_or_default()
+        .to_owned();
+    assert!(class.contains("80]"), "eight digits with alpha: {class}");
+
+    // The eyedropper: armed, a canvas press samples instead of selecting.
+    s.eyedropper = true;
+    s.pointer = Some((10.0, 10.0));
+    s.view.zoom = 1.0;
+    s.view.pan = [0.0, 0.0];
+    let selected_before = s.doc.editor.selection().key();
+    s.press_canvas();
+    assert!(!s.eyedropper, "one sample, then it disarms");
+    assert_eq!(
+        s.doc.editor.selection().key(),
+        selected_before,
+        "sampling must not change the selection",
+    );
+}
