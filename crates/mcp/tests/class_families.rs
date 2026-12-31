@@ -77,6 +77,11 @@ const FAMILIES: &[&str] = &[
     "line-through align-middle",
     "indent-4 capitalize",
     "tabular-nums oldstyle-nums",
+    // Phase D's image fill (0045): the asset url with each bare fit the
+    // subset carries beside it, and the list family that landed with it.
+    "bg-[url(assets/0123456789abcdef0123456789abcdef.png)] bg-cover",
+    "bg-[url(assets/3fa9c1d2e4b5a6978123456789abcdef.webp)] bg-contain bg-center",
+    "list-disc list-inside",
 ];
 
 #[test]

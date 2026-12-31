@@ -69,9 +69,6 @@ impl Assets {
     /// `None` when the content type is not one the pipeline accepts, or
     /// when there is nowhere to cache. The document class is the caller's
     /// to write; this owns the bytes.
-    // The MCP command arm is the first caller; the Image tool joins it in
-    // the controls slice (0045).
-    #[allow(dead_code)]
     pub(crate) fn place(
         &mut self,
         file: &str,

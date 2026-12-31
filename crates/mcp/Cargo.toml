@@ -10,6 +10,8 @@ publish.workspace = true
 # The document model the tools read and the ops they lower to. Nothing
 # platform-shaped: this crate compiles to native, browser wasm and Workers
 # wasm, and it must not know which one it is in.
+# upload_asset takes its payload as base64 (0045); pure Rust, every target.
+base64ct.workspace = true
 crdt.workspace = true
 doc.workspace = true
 serde.workspace = true

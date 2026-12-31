@@ -139,6 +139,70 @@ fn serving_is_scoped_to_the_owner_and_to_real_names() {
     assert_eq!(probe.status, 404, "{}", probe.body);
 }
 
+/// D-020's other transport: an agent uploads over remote MCP, and the same
+/// serve route hands the bytes back. This is the Worker's `store_asset`
+/// carry-out running against real Postgres and the simulated R2 bucket.
+#[test]
+fn an_agent_uploads_over_mcp_and_the_route_serves_it_back() {
+    let (person, file) = person_with_file("asset-mcp");
+    let bytes = image_bytes(6);
+    let payload = base64(&bytes);
+
+    let reply = Call::post(API, "/mcp")
+        .bearer(&person.token)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "upload_asset",
+                "arguments": { "file": file, "data": payload, "contentType": "image/png" },
+            },
+        }))
+        .send();
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let result = &reply.json()["result"]["structuredContent"];
+    let name = result["name"].as_str().expect("a name").to_owned();
+    assert_eq!(result["size"], json!(bytes.len()), "{}", reply.body);
+
+    let served = Call::get(API, format!("/files/{file}/assets/{name}"))
+        .bearer(&person.token)
+        .send();
+    assert_eq!(served.status, 200, "{}", served.body);
+    assert_eq!(served.bytes, bytes, "the agent's bytes, back byte for byte");
+
+    // And the HTTP route recognises them as already uploaded: one object.
+    let again = Call::post(API, format!("/files/{file}/assets"))
+        .bearer(&person.token)
+        .raw("image/png", bytes)
+        .send();
+    assert_eq!(again.status, 200, "{}", again.body);
+    assert_eq!(again.json()["name"], json!(name));
+}
+
+/// Standard base64 with padding, by hand: the test client has no dependency
+/// tree, and twelve lines keep it that way.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[((n >> (18 - 6 * i)) & 0x3f) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 #[test]
 fn the_cap_and_the_type_gate_refuse_with_the_rule() {
     let (person, file) = person_with_file("asset-caps");

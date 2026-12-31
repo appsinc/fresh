@@ -1183,6 +1183,7 @@ checksum = "0e7465ac9959cc2b1404e8e2367b43684a6d13790fe23056cc8c6c5a6b7bcb94"
 name = "mcp"
 version = "0.1.8-pre.1"
 dependencies = [
+ "base64ct",
  "crdt",
  "doc",
  "serde",

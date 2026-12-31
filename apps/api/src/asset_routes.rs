@@ -98,23 +98,37 @@ pub(crate) async fn upload(mut req: Request, ctx: RouteContext<()>) -> Result<Re
         Err(response) => return Ok(response),
     };
 
-    // The object is written when it is missing, not only when the row is new:
-    // a crash after the insert and before this put leaves a row whose object
-    // the next identical upload fills in.
-    let bucket = ctx.env.bucket("FRESH_ASSETS")?;
-    if created || bucket.head(&key).await?.is_none() {
+    store_bytes(&ctx.env, &key, &content_type, bytes, created).await?;
+
+    Response::from_json(&serde_json::json!({ "name": name, "size": size }))
+        .map(|r| r.with_status(if created { 201 } else { 200 }))
+}
+
+/// Put the object unless it is already there.
+///
+/// Written when it is missing, not only when the row is new: a crash after
+/// the row insert and before this put leaves a row whose object the next
+/// identical upload fills in. Shared by the HTTP route and the MCP
+/// transport, so the two cannot differ about what an upload stores.
+pub(crate) async fn store_bytes(
+    env: &worker::Env,
+    key: &str,
+    content_type: &str,
+    bytes: Vec<u8>,
+    created: bool,
+) -> Result<()> {
+    let bucket = env.bucket("FRESH_ASSETS")?;
+    if created || bucket.head(key).await?.is_none() {
         bucket
-            .put(&key, bytes)
+            .put(key, bytes)
             .http_metadata(worker::HttpMetadata {
-                content_type: Some(content_type),
+                content_type: Some(content_type.to_owned()),
                 ..worker::HttpMetadata::default()
             })
             .execute()
             .await?;
     }
-
-    Response::from_json(&serde_json::json!({ "name": name, "size": size }))
-        .map(|r| r.with_status(if created { 201 } else { 200 }))
+    Ok(())
 }
 
 /// `GET /files/:id/assets/:name`: the bytes back, with their stored type.
@@ -176,7 +190,7 @@ pub(crate) async fn serve(req: Request, ctx: RouteContext<()>) -> Result<Respons
 /// By owner, not by file: the same image placed in fifty files is one object.
 /// The two id kinds cannot collide (one names an organization, the other a
 /// user), so the key needs no shape prefix.
-fn object_key(owner: &store::Owner, name: &str) -> String {
+pub(crate) fn object_key(owner: &store::Owner, name: &str) -> String {
     let scope = owner
         .workspace_id()
         .or_else(|| owner.owner_id())

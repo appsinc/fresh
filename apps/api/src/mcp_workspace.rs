@@ -346,6 +346,12 @@ async fn carry_out(
             Command::ResolveComment { id, .. } => {
                 resolve_comment(ctx, &owner, &authed.caller.user_id, id).await
             }
+            Command::UploadAsset {
+                file,
+                name,
+                content_type,
+                bytes,
+            } => store_asset(ctx, &owner, file, name, content_type, bytes).await,
         };
         outcome?;
     }
@@ -409,6 +415,41 @@ async fn resolve_comment(
 
 /// What one write returns: nothing, or the response the caller gets instead.
 type Wrote = std::result::Result<(), Response>;
+
+/// An agent's upload (0045): the row, then the object, exactly as the HTTP
+/// route stores one. The name was minted by the tool from the bytes, and
+/// `record_asset` keeps the file check as a predicate inside the insert.
+async fn store_asset(
+    ctx: &RouteContext<()>,
+    owner: &store::Owner,
+    file: String,
+    name: String,
+    content_type: String,
+    bytes: Vec<u8>,
+) -> Wrote {
+    let size = bytes.len() as u64;
+    let (owner_for_row, row_name, row_type) = (owner.clone(), name.clone(), content_type.clone());
+    let recorded = db::with(&ctx.env, move |client| async move {
+        store::record_asset(&client, &file, &owner_for_row, &row_name, &row_type, size).await
+    })
+    .await;
+    let created = match recorded {
+        Ok(Ok((_, created))) => created,
+        Ok(Err(e)) => return Err(store_error(&e)),
+        Err(e) => {
+            worker::console_error!("database unavailable: {e}");
+            return Err(error_response(503, "the database is unavailable"));
+        }
+    };
+
+    let key = crate::asset_routes::object_key(owner, &name);
+    crate::asset_routes::store_bytes(&ctx.env, &key, &content_type, bytes, created)
+        .await
+        .map_err(|e| {
+            worker::console_error!("asset store: {e}");
+            error_response(503, "the asset store is unavailable")
+        })
+}
 
 async fn create_file(
     ctx: &RouteContext<()>,
