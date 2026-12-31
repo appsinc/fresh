@@ -421,10 +421,10 @@ pub fn classes_with(
     resolved_list(&classes, &active)
 }
 
-/// Whether the node's own classes flip it: `-scale-x-100`, `-scale-y-100`
-/// (0045). The write side is the Position block's two flip buttons; the
-/// renderer reads the same classes, so the control and the canvas cannot
-/// disagree. A positive `scale-*-100` is the identity and reads as unflipped.
+/// Whether the node's own classes flip it (0045). The write side is the
+/// Position block's two flip buttons; the renderer reads the same classes,
+/// so the control and the canvas cannot disagree. One reader resolves both
+/// serialisations (`-scale-x-100` and `scale-x-[-1]`): [`crate::image::flips`].
 #[must_use]
 pub fn flips_with(
     editor: &Editor,
@@ -433,19 +433,7 @@ pub fn flips_with(
     library: &doc::jsx::Library,
     theme: &Theme,
 ) -> (bool, bool) {
-    let classes = classes_with(editor, node, active, library, theme);
-    let mut x = false;
-    let mut y = false;
-    for class in classes.accepted() {
-        match class.utility.as_str() {
-            "-scale-x-100" => x = true,
-            "scale-x-100" => x = false,
-            "-scale-y-100" => y = true,
-            "scale-y-100" => y = false,
-            _ => {}
-        }
-    }
-    (x, y)
+    crate::image::flips(&classes_with(editor, node, active, library, theme))
 }
 
 /// Lower a [`Layout`] to the engine's style.
