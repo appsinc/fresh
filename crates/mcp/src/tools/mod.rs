@@ -20,6 +20,7 @@ pub mod document;
 mod pages;
 mod reads;
 mod structure;
+pub(crate) mod svg;
 mod theme;
 pub mod workspace;
 

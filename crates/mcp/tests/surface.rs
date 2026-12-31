@@ -303,6 +303,10 @@ fn every_mutating_tool_supports_a_dry_run() {
             json!({ "nodes": 1, "from": { "token": "accent" }, "to": "ink" }),
         ),
         ("create_frame", json!({ "parent": 1 })),
+        (
+            "paste_svg",
+            json!({ "parent": 1, "source": "<svg viewBox=\"0 0 24 24\"><path d=\"M5 12h14\"/></svg>" }),
+        ),
         ("move_node", json!({ "node": 2, "parent": 0 })),
         ("remove_node", json!({ "node": 2 })),
         (
