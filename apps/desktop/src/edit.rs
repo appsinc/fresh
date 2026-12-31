@@ -119,7 +119,7 @@ impl State {
     /// would be technically correct and useless: the thing you had selected is
     /// almost always the thing you meant to add to.
     pub(crate) fn insert_here(&mut self) {
-        let Some((name, tag, class)) = self.tool.seed() else {
+        let Some((name, tag, class)) = self.tool.seed(self.shape) else {
             return;
         };
         // **An empty document has no page, and that is where every file

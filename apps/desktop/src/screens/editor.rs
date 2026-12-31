@@ -148,7 +148,11 @@ pub(super) fn canvas(p: Palette, selected: bool) -> El {
                 .w_full()
                 .grow(1.0)
                 .center()
-                .child(crate::tools::dock(crate::tools::Tool::Select, p)),
+                .child(crate::tools::dock(
+                    crate::tools::Tool::Select,
+                    crate::tools::ShapeKind::default(),
+                    p,
+                )),
         )
 }
 

@@ -101,6 +101,9 @@ STRIKETHROUGH:strikethrough:editor
 UPPERCASE:uppercase:editor
 LOWERCASE:lowercase:editor
 TITLE_CASE:title-case:editor
+LINE:line-segment:symbols
+LIST_BULLET:list-bullet:editor
+LIST_ORDERED:list-ordered:editor
 '
 
 tmp=$(mktemp); failed=$(mktemp)

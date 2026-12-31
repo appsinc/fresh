@@ -666,24 +666,56 @@ pub struct ToolCell {
 /// rather than gaps because the artboard gives them a colour.
 #[must_use]
 pub fn tool_cell(key: &str, cell: &ToolCell, p: Palette) -> El {
+    let caret = cell.caret.then(|| tool_caret(cell, p));
+    tool_cell_impl(key, cell, caret, p)
+}
+
+/// The same cell with a pressable caret the app built and handled: the row's
+/// own press arms the tool, the caret's press opens the shape menu behind it.
+/// Two controls in one row, the shape the layer rows' fold triangle already
+/// uses, so the caret carries its own handler rather than the row deciding
+/// from where the press landed.
+#[must_use]
+pub fn tool_cell_with_caret(key: &str, cell: &ToolCell, caret: El, p: Palette) -> El {
+    tool_cell_impl(key, cell, Some(caret), p)
+}
+
+/// The caret glyph in the cell's own ink, for the app to wrap and handle.
+/// One builder, so a pressable caret and a drawn one cannot drift apart.
+#[must_use]
+pub fn tool_caret(cell: &ToolCell, p: Palette) -> El {
+    rune::icon(&crate::icon::CHEVRON, 8.0).color(c(crate::control::fade(tool_ink(cell, p), 0.6)))
+}
+
+/// The icon ink for a cell in this state: on-accent when active, dim
+/// otherwise, faded to the disabled token when the tool does not work yet.
+fn tool_ink(cell: &ToolCell, p: Palette) -> crate::tokens::Color {
     let fg = if cell.active { p.on_accent } else { p.text_dim };
-    let fg = if cell.available {
+    if cell.available {
         fg
     } else {
         crate::control::fade(fg, crate::tokens::opacity::DISABLED)
-    };
+    }
+}
+
+fn tool_cell_impl(key: &str, cell: &ToolCell, caret: Option<El>, p: Palette) -> El {
+    let fg = tool_ink(cell, p);
     let mut t = row()
         .key(key)
         .center_y()
         .gap(1.0)
         .h(32.0)
         .pl(space::S4)
-        .pr(if cell.caret { space::S2 } else { space::S4 })
+        .pr(if caret.is_some() {
+            space::S2
+        } else {
+            space::S4
+        })
         .radius(radius::CARD)
         .fill(if cell.active { c(p.accent) } else { clear() })
         .child(rune::icon(cell.icon, 18.0).color(c(fg)));
-    if cell.caret {
-        t = t.child(rune::icon(&crate::icon::CHEVRON, 8.0).color(c(crate::control::fade(fg, 0.6))));
+    if let Some(caret) = caret {
+        t = t.child(caret);
     }
     t
 }

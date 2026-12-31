@@ -559,6 +559,24 @@ pub static LOWERCASE: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="4.5" cy="10.5" r="2.25"/>    <line x1="6.75" y1="8.25" x2="6.75" y2="12.75"/>    <line x1="9.25" y1="3.25" x2="9.25" y2="12.75"/>    <circle cx="11.5" cy="10.5" r="2.25"/>  </g></svg>"##,
 );
 
+/// `symbols/line-segment`: the Line entry in the shape tool's menu (0045).
+pub static LINE: Icon = Icon::svg(
+    "line-segment",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="3.75" cy="12.25" r="1.75"/>    <circle cx="12.25" cy="3.75" r="1.75"/>    <line x1="5" y1="11" x2="11" y2="5"/>  </g></svg>"##,
+);
+
+/// `editor/list-bullet`: the bulleted choice of D-18's List control (0045).
+pub static LIST_BULLET: Icon = Icon::svg(
+    "list-bullet",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="2.75" cy="3.25" r="0.66" fill="currentColor" stroke="none"/>    <circle cx="2.75" cy="9.625" r="0.66" fill="currentColor" stroke="none"/>    <line x1="5.5" y1="3.25" x2="13.75" y2="3.25"/>    <line x1="5.5" y1="6.375" x2="11" y2="6.375"/>    <line x1="5.5" y1="9.625" x2="13.75" y2="9.625"/>    <line x1="5.5" y1="12.75" x2="10" y2="12.75"/>  </g></svg>"##,
+);
+
+/// `editor/list-ordered`: the numbered choice of D-18's List control (0045).
+pub static LIST_ORDERED: Icon = Icon::svg(
+    "list-ordered",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <line x1="2.25" y1="3.25" x2="3.75" y2="3.25"/>    <line x1="2.25" y1="6.375" x2="3.75" y2="6.375"/>    <line x1="2.25" y1="9.625" x2="3.75" y2="9.625"/>    <line x1="2.25" y1="12.75" x2="3.75" y2="12.75"/>    <line x1="6.75" y1="3.25" x2="13.75" y2="3.25"/>    <line x1="6.75" y1="6.375" x2="13.75" y2="6.375"/>    <line x1="6.75" y1="9.625" x2="13.75" y2="9.625"/>    <line x1="6.75" y1="12.75" x2="13.75" y2="12.75"/>  </g></svg>"##,
+);
+
 /// `editor/title-case`: the capitalize transform cell (0044 §10).
 pub static TITLE_CASE: Icon = Icon::svg(
     "title-case",
@@ -656,6 +674,9 @@ pub static ALL: &[&Icon] = &[
     &SWITCH,
     &LOGOUT,
     &LEARN,
+    &LINE,
+    &LIST_BULLET,
+    &LIST_ORDERED,
 ];
 
 #[cfg(test)]

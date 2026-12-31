@@ -482,6 +482,9 @@ pub(crate) fn tool(k: &KeyEvent) -> Option<crate::tools::Tool> {
         "v" => crate::tools::Tool::Select,
         "h" => crate::tools::Tool::Hand,
         "f" => crate::tools::Tool::Frame,
+        // Figma's rectangle letter arms the Shape tool with whichever
+        // primitive the caret menu last picked (0045).
+        "r" => crate::tools::Tool::Shape,
         "t" => crate::tools::Tool::Text,
         "c" => crate::tools::Tool::Comment,
         _ => return None,
