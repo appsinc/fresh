@@ -24,6 +24,7 @@ pub(super) fn image_rows(
     node: crdt::NodeId,
     active: doc::Active,
     open: bool,
+    alt: Option<&rune::TextEdit>,
 ) -> Vec<El> {
     let theme = crate::document::theme(editor);
     let library = client::component::library(editor);
@@ -31,7 +32,7 @@ pub(super) fn image_rows(
         return Vec::new();
     };
     let (_, word) = fit_choice(&fill);
-    vec![
+    let mut rows = vec![
         row()
             .key("img-row")
             .w_full()
@@ -64,7 +65,31 @@ pub(super) fn image_rows(
                 st.edits += 1;
             }),
         image_editor(p, &fill, open),
-    ]
+    ];
+    // The accessibility row the roadmap names (0045): `prop:alt`, the same
+    // property `place_image` writes. One live input, bound to the state's
+    // own field; the sync in `images.rs` moves it into the document.
+    if let Some(edit) = alt {
+        rows.push(
+            row()
+                .key("img-alt-row")
+                .w_full()
+                .center_y()
+                .gap(space::S3)
+                .child(
+                    text("Alt text")
+                        .font(ui::control::label_style())
+                        .color(c(p.text_faint)),
+                )
+                .child(ui::control::field_shell(
+                    "img-alt",
+                    p,
+                    ui::control::input(edit, "Describe the image", p)
+                        .on_edit(|st: &mut crate::State| &mut st.alt_field),
+                )),
+        );
+    }
+    rows
 }
 
 /// The well's id and the word the row prints, from the resolved fill.

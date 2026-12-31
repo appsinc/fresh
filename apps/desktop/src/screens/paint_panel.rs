@@ -93,6 +93,7 @@ pub(super) fn fill_group(
     active: doc::Active,
     gradient_open: bool,
     image_open: bool,
+    alt: Option<&rune::TextEdit>,
 ) -> El {
     let library = client::component::library(editor);
     let theme = crate::document::theme(editor);
@@ -162,7 +163,7 @@ pub(super) fn fill_group(
         .into_iter()
         .chain(gradient_rows(p, editor, node, active, gradient_open))
         .chain(super::image_panel::image_rows(
-            p, editor, node, active, image_open,
+            p, editor, node, active, image_open, alt,
         ))
         .collect(),
     )

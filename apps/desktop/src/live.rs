@@ -316,6 +316,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             effect_open: s.effect_open,
             gradient_open: s.gradient_open,
             image_open: s.image_open,
+            alt: Some(&s.alt_field),
             comments_panel: s
                 .comments_open
                 .then(|| crate::screens::comments::sidebar(s, p)),

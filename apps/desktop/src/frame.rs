@@ -85,6 +85,9 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // keystroke happened, which is what makes it visible to the agent mount
     // and a peer in the same breath.
     let mut synced = s.sync_text_edit();
+    // The Alt text field (0045), the same bargain: reload on a new
+    // selection, write the moment the field moves.
+    synced |= s.sync_alt_edit();
     // The overlay can only be placed once the canvas has been measured,
     // which happens after the first view build: flip once so the frame
     // that learns the rect also draws the editor there.

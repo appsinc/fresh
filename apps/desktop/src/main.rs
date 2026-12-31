@@ -196,6 +196,11 @@ struct State {
     /// 0045: whether the image fill's editor is open under its entry,
     /// `gradient_open`'s shape exactly.
     image_open: bool,
+    /// 0045: the node whose `prop:alt` the Alt text field holds, and the
+    /// field itself. The field is the truth while it is mounted; the sync
+    /// writes it into the document every frame it moves, like D-18's text.
+    alt_node: Option<crdt::NodeId>,
+    alt_field: rune::TextEdit,
     /// D-18: whether the Typography section's "Case, decoration, OpenType"
     /// drill-in is open.
     type_details: bool,
@@ -634,6 +639,8 @@ impl Default for State {
             effect_open: None,
             gradient_open: false,
             image_open: false,
+            alt_node: None,
+            alt_field: rune::TextEdit::default(),
             type_details: false,
             text_editing: None,
             text_field: rune::TextEdit::default(),

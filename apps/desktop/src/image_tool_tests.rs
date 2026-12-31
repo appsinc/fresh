@@ -280,6 +280,75 @@ fn remove_takes_the_family_everywhere() {
     );
 }
 
+/// The Alt text field writes `prop:alt`, the key `place_image` writes, so
+/// a hand-typed description and an agent's are one property.
+#[test]
+fn the_alt_field_writes_the_alt_prop() {
+    let mut s = image_fixture("alt-write");
+    let node = s.doc.editor.selection().key().expect("the image");
+    // Frame one reloads the field for the new selection; frame two would
+    // carry a keystroke.
+    assert!(!s.sync_alt_edit());
+    assert_eq!(s.alt_field.text, "", "nothing stored yet");
+
+    s.alt_field.text = "A red square on white".to_owned();
+    assert!(s.sync_alt_edit());
+    assert_eq!(
+        s.doc.editor.document().get(node, crate::images::ALT_KEY),
+        Some("A red square on white"),
+    );
+    // Settled: the next frame writes nothing.
+    assert!(!s.sync_alt_edit());
+
+    // The key is inside the subset's prop namespace, byte for byte.
+    assert!(crate::images::ALT_KEY.starts_with(doc::jsx::node::key::PROP));
+}
+
+/// Changing selection reloads the field from the node it lands on, and a
+/// stale field never writes across the change.
+#[test]
+fn the_alt_field_follows_the_selection() {
+    let mut s = image_fixture("alt-follow");
+    let image = s.doc.editor.selection().key().expect("the image");
+    assert!(!s.sync_alt_edit());
+    s.alt_field.text = "The product shot".to_owned();
+    assert!(s.sync_alt_edit());
+
+    // Another node: the reload frame must not write the old text into it.
+    s.insert_frame(100.0, 100.0);
+    let frame = s.doc.editor.selection().key().expect("the frame");
+    assert_ne!(frame, image);
+    assert!(!s.sync_alt_edit());
+    assert_eq!(s.alt_field.text, "", "reloaded for the frame");
+    assert_eq!(
+        s.doc.editor.document().get(frame, crate::images::ALT_KEY),
+        None
+    );
+
+    // Back to the image: the stored description comes back with it.
+    s.doc.editor.selection_mut().select(image);
+    assert!(!s.sync_alt_edit());
+    assert_eq!(s.alt_field.text, "The product shot");
+}
+
+/// The field mounts for an image node, exactly once, and not for a frame:
+/// one live input per model, the rename rule.
+#[test]
+fn the_alt_field_mounts_once_and_only_on_images() {
+    fn count(e: &rune::El, key: &str) -> usize {
+        usize::from(e.key.as_deref() == Some(key))
+            + e.children.iter().map(|c| count(c, key)).sum::<usize>()
+    }
+    let mut s = image_fixture("alt-mounts");
+    s.live = true;
+    let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+    assert_eq!(count(&view, "img-alt"), 1, "one field on an image");
+
+    s.insert_frame(80.0, 80.0);
+    let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+    assert_eq!(count(&view, "img-alt"), 0, "no field on a frame");
+}
+
 /// The live view mounts the image entry exactly once, the editor only
 /// while open, and the grid only while the fit is Crop.
 #[test]

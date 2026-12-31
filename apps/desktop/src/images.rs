@@ -175,7 +175,53 @@ impl State {
             }
         });
     }
+
+    /// Keep the Alt text field and the document agreeing, every frame.
+    ///
+    /// The same two-way shape as the in-place text editor: a new selection
+    /// reloads the field from the node, and a field that moved writes the
+    /// node, so the op exists the moment the keystroke does and an agent or
+    /// a peer sees it in the same breath (D-020).
+    pub(crate) fn sync_alt_edit(&mut self) -> bool {
+        let selected = self.doc.editor.selection().key();
+        if selected != self.alt_node {
+            self.alt_node = selected;
+            let seed = selected
+                .and_then(|node| self.doc.editor.document().get(node, ALT_KEY))
+                .unwrap_or_default()
+                .to_owned();
+            self.alt_field = rune::TextEdit::new(seed);
+            return false;
+        }
+        let Some(node) = self.alt_node else {
+            return false;
+        };
+        let current = self
+            .doc
+            .editor
+            .document()
+            .get(node, ALT_KEY)
+            .unwrap_or_default();
+        if current == self.alt_field.text {
+            return false;
+        }
+        let command = client::Command::Set {
+            node,
+            key: ALT_KEY.to_string(),
+            value: self.alt_field.text.clone(),
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+        true
+    }
 }
+
+/// The node property the Alt text field edits: the same key `place_image`
+/// writes over MCP, so a hand-typed description and an agent's are one
+/// property (D-020). The prefix is the subset's own prop namespace.
+pub(crate) const ALT_KEY: &str = "prop:alt";
 
 #[cfg(test)]
 #[path = "image_tool_tests.rs"]
