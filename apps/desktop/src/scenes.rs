@@ -660,6 +660,8 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "home-menu-project" => scene_menu_project,
     "home-menu-bg" => scene_menu_background,
     "home-menu-archived" => scene_menu_archived,
+    // Appended, never inserted: see the note at the head of this block.
+    "live-image" => crate::live_scenes::scene_image,
 ];
 
 /// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
@@ -669,4 +671,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 126;
+pub(crate) const EXTRA_SCENES: usize = 128;

@@ -69,6 +69,8 @@ pub(super) fn live_inspector_renaming(
         false,
         None,
         false,
+        false,
+        None,
     )
 }
 
@@ -96,6 +98,8 @@ pub(super) fn live_inspector_full(
     stroke_unlinked: bool,
     effect_open: Option<crate::effects::Effect>,
     gradient_open: bool,
+    image_open: bool,
+    alt: Option<&rune::TextEdit>,
 ) -> El {
     let Some(node) = editor.selection().key() else {
         return page_inspector(p, editor, active, zoom, presence);
@@ -188,7 +192,7 @@ pub(super) fn live_inspector_full(
             ),
             p,
         ),
-        super::paint_panel::fill_group(p, editor, node, active, gradient_open),
+        super::paint_panel::fill_group(p, editor, node, active, gradient_open, image_open, alt),
         inspector_rule("r-fill", p),
         // **Ours, not D-16's.** The artboard puts Stroke, Effects and Export
         // here; none of the three is in the document format yet, and three
@@ -300,7 +304,7 @@ fn page_inspector(
         sections.push(inspector_rule("r-page", p));
         sections.push(prop_header("page-h", "Page", None, p));
         sections.push(super::paint_panel::fill_group(
-            p, editor, page, active, false,
+            p, editor, page, active, false, false, None,
         ));
     }
     inspector(p, sections)

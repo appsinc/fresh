@@ -193,6 +193,14 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
     }
 
     if let Some(handled) = chords(s, k) {
+        // `chords` has no `Tx` (that is what keeps it testable), so a paste
+        // it resolved is carried out here, where the clipboard can be read:
+        // an OS-clipboard image places as an image fill, anything else is
+        // the layer clipboard (0045).
+        if s.paste_wanted {
+            s.paste_wanted = false;
+            s.paste_via(tx);
+        }
         return handled;
     }
 
@@ -401,7 +409,15 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
             return Some(true);
         }
         if let Some(edit) = keys::editing(k) {
-            run_edit(s, edit);
+            // Paste alone needs the `Tx` (an OS-clipboard image places as an
+            // image fill, 0045), and this function deliberately has none so
+            // it stays testable. The ask is parked on the state; `on_key`
+            // settles it in the same keystroke.
+            if edit == keys::Edit::Paste {
+                s.paste_wanted = true;
+            } else {
+                run_edit(s, edit);
+            }
             return Some(true);
         }
         // A bare letter picks a tool. After the chords, so `⌘V` is paste and

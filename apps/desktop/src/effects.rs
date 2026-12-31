@@ -316,6 +316,84 @@ impl State {
         self.rewrite_selection(&[utility.as_str()]);
     }
 
+    /// The image Fit well (0045): one of D-31's four words onto the class
+    /// vocabulary. Fill is `object-cover`, Fit is `object-contain`, Crop is
+    /// `object-none` with the 9-position grid, Tile is `bg-repeat` over the
+    /// natural size.
+    ///
+    /// Every choice but Crop also clears the crop position: leaving Crop
+    /// discards the region it chose, the way Figma's own switch does. The
+    /// strip list carries the `bg-cover`/`bg-contain` spellings too, so a
+    /// fill `place_image` wrote switches cleanly.
+    pub(crate) fn choose_image_fit(&mut self, choice: &str) {
+        /// Every fit serialisation, the repeat switch, and the position.
+        const ALL: &[&str] = &[
+            "object-",
+            "bg-cover",
+            "bg-contain",
+            "bg-center",
+            "bg-repeat",
+            "bg-no-repeat",
+        ];
+        /// The same, minus the position grid's family.
+        const FIT: &[&str] = &[
+            "object-contain",
+            "object-cover",
+            "object-fill",
+            "object-none",
+            "object-scale-down",
+            "bg-cover",
+            "bg-contain",
+            "bg-repeat",
+            "bg-no-repeat",
+        ];
+        match choice {
+            "fill" => self.restrip_then(ALL, &["object-cover"]),
+            "fit" => self.restrip_then(ALL, &["object-contain"]),
+            "crop" => self.restrip_then(FIT, &["object-none"]),
+            // Natural-size copies: a tile scaled to cover would be one copy.
+            "tile" => self.restrip_then(ALL, &["object-none", "bg-repeat"]),
+            _ => {}
+        }
+    }
+
+    /// One press on the Crop grid: the v4 position spelling
+    /// (`object-top-left`, vertical first). The stem is one conflict group,
+    /// so the write replaces whichever position stood.
+    pub(crate) fn set_image_position(&mut self, keyword: &str) {
+        const POSITIONS: [&str; 9] = [
+            "top-left",
+            "top",
+            "top-right",
+            "left",
+            "center",
+            "right",
+            "bottom-left",
+            "bottom",
+            "bottom-right",
+        ];
+        if !POSITIONS.contains(&keyword) {
+            return;
+        }
+        let utility = format!("object-{keyword}");
+        self.rewrite_selection(&[utility.as_str()]);
+    }
+
+    /// The image row's minus: the url, every fit spelling, the position and
+    /// the repeat switch go, in every variant, like every remove.
+    pub(crate) fn remove_image(&mut self) {
+        self.strip_selection_everywhere(&[
+            "bg-[url(",
+            "object-",
+            "bg-cover",
+            "bg-contain",
+            "bg-center",
+            "bg-repeat",
+            "bg-no-repeat",
+        ]);
+        self.image_open = false;
+    }
+
     /// Strip families in every variant, then merge utilities in: the kind
     /// and angle writes replace across the whole shape family, which the
     /// single-group merge cannot do alone.

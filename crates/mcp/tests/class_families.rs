@@ -87,6 +87,12 @@ const FAMILIES: &[&str] = &[
     "list-disc list-outside",
     "bg-[url(assets/0123456789abcdef0123456789abcdef.png)] bg-cover",
     "bg-[url(assets/3fa9c1d2e4b5a6978123456789abcdef.webp)] bg-contain bg-center",
+    // The image Fit well and Crop grid (0045): the object-fit keywords, the
+    // v4 position spellings, and the repeat switch, one agent write each.
+    "bg-[url(assets/0123456789abcdef0123456789abcdef.png)] object-cover",
+    "bg-[url(assets/0123456789abcdef0123456789abcdef.png)] object-contain",
+    "bg-[url(assets/0123456789abcdef0123456789abcdef.png)] object-none object-top-left",
+    "bg-[url(assets/0123456789abcdef0123456789abcdef.png)] object-none bg-repeat",
 ];
 
 #[test]

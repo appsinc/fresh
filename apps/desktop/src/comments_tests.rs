@@ -149,7 +149,7 @@ fn c_arms_the_comment_tool_and_a_press_composes() {
     // A press somewhere over the canvas: the composer opens even when the
     // hit test finds nothing, as a file-level comment.
     s.pointer = Some((200.0, 200.0));
-    s.press_canvas();
+    s.press_canvas(&mut rune::Tx::default());
     assert!(s.composing.is_some(), "the composer is up");
     assert!(s.comments_open, "and the sidebar came with it");
 }

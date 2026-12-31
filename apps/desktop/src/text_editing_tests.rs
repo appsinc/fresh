@@ -106,7 +106,7 @@ fn a_click_away_commits_the_edit() {
     s.text_field.text = "Committed".to_owned();
 
     s.pointer = Some((5.0, 5.0));
-    s.press_canvas();
+    s.press_canvas(&mut rune::Tx::default());
     assert_eq!(s.text_editing, None, "the press closed the editor");
     assert_eq!(
         s.doc.editor.document().get(node, doc::jsx::node::key::TEXT),
@@ -144,7 +144,7 @@ fn the_text_tool_types_immediately() {
     s.view.pan = [0.0, 0.0];
     s.choose_tool(crate::tools::Tool::Text);
     s.pointer = Some((100.0, 100.0));
-    s.press_canvas();
+    s.press_canvas(&mut rune::Tx::default());
 
     let node = s.doc.editor.selection().key().expect("the new text node");
     assert_eq!(s.text_editing, Some(node), "the editor opened on creation");

@@ -1,18 +1,24 @@
 //! The canvas tools: which one is in force, and what each one does.
 //!
-//! **Six of the nine work, and the other three say so.** D-16 draws nine, and
+//! **Seven of the nine work, and the other two say so.** D-16 draws nine, and
 //! the toolbar draws all nine, because leaving some out would make the product
 //! disagree with its own design. What it does not do is let you press one that
-//! does nothing: the three that have no behaviour yet are dimmed with
+//! does nothing: the two that have no behaviour yet are dimmed with
 //! `--opacity-disabled` and refuse the press, which is the difference between
 //! a control that is not ready and a control that is broken.
 //!
 //! Each becomes available when its own todo lands. The pen needs a path
-//! primitive, image needs an asset pipeline, and component needs the library
-//! picker (D-26).
+//! primitive, and component needs the library picker (D-26).
 //!
 //! **Shape works now** (0045): rectangle, ellipse and line, picked from the
 //! caret menu and inserted through the same `insert_here` as every tool.
+//!
+//! **Image works now** (0045): arming it and pressing the canvas opens the
+//! native file dialog, and the chosen bytes go through [`crate::assets`] into
+//! the same `bg-[url(assets/<name>)]` fill an agent's `place_image` writes.
+//! The seed is dynamic (the class carries the asset's own name and size), so
+//! it inserts through [`crate::State::insert_image_bytes`] rather than
+//! through a `seed` literal.
 //!
 //! **Text works now.** It was held back while the canvas could not draw it:
 //! there was no text measurement and `canvas::Node` carried rect, radius, fill
@@ -142,7 +148,13 @@ impl Tool {
     pub(crate) const fn available(self) -> bool {
         matches!(
             self,
-            Self::Select | Self::Hand | Self::Frame | Self::Shape | Self::Text | Self::Comment
+            Self::Select
+                | Self::Hand
+                | Self::Frame
+                | Self::Shape
+                | Self::Text
+                | Self::Image
+                | Self::Comment
         )
     }
 
@@ -217,6 +229,7 @@ impl Tool {
             Self::Frame => Some("F"),
             Self::Shape => Some("R"),
             Self::Text => Some("T"),
+            Self::Image => Some("I"),
             Self::Comment => Some("C"),
             _ => None,
         }

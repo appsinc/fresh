@@ -198,6 +198,7 @@ fn status<'a>(
     p: Palette,
     size: &'a str,
     breakpoint: usize,
+    uploads: Option<&'a str>,
 ) -> ui::chrome::Status<'a> {
     let (tone, sync) = match s.doc.status_label() {
         "synced" => (p.accept, "Synced"),
@@ -208,15 +209,18 @@ fn status<'a>(
     ui::chrome::Status {
         tone,
         sync,
-        // **The trouble line wins**, then the last export, then the save
-        // age. A landing that failed leaves the person on a local document
-        // with no account behind it, and a strip that said only "Saved"
-        // would be a screen quietly pretending everything worked. The export
-        // line is here because a file written with no acknowledgement reads
-        // as a button that did nothing.
+        // **The trouble line wins**, then the uploads still owed, then the
+        // last export, then the save age. A landing that failed leaves the
+        // person on a local document with no account behind it, and a strip
+        // that said only "Saved" would be a screen quietly pretending
+        // everything worked. The uploads line (0045) is the same honesty
+        // about bytes: an image placed offline is cached and visible, and
+        // its pixels are not on the server yet, so "Saved" alone would
+        // overstate what a colleague can see.
         saved: s
             .trouble
             .as_deref()
+            .or(uploads)
             .or(s.export_status.as_deref())
             .unwrap_or_else(|| saved_label(s)),
         breakpoint,
@@ -259,6 +263,14 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
         |(w, h)| format!("{} \u{00D7} {}", w.round() as i64, h.round() as i64),
     );
     let breakpoint = selected.map_or(2, |(w, _)| crate::document_scene::breakpoint_of(w));
+    // What the store still owes the server (0045). Read fresh each build:
+    // the drain runs in the frame loop and the strip must not lag it.
+    let owed = s.assets.owed();
+    let uploads = match owed {
+        0 => None,
+        1 => Some("1 upload pending".to_owned()),
+        n => Some(format!("{n} uploads pending")),
+    };
     col()
         // Keyed as a canvas root so `canvas_host` can find its presented width
         // and derive the point-to-pixel scale. Get this wrong and the canvas
@@ -277,7 +289,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             // frame at its own breakpoint (D-35).
             active: s.selection_active(),
             file: s.file.as_ref().map_or("Untitled", |f| f.name.as_str()),
-            status: &status(s, p, &size, breakpoint),
+            status: &status(s, p, &size, breakpoint, uploads.as_deref()),
             dock: crate::tools::dock(s.tool, s.shape, p),
             rail: s.rail_open,
             zoom: s.view.zoom,
@@ -315,6 +327,8 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             stroke_unlinked: s.stroke_unlinked,
             effect_open: s.effect_open,
             gradient_open: s.gradient_open,
+            image_open: s.image_open,
+            alt: Some(&s.alt_field),
             comments_panel: s
                 .comments_open
                 .then(|| crate::screens::comments::sidebar(s, p)),

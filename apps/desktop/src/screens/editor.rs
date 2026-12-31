@@ -433,7 +433,7 @@ pub(super) fn live_canvas(p: Palette, dock: El, states: Option<El>, empty: bool)
                     st.announce_pointer(e.x, e.y);
                     tx.live_only();
                 })
-                .on_press(|st: &mut crate::State| st.press_canvas())
+                .on_press(|st: &mut crate::State, tx: &mut rune::Tx| st.press_canvas(tx))
                 // D-18: the second click of a double on a text node opens
                 // the in-place editor; anywhere else it stays two clicks.
                 .on_double_press(|st: &mut crate::State| st.edit_text_under_pointer())
@@ -582,6 +582,10 @@ pub(crate) struct Live<'a> {
     pub effect_open: Option<crate::effects::Effect>,
     /// D-31: whether the gradient editor is open.
     pub gradient_open: bool,
+    /// 0045: whether the image fill's editor is open.
+    pub image_open: bool,
+    /// 0045: the Alt text field, mounted when the selection is an image.
+    pub alt: Option<&'a rune::TextEdit>,
     /// D-50: the comments sidebar, which takes the inspector's slot while
     /// it is up. Prebuilt by the caller for the reason Typography is.
     pub comments_panel: Option<El>,
@@ -632,6 +636,8 @@ pub(crate) fn live(v: Live<'_>) -> El {
         stroke_unlinked,
         effect_open,
         gradient_open,
+        image_open,
+        alt,
         presence,
     } = v;
     col()
@@ -720,6 +726,8 @@ pub(crate) fn live(v: Live<'_>) -> El {
                         stroke_unlinked,
                         effect_open,
                         gradient_open,
+                        image_open,
+                        alt,
                     ),
                 }),
         )

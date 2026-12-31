@@ -486,6 +486,9 @@ pub(crate) fn tool(k: &KeyEvent) -> Option<crate::tools::Tool> {
         // primitive the caret menu last picked (0045).
         "r" => crate::tools::Tool::Shape,
         "t" => crate::tools::Tool::Text,
+        // Bare `i` only: `⇧I` is quick insert (D-55) and is resolved before
+        // the tool letters in `on_key`.
+        "i" => crate::tools::Tool::Image,
         "c" => crate::tools::Tool::Comment,
         _ => return None,
     })
