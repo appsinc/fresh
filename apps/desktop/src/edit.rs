@@ -188,6 +188,21 @@ impl State {
             return;
         };
         let theme = crate::document::theme(&self.doc.editor);
+        if field == crate::inspector::Field::Rotation {
+            // One degree per press: the finest honest step for an angle, and
+            // the drag's 15-degree snap stays a Shift affair.
+            let current = crate::rotate::own_degrees(
+                &self.doc.editor,
+                node,
+                self.active(),
+                &client::component::library(&self.doc.editor),
+                &theme,
+            );
+            let step = if forward { 1.0 } else { -1.0 };
+            self.apply_rotation(node, current + step);
+            self.focus_layout(field);
+            return;
+        }
         let Some(change) = field.step(&self.doc.editor, node, forward, &theme) else {
             return;
         };

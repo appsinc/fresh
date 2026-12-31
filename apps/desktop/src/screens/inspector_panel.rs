@@ -476,7 +476,7 @@ fn position_group(
     offset: usize,
     entry: Option<&str>,
 ) -> El {
-    use ui::control::{Lead, NumField, icon_cell, num_field};
+    use ui::control::{Lead, NumField, icon_cell};
     let info = crate::position::info(editor, node);
     let focused_now = |index: usize| index + offset == field;
     let shown = |index: usize, value: &str| match (entry, focused_now(index)) {
@@ -485,6 +485,15 @@ fn position_group(
     };
     let x = shown(8, &info.x);
     let y = shown(9, &info.y);
+    let theme = crate::document::theme(editor);
+    let degrees = crate::rotate::own_degrees(
+        editor,
+        node,
+        doc::Active::light(),
+        &client::component::library(editor),
+        &theme,
+    );
+    let rotation = shown(14, &format!("{degrees}\u{00B0}"));
     ui::chrome::prop_group(
         "pos",
         vec![
@@ -523,15 +532,17 @@ fn position_group(
                 .w_full()
                 .center_y()
                 .gap(space::S3)
-                .child(ui::chrome::unbuilt(num_field(
+                .child(stepper(
                     "f-rot",
                     &NumField {
                         lead: Lead::Glyph(&ui::icon::ANGLE),
-                        value: "0\u{00B0}",
+                        value: &rotation,
+                        focused: focused_now(14),
                         ..NumField::default()
                     },
+                    Field::Rotation,
                     p,
-                )))
+                ))
                 .child(ui::chrome::unbuilt(
                     row()
                         .key("flips")

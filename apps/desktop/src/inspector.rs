@@ -86,6 +86,9 @@ pub(crate) enum Field {
     PadRight,
     PadBottom,
     PadLeft,
+    /// The angle in the Position block. Not a `Change`: rotation has its
+    /// own write path (`rotate.rs`), and `step_layout` routes it there.
+    Rotation,
 }
 
 impl Field {
@@ -104,6 +107,7 @@ impl Field {
         Self::PadRight,
         Self::PadBottom,
         Self::PadLeft,
+        Self::Rotation,
     ];
 
     /// How far one press of `[` or `]` moves a length, in pixels.
@@ -139,6 +143,11 @@ impl Field {
         use client::layout::Change;
         use doc::layout::{Align, Axis, Dim};
 
+        // Rotation is not a layout change; `step_layout` writes it through
+        // `apply_rotation` before ever asking here.
+        if self == Self::Rotation {
+            return None;
+        }
         // X and Y nudge an absolute node's insets; a flow child's position
         // belongs to its parent and the keys answer nothing.
         if matches!(self, Self::X | Self::Y) {
@@ -215,7 +224,7 @@ impl Field {
             Self::Width => Change::Size(Dim::Width, size_step(layout.width, forward)),
             Self::Height => Change::Size(Dim::Height, size_step(layout.height, forward)),
             // Answered above, before the flex guard.
-            Self::Opacity | Self::Radius | Self::X | Self::Y => return None,
+            Self::Opacity | Self::Radius | Self::X | Self::Y | Self::Rotation => return None,
         })
     }
 }
@@ -271,6 +280,9 @@ impl Field {
 
         // Insets may be negative: a pinned badge hangs past its parent's
         // corner on purpose. Everything after this clamps at zero.
+        if self == Self::Rotation {
+            return None;
+        }
         if matches!(self, Self::X | Self::Y) {
             if !crate::position::info(editor, node).editable {
                 return None;
@@ -308,7 +320,13 @@ impl Field {
             }
             Self::Width => Change::Size(Dim::Width, Sizing::Fixed(value)),
             Self::Height => Change::Size(Dim::Height, Sizing::Fixed(value)),
-            Self::Direction | Self::Align | Self::Opacity | Self::Radius | Self::X | Self::Y => {
+            Self::Direction
+            | Self::Align
+            | Self::Opacity
+            | Self::Radius
+            | Self::X
+            | Self::Y
+            | Self::Rotation => {
                 return None;
             }
         })

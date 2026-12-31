@@ -328,3 +328,53 @@ fn the_padding_diamond_unlinks_and_relinks() {
         "the top value is the one that wins: {class}",
     );
 }
+
+/// The rotation field steps and takes typed degrees through the drag's own
+/// write path, so the field and the gesture cannot serialise differently.
+#[test]
+fn the_rotation_field_writes_the_rotate_class() {
+    use crate::inspector::Field;
+    use rune::Key;
+
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    let class_of = |s: &crate::State| {
+        s.doc
+            .editor
+            .document()
+            .get(frame, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    s.step_layout(Field::Rotation, true);
+    assert!(
+        class_of(&s).contains("rotate-1"),
+        "one press is one degree, as the scale class: {}",
+        class_of(&s),
+    );
+
+    // Walk focus to the rotation field, then type 45: the scale name wins.
+    s.field = 0;
+    for _ in 0..crate::inspector::focus_rows(&s.doc.editor).len() {
+        if matches!(
+            crate::inspector::focus_rows(&s.doc.editor).get(s.field),
+            Some(crate::inspector::Focus::Layout(Field::Rotation))
+        ) {
+            break;
+        }
+        crate::navigate(&mut s, &Key::Tab);
+    }
+    for ch in ["4", "5"] {
+        crate::navigate(&mut s, &Key::Text(ch.into()));
+    }
+    crate::navigate(&mut s, &Key::Enter);
+    let class = class_of(&s);
+    assert!(
+        class.contains("rotate-45") && !class.contains("rotate-1 "),
+        "typed degrees land as the scale class: {class}",
+    );
+}

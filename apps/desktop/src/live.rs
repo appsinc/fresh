@@ -181,6 +181,13 @@ fn commit_field_entry(s: &mut State) {
         return;
     };
     let theme = crate::document::theme(&s.doc.editor);
+    if field == crate::inspector::Field::Rotation {
+        // Typed degrees take the drag's write path, so "45" lands as
+        // rotate-45 and "0" removes the class, exactly as a gesture would.
+        s.apply_rotation(node, value);
+        s.edits += 1;
+        return;
+    }
     let Some(change) = field.set_to(&s.doc.editor, node, value, &theme) else {
         return;
     };
