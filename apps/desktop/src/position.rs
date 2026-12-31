@@ -51,6 +51,24 @@ fn offset_in_parent(editor: &client::Editor, node: crdt::NodeId) -> Option<(f32,
     Some((own.x - parent_rect.x, own.y - parent_rect.y))
 }
 
+/// The size the layout gave a node, for the size menu's freeze actions:
+/// "Fixed" and "Add min width" both start from what is on the canvas now.
+pub(crate) fn solved_size(editor: &client::Editor, node: crdt::NodeId) -> Option<(f32, f32)> {
+    let theme = crate::document::theme(editor);
+    let library = client::component::library(editor);
+    let page = page_of(editor, node)?;
+    let rects = client::layout::solve_with(
+        editor,
+        page,
+        client::layout::Space::Fixed(crate::document::PAGE.0, crate::document::PAGE.1),
+        doc::Active::light(),
+        &library,
+        &theme,
+    );
+    let own = rects.iter().find(|r| r.node == node)?;
+    Some((own.w, own.h))
+}
+
 /// Read the block. Solves the node's page when the flow position is needed;
 /// the canvas solves the same page every frame, so this is a second read of
 /// a warm path, not a new cost class.

@@ -89,6 +89,11 @@ pub(crate) enum Field {
     /// The angle in the Position block. Not a `Change`: rotation has its
     /// own write path (`rotate.rs`), and `step_layout` routes it there.
     Rotation,
+    /// D-29b's min and max bounds, visible once the size menu sets one.
+    MinW,
+    MaxW,
+    MinH,
+    MaxH,
 }
 
 impl Field {
@@ -108,6 +113,10 @@ impl Field {
         Self::PadBottom,
         Self::PadLeft,
         Self::Rotation,
+        Self::MinW,
+        Self::MaxW,
+        Self::MinH,
+        Self::MaxH,
     ];
 
     /// How far one press of `[` or `]` moves a length, in pixels.
@@ -171,9 +180,25 @@ impl Field {
                         doc::layout::Sizing::Fixed(px) => Some(px),
                         _ => None,
                     },
+                    Self::MinW | Self::MaxW | Self::MinH | Self::MaxH => {
+                        let (dim, max) = self.bound()?;
+                        bound_of(&layout, dim, max)
+                    }
                     _ => None,
                 }
             }
+        }
+    }
+
+    /// Which bound a min/max field writes, `None` for every other field.
+    pub(crate) const fn bound(self) -> Option<(doc::layout::Dim, bool)> {
+        use doc::layout::Dim;
+        match self {
+            Self::MinW => Some((Dim::Width, false)),
+            Self::MaxW => Some((Dim::Width, true)),
+            Self::MinH => Some((Dim::Height, false)),
+            Self::MaxH => Some((Dim::Height, true)),
+            _ => None,
         }
     }
 
@@ -266,6 +291,16 @@ impl Field {
                 let side = self.side().expect("a padding side");
                 Change::PaddingSide(side, nudge(layout.padding[side as usize]))
             }
+            Self::MinW | Self::MaxW | Self::MinH | Self::MaxH => {
+                let (dim, max) = self.bound().expect("a bound");
+                let current = bound_of(&layout, dim, max).unwrap_or(0.0);
+                let next = nudge(current);
+                Change::Limit {
+                    dim,
+                    max,
+                    px: (next > 0.0).then_some(next),
+                }
+            }
             Self::Align => Change::Align(cycle(
                 &[
                     Align::Start,
@@ -282,6 +317,21 @@ impl Field {
             // Answered above, before the flex guard.
             Self::Opacity | Self::Radius | Self::X | Self::Y | Self::Rotation => return None,
         })
+    }
+}
+
+/// The min or max the layout carries for one dimension.
+pub(crate) fn bound_of(
+    layout: &doc::layout::Layout,
+    dim: doc::layout::Dim,
+    max: bool,
+) -> Option<f32> {
+    use doc::layout::Dim;
+    match (dim, max) {
+        (Dim::Width, false) => layout.min_width,
+        (Dim::Width, true) => layout.max_width,
+        (Dim::Height, false) => layout.min_height,
+        (Dim::Height, true) => layout.max_height,
     }
 }
 
@@ -373,6 +423,14 @@ impl Field {
             Self::Padding => Change::Padding(value),
             Self::PadTop | Self::PadRight | Self::PadBottom | Self::PadLeft => {
                 Change::PaddingSide(self.side().expect("a padding side"), value)
+            }
+            Self::MinW | Self::MaxW | Self::MinH | Self::MaxH => {
+                let (dim, max) = self.bound().expect("a bound");
+                Change::Limit {
+                    dim,
+                    max,
+                    px: (value > 0.0).then_some(value),
+                }
             }
             Self::Width => Change::Size(Dim::Width, Sizing::Fixed(value)),
             Self::Height => Change::Size(Dim::Height, Sizing::Fixed(value)),

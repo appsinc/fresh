@@ -410,3 +410,53 @@ fn a_scrub_sets_the_value_measured_from_the_press() {
     let hugless = Field::Direction.read(&s.doc.editor, frame);
     assert!(hugless.is_none(), "closed sets do not scrub");
 }
+
+/// D-29b's size menu picks and the bounds they reveal.
+///
+/// Drives `choose_size` with what each menu item sends and asserts the
+/// class written: Fixed freezes the solved size, a bound starts from it,
+/// editing the bound writes min-w alone, and zero clears it back to the
+/// absence that "Not set" shows.
+#[test]
+fn the_size_menu_freezes_and_bounds_the_dimension() {
+    use crate::inspector::Field;
+    use doc::layout::Dim;
+
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    let child = s.doc.editor.children(frame)[0];
+    s.doc.editor.selection_mut().select(child);
+    let class_of = |s: &crate::State| {
+        s.doc
+            .editor
+            .document()
+            .get(child, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    let (w, _) = crate::position::solved_size(&s.doc.editor, child).expect("a size");
+    s.choose_size(Dim::Width, "fixed");
+    let class = class_of(&s);
+    assert!(
+        class.contains(&format!("w-[{:.0}px]", w.round())) || class.contains("w-full"),
+        "Fixed froze the solved width: {class} (solved {w})",
+    );
+
+    s.choose_size(Dim::Width, "min");
+    let class = class_of(&s);
+    assert!(class.contains("min-w-"), "the bound starts set: {class}");
+
+    s.set_field_to(Field::MinW, 120.0);
+    let class = class_of(&s);
+    assert!(class.contains("min-w-[120px]"), "{class}");
+
+    s.set_field_to(Field::MinW, 0.0);
+    let class = class_of(&s);
+    assert!(
+        !class.contains("min-w-"),
+        "zero clears the bound to absence: {class}",
+    );
+}

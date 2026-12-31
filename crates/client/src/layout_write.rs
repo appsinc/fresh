@@ -91,6 +91,13 @@ pub enum Change {
     /// undo step rather than two.
     Anchor(Align, Justify),
     Size(doc::layout::Dim, Sizing),
+    /// A min or max bound on one dimension. `None` clears it: "Not set" is
+    /// the absence of the class, never a zero.
+    Limit {
+        dim: doc::layout::Dim,
+        max: bool,
+        px: Option<f32>,
+    },
     /// Appearance, through the same pipe: a field edit is a class write
     /// whatever section it lives in.
     Opacity(f32),
@@ -131,6 +138,22 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
                 reshape(editor, node, &[], &["flex-row", wrap.utility()], theme),
             );
         }
+        Change::Limit { dim, max, px } => {
+            let stem = match (dim, max) {
+                (doc::layout::Dim::Width, false) => "min-w",
+                (doc::layout::Dim::Width, true) => "max-w",
+                (doc::layout::Dim::Height, false) => "min-h",
+                (doc::layout::Dim::Height, true) => "max-h",
+            };
+            let family = alloc::format!("{stem}-");
+            return match px {
+                Some(px) => {
+                    let utility = doc::layout::spacing_utility(stem, px, theme);
+                    set(node, rewrite(editor, node, &[utility.as_str()], theme))
+                }
+                None => set(node, reshape(editor, node, &[family.as_str()], &[], theme)),
+            };
+        }
         Change::Anchor(align, justify) => {
             return set(
                 node,
@@ -146,7 +169,7 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
         _ => {}
     }
     let utility = match change {
-        Change::Direction(_) | Change::Wrap(_) | Change::Anchor(..) => {
+        Change::Direction(_) | Change::Wrap(_) | Change::Anchor(..) | Change::Limit { .. } => {
             unreachable!("handled above")
         }
         Change::Gap(px) => doc::layout::spacing_utility("gap", px, theme),

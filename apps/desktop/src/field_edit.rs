@@ -46,6 +46,39 @@ impl State {
         self.focus_layout(field);
     }
 
+    /// One pick from D-29b's size menu: a sizing mode, or a new bound.
+    ///
+    /// "Fixed" and the bounds freeze the dimension the canvas shows right
+    /// now, which is what makes the pick feel like a no-op until you edit
+    /// it: the box does not jump, the number just becomes yours to change.
+    pub(crate) fn choose_size(&mut self, dim: doc::layout::Dim, choice: &str) {
+        use client::layout::Change;
+        use doc::layout::{Dim, Sizing};
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let solved = crate::position::solved_size(&self.doc.editor, node);
+        let axis_px = solved.map(|(w, h)| if dim == Dim::Width { w } else { h });
+        let change = match choice {
+            "fill" => Change::Size(dim, Sizing::Fill),
+            "hug" => Change::Size(dim, Sizing::Hug),
+            "fixed" => {
+                let Some(px) = axis_px else { return };
+                Change::Size(dim, Sizing::Fixed(px.round()))
+            }
+            "min" | "max" => {
+                let Some(px) = axis_px else { return };
+                Change::Limit {
+                    dim,
+                    max: choice == "max",
+                    px: Some(px.round()),
+                }
+            }
+            _ => return,
+        };
+        self.apply_change(change);
+    }
+
     /// Set one field to an exact value: what a typed entry commits and what
     /// a scrub streams. Rotation routes to its own write path so the field
     /// and the gesture cannot serialise differently.

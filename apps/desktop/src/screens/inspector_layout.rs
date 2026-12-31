@@ -120,7 +120,7 @@ pub(crate) fn auto_layout_group(
                 // requested, and the design system's own letter prefix is the
                 // right stand-in in the meantime. Substituting a similar icon
                 // is the thing the icon rule exists to stop.
-                .child(stepper(
+                .child(size_menu_field(
                     "f-w",
                     &NumField {
                         lead: Lead::Letter("W"),
@@ -129,10 +129,10 @@ pub(crate) fn auto_layout_group(
                         focused: focused(4),
                         ..NumField::default()
                     },
-                    Field::Width,
+                    doc::layout::Dim::Width,
                     p,
                 ))
-                .child(stepper(
+                .child(size_menu_field(
                     "f-h",
                     &NumField {
                         lead: Lead::Letter("H"),
@@ -141,9 +141,10 @@ pub(crate) fn auto_layout_group(
                         focused: focused(5),
                         ..NumField::default()
                     },
-                    Field::Height,
+                    doc::layout::Dim::Height,
                     p,
                 )),
+            bounds_block(&layout, field, offset, entry, p),
             {
                 let info = crate::position::info(editor, node);
                 check_row("f-abs", "Absolute position", info.absolute, p)
@@ -156,6 +157,106 @@ pub(crate) fn auto_layout_group(
             },
         ],
     )
+}
+
+/// D-29b's size menu on the W and H fields: the three sizing modes, then
+/// the bounds. A native popup rather than a drawn card, for the same reason
+/// the context menus are: dismissal, keyboard walking and edge flipping all
+/// come from the OS. `[` and `]` still cycle the focused field.
+fn size_menu_field(
+    key: &'static str,
+    field: &ui::control::NumField<'_>,
+    dim: doc::layout::Dim,
+    p: Palette,
+) -> El {
+    use doc::layout::Dim;
+    let current = field.value.to_owned();
+    ui::control::num_field(key, field, p).on_press(
+        move |_st: &mut crate::State, tx: &mut rune::Tx| {
+            let axis_word = if dim == Dim::Width { "width" } else { "height" };
+            let menu = rune::PopupMenu::new()
+                .item(
+                    rune::PopupItem::new("fixed", "Fixed")
+                        .checked(current.chars().next().is_some_and(|c| c.is_ascii_digit())),
+                )
+                .item(rune::PopupItem::new("hug", "Hug").checked(current == "Hug"))
+                .item(rune::PopupItem::new("fill", "Fill").checked(current == "Fill"))
+                .separator()
+                .item(rune::PopupItem::new("min", format!("Add min {axis_word}")))
+                .item(rune::PopupItem::new("max", format!("Add max {axis_word}")));
+            tx.popup_menu(menu, key, move |st: &mut crate::State, picked, _| {
+                if let Some(choice) = picked {
+                    st.choose_size(dim, choice);
+                }
+            });
+        },
+    )
+}
+
+/// D-29b's bounds: four fields under the W/H row, present only once the
+/// size menu set one. "Not set" is the honest empty, and setting a bound
+/// to zero removes it rather than writing a `min-w-0` that means nothing.
+fn bounds_block(
+    layout: &doc::layout::Layout,
+    field: usize,
+    offset: usize,
+    entry: Option<&str>,
+    p: Palette,
+) -> El {
+    use ui::control::{Lead, NumField};
+    let bounds = [
+        ("f-minw", "Min W", Field::MinW, 15, layout.min_width),
+        ("f-maxw", "Max W", Field::MaxW, 16, layout.max_width),
+        ("f-minh", "Min H", Field::MinH, 17, layout.min_height),
+        ("f-maxh", "Max H", Field::MaxH, 18, layout.max_height),
+    ];
+    if bounds.iter().all(|(_, _, _, _, px)| px.is_none()) {
+        return col().key("al-bounds");
+    }
+    let value = |index: usize, px: Option<f32>| {
+        if let (Some(entry), true) = (entry, index + offset == field) {
+            return alloc_entry(entry);
+        }
+        px.map_or_else(
+            || crate::document::EMPTY.to_owned(),
+            |px| format!("{:.0}", px.round()),
+        )
+    };
+    let cell =
+        |key: &'static str, letters: &'static str, which: Field, index: usize, px: Option<f32>| {
+            stepper(
+                key,
+                &NumField {
+                    lead: Lead::Letter(letters),
+                    value: &value(index, px),
+                    focused: index + offset == field,
+                    ..NumField::default()
+                },
+                which,
+                p,
+            )
+        };
+    let [w_min, w_max, h_min, h_max] = bounds;
+    col()
+        .key("al-bounds")
+        .w_full()
+        .gap(space::S3)
+        .child(
+            row()
+                .key("bounds-w")
+                .w_full()
+                .gap(space::S3)
+                .child(cell(w_min.0, w_min.1, w_min.2, w_min.3, w_min.4))
+                .child(cell(w_max.0, w_max.1, w_max.2, w_max.3, w_max.4)),
+        )
+        .child(
+            row()
+                .key("bounds-h")
+                .w_full()
+                .gap(space::S3)
+                .child(cell(h_min.0, h_min.1, h_min.2, h_min.3, h_min.4))
+                .child(cell(h_max.0, h_max.1, h_max.2, h_max.3, h_max.4)),
+        )
 }
 
 /// D-29's PADDING block: the caps header with the link toggle, then one
