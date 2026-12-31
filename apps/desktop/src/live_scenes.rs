@@ -461,3 +461,41 @@ pub(crate) fn scene_share(s: &mut State) {
         show_comments: true,
     });
 }
+
+/// Scene setup: an absolute node selected, with the constraints block up.
+///
+/// Phase A's Position story in one picture: X and Y editable, the pad and
+/// the two anchor menus visible, the Auto layout checkboxes reflecting it.
+pub(crate) fn scene_absolute(s: &mut State) {
+    crate::scenes::scene_live(s);
+    let Some(page) = s.active_page() else { return };
+    let frame = s.doc.editor.children(page)[0];
+    let Some(child) = s.doc.editor.children(frame).last().copied() else {
+        return;
+    };
+    s.doc.editor.selection_mut().select(child);
+    s.toggle_absolute();
+}
+
+/// Scene setup: the padding diamond open with four different sides.
+pub(crate) fn scene_padding(s: &mut State) {
+    crate::scenes::scene_live(s);
+    let Some(page) = s.active_page() else { return };
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    use doc::layout::Side;
+    s.apply_change(client::layout::Change::PaddingSide(Side::Top, 16.0));
+    s.apply_change(client::layout::Change::PaddingSide(Side::Left, 24.0));
+    s.apply_change(client::layout::Change::PaddingSide(Side::Right, 24.0));
+    s.apply_change(client::layout::Change::PaddingSide(Side::Bottom, 16.0));
+}
+
+/// Scene setup: the corner popover open over disagreeing corners.
+pub(crate) fn scene_corners(s: &mut State) {
+    crate::scenes::scene_live(s);
+    let Some(page) = s.active_page() else { return };
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    s.set_field_to(crate::inspector::Field::CornerTL, 8.0);
+    s.set_field_to(crate::inspector::Field::CornerBR, 12.0);
+}
