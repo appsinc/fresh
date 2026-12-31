@@ -116,7 +116,13 @@ fn the_typography_cases_render_and_keep_rendering_the_same_way() {
         let reference =
             chrome::decode_png(&std::fs::read(&path).expect("the reference")).expect("decodes");
         let difference = compare(&ours, &reference, GLYPH_TOLERANCE);
-        if difference.differing > 0 {
+        // A dozen pixels is cross-rasteriser antialiasing: the references
+        // were rendered on Metal and CI rasterises on llvmpipe, which
+        // rounds a handful of glyph-edge pixels past the channel
+        // tolerance (4 on the worst case observed). A real break is three
+        // orders of magnitude louder: the deliberate 2px leading skew
+        // moved 2565 pixels at 1x.
+        if difference.differing > 12 {
             let out = artifact_dir(case.name).join("actual.png");
             std::fs::write(&out, ours.to_png()).expect("writes");
             failures.push(format!(
