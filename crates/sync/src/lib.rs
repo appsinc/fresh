@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+pub mod assets;
 pub mod client;
 pub mod link;
 /// A real transport over a native WebSocket. Native-only: a browser has no
@@ -27,6 +28,7 @@ pub mod transport;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod workspace;
 
+pub use assets::{AssetQueue, Drained, PendingUpload, UploadError};
 pub use client::{LOCAL_ACTOR, Status, SyncClient};
 pub use docwire::{Cursor, Peer, ServerMessage};
 pub use link::{Link, OPTIMISTIC_ACTOR};

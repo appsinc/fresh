@@ -16,6 +16,8 @@
 
 use std::time::Duration;
 
+#[path = "api_assets.rs"]
+mod assets_client;
 #[path = "api_comments.rs"]
 mod comments;
 pub(crate) use comments::CommentRow;

@@ -200,6 +200,28 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= session::landing(s);
     changed |= session::workspace(s);
     changed |= manage::poll(s);
+    // The asset store (0045), both directions. New references in the
+    // document want bytes the cache does not hold: scanned when an edit
+    // landed, never per frame. Then the queue: requeue what the last drain
+    // could not land, start a new one when there is work and a token to do
+    // it with. Offline costs nothing: with no api the store keeps what it
+    // holds and the canvas draws from the cache.
+    if s.live && s.edits != s.assets_scanned {
+        s.assets_scanned = s.edits;
+        if let Some(file) = s.file.as_ref().map(|f| f.id.clone()) {
+            let doc = s.doc.editor.document();
+            let mut names: Vec<String> = Vec::new();
+            for node in doc.nodes() {
+                if let Some(class) = doc.get(node, "class") {
+                    names.extend(doc::assets::names_in(class).iter().map(|n| (*n).to_owned()));
+                }
+            }
+            s.assets.request(&file, names);
+        }
+    }
+    let waker = s.waker.clone();
+    let api = s.api.clone();
+    changed |= s.assets.poll(api.as_ref(), waker);
 
     // **The agent's half of the dashboard** (D-094). Commands it staged are
     // carried out through the same actions the buttons call, so an agent's
