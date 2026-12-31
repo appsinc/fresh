@@ -37,6 +37,10 @@ pub(crate) enum Route {
     McpRead,
     /// An MCP call that changes the document.
     McpWrite,
+    /// Uploading an image into a file's asset store (0045).
+    UploadAsset,
+    /// Serving one back. A read, exactly like opening the document.
+    GetAsset,
     /// Reading a file's comment threads (D-50).
     ListComments,
     /// Writing a comment or a reply (D-49).
@@ -65,6 +69,11 @@ impl Route {
             // especially: publishing somebody else's work would otherwise be
             // an escalation a commenter could reach.
             Self::MoveFile | Self::ShareFile | Self::OpenDocumentWrite => Capability::FileUpdate,
+            // An upload changes what the document can draw, so it is an edit
+            // to the file; serving bytes back is the same read opening the
+            // document is.
+            Self::UploadAsset => Capability::FileUpdate,
+            Self::GetAsset => Capability::FileRead,
             Self::DeleteFile => Capability::FileDelete,
             Self::ListFolders | Self::McpRead => Capability::FileRead,
             Self::McpWrite => Capability::FileUpdate,
@@ -81,7 +90,7 @@ impl Route {
     /// is that adding a variant and forgetting this list is caught, and a
     /// `cfg(test)` list is one more thing to forget.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) const ALL: [Self; 17] = [
+    pub(crate) const ALL: [Self; 19] = [
         Self::ListFiles,
         Self::CreateFile,
         Self::GetFile,
@@ -96,6 +105,8 @@ impl Route {
         Self::OpenDocumentWrite,
         Self::McpRead,
         Self::McpWrite,
+        Self::UploadAsset,
+        Self::GetAsset,
         Self::ListComments,
         Self::CreateComment,
         Self::ResolveComment,
@@ -130,6 +141,7 @@ mod tests {
                     | Route::ListArchive
                     | Route::OpenDocumentRead
                     | Route::McpRead
+                    | Route::GetAsset
                     | Route::ListComments
             );
             assert_eq!(

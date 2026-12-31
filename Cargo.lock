@@ -28,6 +28,7 @@ dependencies = [
  "authz",
  "client",
  "crdt",
+ "doc",
  "docwire",
  "futures-util",
  "getrandom 0.4.4",
