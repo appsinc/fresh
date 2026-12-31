@@ -307,12 +307,17 @@ fn the_blur_passes_cost_is_measured_not_assumed() {
         blurred.p95,
         blurred.p50.saturating_sub(sharp.p50),
     );
-    // Sanity only: the measurement is the deliverable. A frame that takes
-    // a quarter second has fallen off a software-rasteriser cliff and
-    // should say so here rather than in a window.
+    // Sanity only: the measurement is the deliverable. On hardware, a
+    // quarter-second frame means the offscreen path broke; on a software
+    // rasteriser (CI runs lavapipe) every pass is CPU work and 16 blur
+    // jobs legitimately cost half a second, so the cap scales rather than
+    // failing the one environment outside a Mac that runs this at all.
+    let software = gpu.info.contains("llvmpipe") || gpu.info.contains("SwiftShader");
+    let cap = std::time::Duration::from_millis(if software { 2000 } else { 250 });
     assert!(
-        blurred.p50 < std::time::Duration::from_millis(250),
-        "a blurred frame took {:?}",
+        blurred.p50 < cap,
+        "a blurred frame took {:?} against the {cap:?} sanity cap ({})",
         blurred.p50,
+        gpu.info,
     );
 }
