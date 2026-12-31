@@ -106,15 +106,21 @@ pub(super) fn fill_group(
         .accepted()
         .iter()
         .filter_map(|class| class.utility.strip_prefix("bg-"))
-        // Only the solid colour: the gradient shape, its blend and bg-none
-        // live in the same namespace, and the first capture with a
-        // gradient-only fill showed `000000 linear-to-r 0%` as if the shape
-        // keyword were a colour that failed to parse.
+        // Only the solid colour: the gradient shape, its blend, the image
+        // layer's url, fit and tile spellings, and bg-none all live in the
+        // same namespace. Two captures caught two faces of the same defect
+        // here: `000000 linear-to-r 0%`, then `000000 [url(assets/... 0%`.
         .rfind(|suffix| {
             !suffix.starts_with("linear")
                 && !suffix.starts_with("radial")
                 && !suffix.starts_with("conic")
                 && !suffix.starts_with("blend-")
+                && !suffix.starts_with("[url(")
+                && !suffix.starts_with("repeat")
+                && !suffix.starts_with("no-repeat")
+                && !suffix.starts_with("cover")
+                && !suffix.starts_with("contain")
+                && !suffix.starts_with("center")
                 && *suffix != "none"
         })
         .map(ToOwned::to_owned);

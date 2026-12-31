@@ -572,3 +572,63 @@ fn a_gradient_only_fill_does_not_wear_the_shape_keyword_as_a_colour() {
         "the gradient shape stays out of the solid row: {words:?}",
     );
 }
+
+/// The same defect's second face, caught by the 0045 capture: an image-only
+/// fill wore the asset url as a solid token. Every image-layer spelling in
+/// the bg- namespace stays out of the solid row.
+#[test]
+fn an_image_only_fill_does_not_wear_the_url_as_a_colour() {
+    fn texts(e: &rune::El, out: &mut Vec<String>) {
+        if let Some(spec) = &e.text {
+            out.push(spec.content.to_string());
+        }
+        for child in &e.children {
+            texts(child, out);
+        }
+    }
+    fn find<'a>(e: &'a rune::El, key: &str) -> Option<&'a rune::El> {
+        if e.key.as_deref() == Some(key) {
+            return Some(e);
+        }
+        e.children.iter().find_map(|child| find(child, key))
+    }
+
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    s.remove_fill();
+    let theme = crate::document::theme(&s.doc.editor);
+    let value = client::layout::rewrite(
+        &s.doc.editor,
+        frame,
+        &[
+            "bg-[url(assets/0123456789abcdef0123456789abcdef.png)]",
+            "bg-cover",
+        ],
+        &theme,
+    );
+    s.doc
+        .run(client::Command::Set {
+            node: frame,
+            key: client::layout::CLASS.into(),
+            value,
+        })
+        .expect("image fill");
+
+    let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+    let row = find(&view, "fill-row").expect("the solid fill row mounts");
+    let mut words = Vec::new();
+    texts(row, &mut words);
+    assert!(
+        words.iter().any(|w| w == crate::document::EMPTY),
+        "no solid colour reads as Not set: {words:?}",
+    );
+    assert!(
+        !words
+            .iter()
+            .any(|w| w.contains("url(") || w.contains("cover")),
+        "the image layer stays out of the solid row: {words:?}",
+    );
+}
