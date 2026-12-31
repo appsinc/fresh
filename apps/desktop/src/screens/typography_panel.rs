@@ -455,6 +455,22 @@ fn ink_row(s: &crate::State, run: &client::layout::TextRun, p: Palette) -> El {
             .color(c(p.text))
             .grow(1.0),
         )
+        // The artboard's opacity readout and eye. A text node has no
+        // per-ink opacity family and no per-ink visibility in the subset,
+        // so both draw dimmed: the honest "not built" state, not a dead
+        // control pretending to work.
+        .child(ui::chrome::unbuilt(
+            text(format!("{}%", (rgba[3] * 100.0).round() as i32))
+                .key("ty-ink-op")
+                .font(ui::control::mono_label_style())
+                .color(c(p.text_dim)),
+        ))
+        .child(ui::chrome::unbuilt(ui::control::icon_cell(
+            "ty-ink-eye",
+            &ui::icon::SHOW,
+            false,
+            p,
+        )))
         .on_press(move |_st: &mut crate::State, tx: &mut Tx| {
             let menu =
                 rune::PopupMenu::picker(tokens.iter().map(|t| (t.as_str(), t.as_str())), &selected);
