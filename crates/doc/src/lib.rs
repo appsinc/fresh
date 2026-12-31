@@ -25,6 +25,7 @@ extern crate alloc;
 
 pub mod bare;
 pub mod class;
+pub mod colour_use;
 pub mod conflict;
 pub mod error;
 pub mod family;

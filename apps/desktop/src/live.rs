@@ -311,6 +311,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             field_entry: s.field_entry.clone(),
             padding_unlinked: s.padding_unlinked,
             corners_unlinked: s.corners_unlinked,
+            colour_row: s.colour_row,
             comments_panel: s
                 .comments_open
                 .then(|| crate::screens::comments::sidebar(s, p)),

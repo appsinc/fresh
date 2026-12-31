@@ -65,6 +65,7 @@ pub(super) fn live_inspector_renaming(
         None,
         false,
         false,
+        None,
     )
 }
 
@@ -88,6 +89,7 @@ pub(super) fn live_inspector_full(
     entry: Option<&str>,
     padding_unlinked: bool,
     corners_unlinked: bool,
+    colour_row: Option<usize>,
 ) -> El {
     let Some(node) = editor.selection().key() else {
         return page_inspector(p, editor, active, zoom, presence);
@@ -136,6 +138,18 @@ pub(super) fn live_inspector_full(
         prop_header("pos-h", "Position", None, p),
         position_group(p, editor, node, field, offset, entry),
         inspector_rule("r-pos", p),
+    ];
+    // D-32: Selection colours sits between Position and Auto layout, and
+    // only when the selection spans more than one colour (or more than one
+    // layer): a single-colour selection has nothing to cross-replace.
+    if let Some((header, body)) =
+        super::colour_panel::selection_colours_group(p, editor, colour_row)
+    {
+        sections.push(header);
+        sections.push(body);
+        sections.push(inspector_rule("r-sc", p));
+    }
+    sections.extend(vec![
         prop_header(
             "al-h",
             "Auto layout",
@@ -184,7 +198,7 @@ pub(super) fn live_inspector_full(
         inspector_rule("r-th", p),
         prop_header("ex-h", "Export", None, p),
         super::paint_panel::export_group(p, &name, export_scale),
-    ];
+    ]);
     // Variants belong to an instance and nothing else, so the section is absent
     // rather than empty when the selection is a frame.
     if node_kind == Kind::Instance {

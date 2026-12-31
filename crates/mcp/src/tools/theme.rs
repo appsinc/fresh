@@ -215,7 +215,7 @@ fn theme_node(doc: &crdt::Document) -> Option<NodeId> {
 }
 
 /// The theme the document itself carries, if it carries one.
-fn document_theme(doc: &crdt::Document) -> Option<doc::Theme> {
+pub(super) fn document_theme(doc: &crdt::Document) -> Option<doc::Theme> {
     let node = theme_node(doc)?;
     let props = doc.properties(node);
     Some(doc::Theme::from_node(

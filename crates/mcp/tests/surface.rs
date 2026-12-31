@@ -82,7 +82,13 @@ fn seeded_on(host: Box<dyn Host>) -> Server<Box<dyn Host>> {
     let frame = call(&mut server, "create_frame", json!({ "parent": 0 }))["node"]
         .as_u64()
         .expect("an id");
-    call(&mut server, "create_frame", json!({ "parent": frame }));
+    // The child carries a colour so the dry-run sweep has something for
+    // replace_colour to preview; every other case writes its own state.
+    call(
+        &mut server,
+        "create_frame",
+        json!({ "parent": frame, "properties": { "class": "flex flex-col bg-accent" } }),
+    );
     server
 }
 
@@ -291,6 +297,10 @@ fn every_mutating_tool_supports_a_dry_run() {
         (
             "set_properties",
             json!({ "node": 1, "properties": { "fill": "#0f0" } }),
+        ),
+        (
+            "replace_colour",
+            json!({ "nodes": 1, "from": { "token": "accent" }, "to": "ink" }),
         ),
         ("create_frame", json!({ "parent": 1 })),
         ("move_node", json!({ "node": 2, "parent": 0 })),

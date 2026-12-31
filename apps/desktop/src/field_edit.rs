@@ -46,6 +46,35 @@ impl State {
         self.focus_layout(field);
     }
 
+    /// D-32's replace: rebind every use of the chosen colour across the
+    /// selection to `token`. One Set per changed node, applied as one
+    /// gesture; the agent sees every op, like the rename walk it reuses.
+    pub(crate) fn replace_selection_colour(&mut self, index: usize, token: &str) {
+        let roots: Vec<crdt::NodeId> = self.doc.editor.selection().nodes().to_vec();
+        if roots.is_empty() {
+            return;
+        }
+        let theme = crate::document::theme(&self.doc.editor);
+        let colours = client::selection_colours::collect(&self.doc.editor, &roots, &theme);
+        let Some(chosen) = colours.get(index) else {
+            return;
+        };
+        let commands = client::selection_colours::replace(
+            &self.doc.editor,
+            &roots,
+            &chosen.colour,
+            token,
+            &theme,
+        );
+        for command in commands {
+            if let Ok(applied) = self.doc.run(command) {
+                self.agent.record(&applied.ops);
+            }
+        }
+        self.edits += 1;
+        self.colour_row = None;
+    }
+
     /// One pick from D-29b's blend menu. The menu lists only what the
     /// canvas renders (0042): a mode that would silently draw as Normal is
     /// refused by never being offered. Normal is the absence of the class.

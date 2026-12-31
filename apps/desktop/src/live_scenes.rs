@@ -522,3 +522,15 @@ pub(crate) fn scene_blend(s: &mut State) {
         px: Some(1280.0),
     });
 }
+
+/// Scene setup: D-32's Selection colours over a multi-select, with the
+/// replace row open on the most-used colour.
+pub(crate) fn scene_colours(s: &mut State) {
+    crate::scenes::scene_live(s);
+    let Some(page) = s.active_page() else { return };
+    let frame = s.doc.editor.children(page)[0];
+    let children = s.doc.editor.children(frame);
+    let picked: Vec<crdt::NodeId> = children.iter().copied().take(3).collect();
+    s.doc.editor.selection_mut().set(picked);
+    s.colour_row = Some(0);
+}

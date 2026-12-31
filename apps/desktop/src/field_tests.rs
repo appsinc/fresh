@@ -613,3 +613,51 @@ fn blend_and_stacking_reach_the_scene() {
         );
     }
 }
+
+/// D-32's Selection colours: the list spans the selection's subtrees and
+/// the replace rewrites every counted use, token-bound and arbitrary alike.
+#[test]
+fn selection_colours_list_and_replace() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+
+    let theme = crate::document::theme(&s.doc.editor);
+    let roots = s.doc.editor.selection().nodes().to_vec();
+    let colours = client::selection_colours::collect(&s.doc.editor, &roots, &theme);
+    assert!(
+        colours.len() >= 2,
+        "the seed's checkout page uses several colours: {colours:?}",
+    );
+
+    // Replace the most-used colour with another token and recount.
+    let from = colours[0].clone();
+    let before = from.count;
+    let to = theme
+        .names(doc::theme::Namespace::Color)
+        .iter()
+        .map(std::string::ToString::to_string)
+        .find(|n| Some(n.as_str()) != from.colour.token.as_deref())
+        .expect("another token");
+    s.replace_selection_colour(0, &to);
+
+    let after = client::selection_colours::collect(&s.doc.editor, &roots, &theme);
+    assert!(
+        !after
+            .iter()
+            .any(|u| u.colour.token == from.colour.token && u.colour.token.is_some()),
+        "the old token is gone from the selection: {after:?}",
+    );
+    let moved = after
+        .iter()
+        .find(|u| u.colour.token.as_deref() == Some(to.as_str()))
+        .expect("the new token is listed");
+    assert!(
+        moved.count >= before,
+        "every counted use moved: {} >= {before}",
+        moved.count,
+    );
+    assert!(s.colour_row.is_none(), "the replace row closes after use");
+}

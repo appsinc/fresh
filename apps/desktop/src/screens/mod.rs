@@ -14,6 +14,7 @@ use ui::tokens::Palette;
 
 pub(crate) mod auth;
 pub(crate) mod collab;
+pub(crate) mod colour_panel;
 pub(crate) mod commands;
 pub(crate) mod comments;
 pub(crate) mod component_preview;

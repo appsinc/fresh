@@ -163,6 +163,8 @@ struct State {
     field_entry: Option<String>,
     padding_unlinked: bool,
     corners_unlinked: bool,
+    /// D-32: which Selection colours row is chosen, with its replace row up.
+    colour_row: Option<usize>,
     /// D-54: whether the command palette is up, and what is typed in it.
     palette_open: bool,
     palette_field: rune::TextEdit,
@@ -573,6 +575,7 @@ impl Default for State {
             drag_start: (0.0, 0.0),
             padding_unlinked: false,
             corners_unlinked: false,
+            colour_row: None,
             guides: (None, None),
             rail_tab: RailTab::Design,
             inspector_code: false,

@@ -59,6 +59,31 @@ pub fn all() -> Vec<Tool> {
             input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
         },
         Tool {
+            name: "replace_colour",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Rebind every use of one colour across the given nodes and their \
+                          subtrees to a theme token: bg, text, border, gradient stops, \
+                          hover states included. The MCP half of the inspector's Selection \
+                          colours replace. Pass dryRun to preview.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "nodes": {
+                        "description": "A node id, or a list of root node ids.",
+                    },
+                    "from": {
+                        "type": "object",
+                        "description": "{\"token\": name} for a bound colour, {\"value\": \"#RRGGBB\"} for an arbitrary one.",
+                    },
+                    "to": { "type": "string", "description": "The colour token to bind to." },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["nodes", "from", "to"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
             name: "set_properties",
             mutates: true,
             scope: Scope::Document,
@@ -370,6 +395,7 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         "set_token" => super::theme::set_token(host, args),
         "remove_token" => super::theme::remove_token(host, args),
         "rename_token" => super::theme::rename_token(host, args),
+        "replace_colour" => super::colour::replace_colour(host, args),
         "move_node" => move_node(host, args),
         "remove_node" => remove_node(host, args),
         // Unknown here is not unknown everywhere — `super::call` tries the

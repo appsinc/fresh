@@ -107,3 +107,77 @@ fn every_phase_a_family_round_trips_through_set_properties() {
         }
     }
 }
+
+/// D-32 over MCP: `replace_colour` rewrites every use across the named
+/// subtrees on both hosts, hover states and arbitrary values included.
+#[test]
+fn replace_colour_rebinds_across_the_subtree_on_both_hosts() {
+    for (label, host) in hosts() {
+        let mut server = Server::new(host);
+        let frame = call(&mut server, "create_frame", json!({ "parent": 0 }))["node"]
+            .as_u64()
+            .expect("an id");
+        call(
+            &mut server,
+            "set_properties",
+            json!({ "node": frame, "properties": { "class": "flex bg-accent hover:bg-accent" } }),
+        );
+        let child = call(&mut server, "create_frame", json!({ "parent": frame }))["node"]
+            .as_u64()
+            .expect("an id");
+        call(
+            &mut server,
+            "set_properties",
+            json!({ "node": child, "properties": { "class": "text-accent border-[#17C964]" } }),
+        );
+
+        // Token-bound replace spans the subtree, variants included.
+        call(
+            &mut server,
+            "replace_colour",
+            json!({ "nodes": frame, "from": { "token": "accent" }, "to": "accent-bright" }),
+        );
+        let class = |server: &mut Server<_>, node: u64| {
+            call(server, "get_node", json!({ "node": node }))["properties"]["class"]
+                .as_str()
+                .expect("a class")
+                .to_owned()
+        };
+        let frame_class = class(&mut server, frame);
+        let child_class = class(&mut server, child);
+        assert_eq!(
+            frame_class, "flex bg-accent-bright hover:bg-accent-bright",
+            "{label}",
+        );
+        assert!(
+            child_class.contains("text-accent-bright"),
+            "{label}: {child_class}"
+        );
+
+        // Arbitrary-value replace binds to a token.
+        call(
+            &mut server,
+            "replace_colour",
+            json!({ "nodes": [frame], "from": { "value": "#17C964" }, "to": "accent" }),
+        );
+        let child_class = class(&mut server, child);
+        assert!(
+            child_class.contains("border-accent") && !child_class.contains("#17C964"),
+            "{label}: {child_class}",
+        );
+
+        // A dry run changes nothing and says what it would do.
+        let before = class(&mut server, frame);
+        let preview = call(
+            &mut server,
+            "replace_colour",
+            json!({ "nodes": frame, "from": { "token": "accent-bright" }, "to": "accent", "dryRun": true }),
+        );
+        assert_eq!(preview["dryRun"], json!(true), "{label}");
+        assert!(
+            preview["changes"].as_array().is_some_and(|c| !c.is_empty()),
+            "{label}: previewed nothing",
+        );
+        assert_eq!(before, class(&mut server, frame), "{label}: applied anyway");
+    }
+}
