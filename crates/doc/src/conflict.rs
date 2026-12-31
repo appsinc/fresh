@@ -69,6 +69,19 @@ const BARE_GROUPS: &[(&str, &[&str])] = &[
         "flex-wrap",
         &["flex-wrap", "flex-wrap-reverse", "flex-nowrap"],
     ),
+    // One border-style per node: the four keywords all write the same
+    // property, so a later one replaces an earlier one instead of the two
+    // surviving side by side in canonical order (0043's dash control
+    // depends on the last write winning).
+    (
+        "border:style",
+        &[
+            "border-solid",
+            "border-dashed",
+            "border-dotted",
+            "border-none",
+        ],
+    ),
     (
         "justify-content",
         &[
