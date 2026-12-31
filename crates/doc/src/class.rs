@@ -462,6 +462,23 @@ fn check_value(
                 });
             }
         }
+        // The one grid template the subset admits (D-054): the auto-fit
+        // form, on columns only, in its exact no-space spelling. Carved the
+        // way the shadow list is: a compound value, still a deterministic
+        // lookup. Every other template syntax is refused loudly rather than
+        // falling through to the generic "not a length" message, because
+        // "grid-cols-[200px_1fr]" failing with a rule about numbers would
+        // send the writer hunting in the wrong place.
+        if matches!(family, "grid-cols" | "grid-rows") {
+            if family == "grid-cols" && crate::grid::auto_fit_min(inner).is_some() {
+                return Ok(());
+            }
+            return Err(Reject::BadArbitrary {
+                class: raw.to_string(),
+                rule: "the one grid template is grid-cols-[repeat(auto-fit,minmax(<N>px,1fr))]; \
+                       every other template shape is out of the subset (D-054)",
+            });
+        }
         return check_arbitrary(raw, inner);
     }
 

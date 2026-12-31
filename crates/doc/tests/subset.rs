@@ -675,3 +675,34 @@ fn list_keywords_merge_as_two_groups() {
         "{text}",
     );
 }
+
+/// D-054: exactly one grid template is in the subset, in its exact spelling.
+#[test]
+fn the_one_auto_fit_grid_template_is_accepted() {
+    let (classes, report) = parse("grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))]");
+    assert!(report.is_authorable(), "{:?}", report.rejects());
+    assert_eq!(classes.accepted().len(), 2);
+}
+
+/// Every other template shape is refused, and refused for being a template:
+/// the rule names the one accepted form rather than complaining about units.
+#[test]
+fn every_other_grid_template_is_refused_loudly() {
+    for class in [
+        "grid-cols-[200px_1fr]",
+        "grid-cols-[repeat(2,minmax(0,1fr))]",
+        "grid-cols-[repeat(auto-fill,minmax(240px,1fr))]",
+        "grid-cols-[repeat(auto-fit,minmax(240px,2fr))]",
+        "grid-cols-[repeat(auto-fit,_minmax(240px,_1fr))]",
+        "grid-rows-[repeat(auto-fit,minmax(240px,1fr))]",
+        "grid-rows-[100px_auto]",
+    ] {
+        match rejected(class) {
+            Reject::BadArbitrary { rule, .. } => assert!(
+                rule.contains("repeat(auto-fit,minmax"),
+                "{class} must be refused as a template, got rule: {rule}"
+            ),
+            other => panic!("{class}: expected BadArbitrary, got {other:?}"),
+        }
+    }
+}

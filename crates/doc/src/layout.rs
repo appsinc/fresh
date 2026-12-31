@@ -19,6 +19,8 @@ use crate::class::{Class, ClassList, parse};
 use crate::conflict::merge_with;
 use crate::theme::{Namespace, Theme};
 
+pub use crate::grid::{GridTracks, Place, Span, auto_fit_min};
+
 /// Main-axis direction. `flex-row` is CSS's default and therefore ours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Axis {
@@ -211,6 +213,29 @@ pub struct Layout {
     /// `order-*`, when stated. `first` is `-9999`, `last` is `9999`, the
     /// values Tailwind itself compiles to.
     pub order: Option<i32>,
+    /// `grid` / `inline-grid`: the frame is a grid container (D-054). When
+    /// both `flex` and `grid` are written by hand, grid wins — the write
+    /// path can never produce the pair, because the two share the display
+    /// conflict group.
+    pub grid: bool,
+    /// `grid-cols-*`: the explicit column tracks, `None` for auto columns.
+    pub grid_cols: Option<GridTracks>,
+    /// `grid-rows-*`. Rows never carry the auto-fit form: the subset admits
+    /// that template on columns only.
+    pub grid_rows: Option<GridTracks>,
+    /// `col-span-*` / `row-span-*`: this child's own span, `None` for auto.
+    pub col_span: Option<Span>,
+    pub row_span: Option<Span>,
+    /// `col-start-*` and kin: 1-based explicit lines, `None` for auto.
+    pub col_start: Option<i16>,
+    pub col_end: Option<i16>,
+    pub row_start: Option<i16>,
+    pub row_end: Option<i16>,
+    /// `place-items-*` / `place-content-*`: the container's two-axis
+    /// alignment shorthands. `place-self-*` is the child's own.
+    pub place_items: Option<Place>,
+    pub place_content: Option<Place>,
+    pub place_self: Option<Place>,
 }
 
 impl Layout {
@@ -245,6 +270,7 @@ impl Layout {
     fn absorb(&mut self, utility: &str, parent: Axis, theme: &Theme) {
         match utility {
             "flex" | "inline-flex" => self.flex = true,
+            "grid" | "inline-grid" => self.grid = true,
             "flex-row" => self.axis = Axis::Row,
             "flex-row-reverse" => self.axis = Axis::RowReverse,
             "flex-col" => self.axis = Axis::Column,
@@ -284,9 +310,44 @@ impl Layout {
     /// `x-4` and silently sets nothing. `stems.rs` matches the same way, and the
     /// two must agree or a class the parser accepted would carry no layout.
     const VALUED: &'static [&'static str] = &[
-        "inset-x", "inset-y", "inset", "gap-x", "gap-y", "items", "justify", "bottom", "right",
-        "order", "min-w", "min-h", "max-w", "max-h", "left", "self", "gap", "top", "px", "py",
-        "pt", "pr", "pb", "pl", "p", "w", "h",
+        "place-content",
+        "place-items",
+        "place-self",
+        "grid-cols",
+        "grid-rows",
+        "col-start",
+        "col-span",
+        "col-end",
+        "row-start",
+        "row-span",
+        "row-end",
+        "inset-x",
+        "inset-y",
+        "inset",
+        "gap-x",
+        "gap-y",
+        "items",
+        "justify",
+        "bottom",
+        "right",
+        "order",
+        "min-w",
+        "min-h",
+        "max-w",
+        "max-h",
+        "left",
+        "self",
+        "gap",
+        "top",
+        "px",
+        "py",
+        "pt",
+        "pr",
+        "pb",
+        "pl",
+        "p",
+        "w",
+        "h",
     ];
 
     fn absorb_valued(&mut self, utility: &str, theme: &Theme) {
@@ -304,6 +365,9 @@ impl Layout {
             return;
         };
         let signed = |px: f32| if negated { -px } else { px };
+        if crate::grid::absorb(self, stem, value) {
+            return;
+        }
         match stem {
             "top" | "right" | "bottom" | "left" | "inset" | "inset-x" | "inset-y" => {
                 let px = if value == "auto" {
