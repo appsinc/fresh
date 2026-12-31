@@ -287,8 +287,13 @@ pub(crate) fn scene(
         // same reason. The flatten passes the asset's *key* only: the byte
         // upload rides the `HasView` image-asset seam in `canvas_host`, and
         // until those bytes arrive the renderer draws this node's plain
-        // fill, which is the documented loading state.
-        let image = image_of(editor, rect.node, rect.active, &library, &theme, alpha);
+        // fill, which is the documented loading state. An svg node is the
+        // same mechanism keyed to its raster (`crate::svg_raster`), and the
+        // same loading state until the scan has rasterised it.
+        let image =
+            image_of(editor, rect.node, rect.active, &library, &theme, alpha).or_else(|| {
+                crate::svg_raster::fill_of(editor, rect.node, rect.active, &library, &theme, alpha)
+            });
         // The node's own flips (`-scale-x-100` / `-scale-y-100`), per node:
         // a flip mirrors this node's content about its own centre and is
         // not composed down the tree the way rotation is.

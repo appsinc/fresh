@@ -94,7 +94,22 @@ impl State {
         // can afford.
         rune::gpu::register_wgsl_compiler();
         let gpu = acquire()?;
-        let image = canvas::offscreen::render_with(
+        // The decoded assets and the svg rasters, exactly what the window's
+        // atlas holds, so an image fill exports its pixels rather than the
+        // loading-state fill. An asset the store has not decoded (or a
+        // raster the scan has not made) still exports the plain fill, which
+        // is the renderer's documented loading state on both sinks.
+        let images = self.assets.images();
+        let uploads: Vec<canvas::ImageUpload<'_>> = images
+            .iter()
+            .map(|asset| canvas::ImageUpload {
+                key: &asset.name,
+                width: asset.width,
+                height: asset.height,
+                pixels: &asset.pixels,
+            })
+            .collect();
+        let image = canvas::offscreen::render_full(
             &gpu,
             &scene,
             (w * f32::from(scale)).ceil() as u32,
@@ -103,6 +118,7 @@ impl State {
             // one, and inventing white would bake a colour nobody chose.
             [0.0, 0.0, 0.0, 0.0],
             Some(&self.atlas.borrow()),
+            &uploads,
         )?;
         image
             .write_png(path)
@@ -209,7 +225,19 @@ impl State {
                     &library,
                     &theme,
                     1.0,
-                ),
+                )
+                .or_else(|| {
+                    // An svg node exports through the same raster key the
+                    // canvas draws, so the two cannot show different pixels.
+                    crate::svg_raster::fill_of(
+                        &self.doc.editor,
+                        rect.node,
+                        rect.active,
+                        &library,
+                        &theme,
+                        1.0,
+                    )
+                }),
                 flip: {
                     let (x, y) = client::image::flips_with(
                         &self.doc.editor,

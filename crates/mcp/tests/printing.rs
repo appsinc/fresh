@@ -97,3 +97,64 @@ fn file_source_prints_a_paged_document_as_a_frame() {
     let tree = doc::jsx::parse_frame(&source, "Frame").expect("the site can parse it back");
     assert_eq!(tree.name, "Frame");
 }
+
+/// `paste_svg` mints the node the desktop paste mints, and the markup
+/// round-trips: what `get_jsx` prints parses back with the bytes intact
+/// (D-020's parity for the one thing a clipboard does that an agent cannot).
+#[test]
+fn paste_svg_round_trips_through_the_printer() {
+    const SOURCE: &str = "<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"currentColor\"><path d=\"M5 12h14\"/></svg>";
+    for (name, host) in hosts() {
+        let mut server = Server::new(host);
+        let node = call(
+            &mut server,
+            "paste_svg",
+            json!({ "parent": 0, "source": SOURCE, "name": "Plus" }),
+        )["node"]
+            .clone();
+
+        let read = call(&mut server, "get_node", json!({ "node": node }));
+        assert_eq!(read["properties"]["tag"], json!("svg"), "{name}: {read}");
+        assert_eq!(
+            read["properties"]["svg"],
+            json!("<path d=\"M5 12h14\"/>"),
+            "{name}: the markup, verbatim",
+        );
+        assert_eq!(read["properties"]["class"], json!("w-[24px] h-[24px]"));
+
+        // The printed subtree parses back to the same markup: the property
+        // the whole storage scheme promises.
+        let jsx = call(&mut server, "get_jsx", json!({ "node": node }))["jsx"]
+            .as_str()
+            .expect("source")
+            .to_owned();
+        let framed = format!("export default function Pasted() {{\n  return (\n{jsx}  );\n}}\n");
+        let tree = doc::jsx::parse_frame(&framed, "Pasted").expect("our output parses");
+        assert_eq!(tree.root.get("svg"), Some("<path d=\"M5 12h14\"/>"));
+        assert_eq!(tree.root.get("prop:stroke"), Some("\"currentColor\""));
+    }
+}
+
+/// The refusals the description promises: not svg, and markup the file
+/// could not carry back.
+#[test]
+fn paste_svg_refuses_what_the_file_cannot_carry() {
+    for (name, host) in hosts() {
+        let mut server = Server::new(host);
+        for source in [
+            "hello",
+            "<div><svg /></div>",
+            "<svg><style>.a{fill:red}</style></svg>",
+            "<svg><script>alert(1)</script></svg>",
+        ] {
+            let response = server
+                .handle(&request(
+                    1,
+                    "tools/call",
+                    json!({ "name": "paste_svg", "arguments": { "parent": 0, "source": source } }),
+                ))
+                .expect("a reply");
+            assert!(response.error.is_some(), "{name}: {source:?} should refuse",);
+        }
+    }
+}

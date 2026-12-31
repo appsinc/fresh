@@ -135,7 +135,7 @@ impl State {
         let _ = self.assets.decode_pass(std::slice::from_ref(&name));
         let (mut w, mut h) = self
             .assets
-            .decoded()
+            .images()
             .iter()
             .find(|asset| asset.name == name)
             .map_or(UNDECODED_BOX, |asset| {
@@ -162,18 +162,6 @@ impl State {
             (client::tree::TAG.to_string(), "div".to_owned()),
             (client::layout::CLASS.to_string(), class),
         ]);
-    }
-
-    /// `⌘V` with the canvas focused: an OS-clipboard image places like a
-    /// picked file; anything else falls through to the layer clipboard.
-    pub(crate) fn paste_via(&mut self, tx: &mut rune::Tx) {
-        tx.read_clipboard(|st: &mut State, content, _tx| {
-            if let Some(image) = content.image() {
-                st.insert_image_bytes(image.png().to_vec(), "image/png");
-            } else {
-                st.paste();
-            }
-        });
     }
 
     /// Keep the Alt text field and the document agreeing, every frame.

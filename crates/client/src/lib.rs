@@ -51,6 +51,7 @@ pub mod radius;
 pub mod selection;
 pub mod selection_colours;
 pub mod shadow;
+pub mod svg;
 pub mod theme;
 pub mod tree;
 

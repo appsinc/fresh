@@ -224,6 +224,11 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             // it re-uploads the atlas and the scene when that moves.
             let _ = s.assets.decode_pass(&names);
         }
+        // The svg nodes' rasters, in the same scan and on the same terms:
+        // outside the file guard, because a raster needs no server: the
+        // source and the paint are both in the document.
+        let jobs = crate::svg_raster::jobs(&s.doc.editor, s.active());
+        let _ = s.assets.raster_pass(&jobs);
     }
     let waker = s.waker.clone();
     let api = s.api.clone();

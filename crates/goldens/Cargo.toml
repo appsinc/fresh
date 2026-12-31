@@ -23,6 +23,9 @@ typeset.workspace = true
 # `rune`'s, and `crates/canvas` may not depend on `rune` (D-006).
 rune.workspace = true
 rune-gpu.workspace = true
+# The svg pin rasterises through the same crate the desktop's svg nodes do,
+# so the pinned pixels are evidence about the editor's own raster path.
+rune-svg.workspace = true
 
 [lints]
 workspace = true

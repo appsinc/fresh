@@ -39,7 +39,16 @@ pub(crate) struct Assets {
     /// (webp, gif, corrupt bytes), kept so a refusal costs one attempt,
     /// not one per scan.
     undecodable: std::collections::HashSet<String>,
-    /// Moves exactly when `decoded` does: the compositor's cheap compare.
+    /// The svg nodes' rasters (`crate::svg_raster`), beside `decoded`
+    /// rather than in it: their names are minted from content this store
+    /// never caches or uploads, and a fetch for one would 404. Grows
+    /// monotonically like `decoded`; a recolour adds an entry and the old
+    /// one simply stops being referenced.
+    rastered: Vec<crate::canvas_host::ImageAsset>,
+    /// Raster names rune-svg refused, so a failure costs one attempt.
+    raster_failed: std::collections::HashSet<String>,
+    /// Moves exactly when `decoded` or `rastered` does: the compositor's
+    /// cheap compare.
     revision: u64,
 }
 
@@ -74,18 +83,56 @@ impl Assets {
             fetching: None,
             decoded: Vec::new(),
             undecodable: std::collections::HashSet::new(),
+            rastered: Vec::new(),
+            raster_failed: std::collections::HashSet::new(),
             revision: 0,
         }
     }
 
-    /// The decoded assets and the revision that moves with them: the two
-    /// halves of [`crate::canvas_host::HasView`]'s image seam.
-    pub(crate) fn decoded(&self) -> &[crate::canvas_host::ImageAsset] {
-        &self.decoded
+    /// Everything the renderer's atlas should hold, with the revision that
+    /// moves beside it: the two halves of
+    /// [`crate::canvas_host::HasView`]'s image seam. The decoded assets and
+    /// the svg rasters come as one list because the compositor uploads one
+    /// atlas.
+    pub(crate) fn images(&self) -> Vec<crate::canvas_host::ImageAsset> {
+        let mut out = self.decoded.clone();
+        out.extend(self.rastered.iter().cloned());
+        out
     }
 
     pub(crate) fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Rasterise any svg job the atlas does not hold yet. The same shape as
+    /// [`Assets::decode_pass`], driven by the same edit-driven scan: a name
+    /// already rastered or already refused costs a compare, and `revision`
+    /// moves exactly when new texels exist.
+    pub(crate) fn raster_pass(&mut self, jobs: &[crate::svg_raster::Job]) -> bool {
+        let mut changed = false;
+        for job in jobs {
+            if self.raster_failed.contains(&job.name)
+                || self.rastered.iter().any(|a| a.name == job.name)
+            {
+                continue;
+            }
+            match crate::image_decode::rasterise(job.source.as_bytes(), job.current) {
+                Some((width, height, pixels)) => {
+                    self.rastered.push(crate::canvas_host::ImageAsset {
+                        name: job.name.clone(),
+                        width,
+                        height,
+                        pixels,
+                    });
+                    self.revision += 1;
+                    changed = true;
+                }
+                None => {
+                    self.raster_failed.insert(job.name.clone());
+                }
+            }
+        }
+        changed
     }
 
     /// Decode any referenced name the cache can serve that is not already
@@ -388,9 +435,9 @@ mod decode_tests {
             .expect("a known type");
 
         assert!(assets.decode_pass(std::slice::from_ref(&name)));
-        assert_eq!(assets.decoded().len(), 1);
+        assert_eq!(assets.images().len(), 1);
         assert_eq!(assets.revision(), 1);
-        assert_eq!(assets.decoded()[0].width, 2);
+        assert_eq!(assets.images()[0].width, 2);
 
         // A second pass over the same name is a no-op compare.
         assert!(!assets.decode_pass(std::slice::from_ref(&name)));
@@ -402,6 +449,43 @@ mod decode_tests {
             .expect("webp is a pipeline type");
         assert!(!assets.decode_pass(std::slice::from_ref(&bad)));
         assert!(!assets.decode_pass(std::slice::from_ref(&bad)));
-        assert_eq!(assets.decoded().len(), 1, "the refusal is not a decode");
+        assert_eq!(assets.images().len(), 1, "the refusal is not a decode");
+    }
+
+    /// The raster half of the same seam: an svg job rasterises once with
+    /// its resolved ink, moves the one revision the compositor compares,
+    /// and a refusal is remembered. `images()` carries both halves.
+    #[test]
+    fn a_raster_pass_feeds_the_same_seam() {
+        let mut assets = Assets::at(Some(scratch_dir("raster")));
+        let job = crate::svg_raster::Job {
+            name: "svg/test.svg".to_owned(),
+            source: r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"><rect width="8" height="4" fill="currentColor"/></svg>"##.to_owned(),
+            current: [0x25, 0x63, 0xEB, 0xFF],
+        };
+        assert!(assets.raster_pass(std::slice::from_ref(&job)));
+        assert_eq!(assets.revision(), 1);
+        let images = assets.images();
+        assert_eq!(images.len(), 1);
+        assert_eq!((images[0].width, images[0].height), (16, 8), "2x texels");
+        assert_eq!(
+            &images[0].pixels[0..4],
+            &[0x25, 0x63, 0xEB, 0xFF],
+            "currentColor resolved to the job's ink",
+        );
+
+        // Same job again: a compare, not a raster.
+        assert!(!assets.raster_pass(std::slice::from_ref(&job)));
+        assert_eq!(assets.revision(), 1);
+
+        // A source rune-svg refuses is refused once and remembered.
+        let bad = crate::svg_raster::Job {
+            name: "svg/bad.svg".to_owned(),
+            source: "not svg at all".to_owned(),
+            current: [0, 0, 0, 255],
+        };
+        assert!(!assets.raster_pass(std::slice::from_ref(&bad)));
+        assert!(!assets.raster_pass(std::slice::from_ref(&bad)));
+        assert_eq!(assets.images().len(), 1);
     }
 }

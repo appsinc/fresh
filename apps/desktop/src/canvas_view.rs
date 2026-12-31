@@ -62,7 +62,9 @@ impl canvas_host::HasView for State {
     }
 
     fn image_assets(&self) -> Vec<canvas_host::ImageAsset> {
-        self.assets.decoded().to_vec()
+        // Decoded assets and svg rasters: one list, because the compositor
+        // uploads one atlas and one revision guards both.
+        self.assets.images()
     }
 
     fn image_revision(&self) -> u64 {

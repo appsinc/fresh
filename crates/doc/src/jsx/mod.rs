@@ -17,6 +17,7 @@ pub mod node;
 pub mod parse;
 pub mod print;
 pub mod props;
+pub mod svg;
 
 pub use cva::{Binding, Compound, Cva};
 pub use expand::{Expansion, Library, expand};

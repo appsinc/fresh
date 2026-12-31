@@ -65,7 +65,7 @@ fn placing_bytes_inserts_the_image_fill_at_natural_size() {
     );
 
     // The bytes decoded on the spot, so the canvas can draw this frame.
-    assert_eq!(s.assets.decoded().len(), 1);
+    assert_eq!(s.assets.images().len(), 1);
 }
 
 /// The fit-on-canvas rule, stated: wider than 800px places at half size.
@@ -149,7 +149,7 @@ fn undecodable_bytes_place_at_the_stated_box() {
     let class = class_of(&s, node);
     assert!(class.contains("w-[400px]"), "{class}");
     assert!(class.contains("h-[300px]"), "{class}");
-    assert_eq!(s.assets.decoded().len(), 0, "nothing decoded");
+    assert_eq!(s.assets.images().len(), 0, "nothing decoded");
 }
 
 // ---- D-31's image fill controls (0045) ----------------------------------

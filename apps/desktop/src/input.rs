@@ -132,7 +132,11 @@ pub(crate) fn run_edit(s: &mut State, edit: keys::Edit) {
     use keys::Edit;
     match edit {
         Edit::Copy => s.copy_selection(),
-        Edit::Paste => s.paste(),
+        // A request, not the paste itself: deciding between the system
+        // clipboard's SVG and the editor's own subtree needs a `Tx`, which
+        // this table deliberately does not have. `flush_paste` runs on the
+        // next seam that does (see `svg_paste`).
+        Edit::Paste => s.request_paste(),
         Edit::Duplicate => s.duplicate_selection(),
         Edit::Group => s.group_selection(),
         Edit::Ungroup => s.ungroup_selection(),
@@ -193,14 +197,11 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
     }
 
     if let Some(handled) = chords(s, k) {
-        // `chords` has no `Tx` (that is what keeps it testable), so a paste
-        // it resolved is carried out here, where the clipboard can be read:
-        // an OS-clipboard image places as an image fill, anything else is
-        // the layer clipboard (0045).
-        if s.paste_wanted {
-            s.paste_wanted = false;
-            s.paste_via(tx);
-        }
+        // A `⌘V` in the table above can only *request* a paste (the table
+        // has no `Tx`), so the read happens here, where one exists: an OS
+        // image places as an image fill, svg markup becomes an svg node,
+        // anything else is the layer clipboard (0045).
+        s.flush_paste(tx);
         return handled;
     }
 

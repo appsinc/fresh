@@ -145,6 +145,7 @@ pub fn all() -> Vec<Tool> {
                 "additionalProperties": false,
             }),
         },
+        super::svg::tool(),
         Tool {
             name: "resize_node",
             mutates: true,
@@ -389,6 +390,7 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         "set_properties" => set_properties(host, args),
         "create_frame" => create_frame(host, args),
         "create_text" => create_text(host, args),
+        "paste_svg" => super::svg::paste_svg(host, args),
         "resize_node" => resize_node(host, args),
         "duplicate_node" => super::structure::duplicate_node(host, args),
         "group_nodes" => super::structure::group_nodes(host, args),

@@ -66,6 +66,8 @@ mod signin;
 mod snap;
 mod splash;
 mod stacking;
+mod svg_paste;
+mod svg_raster;
 mod team;
 mod text_editing;
 mod theme;
@@ -424,6 +426,9 @@ struct State {
     recent_colours: Vec<String>,
     /// What was last copied, as values rather than ids.
     clipboard: Vec<layers::Clipped>,
+    /// A paste is owed a system-clipboard read. Set where no `Tx` exists
+    /// (the chord table, the context menu's pick) and taken by
+    /// `svg_paste::flush_paste` on the next seam that has one.
     /// What the pointer is doing, between press and release.
     drag: Option<edit::Drag>,
     /// Which of the rail's three panels is showing.
