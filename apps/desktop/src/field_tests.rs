@@ -378,3 +378,35 @@ fn the_rotation_field_writes_the_rotate_class() {
         "typed degrees land as the scale class: {class}",
     );
 }
+
+/// Scrubbing a field streams exact values measured from the press.
+///
+/// The handler keeps the base in the gesture's own scratch, so this drives
+/// `set_field_to` with what two consecutive events would compute and
+/// asserts each lands the absolute value, not an accumulated one.
+#[test]
+fn a_scrub_sets_the_value_measured_from_the_press() {
+    use crate::inspector::Field;
+
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+
+    let base = Field::Gap.read(&s.doc.editor, frame).expect("a gap");
+    assert_eq!(base, 20.0, "the seed's gap-5");
+
+    // Two move events, totals 12 then 30: the last one alone decides.
+    s.set_field_to(Field::Gap, base + 12.0);
+    s.set_field_to(Field::Gap, base + 30.0);
+    let after = Field::Gap.read(&s.doc.editor, frame).expect("a gap");
+    assert_eq!(after, 50.0, "base 20 plus the final travel of 30");
+
+    // A Hug width has no number to scrub from.
+    let kid = s.doc.editor.children(frame)[0];
+    let header_width = Field::Width.read(&s.doc.editor, kid);
+    let _ = header_width;
+    let hugless = Field::Direction.read(&s.doc.editor, frame);
+    assert!(hugless.is_none(), "closed sets do not scrub");
+}

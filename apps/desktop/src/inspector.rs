@@ -121,6 +121,62 @@ impl Field {
     /// `None` when there is nothing to change — a frame that is not auto layout
     /// has no direction to cycle, and inventing one would be an edit the user
     /// did not ask for.
+    /// The value the field currently shows, for a scrub to measure from.
+    /// `None` for closed sets and for anything a drag cannot honestly move
+    /// (a Hug width has no number until it is fixed).
+    pub(crate) fn read(self, editor: &client::Editor, node: crdt::NodeId) -> Option<f32> {
+        let theme = crate::document::theme(editor);
+        match self {
+            Self::Direction | Self::Align => None,
+            Self::Opacity => Some(crate::document::appearance_of(editor, node).0),
+            Self::Radius => Some(crate::document::appearance_of(editor, node).1),
+            Self::X => crate::position::info(editor, node)
+                .editable
+                .then(|| crate::position::info(editor, node).x.parse().ok())
+                .flatten(),
+            Self::Y => crate::position::info(editor, node)
+                .editable
+                .then(|| crate::position::info(editor, node).y.parse().ok())
+                .flatten(),
+            Self::Rotation => Some(crate::rotate::own_degrees(
+                editor,
+                node,
+                doc::Active::light(),
+                &client::component::library(editor),
+                &theme,
+            )),
+            _ => {
+                let layout = client::layout::layout_of_with(
+                    editor,
+                    node,
+                    client::layout::parent_axis(editor, node, &theme),
+                    doc::Active::light(),
+                    &client::component::library(editor),
+                    &theme,
+                );
+                if !layout.flex {
+                    return None;
+                }
+                match self {
+                    Self::Gap => Some(layout.gap.0),
+                    Self::Padding => Some(layout.padding[0]),
+                    Self::PadTop | Self::PadRight | Self::PadBottom | Self::PadLeft => {
+                        Some(layout.padding[self.side()? as usize])
+                    }
+                    Self::Width => match layout.width {
+                        doc::layout::Sizing::Fixed(px) => Some(px),
+                        _ => None,
+                    },
+                    Self::Height => match layout.height {
+                        doc::layout::Sizing::Fixed(px) => Some(px),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            }
+        }
+    }
+
     /// The edge a padding-side field writes, `None` for every other field.
     pub(crate) const fn side(self) -> Option<doc::layout::Side> {
         use doc::layout::Side;

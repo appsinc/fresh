@@ -177,25 +177,9 @@ fn commit_field_entry(s: &mut State) {
     let Some(Focus::Layout(field)) = focused(s) else {
         return;
     };
-    let Some(node) = s.doc.editor.selection().key() else {
-        return;
-    };
-    let theme = crate::document::theme(&s.doc.editor);
-    if field == crate::inspector::Field::Rotation {
-        // Typed degrees take the drag's write path, so "45" lands as
-        // rotate-45 and "0" removes the class, exactly as a gesture would.
-        s.apply_rotation(node, value);
-        s.edits += 1;
-        return;
-    }
-    let Some(change) = field.set_to(&s.doc.editor, node, value, &theme) else {
-        return;
-    };
-    let command = client::layout::change(&s.doc.editor, node, change, &theme);
-    if let Ok(applied) = s.doc.run(command) {
-        s.agent.record(&applied.ops);
-    }
-    s.edits += 1;
+    // One pipe for an exact value: the same seam a scrub streams through,
+    // so a typed 45 and a scrubbed 45 cannot land differently.
+    s.set_field_to(field, value);
 }
 
 /// The live editor, under the same caption strip as the gallery.

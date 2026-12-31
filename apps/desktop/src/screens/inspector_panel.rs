@@ -278,6 +278,27 @@ pub(crate) fn stepper(
 ) -> El {
     ui::control::num_field(key, field, p)
         .on_press(move |st: &mut crate::State| st.step_layout(which, true))
+        // Scrub to change: a horizontal drag moves the value a unit per
+        // point. The base rides in the gesture's own scratch, so a scrub
+        // measures from where the value was at the press rather than from
+        // wherever the last event left it: every event is idempotent, like
+        // every other drag in the app.
+        .on_drag(
+            move |st: &mut crate::State, d: &mut rune::Drag, _tx: &mut rune::Tx| {
+                if d.phase == rune::Phase::Down {
+                    let base = st
+                        .doc
+                        .editor
+                        .selection()
+                        .key()
+                        .and_then(|node| which.read(&st.doc.editor, node));
+                    d.data = base.unwrap_or(f32::NAN);
+                }
+                if d.phase == rune::Phase::Move && d.data.is_finite() && d.dx != 0.0 {
+                    st.set_field_to(which, (d.data + d.dx).round());
+                }
+            },
+        )
 }
 
 /// A 1px rule between property groups.
