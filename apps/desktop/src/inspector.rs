@@ -101,6 +101,8 @@ pub(crate) enum Field {
     CornerTR,
     CornerBR,
     CornerBL,
+    /// D-31's W field on the stroke row.
+    StrokeWidth,
 }
 
 impl Field {
@@ -129,6 +131,7 @@ impl Field {
         Self::CornerTR,
         Self::CornerBR,
         Self::CornerBL,
+        Self::StrokeWidth,
     ];
 
     /// How far one press of `[` or `]` moves a length, in pixels.
@@ -161,6 +164,19 @@ impl Field {
                 .flatten(),
             Self::CornerTL | Self::CornerTR | Self::CornerBR | Self::CornerBL => {
                 Some(crate::document::radii_of(editor, node)[self.corner()?])
+            }
+            Self::StrokeWidth => {
+                let library = client::component::library(editor);
+                let (_, widths) = client::paint::stroke_with(
+                    editor,
+                    node,
+                    doc::Active::light(),
+                    &library,
+                    &theme,
+                )?;
+                // The W field is the uniform handle; four disagreeing sides
+                // read as their widest, which is what a nudge then levels.
+                Some(widths[0].max(widths[1]).max(widths[2]).max(widths[3]))
             }
             Self::Rotation => Some(crate::rotate::own_degrees(
                 editor,
@@ -270,6 +286,13 @@ impl Field {
             });
         }
 
+        if self == Self::StrokeWidth {
+            let current = self.read(editor, node).unwrap_or(0.0);
+            let step = if forward { 1.0 } else { -1.0 };
+            return Some(client::layout::Change::StrokeWidth(
+                (current + step).max(0.0),
+            ));
+        }
         // A corner is appearance too: any node has four of them.
         if let Some(corner) = self.corner() {
             let radii = crate::document::radii_of(editor, node);
@@ -360,7 +383,8 @@ impl Field {
             | Self::CornerTL
             | Self::CornerTR
             | Self::CornerBR
-            | Self::CornerBL => return None,
+            | Self::CornerBL
+            | Self::StrokeWidth => return None,
         })
     }
 }
@@ -444,6 +468,9 @@ impl Field {
             });
         }
         let value = value.max(0.0);
+        if self == Self::StrokeWidth {
+            return Some(client::layout::Change::StrokeWidth(value));
+        }
         if let Some(corner) = self.corner() {
             return Some(client::layout::Change::Corner(corner, value));
         }
@@ -493,7 +520,8 @@ impl Field {
             | Self::CornerTL
             | Self::CornerTR
             | Self::CornerBR
-            | Self::CornerBL => {
+            | Self::CornerBL
+            | Self::StrokeWidth => {
                 return None;
             }
         })

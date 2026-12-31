@@ -86,7 +86,7 @@ pub fn rebind(class: &str, from: &ColourRef, to: &str, theme: &Theme) -> String 
 fn colour_family(spec: &ValueSpec, value: &str) -> bool {
     match spec {
         ValueSpec::Color { .. } => true,
-        ValueSpec::TextStem => value
+        ValueSpec::TextStem | ValueSpec::BorderStem { .. } => value
             .strip_prefix('[')
             .is_none_or(|inner| inner.starts_with('#') || inner.starts_with("rgb")),
         _ => false,

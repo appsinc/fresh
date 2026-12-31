@@ -110,8 +110,80 @@ pub(super) fn stroke_group(
                 .on_press(|st: &mut crate::State| {
                     st.open_picker(crate::picker::Target::Stroke);
                 }),
+            stroke_controls(p, editor, node),
         ],
     )
+}
+
+/// D-31's second stroke row: the width, the style, and the position.
+///
+/// W is live and writes the uniform border width (per-side widths render
+/// already; their popover ships with its Paper design). Style is Solid
+/// until the dash renderer exists, and Position is Inside for good: CSS
+/// borders are inside, and a control pretending otherwise would serialise
+/// a lie. Both carry their reason as help text instead of looking broken.
+fn stroke_controls(p: Palette, editor: &Editor, node: crdt::NodeId) -> El {
+    use ui::control::{Lead, NumField};
+    let theme = crate::document::theme(editor);
+    let library = client::component::library(editor);
+    let widths = client::paint::stroke_with(editor, node, doc::Active::light(), &library, &theme)
+        .map(|(_, w)| w)
+        .unwrap_or([0.0; 4]);
+    let uniform = widths.iter().all(|w| (w - widths[0]).abs() < 0.01);
+    let shown = if uniform {
+        format!("{}", widths[0].round() as i32)
+    } else {
+        "Mixed".to_owned()
+    };
+    let well = |key: &'static str, word: &'static str, reason: &'static str| {
+        row()
+            .key(key)
+            .grow(1.0)
+            .h(24.0)
+            .center_y()
+            .px(space::S3)
+            .gap(space::S3)
+            .radius(ui::tokens::radius::CONTROL)
+            .fill(c(p.well))
+            .child(
+                text(word)
+                    .font(ui::control::body_style())
+                    .color(c(p.text_dim))
+                    .grow(1.0),
+            )
+            .child(rune::icon(&ui::icon::CHEVRON, 9.0).color(c(p.text_faint)))
+            .help(reason)
+    };
+    row()
+        .key("stroke-controls")
+        .w_full()
+        .gap(space::S3)
+        .child(
+            row()
+                .key("st-w-slot")
+                .w(72.0)
+                .h(24.0)
+                .child(super::inspector_panel::stepper(
+                    "f-stw",
+                    &NumField {
+                        lead: Lead::Letter("W"),
+                        value: &shown,
+                        ..NumField::default()
+                    },
+                    crate::inspector::Field::StrokeWidth,
+                    p,
+                )),
+        )
+        .child(well(
+            "st-style",
+            "Solid",
+            "Dashed and dotted arrive with the dash renderer.",
+        ))
+        .child(well(
+            "st-pos",
+            "Inside",
+            "CSS borders are inside the box; Centre and Outside have no faithful serialisation.",
+        ))
 }
 
 /// D-34's Export row: scale, format, and the button that writes the file.

@@ -57,6 +57,13 @@ pub enum ValueSpec {
     MaxWidthStem {
         keywords: &'static [&'static str],
     },
+    /// `border-` is two families wearing one stem: a `--color-*` name
+    /// (`border-subtle`) or a width (`border-2`, Tailwind's bare-integer
+    /// pixels). Arbitrary values resolve by their shape: `[#...]`/`[rgb...]`
+    /// is a colour, a bracketed length is a width.
+    BorderStem {
+        keywords: &'static [&'static str],
+    },
     /// `text-` is genuinely three families wearing one stem: a `--text-*` size, a
     /// `--color-*` colour, or an alignment keyword. Tailwind resolves it by what
     /// the theme defines, and so do we.

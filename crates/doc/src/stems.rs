@@ -565,7 +565,9 @@ pub const STEMS: &[Stem] = &[
     ),
     stem(
         "border",
-        Color(Namespace::Color, &["transparent", "current"]),
+        ValueSpec::BorderStem {
+            keywords: &["transparent", "current"],
+        },
         Section::Stroke,
         false,
     ),

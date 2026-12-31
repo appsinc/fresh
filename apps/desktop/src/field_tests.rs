@@ -661,3 +661,57 @@ fn selection_colours_list_and_replace() {
     );
     assert!(s.colour_row.is_none(), "the replace row closes after use");
 }
+
+/// D-31's W field: a step writes the uniform border width without touching
+/// the colour beside it, and zero is border-0 rather than a stripped stroke.
+#[test]
+fn the_stroke_width_field_writes_beside_the_colour() {
+    use crate::inspector::Field;
+
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    let class_of = |s: &crate::State| {
+        s.doc
+            .editor
+            .document()
+            .get(frame, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    // Give the frame a stroke colour first, the way the picker does.
+    let theme = crate::document::theme(&s.doc.editor);
+    let token = theme
+        .names(doc::theme::Namespace::Color)
+        .first()
+        .expect("a colour")
+        .to_string();
+    let value =
+        client::layout::rewrite(&s.doc.editor, frame, &[&format!("border-{token}")], &theme);
+    s.doc
+        .run(client::Command::Set {
+            node: frame,
+            key: client::layout::CLASS.into(),
+            value,
+        })
+        .expect("stroke colour");
+
+    s.step_layout(Field::StrokeWidth, true);
+    let class = class_of(&s);
+    assert!(
+        class.contains("border-2"),
+        "1px shorthand stepped to 2: {class}"
+    );
+    assert!(
+        class.contains(&format!("border-{token}")),
+        "the width write left the colour alone: {class}",
+    );
+
+    s.set_field_to(Field::StrokeWidth, 0.0);
+    let class = class_of(&s);
+    assert!(class.contains("border-0"), "{class}");
+    assert!(class.contains(&format!("border-{token}")), "{class}");
+}

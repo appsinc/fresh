@@ -173,14 +173,28 @@ pub fn stroke_with(
                 widths.get_or_insert([0.0; 4])[3] = px;
             }
         } else if let Some(token) = class.utility.strip_prefix("border-") {
-            // The style variants (`border-dashed`) are in the subset but not
-            // in this renderer yet; a colour is the half the inspector
-            // writes, and it implies the 1px shorthand like Tailwind's own
-            // border reset does.
+            // One stem, two families (BorderStem): a colour token, or a
+            // uniform width as Tailwind's bare-integer pixels or an
+            // arbitrary length. The style variants (border-dashed) are in
+            // the subset but not in this renderer yet.
             if let Some(found) = theme.get(Namespace::Color, token).and_then(rgba) {
                 present = true;
                 colour = Some(found);
                 widths.get_or_insert([1.0; 4]);
+            } else if let Ok(px) = token.parse::<u32>() {
+                present = true;
+                widths = Some([px as f32; 4]);
+            } else if let Some(inner) = token.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+                if inner.starts_with('#') || inner.starts_with("rgb") {
+                    if let Some(found) = rgba(inner) {
+                        present = true;
+                        colour = Some(found);
+                        widths.get_or_insert([1.0; 4]);
+                    }
+                } else if let Some(px) = doc::layout::px(inner) {
+                    present = true;
+                    widths = Some([px; 4]);
+                }
             }
         }
     }

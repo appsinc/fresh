@@ -419,3 +419,45 @@ fn text_alignment_keywords_parse() {
         );
     }
 }
+
+/// `border-` wears two families on one stem (0043): a colour token, or a
+/// uniform width as Tailwind's bare-integer pixels or an arbitrary length.
+#[test]
+fn border_accepts_colours_and_widths_and_refuses_nonsense() {
+    for ok in [
+        "border",
+        "border-accent",
+        "border-transparent",
+        "border-2",
+        "border-0",
+        "border-[3px]",
+        "border-[#17C964]",
+    ] {
+        let (_, report) = parse(ok);
+        assert!(report.rejects().is_empty(), "{ok}: {:?}", report.rejects());
+    }
+    rejected("border-nonsense");
+}
+
+/// A border width write must not delete the colour beside it (0043): the
+/// two halves of the stem are different conflict groups.
+#[test]
+fn border_width_and_colour_merge_independently() {
+    let theme = theme();
+    let (base, _) = parse("border-accent border-2");
+    let (over, _) = parse("border-4");
+    let merged = doc::conflict::merge_with(base.accepted(), over.accepted(), &theme);
+    let text: Vec<&str> = merged.iter().map(|c| c.utility.as_str()).collect();
+    assert!(text.contains(&"border-accent"), "{text:?}");
+    assert!(text.contains(&"border-4"), "{text:?}");
+    assert!(!text.contains(&"border-2"), "{text:?}");
+
+    let (over, _) = parse("border-text");
+    let merged = doc::conflict::merge_with(base.accepted(), over.accepted(), &theme);
+    let text: Vec<&str> = merged.iter().map(|c| c.utility.as_str()).collect();
+    assert!(
+        text.contains(&"border-text") && text.contains(&"border-2"),
+        "{text:?}"
+    );
+    assert!(!text.contains(&"border-accent"), "{text:?}");
+}

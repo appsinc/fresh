@@ -450,6 +450,26 @@ fn check_value(
                 near: theme.near(Namespace::Container, value),
             })
         }
+        ValueSpec::BorderStem { keywords } => {
+            if keywords.contains(&value) || theme.get(Namespace::Color, value).is_some() {
+                return Ok(());
+            }
+            // The width half: a bare integer is Tailwind's pixel scale, and
+            // an arbitrary value is settled by its shape (a colour form was
+            // already consumed by the lookup above when the theme knows it;
+            // here brackets mean a length or an explicit colour literal).
+            if value.parse::<u32>().is_ok() {
+                return Ok(());
+            }
+            if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+                return check_arbitrary(raw, inner);
+            }
+            Err(Reject::UnknownToken {
+                class: raw.to_string(),
+                name: value.to_string(),
+                near: theme.near(Namespace::Color, value),
+            })
+        }
         ValueSpec::Color { ns, keywords } => {
             if keywords.contains(&value) {
                 return Ok(());

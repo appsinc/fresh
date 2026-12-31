@@ -301,6 +301,9 @@ pub fn refers(body: &str, ns: Namespace, token: &str) -> bool {
             ValueSpec::MaxWidthStem { .. } => {
                 matches!(ns, Namespace::Container | Namespace::Spacing)
             }
+            // The width half of border- never names a theme token, so the
+            // only namespace a rename can touch here is Colour.
+            ValueSpec::BorderStem { .. } => ns == Namespace::Color,
             // `text-` and `font-` are each several families wearing one stem;
             // the theme decides which, so a rename in any of them counts.
             ValueSpec::TextStem => matches!(ns, Namespace::Text | Namespace::Color),

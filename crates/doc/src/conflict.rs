@@ -328,6 +328,20 @@ pub fn group_of_with(class: &Class, theme: Option<&Theme>) -> Option<Group> {
                     "font:weight".to_string()
                 }
             }
+            // `border-` splits the same way (0043): a width write must not
+            // delete the colour beside it, or the W field would strip the
+            // swatch on every nudge.
+            ("border", theme) => {
+                let colourish = value.starts_with("[#")
+                    || value.starts_with("[rgb")
+                    || matches!(value.as_str(), "transparent" | "current")
+                    || theme.is_some_and(|t| t.get(Namespace::Color, &value).is_some());
+                if colourish {
+                    "border:color".to_string()
+                } else {
+                    "border:width".to_string()
+                }
+            }
             _ => stem.name.to_string(),
         },
         Match::Bare { name, .. } => BARE_GROUPS

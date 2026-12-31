@@ -106,6 +106,10 @@ pub enum Change {
     Order(Option<i32>),
     /// One corner's radius, by `client::radius`'s index: tl, tr, br, bl.
     Corner(usize, f32),
+    /// The stroke's uniform width. Zero writes border-0, a visible nothing
+    /// that keeps the colour class beside it, which is what the W field
+    /// dropping to 0 should mean; removing the stroke is the row's minus.
+    StrokeWidth(f32),
     /// Appearance, through the same pipe: a field edit is a class write
     /// whatever section it lives in.
     Opacity(f32),
@@ -220,6 +224,15 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
                 reshape(editor, node, corners, &[utility.as_str()], theme),
             );
         }
+        Change::StrokeWidth(px) => {
+            let px = px.max(0.0);
+            let utility = if (px - px.round()).abs() < f32::EPSILON {
+                alloc::format!("border-{}", px.round() as u32)
+            } else {
+                alloc::format!("border-[{px}px]")
+            };
+            return set(node, rewrite(editor, node, &[utility.as_str()], theme));
+        }
         Change::Corner(corner, px) => {
             let stem = match corner {
                 0 => "rounded-tl",
@@ -244,6 +257,7 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
         | Change::AlignSelf(_)
         | Change::Order(_)
         | Change::Corner(..)
+        | Change::StrokeWidth(_)
         | Change::Radius(_) => {
             unreachable!("handled above")
         }
