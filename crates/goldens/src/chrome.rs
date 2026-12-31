@@ -109,7 +109,14 @@ pub fn render(
             "--force-device-scale-factor=1",
             "--default-background-color=00000000",
             &format!("--screenshot={}", shot.display()),
-            &format!("--window-size={width},{height}"),
+            // Never ask for a window under 400 on either axis: below
+            // roughly 200px of height, Chrome in the CI container (amd64
+            // under emulation) lays the page out at a taller viewport and
+            // hands back a capture squashed to the requested size, which
+            // read as a 41% golden diff. The page body is a fixed-size box
+            // on a transparent default background, so an oversized capture
+            // cropped to the case is the same pixels as an exact one.
+            &format!("--window-size={},{}", width.max(400), height.max(400)),
             &format!("file://{}", page.display()),
         ])
         .stdout(std::process::Stdio::null())
@@ -121,7 +128,32 @@ pub fn render(
     }
 
     let bytes = std::fs::read(&shot).map_err(|e| format!("reading the screenshot: {e}"))?;
-    decode_png(&bytes)
+    let full = decode_png(&bytes)?;
+    Ok(crop(&full, width, height))
+}
+
+/// The top-left `width`x`height` of `image`. The capture is oversized on
+/// purpose (see the window-size flag above); the case's pixels are the
+/// top-left corner because the page body is anchored there.
+fn crop(image: &Image, width: u32, height: u32) -> Image {
+    if image.width == width && image.height == height {
+        return Image {
+            width,
+            height,
+            pixels: image.pixels.clone(),
+        };
+    }
+    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+    for row in 0..height.min(image.height) {
+        let start = (row * image.width * 4) as usize;
+        pixels
+            .extend_from_slice(&image.pixels[start..start + (width.min(image.width) * 4) as usize]);
+    }
+    Image {
+        width,
+        height,
+        pixels,
+    }
 }
 
 /// Decode the PNG Chrome writes.

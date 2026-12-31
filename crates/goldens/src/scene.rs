@@ -335,6 +335,18 @@ pub struct Case {
 }
 
 impl Case {
+    /// How far one channel may drift against Chrome for this case.
+    ///
+    /// The default is the suite's two rounding steps. The blur cases are
+    /// smooth fields where every pixel is arithmetic rather than an edge,
+    /// and the three renderers involved (Metal, llvmpipe, Chrome) round a
+    /// separable Gaussian a few steps apart across the whole falloff; 8 is
+    /// far below the 0x40 a real colour bug moves a channel.
+    #[must_use]
+    pub fn channel_tolerance(&self) -> u8 {
+        if self.name.starts_with("blur-") { 8 } else { 2 }
+    }
+
     /// The canvas scene for this case.
     #[must_use]
     pub fn scene(&self) -> Scene {

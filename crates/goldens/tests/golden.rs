@@ -67,7 +67,7 @@ fn the_canvas_paints_what_a_browser_paints() {
         let theirs = chrome::render(&binary, &case.html(), case.width, case.height, &dir)
             .unwrap_or_else(|e| panic!("chrome rendering {}: {e}", case.name));
 
-        let difference = compare(&ours, &theirs, TOLERANCE);
+        let difference = compare(&ours, &theirs, case.channel_tolerance());
         let total = f64::from(case.width) * f64::from(case.height);
         let share = difference.differing as f64 / total;
 
