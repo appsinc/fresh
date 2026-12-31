@@ -544,3 +544,40 @@ pub(crate) fn scene_picker(s: &mut State) {
     s.open_picker(crate::picker::Target::Fill);
     s.picker_hsva = [0.58, 1.0, 0.93, 0.8];
 }
+
+/// Scene setup: D-31's paint stack on one node: a gradient over the fill
+/// with a layer blend, a drop shadow with its editor open.
+pub(crate) fn scene_paint(s: &mut State) {
+    crate::scenes::scene_live(s);
+    let Some(page) = s.active_page() else { return };
+    let frame = s.doc.editor.children(page)[0];
+    let Some(panel) = s.doc.editor.children(frame).get(1).copied() else {
+        return;
+    };
+    s.doc.editor.selection_mut().select(panel);
+    // Explicit, loud values rather than the + defaults: this capture is the
+    // proof the renderer draws what the rows say, so the gradient and the
+    // shadow must be unmissable in it.
+    let theme = crate::document::theme(&s.doc.editor);
+    let value = client::layout::rewrite(
+        &s.doc.editor,
+        panel,
+        &[
+            "bg-linear-to-r",
+            "from-[#2563EB]",
+            "to-[#17C964]",
+            "shadow-[0px_16px_32px_0px_rgb(0_0_0_/_0.5)]",
+        ],
+        &theme,
+    );
+    let command = client::Command::Set {
+        node: panel,
+        key: client::layout::CLASS.into(),
+        value,
+    };
+    if let Ok(applied) = s.doc.run(command) {
+        s.agent.record(&applied.ops);
+        s.edits += 1;
+    }
+    s.effect_open = Some(false);
+}
