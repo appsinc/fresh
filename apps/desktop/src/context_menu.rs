@@ -74,7 +74,12 @@ fn layer_menu(at: rune::PointerPress, tx: &mut Tx) {
     tx.popup_menu(menu, at, |st: &mut State, picked, tx| {
         match picked {
             Some("copy") => crate::input::run_edit(st, crate::keys::Edit::Copy),
-            Some("paste") => st.paste(),
+            Some("paste") => {
+                // Through the same request-and-flush the chord takes, so a
+                // menu paste and a `⌘V` cannot mean different things.
+                st.request_paste();
+                st.flush_paste(tx);
+            }
             Some("duplicate") => st.duplicate_selection(),
             Some("delete") => st.delete_selection(),
             Some("component") => crate::input::run_edit(st, crate::keys::Edit::MakeComponent),
@@ -117,9 +122,14 @@ fn canvas_menu(at: rune::PointerPress, tx: &mut Tx) {
         .item(PopupItem::new("text", "Add text").key_equivalent(chord("t")))
         .separator()
         .item(PopupItem::new("fit", "Zoom to fit").key_equivalent(chord("shift+1")));
-    tx.popup_menu(menu, at, |st: &mut State, picked, _| {
+    tx.popup_menu(menu, at, |st: &mut State, picked, tx| {
         match picked {
-            Some("paste") => st.paste(),
+            Some("paste") => {
+                // Through the same request-and-flush the chord takes, so a
+                // menu paste and a `⌘V` cannot mean different things.
+                st.request_paste();
+                st.flush_paste(tx);
+            }
             Some("frame") => st.choose_tool(crate::tools::Tool::Frame),
             Some("text") => st.choose_tool(crate::tools::Tool::Text),
             Some("fit") => st.zoom_to_fit(),
