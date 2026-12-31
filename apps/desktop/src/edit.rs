@@ -168,6 +168,14 @@ impl State {
             }) {
                 self.doc.editor.selection_mut().select(node);
                 self.field = 0;
+                // D-18: the Text tool types immediately. The placeholder
+                // seeds the node (so a walk-away leaves something visible),
+                // and the editor opens with it selected, so the first
+                // keystroke replaces it the way typing over a selection
+                // always does.
+                if tag == doc::jsx::TEXT_TAG {
+                    self.begin_text_edit(node);
+                }
             }
             // Back to Select, like every editor: a tool that stayed armed
             // would put a second frame inside the first on the next click.

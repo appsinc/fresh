@@ -430,6 +430,9 @@ pub(super) fn live_canvas(p: Palette, dock: El, states: Option<El>, empty: bool)
                     tx.live_only();
                 })
                 .on_press(|st: &mut crate::State| st.press_canvas())
+                // D-18: the second click of a double on a text node opens
+                // the in-place editor; anywhere else it stays two clicks.
+                .on_double_press(|st: &mut crate::State| st.edit_text_under_pointer())
                 // **Right-click: D-57 over nothing, D-58 over a node.**
                 .on_secondary_press_local(
                     |st: &mut crate::State, e: rune::PointerEvent, tx: &mut rune::Tx| {

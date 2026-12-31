@@ -332,6 +332,8 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
         .children(crate::screens::comments::pins(s, p))
         .children(crate::screens::comments::thread_popover(s, p))
         .children(crate::screens::toasts::overlay(s, p))
+        .children(crate::text_editing::overlay(s, p))
+        .children(crate::text_editing::toolbar(s, p))
         .children(crate::presence::cursors(s, p))
         .children(crate::presence::follow_border(s))
         .children(crate::presence::follow_pill(s, p))
@@ -355,6 +357,10 @@ mod live_tests;
 #[cfg(test)]
 #[path = "paint_field_tests.rs"]
 mod paint_field_tests;
+
+#[cfg(test)]
+#[path = "text_editing_tests.rs"]
+mod text_editing_tests;
 
 #[path = "field_tests.rs"]
 mod field_tests;

@@ -64,6 +64,7 @@ mod snap;
 mod splash;
 mod stacking;
 mod team;
+mod text_editing;
 mod theme;
 mod theme_panel;
 mod toast;
@@ -182,6 +183,15 @@ struct State {
     effect_open: Option<bool>,
     /// D-31: whether the gradient editor is open under its fill entry.
     gradient_open: bool,
+    /// D-18: the text node being edited in place, and the field that edits
+    /// it. The field is the truth while editing; the sync writes it into
+    /// the document every frame it moves.
+    text_editing: Option<crdt::NodeId>,
+    text_field: rune::TextEdit,
+    /// Whether the overlay had a rect last frame: the canvas measurement
+    /// lands after the first view build, and the poll flips this to force
+    /// the rebuild that places the editor.
+    text_overlay_placed: bool,
     /// D-54: whether the command palette is up, and what is typed in it.
     palette_open: bool,
     palette_field: rune::TextEdit,
@@ -599,6 +609,9 @@ impl Default for State {
             stroke_unlinked: false,
             effect_open: None,
             gradient_open: false,
+            text_editing: None,
+            text_field: rune::TextEdit::default(),
+            text_overlay_placed: false,
             guides: (None, None),
             rail_tab: RailTab::Design,
             inspector_code: false,

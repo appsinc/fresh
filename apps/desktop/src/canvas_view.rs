@@ -94,6 +94,9 @@ impl canvas_host::HasView for State {
                     .rotate_left(3)
                     .wrapping_add(u64::from(value.to_bits()));
             }
+            if let Some(node) = self.text_editing {
+                generation = generation.rotate_left(7).wrapping_add(node);
+            }
             for rect in [self.marquee(), self.insertion()].into_iter().flatten() {
                 for value in [rect.0, rect.1, rect.2, rect.3] {
                     generation = generation
@@ -138,6 +141,7 @@ impl canvas_host::HasView for State {
                         Some(crate::edit::Drag::Rotate { node, to, .. }) => Some((node, to)),
                         _ => None,
                     },
+                    editing: self.text_editing,
                 },
             )
         } else {

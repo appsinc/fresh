@@ -326,7 +326,9 @@ pub(crate) fn scene(
         // The node's text, laid out along its own box. Cut by the node's own
         // content clip rather than the inherited one: text is this node's
         // content, so its own `overflow-hidden` applies to it.
-        if let Some(run) = client::layout::text_of(editor, rect.node, rect.active, &library, &theme)
+        if overlay.editing != Some(rect.node)
+            && let Some(run) =
+                client::layout::text_of(editor, rect.node, rect.active, &library, &theme)
         {
             let ink = client::paint::text_colour(editor, rect.node, rect.active, &library, &theme);
             glyphs(
@@ -417,6 +419,9 @@ pub(crate) struct Overlay {
     /// A rotation in progress: the node and the degrees it is being turned
     /// to, standing in for its class until the gesture writes it.
     pub spin: Option<(NodeId, f32)>,
+    /// The text node being edited in place (D-18): its glyphs stay out of
+    /// the scene so the overlay's field is the only copy on screen.
+    pub editing: Option<NodeId>,
 }
 
 /// The line that says where a drop will land, in canvas space.

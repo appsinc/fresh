@@ -116,6 +116,10 @@ impl State {
 
     /// What a press on the canvas does, which is whatever the tool says.
     pub(crate) fn press_canvas(&mut self) {
+        // A press that reaches the canvas is a press outside the editor
+        // overlay, so an in-place edit commits here, the way every editor
+        // treats a click-away.
+        self.end_text_edit();
         // An armed eyedropper owns the next canvas press outright: sampling
         // must not also change the selection under the open picker.
         if self.sample_under_pointer() {

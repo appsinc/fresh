@@ -585,3 +585,56 @@ fn jsx_of_prints_the_subtree_byte_for_byte() {
         "bare, double-quoted, self-closing: the printer's rules, not new ones",
     );
 }
+
+/// Two editors typing into the same text node converge whichever order
+/// their ops arrive (D-010, D-035): content is a property write, so the
+/// stamp decides, and both replicas decide the same way.
+#[test]
+fn concurrent_text_content_converges_both_ways() {
+    let mut a = Editor::new(1);
+    let seeded = a
+        .run(Command::Insert {
+            parent: ROOT,
+            place: Place::Last,
+            props: vec![
+                ("tag".to_string(), doc::jsx::TEXT_TAG.to_string()),
+                (doc::jsx::node::key::TEXT.to_string(), "Hello".to_string()),
+            ],
+        })
+        .expect("insert");
+    let seed_ops = seeded.ops.clone();
+    let node = seed_ops
+        .iter()
+        .find_map(|op| match op {
+            crdt::Op::InsertNode { node, .. } => Some(*node),
+            _ => None,
+        })
+        .expect("a node");
+    let mut b = Editor::new(2);
+    b.receive(&seed_ops);
+
+    let from_a = a
+        .run(Command::Set {
+            node,
+            key: doc::jsx::node::key::TEXT.to_string(),
+            value: "Hello from A".to_string(),
+        })
+        .expect("a's edit")
+        .ops;
+    let from_b = b
+        .run(Command::Set {
+            node,
+            key: doc::jsx::node::key::TEXT.to_string(),
+            value: "Hello from B".to_string(),
+        })
+        .expect("b's edit")
+        .ops;
+
+    a.receive(&from_b);
+    b.receive(&from_a);
+    assert_eq!(
+        a.document().get(node, doc::jsx::node::key::TEXT),
+        b.document().get(node, doc::jsx::node::key::TEXT),
+        "both replicas read the same winner",
+    );
+}

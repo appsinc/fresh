@@ -81,13 +81,25 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // lived in the key handler with a comment saying this shell had no frame
     // hook; this is the frame hook. The key handler keeps its own drain for
     // the op that arrives in the same instant as a key.
+    // D-18: the in-place editor's content lands as an op on the frame the
+    // keystroke happened, which is what makes it visible to the agent mount
+    // and a peer in the same breath.
+    let mut synced = s.sync_text_edit();
+    // The overlay can only be placed once the canvas has been measured,
+    // which happens after the first view build: flip once so the frame
+    // that learns the rect also draws the editor there.
+    let placeable = s.text_edit_rect().is_some();
+    if placeable != s.text_overlay_placed {
+        s.text_overlay_placed = placeable;
+        synced = true;
+    }
     let agent_ops = s.agent.drain();
     if !agent_ops.is_empty() {
         s.doc.incorporate(&agent_ops);
         s.edits += 1;
         s.migrate_pages();
     }
-    let mut changed = !agent_ops.is_empty() || searched || s.doc.tick(now) > 0;
+    let mut changed = synced || !agent_ops.is_empty() || searched || s.doc.tick(now) > 0;
     if changed {
         // A collaborator's op is an edit to the same document an agent reads
         // over local MCP, so the mount hears about it too (D-020).

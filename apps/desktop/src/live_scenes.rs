@@ -582,3 +582,31 @@ pub(crate) fn scene_paint(s: &mut State) {
     s.effect_open = Some(false);
     s.gradient_open = true;
 }
+
+/// Scene setup: D-18, editing in place: the Heading mid-edit with a
+/// selection, the toolbar above, the chip below.
+pub(crate) fn scene_typing(s: &mut State) {
+    crate::scenes::scene_live(s);
+    let Some(page) = s.active_page() else { return };
+    let frame = s.doc.editor.children(page)[0];
+    let Some(panel) = s.doc.editor.children(frame).get(1).copied() else {
+        return;
+    };
+    let Some(heading) = s.doc.editor.children(panel).first().copied() else {
+        return;
+    };
+    // A snap renders without the frame loop, so the canvas geometry the
+    // overlay is pinned by is baked here: the standard shell's slot, the
+    // same numbers the presence tests use.
+    s.doc.measured([240.0, 36.0, 936.0, 864.0]);
+    // The seed draws its text layers as ink bars (placeholder artwork), so
+    // the edited node first becomes a real reading surface: no bar, dark
+    // ink on the panel, like any text a person would actually edit.
+    s.doc.editor.selection_mut().select(heading);
+    s.remove_fill();
+    s.set_type("text-ink");
+    s.begin_text_edit(heading);
+    s.text_field.text = "Order summary".to_owned();
+    s.sync_text_edit();
+    s.text_field.set_selection(0, 5);
+}
