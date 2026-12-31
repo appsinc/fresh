@@ -32,6 +32,28 @@ const BLEND: &[&str] = &[
     "color",
     "luminosity",
 ];
+/// `mix-blend-*` only: Tailwind gives the element family `plus-lighter` on
+/// top of the 16 CSS blend keywords, and `background-blend-mode` has no such
+/// value, so `bg-blend-*` keeps [`BLEND`] alone.
+const MIX_BLEND: &[&str] = &[
+    "normal",
+    "multiply",
+    "screen",
+    "overlay",
+    "darken",
+    "lighten",
+    "color-dodge",
+    "color-burn",
+    "hard-light",
+    "soft-light",
+    "difference",
+    "exclusion",
+    "hue",
+    "saturation",
+    "color",
+    "luminosity",
+    "plus-lighter",
+];
 
 /// Stems, each taking a value. Matched longest-first, so `border-t` beats
 /// `border` on `border-t-2`.
@@ -611,7 +633,12 @@ pub const STEMS: &[Stem] = &[
         Section::Effects,
         false,
     ),
-    stem("mix-blend", ValueSpec::Enum(BLEND), Section::Effects, false),
+    stem(
+        "mix-blend",
+        ValueSpec::Enum(MIX_BLEND),
+        Section::Effects,
+        false,
+    ),
     // --- Typography -------------------------------------------------------
     stem(
         "leading",

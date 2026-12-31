@@ -70,6 +70,21 @@ fn accepts_a_plain_utility_set() {
     assert!(classes.inert().is_empty());
 }
 
+/// `mix-blend-*` takes the 16 CSS blend keywords plus Tailwind's
+/// `plus-lighter`; `bg-blend-*` keeps the 16 alone, because
+/// `background-blend-mode` has no `plus-lighter` value.
+#[test]
+fn mix_blend_accepts_plus_lighter_and_bg_blend_does_not() {
+    assert!(parse("mix-blend-plus-lighter").1.is_authorable());
+    assert!(
+        parse("mix-blend-multiply mix-blend-screen")
+            .1
+            .is_authorable()
+    );
+    assert!(!parse("bg-blend-plus-lighter").1.is_authorable());
+    assert!(!parse("mix-blend-plus-darker").1.is_authorable());
+}
+
 // --- value forms ----------------------------------------------------------
 
 #[test]
