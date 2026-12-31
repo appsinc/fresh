@@ -44,6 +44,22 @@ pub(crate) const NEW_FILE_TOKENS: &[(Namespace, &str, &str)] = &[
     (Namespace::Text, "2xl", "24px"),
     (Namespace::Text, "3xl", "30px"),
     (Namespace::Text, "4xl", "36px"),
+    // The leading and tracking scales, Tailwind v4's own values. Multiplier
+    // leadings resolve against the size they sit beside, exactly as the CSS
+    // custom properties do; the tracking tokens are em-based for the same
+    // reason. Without these every leading-* and tracking-* token class is
+    // rejected by the subset, like text-* before the type scale landed.
+    (Namespace::Leading, "tight", "1.25"),
+    (Namespace::Leading, "snug", "1.375"),
+    (Namespace::Leading, "normal", "1.5"),
+    (Namespace::Leading, "relaxed", "1.625"),
+    (Namespace::Leading, "loose", "2"),
+    (Namespace::Tracking, "tighter", "-0.05em"),
+    (Namespace::Tracking, "tight", "-0.025em"),
+    (Namespace::Tracking, "normal", "0em"),
+    (Namespace::Tracking, "wide", "0.025em"),
+    (Namespace::Tracking, "wider", "0.05em"),
+    (Namespace::Tracking, "widest", "0.1em"),
     (Namespace::FontWeight, "normal", "400"),
     (Namespace::FontWeight, "medium", "500"),
     (Namespace::FontWeight, "semibold", "600"),
@@ -166,6 +182,22 @@ pub(crate) const TOKENS: &[(Namespace, &str, &str)] = &[
     (Namespace::Text, "2xl", "24px"),
     (Namespace::Text, "3xl", "30px"),
     (Namespace::Text, "4xl", "36px"),
+    // The leading and tracking scales, Tailwind v4's own values. Multiplier
+    // leadings resolve against the size they sit beside, exactly as the CSS
+    // custom properties do; the tracking tokens are em-based for the same
+    // reason. Without these every leading-* and tracking-* token class is
+    // rejected by the subset, like text-* before the type scale landed.
+    (Namespace::Leading, "tight", "1.25"),
+    (Namespace::Leading, "snug", "1.375"),
+    (Namespace::Leading, "normal", "1.5"),
+    (Namespace::Leading, "relaxed", "1.625"),
+    (Namespace::Leading, "loose", "2"),
+    (Namespace::Tracking, "tighter", "-0.05em"),
+    (Namespace::Tracking, "tight", "-0.025em"),
+    (Namespace::Tracking, "normal", "0em"),
+    (Namespace::Tracking, "wide", "0.025em"),
+    (Namespace::Tracking, "wider", "0.05em"),
+    (Namespace::Tracking, "widest", "0.1em"),
     (Namespace::FontWeight, "normal", "400"),
     (Namespace::FontWeight, "medium", "500"),
     (Namespace::FontWeight, "semibold", "600"),

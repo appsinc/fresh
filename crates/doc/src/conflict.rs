@@ -127,6 +127,11 @@ const BARE_GROUPS: &[(&str, &[&str])] = &[
         "text-transform",
         &["uppercase", "lowercase", "capitalize", "normal-case"],
     ),
+    // font-variant-numeric: spacing and figure style are two independent
+    // axes, so tabular/proportional replace each other while lining and
+    // oldstyle do the same beside them, exactly as the CSS keywords compose.
+    ("figure-spacing", &["tabular-nums", "proportional-nums"]),
+    ("figure-style", &["lining-nums", "oldstyle-nums"]),
     (
         "white-space",
         &[
