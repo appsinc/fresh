@@ -185,6 +185,10 @@ const BARE_GROUPS: &[(&str, &[&str])] = &[
             "object-scale-down",
         ],
     ),
+    // The image fill's tile switch (0045): one of the two per node, so the
+    // Tile control's write replaces the standing keyword instead of
+    // accumulating a contradiction.
+    ("bg-repeat", &["bg-repeat", "bg-no-repeat"]),
 ];
 
 /// How many shorthands override this stem — its depth in the cascade.
