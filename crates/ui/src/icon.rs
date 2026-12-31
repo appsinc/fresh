@@ -511,9 +511,72 @@ pub static ACTION: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="0.833" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M8.465 2.929 L9.688 6.03 C9.739 6.159 9.841 6.261 9.97 6.312 L13.071 7.535 C13.493 7.701 13.493 8.299 13.071 8.465 L9.97 9.688 C9.841 9.739 9.739 9.841 9.688 9.97 L8.465 13.071 C8.299 13.493 7.701 13.493 7.535 13.071 L6.312 9.97 C6.261 9.841 6.159 9.739 6.03 9.688 L2.929 8.465 C2.507 8.299 2.507 7.701 2.929 7.535 L6.03 6.312 C6.159 6.261 6.261 6.159 6.312 6.03 L7.535 2.929 C7.701 2.507 8.299 2.507 8.465 2.929 Z"/>  </g></svg>"##,
 );
 
+/// `editor/align-justify`: D-18's fourth text alignment cell (0044 §10).
+pub static JUSTIFY: Icon = Icon::svg(
+    "align-justify",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <line x1="2.25" y1="3.25" x2="13.75" y2="3.25"/>    <line x1="2.25" y1="6.375" x2="13.75" y2="6.375"/>    <line x1="2.25" y1="9.625" x2="13.75" y2="9.625"/>    <line x1="2.25" y1="12.75" x2="13.75" y2="12.75"/>  </g></svg>"##,
+);
+
+/// `editor/text-align-top`: the text stack pinned to its box's top (0044 §10).
+pub static TEXT_TOP: Icon = Icon::svg(
+    "text-align-top",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/>    <line x1="5" y1="4.25" x2="11" y2="4.25"/>    <line x1="5" y1="7.75" x2="9" y2="7.75"/>  </g></svg>"##,
+);
+
+/// `editor/text-align-middle`: the text stack centred in its box (0044 §10).
+pub static TEXT_MIDDLE: Icon = Icon::svg(
+    "text-align-middle",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/>    <line x1="5" y1="6.25" x2="11" y2="6.25"/>    <line x1="5" y1="9.75" x2="9" y2="9.75"/>  </g></svg>"##,
+);
+
+/// `editor/text-align-bottom`: the text stack pinned to its box's bottom (0044 §10).
+pub static TEXT_BOTTOM: Icon = Icon::svg(
+    "text-align-bottom",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/>    <line x1="5" y1="8.25" x2="11" y2="8.25"/>    <line x1="5" y1="11.75" x2="9" y2="11.75"/>  </g></svg>"##,
+);
+
+/// `editor/underline`: the underline decoration toggle (0044 §10).
+pub static UNDERLINE: Icon = Icon::svg(
+    "underline",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M4.25 2.25 V7 A3.75 3.75 0 0 0 11.75 7 V2.25"/>    <line x1="3.25" y1="13.75" x2="12.75" y2="13.75"/>  </g></svg>"##,
+);
+
+/// `editor/strikethrough`: the line-through decoration toggle (0044 §10).
+pub static STRIKETHROUGH: Icon = Icon::svg(
+    "strikethrough",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M11.75 2.75 H6.75 A2.375 2.375 0 0 0 4.375 5.125"/>    <path d="M9.25 8 A2.625 2.625 0 0 1 9.25 13.25 H4.25"/>    <line x1="2.25" y1="8" x2="13.75" y2="8"/>  </g></svg>"##,
+);
+
+/// `editor/uppercase`: the uppercase transform cell (0044 §10).
+pub static UPPERCASE: Icon = Icon::svg(
+    "uppercase",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M1.75 12.75 L4.5 3.25 L7.25 12.75"/>    <line x1="2.625" y1="9.75" x2="6.375" y2="9.75"/>    <path d="M9.25 3.25 H11.25 A2.25 2.25 0 0 1 11.25 7.75 H9.25 Z"/>    <path d="M9.25 7.75 H11.5 A2.5 2.5 0 0 1 11.5 12.75 H9.25 Z"/>  </g></svg>"##,
+);
+
+/// `editor/lowercase`: the lowercase transform cell (0044 §10).
+pub static LOWERCASE: Icon = Icon::svg(
+    "lowercase",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="4.5" cy="10.5" r="2.25"/>    <line x1="6.75" y1="8.25" x2="6.75" y2="12.75"/>    <line x1="9.25" y1="3.25" x2="9.25" y2="12.75"/>    <circle cx="11.5" cy="10.5" r="2.25"/>  </g></svg>"##,
+);
+
+/// `editor/title-case`: the capitalize transform cell (0044 §10).
+pub static TITLE_CASE: Icon = Icon::svg(
+    "title-case",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M1.75 12.75 L4.5 3.25 L7.25 12.75"/>    <line x1="2.625" y1="9.75" x2="6.375" y2="9.75"/>    <line x1="9.25" y1="3.25" x2="9.25" y2="12.75"/>    <circle cx="11.5" cy="10.5" r="2.25"/>  </g></svg>"##,
+);
+
 /// Every icon in the registry, for the gallery and the coverage tests.
 pub static ALL: &[&Icon] = &[
     &ACTION,
+    &JUSTIFY,
+    &TEXT_TOP,
+    &TEXT_MIDDLE,
+    &TEXT_BOTTOM,
+    &UNDERLINE,
+    &STRIKETHROUGH,
+    &UPPERCASE,
+    &LOWERCASE,
+    &TITLE_CASE,
     &CIRCLE_CONFIRM,
     &CIRCLE_REJECT,
     &DASHBOARD,

@@ -108,6 +108,11 @@ pub(crate) enum Field {
     StrokeRight,
     StrokeBottom,
     StrokeLeft,
+    /// D-18's Typography fields, appended so every existing focus index
+    /// stays what it was. Leading reads and writes the line height in px;
+    /// Tracking the letter spacing in px, negative allowed.
+    Leading,
+    Tracking,
 }
 
 impl Field {
@@ -141,6 +146,8 @@ impl Field {
         Self::StrokeRight,
         Self::StrokeBottom,
         Self::StrokeLeft,
+        Self::Leading,
+        Self::Tracking,
     ];
 
     /// How far one press of `[` or `]` moves a length, in pixels.
@@ -197,6 +204,17 @@ impl Field {
                     &theme,
                 )?;
                 Some(widths[self.stroke_side()? as usize])
+            }
+            Self::Leading | Self::Tracking => {
+                let library = client::component::library(editor);
+                let run =
+                    client::layout::text_of(editor, node, doc::Active::light(), &library, &theme)?;
+                Some(match self {
+                    Self::Leading => run
+                        .leading
+                        .unwrap_or_else(|| typeset::line_height(run.face, run.size)),
+                    _ => run.tracking,
+                })
             }
             Self::Rotation => Some(crate::rotate::own_degrees(
                 editor,
@@ -333,6 +351,22 @@ impl Field {
                 (current + step).max(0.0),
             ));
         }
+        // The typography fields move the resolved value by one honest notch:
+        // a pixel of leading, half a pixel of tracking (the em steps designers
+        // actually use land on halves at UI sizes). Tracking may go negative.
+        if matches!(self, Self::Leading | Self::Tracking) {
+            let current = self.read(editor, node)?;
+            return Some(match self {
+                Self::Leading => {
+                    let step = if forward { 1.0 } else { -1.0 };
+                    Change::Leading(Some((current + step).max(1.0)))
+                }
+                _ => {
+                    let step = if forward { 0.5 } else { -0.5 };
+                    Change::Tracking(Some(current + step))
+                }
+            });
+        }
         // A corner is appearance too: any node has four of them.
         if let Some(corner) = self.corner() {
             let radii = crate::document::radii_of(editor, node);
@@ -428,7 +462,9 @@ impl Field {
             | Self::StrokeTop
             | Self::StrokeRight
             | Self::StrokeBottom
-            | Self::StrokeLeft => return None,
+            | Self::StrokeLeft
+            | Self::Leading
+            | Self::Tracking => return None,
         })
     }
 }
@@ -511,7 +547,14 @@ impl Field {
                 _ => Change::InsetY(value),
             });
         }
+        // Tracking is the one field a negative number means something in.
+        if self == Self::Tracking {
+            return Some(Change::Tracking(Some(value)));
+        }
         let value = value.max(0.0);
+        if self == Self::Leading {
+            return Some(Change::Leading(Some(value)));
+        }
         if self == Self::StrokeWidth {
             return Some(client::layout::Change::StrokeWidth(value));
         }
@@ -572,7 +615,9 @@ impl Field {
             | Self::StrokeTop
             | Self::StrokeRight
             | Self::StrokeBottom
-            | Self::StrokeLeft => {
+            | Self::StrokeLeft
+            | Self::Leading
+            | Self::Tracking => {
                 return None;
             }
         })
