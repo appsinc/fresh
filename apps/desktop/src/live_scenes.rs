@@ -579,7 +579,7 @@ pub(crate) fn scene_paint(s: &mut State) {
         s.agent.record(&applied.ops);
         s.edits += 1;
     }
-    s.effect_open = Some(false);
+    s.effect_open = Some(crate::effects::Effect::Drop);
     s.gradient_open = true;
 }
 

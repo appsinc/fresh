@@ -180,7 +180,7 @@ struct State {
     stroke_unlinked: bool,
     /// D-31: which shadow family's part editor is open (false outer,
     /// true inner).
-    effect_open: Option<bool>,
+    effect_open: Option<crate::effects::Effect>,
     /// D-31: whether the gradient editor is open under its fill entry.
     gradient_open: bool,
     /// D-18: the text node being edited in place, and the field that edits

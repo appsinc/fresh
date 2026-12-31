@@ -575,7 +575,7 @@ pub(crate) struct Live<'a> {
     /// D-29b: whether the stroke's per-side popover is held open.
     pub stroke_unlinked: bool,
     /// D-31: which shadow family's part editor is open.
-    pub effect_open: Option<bool>,
+    pub effect_open: Option<crate::effects::Effect>,
     /// D-31: whether the gradient editor is open.
     pub gradient_open: bool,
     /// D-50: the comments sidebar, which takes the inspector's slot while

@@ -16,6 +16,16 @@ pub(crate) enum ShadowPart {
     Spread,
 }
 
+/// Which Effects row's part editor is open. Four rows, one editor: the
+/// section mirrors Figma's, where opening one effect closes the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Effect {
+    Drop,
+    Inner,
+    LayerBlur,
+    BackdropBlur,
+}
+
 impl State {
     /// The Effects + menu's entries: a default drop or inner shadow from
     /// the document's own scale, so the first press shows something real.
@@ -37,6 +47,62 @@ impl State {
             &["shadow", "shadow-"]
         };
         self.strip_selection_everywhere(families);
+    }
+
+    /// The + menu's blur entries: the theme's `md` step, so the first
+    /// press is visible without being a smear.
+    pub(crate) fn add_blur(&mut self, backdrop: bool) {
+        let utility = if backdrop {
+            "backdrop-blur-md"
+        } else {
+            "blur-md"
+        };
+        self.rewrite_selection(&[utility]);
+        self.effect_open = Some(if backdrop {
+            Effect::BackdropBlur
+        } else {
+            Effect::LayerBlur
+        });
+    }
+
+    /// A blur row's minus, across every variant like every remove. The
+    /// layer families cannot eat the backdrop ones: `backdrop-blur-md`
+    /// does not start with `blur`.
+    pub(crate) fn remove_blur(&mut self, backdrop: bool) {
+        let families: &[&str] = if backdrop {
+            &["backdrop-blur", "backdrop-blur-"]
+        } else {
+            &["blur", "blur-"]
+        };
+        self.strip_selection_everywhere(families);
+        self.effect_open = None;
+    }
+
+    /// The Radius field: an arbitrary length, leaving the scale token
+    /// behind the moment a designer touches the number, like a shadow part.
+    pub(crate) fn set_blur_radius(&mut self, backdrop: bool, value: f32) {
+        let px = value.max(0.0).round() as i32;
+        let prefix = if backdrop { "backdrop-blur" } else { "blur" };
+        let utility = format!("{prefix}-[{px}px]");
+        self.rewrite_selection(&[utility.as_str()]);
+    }
+
+    /// The stroke style well: Solid is the default, so choosing it strips
+    /// the keyword family rather than writing a class that says nothing;
+    /// Dashed and Dotted replace across variants, like the kind switch.
+    pub(crate) fn set_stroke_style(&mut self, choice: &str) {
+        let families: &[&str] = &[
+            "border-solid",
+            "border-dashed",
+            "border-dotted",
+            "border-none",
+        ];
+        match choice {
+            "solid" => self.strip_selection_everywhere(families),
+            "dashed" => self.restrip_then(families, &["border-dashed"]),
+            "dotted" => self.restrip_then(families, &["border-dotted"]),
+            _ => {}
+        }
     }
 
     /// One number of the first layer. Reads the resolved layers, moves the

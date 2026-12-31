@@ -345,6 +345,80 @@ fn effects_and_gradient_controls_write_the_classes() {
     assert!(report.rejects().is_empty(), "{:?}", report.rejects());
 }
 
+/// The blur rows and the stroke style well: add from the scale, detach to
+/// an arbitrary radius, the two families stay out of each other's way, and
+/// the style keywords replace one another with Solid as absence.
+#[test]
+fn blur_and_stroke_style_controls_write_the_classes() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    let class_of = |s: &crate::State| {
+        s.doc
+            .editor
+            .document()
+            .get(frame, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let has =
+        |s: &crate::State, token: &str| class_of(s).split_whitespace().any(|part| part == token);
+    let theme = crate::document::theme(&s.doc.editor);
+    let library = client::component::library(&s.doc.editor);
+
+    // Layer blur: the scale step, then the Radius field detaches it.
+    s.add_blur(false);
+    assert!(has(&s, "blur-md"), "{}", class_of(&s));
+    assert_eq!(s.effect_open, Some(crate::effects::Effect::LayerBlur));
+    s.set_blur_radius(false, 8.0);
+    assert!(
+        has(&s, "blur-[8px]") && !has(&s, "blur-md"),
+        "detached to arbitrary: {}",
+        class_of(&s),
+    );
+
+    // Backdrop beside it: neither family eats the other.
+    s.add_blur(true);
+    assert!(
+        has(&s, "backdrop-blur-md") && has(&s, "blur-[8px]"),
+        "{}",
+        class_of(&s),
+    );
+    s.remove_blur(false);
+    assert!(
+        !has(&s, "blur-[8px]") && has(&s, "backdrop-blur-md"),
+        "the layer family went, the backdrop stayed: {}",
+        class_of(&s),
+    );
+    let radius =
+        client::blur::backdrop_with(&s.doc.editor, frame, doc::Active::light(), &library, &theme);
+    assert!(radius.is_some(), "the panel's reader sees what it wrote");
+    s.remove_blur(true);
+    assert!(!class_of(&s).contains("backdrop-blur"), "{}", class_of(&s));
+
+    // Stroke style: the keywords replace one another, Solid is absence.
+    s.set_stroke_style("dashed");
+    assert!(has(&s, "border-dashed"), "{}", class_of(&s));
+    s.set_stroke_style("dotted");
+    assert!(
+        has(&s, "border-dotted") && !has(&s, "border-dashed"),
+        "{}",
+        class_of(&s),
+    );
+    s.set_stroke_style("solid");
+    assert!(
+        !class_of(&s).contains("border-dotted") && !class_of(&s).contains("border-solid"),
+        "Solid strips the family rather than writing a default: {}",
+        class_of(&s),
+    );
+
+    // Everything written along the way stayed inside the subset.
+    let (_, report) = doc::class::parse(&class_of(&s), &theme);
+    assert!(report.rejects().is_empty(), "{:?}", report.rejects());
+}
+
 /// The gradient editor's writes: kind swaps keep the stops, the angle
 /// becomes an explicit class, a stop's position and colour land on the
 /// right stem, and everything stays in the subset.
@@ -408,10 +482,28 @@ fn the_paint_sections_mount_once_each() {
     let page = s.active_page().expect("a page");
     let frame = s.doc.editor.children(page)[0];
     s.doc.editor.selection_mut().select(frame);
+    // A stroke, so the style well has a row to live on.
+    let theme = crate::document::theme(&s.doc.editor);
+    let token = theme
+        .names(doc::theme::Namespace::Color)
+        .first()
+        .expect("a colour")
+        .to_string();
+    let value =
+        client::layout::rewrite(&s.doc.editor, frame, &[&format!("border-{token}")], &theme);
+    s.doc
+        .run(client::Command::Set {
+            node: frame,
+            key: client::layout::CLASS.into(),
+            value,
+        })
+        .expect("stroke colour");
     s.add_gradient();
     s.add_shadow(false);
+    s.add_blur(false);
+    s.add_blur(true);
     s.gradient_open = true;
-    s.effect_open = Some(false);
+    s.effect_open = Some(crate::effects::Effect::Drop);
 
     let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
     for key in [
@@ -422,9 +514,19 @@ fn the_paint_sections_mount_once_each() {
         "fx-outer",
         "fx-edit-o",
         "fx-x",
+        "fx-blur",
+        "fx-bblur",
+        "st-style",
         "fill-add",
         "fx-add",
     ] {
         assert_eq!(count(&view, key), 1, "{key} is mounted exactly once");
     }
+
+    // The open editor follows the row: a blur's one field mounts when its
+    // row is the open one, and the shadow's four leave with it.
+    s.effect_open = Some(crate::effects::Effect::LayerBlur);
+    let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+    assert_eq!(count(&view, "fx-radius"), 1, "the Radius field is up");
+    assert_eq!(count(&view, "fx-edit-o"), 0, "the shadow editor is not");
 }

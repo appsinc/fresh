@@ -94,7 +94,7 @@ pub(super) fn live_inspector_full(
     corners_unlinked: bool,
     colour_row: Option<usize>,
     stroke_unlinked: bool,
-    effect_open: Option<bool>,
+    effect_open: Option<crate::effects::Effect>,
     gradient_open: bool,
 ) -> El {
     let Some(node) = editor.selection().key() else {

@@ -119,10 +119,10 @@ pub(super) fn stroke_group(
 /// D-31's second stroke row: the width, the style, and the position.
 ///
 /// W is live and writes the uniform border width (per-side widths render
-/// already; their popover ships with its Paper design). Style is Solid
-/// until the dash renderer exists, and Position is Inside for good: CSS
-/// borders are inside, and a control pretending otherwise would serialise
-/// a lie. Both carry their reason as help text instead of looking broken.
+/// already; their popover ships with its Paper design). Style picks Solid,
+/// Dashed or Dotted, which the dash renderer draws for real. Position is
+/// Inside for good: CSS borders are inside, and a control pretending
+/// otherwise would serialise a lie; it carries that reason as help text.
 fn stroke_controls(p: Palette, editor: &Editor, node: crdt::NodeId, stroke_unlinked: bool) -> El {
     use ui::control::{Lead, NumField};
     let theme = crate::document::theme(editor);
@@ -200,11 +200,7 @@ fn stroke_controls(p: Palette, editor: &Editor, node: crdt::NodeId, stroke_unlin
                         )),
                 )
                 .child(sides_toggle)
-                .child(well(
-                    "st-style",
-                    "Solid",
-                    "Dashed and dotted arrive with the dash renderer.",
-                ))
+                .child(style_well(p, editor, node))
                 .child(well(
                     "st-pos",
                     "Inside",
@@ -244,6 +240,51 @@ fn stroke_controls(p: Palette, editor: &Editor, node: crdt::NodeId, stroke_unlin
             );
     }
     out
+}
+
+/// The stroke style well: Solid, Dashed or Dotted, which the renderer
+/// draws for real. The menu lists exactly what serialises; Figma's dash
+/// pattern and cap controls have no class to live in and stay off it.
+fn style_well(p: Palette, editor: &Editor, node: crdt::NodeId) -> El {
+    use client::paint::StrokeStyle;
+    let theme = crate::document::theme(editor);
+    let library = client::component::library(editor);
+    let style =
+        client::paint::stroke_style_with(editor, node, doc::Active::light(), &library, &theme);
+    let word = match style {
+        StrokeStyle::Solid => "Solid",
+        StrokeStyle::Dashed => "Dashed",
+        StrokeStyle::Dotted => "Dotted",
+    };
+    const STYLES: [(&str, &str); 3] = [
+        ("solid", "Solid"),
+        ("dashed", "Dashed"),
+        ("dotted", "Dotted"),
+    ];
+    row()
+        .key("st-style")
+        .grow(1.0)
+        .h(24.0)
+        .center_y()
+        .px(space::S3)
+        .gap(space::S3)
+        .radius(ui::tokens::radius::CONTROL)
+        .fill(c(p.well))
+        .child(
+            text(word)
+                .font(ui::control::body_style())
+                .color(c(p.text))
+                .grow(1.0),
+        )
+        .child(rune::icon(&ui::icon::CHEVRON, 9.0).color(c(p.text_faint)))
+        .on_press(move |_st: &mut crate::State, tx: &mut rune::Tx| {
+            let menu = rune::PopupMenu::picker(STYLES.iter().copied(), word);
+            tx.popup_menu(menu, "st-style", |st: &mut crate::State, picked, _| {
+                if let Some(choice) = picked {
+                    st.set_stroke_style(choice);
+                }
+            });
+        })
 }
 
 /// D-34's Export row: scale, format, and the button that writes the file.
