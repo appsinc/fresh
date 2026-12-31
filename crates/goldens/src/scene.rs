@@ -157,6 +157,9 @@ pub struct Rect {
     pub angle: f32,
     /// sRGB, as a designer writes it.
     pub fill: u32,
+    /// The fill's alpha, 1.0 unless [`Rect::faded`] lowered it: the glass
+    /// a backdrop blur sits behind is translucent by definition.
+    pub fill_alpha: f32,
     /// A gradient layered over the fill, CSS background-image over
     /// background-color.
     pub gradient: Option<Gradient>,
@@ -171,6 +174,11 @@ pub struct Rect {
     pub shadow: Option<Drop>,
     /// An `inset` shadow, shaded on the rect's own fragment.
     pub inset: Option<Drop>,
+    /// A layer blur, CSS `filter: blur(<px>)`. The value is the standard
+    /// deviation, CSS's own convention for filters.
+    pub blur: Option<f32>,
+    /// A backdrop blur, CSS `backdrop-filter: blur(<px>)`.
+    pub backdrop_blur: Option<f32>,
 }
 
 impl Rect {
@@ -184,6 +192,7 @@ impl Rect {
             radii: [0.0; 4],
             angle: 0.0,
             fill,
+            fill_alpha: 1.0,
             gradient: None,
             border_widths: [0.0; 4],
             border: 0,
@@ -191,6 +200,8 @@ impl Rect {
             blend: Blend::Normal,
             shadow: None,
             inset: None,
+            blur: None,
+            backdrop_blur: None,
         }
     }
 
@@ -262,6 +273,27 @@ impl Rect {
         self.inset = Some(inset);
         self
     }
+
+    /// Fade the fill: a translucent background colour.
+    #[must_use]
+    pub const fn faded(mut self, alpha: f32) -> Self {
+        self.fill_alpha = alpha;
+        self
+    }
+
+    /// Blur the rect's own painting, `filter: blur()`.
+    #[must_use]
+    pub const fn blurred(mut self, sigma: f32) -> Self {
+        self.blur = Some(sigma);
+        self
+    }
+
+    /// Blur what is painted beneath, `backdrop-filter: blur()`.
+    #[must_use]
+    pub const fn backdrop_blurred(mut self, sigma: f32) -> Self {
+        self.backdrop_blur = Some(sigma);
+        self
+    }
 }
 
 /// The CSS `mix-blend-mode` keyword for each renderable mode.
@@ -310,7 +342,9 @@ impl Case {
                 rect: [r.x, r.y, r.w, r.h],
                 radii: r.radii,
                 angle: r.angle.to_radians(),
-                fill: srgb_to_rgba(r.fill),
+                fill: rgba_with(r.fill, r.fill_alpha),
+                blur: r.blur,
+                backdrop_blur: r.backdrop_blur,
                 gradient: r.gradient.map(|g| g.paint()),
                 border_widths: r.border_widths,
                 border: srgb_to_rgba(r.border),
@@ -368,6 +402,13 @@ impl Case {
             // over it and the layer blend between them when the rect has
             // one, which is exactly the structure the shader composites.
             let background = match r.gradient {
+                None if r.fill_alpha < 1.0 => format!(
+                    "background:rgba({}, {}, {}, {});",
+                    (r.fill >> 16) & 0xFF,
+                    (r.fill >> 8) & 0xFF,
+                    r.fill & 0xFF,
+                    r.fill_alpha,
+                ),
                 None => format!("background:{};", hex(r.fill)),
                 Some(g) => format!(
                     "background-color:{};background-image:{};background-blend-mode:{};",
@@ -375,6 +416,22 @@ impl Case {
                     g.css(),
                     css_layer_blend(g.blend),
                 ),
+            };
+            // The filters only where one exists, for the same reason. The
+            // twin's parameter is the same standard deviation the canvas
+            // takes, which is the convention under test.
+            let filter = match (r.blur, r.backdrop_blur) {
+                (None, None) => String::new(),
+                (layer, backdrop) => {
+                    let mut out = String::new();
+                    if let Some(sigma) = layer {
+                        out.push_str(&format!("filter:blur({sigma}px);"));
+                    }
+                    if let Some(sigma) = backdrop {
+                        out.push_str(&format!("backdrop-filter:blur({sigma}px);"));
+                    }
+                    out
+                }
             };
             // box-shadow only where a shadow exists, for the same reason.
             // Outer first, inset after it, matching the scene's emission.
@@ -396,7 +453,7 @@ impl Case {
             // the canvas's flatten derived the clip from.
             let div = format!(
                 "<div style=\"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;\
-                 {background}border-radius:{}px {}px {}px {}px;{border}{transform}{blend}{shadow}\"></div>",
+                 {background}border-radius:{}px {}px {}px {}px;{border}{transform}{blend}{shadow}{filter}\"></div>",
                 r.clip.map_or(r.x, |c| r.x - c[0]),
                 r.clip.map_or(r.y, |c| r.y - c[1]),
                 r.w,
