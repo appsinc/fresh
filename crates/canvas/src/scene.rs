@@ -21,6 +21,7 @@ use rune_paint::Instance;
 /// rectangles.
 use rune_paint::{KIND_GLYPH, KIND_RECT};
 
+use crate::shadow::{InnerShadow, Shadow};
 use crate::view::{Placement, View};
 
 /// How a node composites over what is already painted beneath it.
@@ -77,18 +78,26 @@ pub struct Run {
 /// | 3   | gradient stop 1 colour rgba | gradients |
 /// | 4   | gradient stop 2 colour rgba | gradients |
 /// | 5   | x, y, z: stop positions 0..1; w: stop count (0 means not a gradient) | gradients |
-/// | 6   | reserved (shadows) | shadows |
-/// | 7   | reserved (shadows) | shadows |
+/// | 6   | x: 1.0 when this instance is a drop-shadow quad; y: sigma, z: pad (canvas units) | shadows |
+/// | 7   | inner shadow 1: offset x, offset y, sigma, spread (canvas units) | shadows |
+/// | 8   | inner shadow 1 colour rgba (sRGB; zero alpha means no layer) | shadows |
+/// | 9   | inner shadow 2: offset x, offset y, sigma, spread | shadows |
+/// | 10  | inner shadow 2 colour rgba | shadows |
+/// | 11  | reserved | nobody |
+///
+/// Rows 6 to 11 were added for shadows: two rows cannot hold a drop-shadow
+/// control word plus two inner layers (eight floats each), and squatting on
+/// the gradient rows would collide with the work being built beside this.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct PaintRec {
-    pub words: [[f32; 4]; 8],
+    pub words: [[f32; 4]; 12],
 }
 
 impl Default for PaintRec {
     fn default() -> Self {
         Self {
-            words: [[0.0; 4]; 8],
+            words: [[0.0; 4]; 12],
         }
     }
 }
@@ -152,6 +161,30 @@ pub struct Node {
     /// 128-byte instance ABI: the blend unit is pipeline state, so it rides
     /// beside the instances as [`Run`]s rather than inside them.
     pub blend: Blend,
+    /// This node's part in the shadow work: a drop-shadow quad, inner
+    /// shadows on its own fragment, or (almost always) [`Shadow::None`].
+    /// Rides the paint record, rows 6 to 10, never the 128-byte ABI.
+    pub shadow: Shadow,
+}
+
+impl Default for Node {
+    /// The zero node: an invisible, unrotated, unclipped rect. What a struct
+    /// literal fills the fields it does not care about with.
+    fn default() -> Self {
+        Self {
+            rect: [0.0; 4],
+            radii: [0.0; 4],
+            angle: 0.0,
+            fill: [0.0; 4],
+            border_widths: [0.0; 4],
+            border: [0.0; 4],
+            clip: None,
+            glyph: None,
+            blend: Blend::Normal,
+            gradient: None,
+            shadow: Shadow::None,
+        }
+    }
 }
 
 impl Node {
@@ -179,6 +212,24 @@ impl Node {
         rec.words[0] = self.border_widths;
         if let Some(gradient) = &self.gradient {
             gradient.write(&mut rec);
+        }
+        match self.shadow {
+            Shadow::None => {}
+            Shadow::Quad { sigma, pad } => {
+                rec.words[6] = [1.0, sigma, pad, 0.0];
+            }
+            Shadow::Inner(layers) => {
+                for (at, layer) in layers.iter().enumerate() {
+                    let InnerShadow {
+                        offset,
+                        sigma,
+                        spread,
+                        colour,
+                    } = *layer;
+                    rec.words[7 + at * 2] = [offset[0], offset[1], sigma, spread];
+                    rec.words[8 + at * 2] = colour;
+                }
+            }
         }
         rec
     }
@@ -330,390 +381,5 @@ fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const AT: Placement = Placement {
-        origin: [0.0, 0.0],
-        size: [100.0, 100.0],
-        viewport: [100.0, 100.0],
-        scale: 1.0,
-        srgb_blend: false,
-    };
-
-    fn node(x: f32, y: f32) -> Node {
-        Node {
-            rect: [x, y, 10.0, 10.0],
-            radii: [2.0; 4],
-            angle: 0.0,
-            fill: [1.0, 0.0, 0.0, 1.0],
-            gradient: None,
-            border_widths: [1.0; 4],
-            border: [0.0, 0.0, 0.0, 1.0],
-            clip: None,
-            glyph: None,
-            blend: Blend::Normal,
-        }
-    }
-
-    /// The claim D-005 and the seam both rest on. If this ever fails, the
-    /// instance buffer is no longer Rune's and T1 is gone.
-    #[test]
-    fn the_instance_abi_is_still_128_bytes() {
-        assert_eq!(core::mem::size_of::<Instance>(), 128);
-    }
-
-    #[test]
-    fn a_node_fills_only_the_words_the_shader_reads() {
-        let i = node(1.0, 2.0).instance();
-        assert_eq!(i.rect, [1.0, 2.0, 10.0, 10.0]);
-        assert_eq!(i.radii, [2.0; 4]);
-        // Per-corner radii reach the GPU word unreordered: the shader's
-        // quadrant select depends on this order, so a swap here would round
-        // the wrong corner and nothing but a render would say so.
-        let uneven = Node {
-            radii: [1.0, 2.0, 3.0, 4.0],
-            ..node(0.0, 0.0)
-        };
-        assert_eq!(uneven.instance().radii, [1.0, 2.0, 3.0, 4.0]);
-        assert_eq!(i.params[0], 1.0, "border width");
-        assert_eq!(i.uv, [0.0; 4], "uv is not ours yet");
-        assert_eq!(
-            i.fade, [0; 4],
-            "never write a fade word we do not understand"
-        );
-    }
-
-    /// A plain node's paint record is zero outside the border row, which is
-    /// the encoding's whole contract: zero means "what the ABI alone would
-    /// have drawn", so an untouched scene stays byte-identical.
-    #[test]
-    fn a_plain_nodes_record_is_zero_outside_the_border_row() {
-        let rec = node(0.0, 0.0).paint_rec();
-        assert_eq!(rec.words[0], [1.0; 4], "the border widths");
-        for (row, words) in rec.words.iter().enumerate().skip(1) {
-            assert_eq!(*words, [0.0; 4], "row {row}");
-        }
-    }
-
-    /// A gradient node's record carries the gradient rows beside the border
-    /// row, so neither owner tramples the other.
-    #[test]
-    fn a_gradient_rides_beside_the_border_widths() {
-        let gradient = crate::gradient::Gradient {
-            kind: crate::gradient::Kind::Linear { angle: 1.0 },
-            stops: [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], [0.0; 4]],
-            positions: [0.0, 1.0, 0.0],
-            count: 2,
-            blend: crate::gradient::LayerBlend::Normal,
-            opacity: 1.0,
-        };
-        let rec = Node {
-            gradient: Some(gradient),
-            ..node(0.0, 0.0)
-        }
-        .paint_rec();
-        assert_eq!(rec.words[0], [1.0; 4], "the border widths survive");
-        assert_eq!(rec.words[1], [1.0, 1.0, 1.0, 0.0], "kind and angle");
-        assert_eq!(rec.words[5][3], 2.0, "the stop count");
-    }
-
-    /// The rotation rides in `params[2]`, which is shadow sigma in Rune's ABI
-    /// and unused by both sides of ours. An unrotated node leaves it zero, so
-    /// a buffer with no rotation in it is byte-identical to what it was.
-    #[test]
-    fn the_rotation_rides_in_the_shadow_sigma_word() {
-        assert_eq!(node(0.0, 0.0).instance().params[2], 0.0);
-        let turned = Node {
-            angle: 0.5,
-            ..node(0.0, 0.0)
-        };
-        assert_eq!(turned.instance().params[2], 0.5);
-    }
-
-    /// The clip word: all zeroes is the ABI's "no clip", and a clipped node
-    /// writes its rectangle through unchanged.
-    #[test]
-    fn the_clip_word_is_zero_until_a_node_is_clipped() {
-        assert_eq!(node(0.0, 0.0).instance().clip, [0.0; 4]);
-        let clipped = Node {
-            clip: Some([1.0, 2.0, 30.0, 40.0]),
-            ..node(0.0, 0.0)
-        };
-        assert_eq!(clipped.instance().clip, [1.0, 2.0, 30.0, 40.0]);
-    }
-
-    #[test]
-    fn culling_keeps_what_the_view_can_see() {
-        let mut scene = Scene::new();
-        scene.push(node(0.0, 0.0));
-        scene.push(node(50.0, 50.0));
-        scene.push(node(500.0, 500.0));
-
-        let view = View::default();
-        assert_eq!(
-            scene.instances().len(),
-            3,
-            "the exact path draws everything"
-        );
-        assert_eq!(
-            scene.visible_instances(&view, AT).len(),
-            2,
-            "the far node is offscreen"
-        );
-    }
-
-    /// Panning must change *which* nodes are visible without changing the scene.
-    #[test]
-    fn panning_changes_the_visible_set_and_not_the_scene() {
-        let mut scene = Scene::new();
-        scene.push(node(0.0, 0.0));
-        scene.push(node(500.0, 500.0));
-        let before = scene.clone();
-
-        let panned = View {
-            pan: [495.0, 495.0],
-            zoom: 1.0,
-        };
-        let visible = scene.visible_instances(&panned, AT);
-        assert_eq!(visible.len(), 1);
-        assert_eq!(visible[0].rect[0], 500.0, "the far node, now near");
-        assert_eq!(scene, before, "culling must not mutate the scene");
-    }
-
-    /// A node touching the view's edge from outside is out, so two adjacent
-    /// views never both claim it.
-    #[test]
-    fn the_overlap_test_is_half_open() {
-        let mut scene = Scene::new();
-        scene.push(Node {
-            rect: [100.0, 0.0, 10.0, 10.0],
-            ..node(0.0, 0.0)
-        });
-        assert_eq!(
-            scene.visible_instances(&View::default(), AT).len(),
-            0,
-            "a node starting exactly at the right edge is out"
-        );
-    }
-
-    /// Zero rotation must leave the bounds bit-identical to the rect, so an
-    /// unrotated document culls exactly as it did before angles existed.
-    #[test]
-    fn an_unrotated_nodes_bounds_are_its_rect() {
-        let n = node(3.0, 7.0);
-        assert_eq!(n.bounds(), [3.0, 7.0, 13.0, 17.0]);
-    }
-
-    /// A rotated node's cull bounds are the AABB of its rotated corners.
-    ///
-    /// The regression this guards: a tall thin bar standing just off the
-    /// view's right edge swings into view when it turns flat, and a cull that
-    /// still used the unrotated rect would drop it while it is plainly
-    /// visible.
-    #[test]
-    fn a_rotated_node_near_the_viewport_edge_is_not_dropped() {
-        let bar = Node {
-            // Centred at (110, 50): 4 wide, 40 tall, wholly right of the
-            // 100-wide view while unrotated.
-            rect: [108.0, 30.0, 4.0, 40.0],
-            ..node(0.0, 0.0)
-        };
-        let mut flat = Scene::new();
-        flat.push(bar);
-        assert!(
-            flat.visible_instances(&View::default(), AT).is_empty(),
-            "unrotated, the bar is past the right edge",
-        );
-
-        let mut turned = Scene::new();
-        turned.push(Node {
-            angle: core::f32::consts::FRAC_PI_2,
-            ..bar
-        });
-        assert_eq!(
-            turned.visible_instances(&View::default(), AT).len(),
-            1,
-            "a quarter turn swings its ends into the view",
-        );
-    }
-
-    #[test]
-    fn an_empty_scene_emits_nothing() {
-        let scene = Scene::new();
-        assert!(scene.is_empty());
-        assert!(scene.visible_instances(&View::default(), AT).is_empty());
-        let list = scene.draw_list();
-        assert!(list.instances.is_empty() && list.runs.is_empty());
-    }
-
-    /// The common case must stay one draw call: a scene with no `mix-blend-*`
-    /// in it is one run, exactly as it drew before blends existed.
-    #[test]
-    fn an_all_normal_scene_is_one_run() {
-        let mut scene = Scene::new();
-        for i in 0..5 {
-            scene.push(node(i as f32 * 12.0, 0.0));
-        }
-        let list = scene.draw_list();
-        assert_eq!(list.instances.len(), 5);
-        assert_eq!(
-            list.runs,
-            [Run {
-                blend: Blend::Normal,
-                start: 0,
-                count: 5,
-            }],
-            "no blend in the scene means no extra draw calls"
-        );
-    }
-
-    /// Runs split where the blend changes and nowhere else, **in document
-    /// order**: a sort by blend would be fewer pipeline switches and the wrong
-    /// picture, because paint order is document order.
-    #[test]
-    fn alternating_blends_split_into_ordered_runs() {
-        let blends = [
-            Blend::Normal,
-            Blend::Multiply,
-            Blend::Multiply,
-            Blend::Screen,
-            Blend::Normal,
-            Blend::Plus,
-        ];
-        let mut scene = Scene::new();
-        for (i, blend) in blends.into_iter().enumerate() {
-            scene.push(Node {
-                blend,
-                ..node(i as f32 * 12.0, 0.0)
-            });
-        }
-        let list = scene.draw_list();
-        assert_eq!(list.instances.len(), 6, "every node is still drawn");
-        assert_eq!(
-            list.runs,
-            [
-                Run {
-                    blend: Blend::Normal,
-                    start: 0,
-                    count: 1,
-                },
-                Run {
-                    blend: Blend::Multiply,
-                    start: 1,
-                    count: 2,
-                },
-                Run {
-                    blend: Blend::Screen,
-                    start: 3,
-                    count: 1,
-                },
-                Run {
-                    blend: Blend::Normal,
-                    start: 4,
-                    count: 1,
-                },
-                Run {
-                    blend: Blend::Plus,
-                    start: 5,
-                    count: 1,
-                },
-            ],
-        );
-        // The runs tile the instance list with no gap and no overlap, so a
-        // draw that walks them draws everything exactly once.
-        let mut next = 0;
-        for run in &list.runs {
-            assert_eq!(run.start, next);
-            next += run.count;
-        }
-        assert_eq!(next as usize, list.instances.len());
-        // And the instances kept document order: the x positions ascend.
-        for (i, instance) in list.instances.iter().enumerate() {
-            assert_eq!(instance.rect[0], i as f32 * 12.0);
-        }
-    }
-
-    /// Culling a run's middle out must not fuse what is left into a wrong run:
-    /// the visible list is rebuilt from the visible nodes alone.
-    #[test]
-    fn the_visible_list_splits_runs_over_what_survives_the_cull() {
-        let mut scene = Scene::new();
-        scene.push(Node {
-            blend: Blend::Multiply,
-            ..node(0.0, 0.0)
-        });
-        // Offscreen, so the two multiply nodes around it become one run.
-        scene.push(Node {
-            blend: Blend::Screen,
-            ..node(500.0, 500.0)
-        });
-        scene.push(Node {
-            blend: Blend::Multiply,
-            ..node(50.0, 50.0)
-        });
-        let list = scene.visible_draw_list(&View::default(), AT);
-        assert_eq!(list.instances.len(), 2);
-        assert_eq!(
-            list.runs,
-            [Run {
-                blend: Blend::Multiply,
-                start: 0,
-                count: 2,
-            }],
-            "the culled screen node must not leave a seam in the runs"
-        );
-    }
-}
-
-#[cfg(test)]
-mod glyph_tests {
-    use super::*;
-
-    fn glyph_node() -> Node {
-        Node {
-            rect: [10.0, 20.0, 8.0, 12.0],
-            radii: [0.0; 4],
-            angle: 0.0,
-            fill: [0.1, 0.1, 0.1, 1.0],
-            gradient: None,
-            border_widths: [0.0; 4],
-            border: [0.0; 4],
-            clip: None,
-            glyph: Some([0.25, 0.5, 0.3, 0.6]),
-            blend: Blend::Normal,
-        }
-    }
-
-    /// A glyph node carries the atlas rect and the glyph kind.
-    ///
-    /// **The kind is how the shader tells them apart**, and it comes from
-    /// `rune_paint`'s constants rather than a number written here: a change on
-    /// Rune's side should be a compile error, not glyphs quietly rendering as
-    /// rectangles.
-    #[test]
-    fn a_glyph_instance_carries_its_atlas_rect_and_kind() {
-        let i = glyph_node().instance();
-        assert_eq!(i.uv, [0.25, 0.5, 0.3, 0.6], "the atlas rect rides in uv");
-        assert_eq!(i.params[1], rune_paint::KIND_GLYPH, "and the kind says so");
-    }
-
-    /// A plain node is still a rect, and its uv stays zero.
-    #[test]
-    fn a_rect_instance_is_unchanged() {
-        let i = Node {
-            clip: None,
-            glyph: None,
-            ..glyph_node()
-        }
-        .instance();
-        assert_eq!(i.uv, [0.0; 4]);
-        assert_eq!(i.params[1], rune_paint::KIND_RECT);
-    }
-
-    /// The two kinds are actually different, which is the whole premise.
-    #[test]
-    fn the_two_kinds_differ() {
-        assert_ne!(rune_paint::KIND_RECT, rune_paint::KIND_GLYPH);
-    }
-}
+#[path = "scene_tests.rs"]
+mod tests;

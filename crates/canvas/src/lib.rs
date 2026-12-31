@@ -37,10 +37,12 @@ pub mod offscreen;
 pub mod photon;
 mod render;
 pub mod scene;
+pub mod shadow;
 pub mod view;
 
 pub use gradient::{Gradient, Kind as GradientKind, LayerBlend};
 pub use photon::{Frame as TraceFrame, Missing, Report as PhotonReport};
 pub use render::{Renderer, Stats};
 pub use scene::{Blend, DrawList, Node, Run, Scene};
+pub use shadow::{InnerShadow, Shadow};
 pub use view::{Placement, View, ViewUniform};

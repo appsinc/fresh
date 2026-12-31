@@ -589,6 +589,7 @@ mod tests {
                 clip: None,
                 glyph: None,
                 blend: Blend::Normal,
+                shadow: crate::shadow::Shadow::None,
             });
         }
         assert!(

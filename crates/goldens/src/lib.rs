@@ -15,6 +15,7 @@
 //! Briefly: building a pipeline needs `rune::gpu::register_wgsl_compiler()`,
 //! and `crates/canvas` may not depend on `rune` (D-006).
 
+pub mod cases;
 pub mod chrome;
 pub mod image;
 pub mod offscreen;

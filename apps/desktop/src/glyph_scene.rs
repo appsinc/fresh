@@ -86,6 +86,7 @@ pub(crate) fn glyphs(
                 clip,
                 glyph: Some(placed.uv),
                 blend,
+                shadow: canvas::Shadow::None,
             });
         }
         pen += font.advance_width(gid, Some(run.size), &[]).unwrap_or(0.0);

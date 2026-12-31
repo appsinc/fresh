@@ -9,6 +9,8 @@
 
 use canvas::{Blend, LayerBlend, Node, Scene};
 
+pub use crate::cases::{cases, text_case};
+
 /// A gradient's shape, in the terms both renderers understand.
 #[derive(Clone, Copy, Debug)]
 pub enum Shape {
@@ -127,6 +129,20 @@ pub const fn css_layer_blend(blend: LayerBlend) -> &'static str {
     }
 }
 
+/// One shadow, in the terms both renderers understand: CSS `box-shadow`
+/// lengths plus a colour and its alpha. Whether it is outer or inset is the
+/// field it sits in on [`Rect`].
+#[derive(Clone, Copy, Debug)]
+pub struct Drop {
+    pub dx: f32,
+    pub dy: f32,
+    pub blur: f32,
+    pub spread: f32,
+    /// sRGB, as a designer writes it.
+    pub colour: u32,
+    pub alpha: f32,
+}
+
 /// One rectangle, in the terms both renderers understand.
 #[derive(Clone, Copy, Debug)]
 pub struct Rect {
@@ -151,6 +167,10 @@ pub struct Rect {
     pub clip: Option<[f32; 4]>,
     /// How this rect composites, CSS `mix-blend-mode` on the browser side.
     pub blend: Blend,
+    /// An outer `box-shadow`, drawn as its own quad under the rect.
+    pub shadow: Option<Drop>,
+    /// An `inset` shadow, shaded on the rect's own fragment.
+    pub inset: Option<Drop>,
 }
 
 impl Rect {
@@ -169,6 +189,8 @@ impl Rect {
             border: 0,
             clip: None,
             blend: Blend::Normal,
+            shadow: None,
+            inset: None,
         }
     }
 
@@ -226,6 +248,20 @@ impl Rect {
         self.blend = blend;
         self
     }
+
+    /// Cast an outer box shadow.
+    #[must_use]
+    pub const fn shadowed(mut self, shadow: Drop) -> Self {
+        self.shadow = Some(shadow);
+        self
+    }
+
+    /// Shade an inset shadow.
+    #[must_use]
+    pub const fn inset_shadowed(mut self, inset: Drop) -> Self {
+        self.inset = Some(inset);
+        self
+    }
 }
 
 /// The CSS `mix-blend-mode` keyword for each renderable mode.
@@ -255,6 +291,21 @@ impl Case {
     pub fn scene(&self) -> Scene {
         let mut scene = Scene::new();
         for r in &self.rects {
+            // The shadow quad goes first, exactly as the desktop flatten
+            // emits it: under its rect, over everything painted earlier,
+            // built by the same constructor so the two cannot disagree.
+            if let Some(shadow) = r.shadow {
+                scene.push(canvas::shadow::quad(
+                    [r.x, r.y, r.w, r.h],
+                    r.radii,
+                    r.angle.to_radians(),
+                    [shadow.dx, shadow.dy],
+                    shadow.blur,
+                    shadow.spread,
+                    rgba_with(shadow.colour, shadow.alpha),
+                    r.clip,
+                ));
+            }
             scene.push(Node {
                 rect: [r.x, r.y, r.w, r.h],
                 radii: r.radii,
@@ -266,6 +317,17 @@ impl Case {
                 clip: r.clip,
                 glyph: None,
                 blend: r.blend,
+                shadow: r.inset.map_or(canvas::Shadow::None, |inset| {
+                    canvas::Shadow::Inner([
+                        canvas::InnerShadow {
+                            offset: [inset.dx, inset.dy],
+                            sigma: canvas::shadow::sigma(inset.blur),
+                            spread: inset.spread,
+                            colour: rgba_with(inset.colour, inset.alpha),
+                        },
+                        canvas::InnerShadow::NONE,
+                    ])
+                }),
             });
         }
         scene
@@ -314,12 +376,27 @@ impl Case {
                     css_layer_blend(g.blend),
                 ),
             };
+            // box-shadow only where a shadow exists, for the same reason.
+            // Outer first, inset after it, matching the scene's emission.
+            let shadow = match (r.shadow, r.inset) {
+                (None, None) => String::new(),
+                (outer, inset) => {
+                    let mut layers = Vec::new();
+                    if let Some(d) = outer {
+                        layers.push(css_shadow(&d, false));
+                    }
+                    if let Some(d) = inset {
+                        layers.push(css_shadow(&d, true));
+                    }
+                    format!("box-shadow:{};", layers.join(", "))
+                }
+            };
             // A clipped rect nests inside an overflow:hidden wrapper at the
             // clip rect, repositioned relative to it: exactly the structure
             // the canvas's flatten derived the clip from.
             let div = format!(
                 "<div style=\"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;\
-                 {background}border-radius:{}px {}px {}px {}px;{border}{transform}{blend}\"></div>",
+                 {background}border-radius:{}px {}px {}px {}px;{border}{transform}{blend}{shadow}\"></div>",
                 r.clip.map_or(r.x, |c| r.x - c[0]),
                 r.clip.map_or(r.y, |c| r.y - c[1]),
                 r.w,
@@ -351,6 +428,31 @@ impl Case {
     }
 }
 
+/// One shadow as CSS writes it, with the colour in `rgba()` so the alpha
+/// survives the trip.
+fn css_shadow(d: &Drop, inset: bool) -> String {
+    format!(
+        "{}{}px {}px {}px {}px rgba({}, {}, {}, {})",
+        if inset { "inset " } else { "" },
+        d.dx,
+        d.dy,
+        d.blur,
+        d.spread,
+        (d.colour >> 16) & 0xFF,
+        (d.colour >> 8) & 0xFF,
+        d.colour & 0xFF,
+        d.alpha,
+    )
+}
+
+/// `0xRRGGBB` plus an explicit alpha, as straight sRGB floats.
+#[must_use]
+pub fn rgba_with(colour: u32, alpha: f32) -> [f32; 4] {
+    let mut out = srgb_to_rgba(colour);
+    out[3] = alpha;
+    out
+}
+
 /// `0xRRGGBB` as a CSS hex string.
 #[must_use]
 pub fn hex(colour: u32) -> String {
@@ -366,298 +468,4 @@ pub fn srgb_to_rgba(colour: u32) -> [f32; 4] {
         (colour & 0xFF) as f32 / 255.0,
         1.0,
     ]
-}
-
-/// The cases every golden run covers.
-///
-/// Deliberately small and deliberately flat-coloured. A flat fill is where a
-/// colour-space bug is unmissable and an antialiasing difference is absent, so
-/// a failure means what it says.
-#[must_use]
-pub fn cases() -> Vec<Case> {
-    vec![
-        // **The regression case.** `#2563EB` is the exact colour the shader
-        // de-gammaed to `#0420D5` for a week (D-065). A flat square of it, big
-        // enough that no edge is involved.
-        Case {
-            name: "flat-fills",
-            width: 256,
-            height: 128,
-            background: 0xFFFFFF,
-            rects: vec![
-                Rect::solid(16.0, 16.0, 96.0, 96.0, 0x2563EB),
-                Rect::solid(144.0, 16.0, 96.0, 96.0, 0xFF2121),
-            ],
-        },
-        // Mid-greys, which survive a gamma almost unchanged — the reason the
-        // de-gamma bug hid for a week behind a canvas of grey artboards. Here
-        // as the control: if only this case passes, the harness is insensitive.
-        Case {
-            name: "greys",
-            width: 256,
-            height: 128,
-            background: 0x141416,
-            rects: vec![
-                Rect::solid(16.0, 16.0, 96.0, 96.0, 0x808080),
-                Rect::solid(144.0, 16.0, 96.0, 96.0, 0xECEDEE),
-            ],
-        },
-        // Four different radii on one node. The quadrant select in the shader
-        // is the thing under test: a swapped pair renders a plausible-looking
-        // rounded rect with the wrong corner cut, which no uniform case
-        // can catch.
-        Case {
-            name: "corner-radii",
-            width: 256,
-            height: 128,
-            background: 0xFFFFFF,
-            rects: vec![
-                Rect::solid(16.0, 16.0, 96.0, 96.0, 0x7828C8).corners([32.0, 0.0, 16.0, 8.0]),
-                Rect::solid(144.0, 16.0, 96.0, 96.0, 0xF5A524).corners([0.0, 48.0, 0.0, 48.0]),
-            ],
-        },
-        // Uneven border widths. The per-side inner box is the thing under
-        // test: with four different widths a swapped pair or a mirrored
-        // inset renders a plausible border that is simply on the wrong
-        // sides, which the uniform case can never catch. The square one
-        // exercises the straight-edge insets, the rounded one the corner
-        // radius reduction against CSS's own inner-edge geometry.
-        Case {
-            name: "border-sides",
-            width: 256,
-            height: 128,
-            background: 0xFFFFFF,
-            rects: vec![
-                Rect::solid(16.0, 16.0, 96.0, 96.0, 0xECEDEE)
-                    .bordered_sides([8.0, 2.0, 4.0, 12.0], 0x11181C),
-                Rect::solid(144.0, 16.0, 96.0, 96.0, 0xECEDEE)
-                    .rounded(20.0)
-                    .bordered_sides([10.0, 10.0, 2.0, 2.0], 0x2563EB),
-            ],
-        },
-        // A child overflowing an overflow-hidden parent is visibly cut. The
-        // child sticks out of the parent on the right and the bottom; the
-        // overhang must not paint.
-        Case {
-            name: "clip",
-            width: 256,
-            height: 128,
-            background: 0xFFFFFF,
-            rects: vec![
-                Rect::solid(32.0, 24.0, 80.0, 80.0, 0x11181C),
-                Rect::solid(72.0, 48.0, 120.0, 100.0, 0xF31260)
-                    .clipped_to(32.0, 24.0, 112.0, 104.0),
-            ],
-        },
-        Case {
-            name: "rounded-and-bordered",
-            width: 256,
-            height: 128,
-            background: 0xFFFFFF,
-            rects: vec![
-                Rect::solid(16.0, 16.0, 96.0, 96.0, 0x17C964).rounded(16.0),
-                Rect::solid(144.0, 16.0, 96.0, 96.0, 0xFAFAFA)
-                    .rounded(8.0)
-                    .bordered(4.0, 0x006FEE),
-            ],
-        },
-        // **The blend cases, on channel values of exactly 0 and 1.** Chrome
-        // composites `mix-blend-mode` on encoded sRGB bytes while our target
-        // blends in linear light; the transfer function fixes both 0.0 and
-        // 1.0, so these colours agree byte-for-byte in both spaces and the
-        // diff tests blending without testing the colour space. Mid values
-        // diverge by design and are pinned by value in `tests/golden.rs`.
-        //
-        // Multiply: yellow over magenta keeps only the shared red channel.
-        Case {
-            name: "blend-multiply",
-            width: 256,
-            height: 128,
-            background: 0xFFFFFF,
-            rects: vec![
-                Rect::solid(16.0, 16.0, 120.0, 96.0, 0xFF00FF),
-                Rect::solid(72.0, 32.0, 168.0, 64.0, 0xFFFF00).blended(Blend::Multiply),
-            ],
-        },
-        // Screen: red over blue lightens the overlap to magenta; over the
-        // black background, screen is the identity.
-        Case {
-            name: "blend-screen",
-            width: 256,
-            height: 128,
-            background: 0x000000,
-            rects: vec![
-                Rect::solid(16.0, 16.0, 120.0, 96.0, 0xFF0000),
-                Rect::solid(72.0, 32.0, 168.0, 64.0, 0x0000FF).blended(Blend::Screen),
-            ],
-        },
-        // Plus-lighter: red plus green sums to yellow; red plus magenta
-        // saturates the red channel, which is the clamp both sides share.
-        Case {
-            name: "blend-plus",
-            width: 256,
-            height: 128,
-            background: 0x000000,
-            rects: vec![
-                Rect::solid(16.0, 16.0, 120.0, 96.0, 0xFF0000),
-                Rect::solid(72.0, 32.0, 168.0, 64.0, 0x00FF00).blended(Blend::Plus),
-            ],
-        },
-        // A rotated, filled, bordered rect against Chrome's transform render
-        // of the same. The pivot convention, the direction of positive and the
-        // border staying inside the turned edge are all only checkable here:
-        // a unit test asserts the matrix we chose, this asserts it is also the
-        // matrix the browser meant.
-        Case {
-            name: "rotated",
-            width: 256,
-            height: 256,
-            background: 0xFFFFFF,
-            rects: vec![
-                Rect::solid(80.0, 80.0, 96.0, 96.0, 0x2563EB)
-                    .bordered(4.0, 0x17C964)
-                    .rotated(30.0),
-            ],
-        },
-        // **The gradient cases, one per kind, diffed against Chrome in the
-        // very space the CSS declares (`in oklab`).** The midpoints are where
-        // a wrong interpolation space is unmissable: sRGB-mixed and
-        // oklab-mixed mids differ by tens of steps for these pairs, so the
-        // diff tests the space as well as the geometry. The same mids are
-        // pinned by value in `tests/gradient.rs`, browser-free.
-        Case {
-            name: "gradient-linear-side",
-            width: 256,
-            height: 128,
-            background: 0xFFFFFF,
-            rects: vec![
-                Rect::solid(16.0, 16.0, 224.0, 96.0, 0xFFFFFF).with_gradient(Gradient::two(
-                    Shape::LinearTo {
-                        side: "right",
-                        angle: 90.0,
-                    },
-                    0x2563EB,
-                    0x17C964,
-                )),
-            ],
-        },
-        // An explicit angle with three positioned stops: the angle
-        // convention (0 up, clockwise), the gradient line's length and the
-        // stop positions are all under test at once.
-        Case {
-            name: "gradient-linear-angle",
-            width: 256,
-            height: 128,
-            background: 0xFFFFFF,
-            rects: vec![
-                Rect::solid(16.0, 16.0, 224.0, 96.0, 0xFFFFFF).with_gradient(Gradient {
-                    shape: Shape::Linear { angle: 45.0 },
-                    stops: [(0xF5A524, 0.1), (0x7828C8, 0.5), (0x006FEE, 0.9)],
-                    count: 3,
-                    blend: LayerBlend::Normal,
-                }),
-            ],
-        },
-        // The default radial: a farthest-corner ellipse centred in the box.
-        // A wrong radius convention (farthest side, a circle) changes where
-        // every ring lands.
-        Case {
-            name: "gradient-radial",
-            width: 256,
-            height: 128,
-            background: 0xFFFFFF,
-            rects: vec![
-                Rect::solid(16.0, 16.0, 224.0, 96.0, 0xFFFFFF).with_gradient(Gradient::two(
-                    Shape::Radial,
-                    0x17C964,
-                    0x11181C,
-                )),
-            ],
-        },
-        // Conic from 45 degrees. The seam where the sweep closes is the one
-        // place the two rasterisers legitimately disagree by a pixel, and it
-        // is a line, well inside the differing-pixel budget.
-        Case {
-            name: "gradient-conic",
-            width: 256,
-            height: 128,
-            background: 0xFFFFFF,
-            rects: vec![
-                Rect::solid(16.0, 16.0, 224.0, 96.0, 0xFFFFFF).with_gradient(Gradient::two(
-                    Shape::Conic { from: 45.0 },
-                    0x2563EB,
-                    0xF5A524,
-                )),
-            ],
-        },
-        // background-blend-mode between the solid fill and the gradient, at
-        // mid values on both layers: this is the case that proves the blend
-        // runs in the space Chrome runs it in (encoded sRGB), because mid
-        // values are exactly where a wrong space shows.
-        Case {
-            name: "gradient-blend",
-            width: 256,
-            height: 128,
-            background: 0xFFFFFF,
-            rects: vec![
-                Rect::solid(16.0, 16.0, 224.0, 96.0, 0x808080).with_gradient(
-                    Gradient::two(
-                        Shape::LinearTo {
-                            side: "right",
-                            angle: 90.0,
-                        },
-                        0x2563EB,
-                        0xF31260,
-                    )
-                    .blended(LayerBlend::Multiply),
-                ),
-            ],
-        },
-    ]
-}
-
-/// A line of text, as a scene and as the atlas it needs.
-///
-/// **Our own render, not a comparison with Chrome.** Every other case here is
-/// pixel-diffed against a browser, which is the rule for the exact path. Glyph
-/// coverage cannot be: hinting, gamma and subpixel positioning differ by
-/// rasterizer, and a tolerance loose enough to let text through would be loose
-/// enough to let a wrong colour through too. What *can* be compared with a
-/// browser is where the text sits and how wide it is, which is measurement,
-/// and that is checked in `crates/client`.
-///
-/// So this is a stability golden: it catches the rasterizer silently changing,
-/// which is the risk a committed reference is actually for.
-#[must_use]
-pub fn text_case() -> (Scene, typeset::atlas::Atlas, u32, u32) {
-    const SIZE: f32 = 32.0;
-    const AT: (f32, f32) = (12.0, 48.0);
-
-    let mut atlas = typeset::atlas::Atlas::new();
-    let mut scene = Scene::new();
-    let font = typeset::face_of(typeset::Face::Regular).expect("the face parses");
-    let cmap = font.cmap().expect("a cmap");
-
-    let mut pen = AT.0;
-    for ch in "Handgloves".chars() {
-        let Some(gid) = cmap.map_codepoint(ch as u32) else {
-            continue;
-        };
-        if let Some(p) = atlas.glyph(typeset::Face::Regular, SIZE, gid.0) {
-            scene.push(Node {
-                rect: [pen + p.left, AT.1 - p.top, p.size[0], p.size[1]],
-                radii: [0.0; 4],
-                angle: 0.0,
-                fill: srgb_to_rgba(0x11181C),
-                gradient: None,
-                border_widths: [0.0; 4],
-                border: [0.0; 4],
-                clip: None,
-                glyph: Some(p.uv),
-                blend: Blend::Normal,
-            });
-        }
-        pen += font.advance_width(gid, Some(SIZE), &[]).unwrap_or(0.0);
-    }
-    (scene, atlas, 256, 64)
 }
