@@ -21,6 +21,7 @@ use rune_paint::Instance;
 /// rectangles.
 use rune_paint::{KIND_GLYPH, KIND_RECT};
 
+use crate::blur::BlurJob;
 use crate::shadow::{InnerShadow, Shadow};
 use crate::view::{Placement, View};
 
@@ -113,6 +114,11 @@ pub struct DrawList {
     pub instances: Vec<Instance>,
     pub paint: Vec<PaintRec>,
     pub runs: Vec<Run>,
+    /// The blurred nodes' work orders, indexing into `instances`, in
+    /// instance order (a node's backdrop job before its layer job). At most
+    /// [`crate::blur::MAX_JOBS`]; nodes past the cap paint sharp, documented
+    /// rather than silent.
+    pub blurs: Vec<BlurJob>,
 }
 
 /// One canvas node. Rounded rectangle, optional border — which is most of what
@@ -165,6 +171,17 @@ pub struct Node {
     /// shadows on its own fragment, or (almost always) [`Shadow::None`].
     /// Rides the paint record, rows 6 to 10, never the 128-byte ABI.
     pub shadow: Shadow,
+    /// A layer blur (CSS `filter: blur()`): the Gaussian standard deviation
+    /// in canvas units — **CSS's own parameter, unhalved**, unlike a
+    /// box-shadow's blur radius (`crate::blur`'s module docs own the
+    /// convention and the honest cuts). `None` is no blur, which is almost
+    /// every node and costs nothing: no job, no passes, byte-identical
+    /// instance and paint words.
+    pub blur: Option<f32>,
+    /// A backdrop blur (CSS `backdrop-filter: blur()`), same convention:
+    /// what was painted beneath this node is blurred and masked to the
+    /// node's rounded box before the node's own fill paints over it.
+    pub backdrop_blur: Option<f32>,
 }
 
 impl Default for Node {
@@ -183,6 +200,8 @@ impl Default for Node {
             blend: Blend::Normal,
             gradient: None,
             shadow: Shadow::None,
+            blur: None,
+            backdrop_blur: None,
         }
     }
 }
@@ -202,7 +221,11 @@ impl Node {
         let (sin, cos) = (self.angle.sin().abs(), self.angle.cos().abs());
         let ex = hw.mul_add(cos, hh * sin);
         let ey = hw.mul_add(sin, hh * cos);
-        [cx - ex, cy - ey, cx + ex, cy + ey]
+        // A layer blur spills past the box by three sigma, and a cull that
+        // used the box would drop a node whose falloff is plainly on screen.
+        // A backdrop blur adds nothing: its patch is masked to the box.
+        let pad = self.blur.map_or(0.0, crate::blur::pad);
+        [cx - ex - pad, cy - ey - pad, cx + ex + pad, cy + ey + pad]
     }
 
     /// This node's paint record, row-for-row beside [`Node::instance`].
@@ -362,11 +385,24 @@ fn list<'a>(nodes: impl Iterator<Item = &'a Node>) -> DrawList {
     for node in nodes {
         out.instances.push(node.instance());
         out.paint.push(node.paint_rec());
+        let at = out.instances.len() as u32 - 1;
+        // The blur jobs, indexing this very list, so a culled scene's jobs
+        // point at the culled positions. Backdrop before layer: the patch
+        // beneath the node has to land before whatever replaces the node's
+        // own draw. The cap is documented on `DrawList::blurs`.
+        for (sigma, backdrop) in [(node.backdrop_blur, true), (node.blur, false)] {
+            let Some(sigma) = sigma else { continue };
+            if out.blurs.len() < crate::blur::MAX_JOBS {
+                out.blurs.push(BlurJob::of(
+                    at, sigma, backdrop, node.rect, node.radii, node.angle, node.clip,
+                ));
+            }
+        }
         match out.runs.last_mut() {
             Some(run) if run.blend == node.blend => run.count += 1,
             _ => out.runs.push(Run {
                 blend: node.blend,
-                start: out.instances.len() as u32 - 1,
+                start: at,
                 count: 1,
             }),
         }

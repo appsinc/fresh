@@ -13,6 +13,8 @@ use alloc::vec::Vec;
 use rune_gpu as gpu;
 use rune_paint::Instance;
 
+use crate::blur::BlurJob;
+use crate::blur_pass::BlurPhase;
 use crate::scene::{Blend, DrawList, PaintRec, Run};
 use crate::view::{Placement, View, ViewUniform};
 
@@ -32,6 +34,10 @@ pub struct Stats {
     pub view_writes: u64,
     /// Instances in the last draw.
     pub drawn: u32,
+    /// Blur prepares that actually re-encoded passes. An edit or a zoom adds
+    /// one; a pan must not, because the standing textures are canvas-space
+    /// regions and the composite moves them through the view uniform.
+    pub blur_renders: u64,
 }
 
 /// The canvas renderer.
@@ -63,6 +69,11 @@ pub struct Renderer {
     /// The blend runs partitioning the uploaded instances, uploaded with them
     /// so the two cannot drift apart between an edit and a draw.
     runs: Vec<Run>,
+    /// The blur jobs riding the same upload, indexing the same instances.
+    blur_jobs: Vec<BlurJob>,
+    /// Their GPU half: offscreen textures, the Gaussian passes, the
+    /// composite pipelines. `blur_pass.rs` owns the plumbing.
+    blur: BlurPhase,
     stats: Stats,
 }
 
@@ -198,6 +209,8 @@ impl Renderer {
             capacity: INITIAL_CAPACITY,
             count: 0,
             runs: Vec::new(),
+            blur_jobs: Vec::new(),
+            blur: BlurPhase::new(device),
             stats: Stats::default(),
         }
     }
@@ -295,7 +308,67 @@ impl Renderer {
         self.count = list.instances.len() as u32;
         self.runs.clear();
         self.runs.extend_from_slice(&list.runs);
+        self.blur_jobs.clear();
+        self.blur_jobs.extend_from_slice(&list.blurs);
         self.stats.uploads += 1;
+    }
+
+    /// Encode the blur jobs' offscreen passes, **before the main pass
+    /// opens** on the same encoder. A scene without blurs returns at the
+    /// first branch; a pan re-encodes nothing, because the textures are
+    /// canvas-space regions keyed on the scene upload and the pixel scale,
+    /// and the composite follows the view uniform on its own.
+    ///
+    /// Callers that never blur need not call this; `draw` falls back to
+    /// painting blurred nodes sharp when no textures stand, so a missed
+    /// prepare is a visible softness gap, never a hole.
+    pub fn prepare(
+        &mut self,
+        device: &gpu::Device,
+        queue: &gpu::Queue,
+        encoder: &mut gpu::CommandEncoder,
+        view: &View,
+        at: Placement,
+    ) {
+        if self.blur_jobs.is_empty() {
+            self.blur.clear();
+            return;
+        }
+        let s = view.zoom.max(f32::EPSILON) * at.scale;
+        if self.blur.is_current(self.stats.uploads, s) {
+            return;
+        }
+        // The region renders draw through the ordinary canvas pipelines at
+        // the offscreen format: Normal for a layer's own painting, each
+        // run's blend for a backdrop's.
+        self.ensure_pipeline(device, crate::blur_pass::FORMAT, Blend::Normal);
+        for i in 0..self.runs.len() {
+            let blend = self.runs[i].blend;
+            self.ensure_pipeline(device, crate::blur_pass::FORMAT, blend);
+        }
+        let bind_layout = &self.bind_layout;
+        let atlas_view = &self.atlas_view;
+        let sampler = &self.sampler;
+        let paint = &self.paint;
+        self.blur.rebuild(
+            device,
+            queue,
+            &self.blur_jobs,
+            s,
+            self.stats.uploads,
+            &self.uniform,
+            &|job_uniform| {
+                Self::bind_group(device, bind_layout, job_uniform, atlas_view, sampler, paint)
+            },
+        );
+        self.blur.encode(
+            encoder,
+            &self.instances,
+            &self.runs,
+            &self.blur_jobs,
+            &self.pipelines,
+        );
+        self.stats.blur_renders += 1;
     }
 
     /// Write the view uniform. **Stage five, and the whole of a pan.**
@@ -356,13 +429,27 @@ impl Renderer {
             let blend = self.runs[i].blend;
             self.ensure_pipeline(device, format, blend);
         }
+        // Blurred nodes only reroute the draw when their textures stand:
+        // without a `prepare` this frame or an earlier one, everything
+        // paints sharp rather than leaving holes.
+        let blurs = self.blur.ready(self.blur_jobs.len());
+        if blurs {
+            self.blur.ensure_patch(device, format);
+        }
         pass.set_bind_group(0, Some(&self.bind), &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
         // One draw per run, **in document order**: the runs tile the instance
         // list, so an all-normal scene is one run and exactly the single draw
         // call it always was. Never sorted by blend; paint order is document
         // order, and batching across a blend change would reorder the paint.
+        //
+        // A blur job splits its run where it sits: a backdrop job composites
+        // its patch *under* the node (which then draws), a layer job's patch
+        // *replaces* the node's own draw. Either way the composite leaves the
+        // pass on its own pipeline, so the canvas bind group is restored
+        // before the run resumes.
         let mut drawn = 0;
+        let mut job = 0usize;
         for run in &self.runs {
             let Some((_, pipeline)) = self
                 .pipelines
@@ -371,9 +458,29 @@ impl Renderer {
             else {
                 continue;
             };
-            pass.set_pipeline(pipeline);
-            pass.draw(0..4, run.start..run.start + run.count);
-            drawn += run.count;
+            let end = run.start + run.count;
+            let mut cursor = run.start;
+            while blurs && job < self.blur_jobs.len() && self.blur_jobs[job].at < end {
+                let at = self.blur_jobs[job].at;
+                if at > cursor {
+                    pass.set_pipeline(pipeline);
+                    pass.draw(0..4, cursor..at);
+                    drawn += at - cursor;
+                }
+                self.blur.composite(pass, format, job);
+                pass.set_bind_group(0, Some(&self.bind), &[]);
+                cursor = if self.blur_jobs[job].backdrop {
+                    at
+                } else {
+                    at + 1
+                };
+                job += 1;
+            }
+            if end > cursor {
+                pass.set_pipeline(pipeline);
+                pass.draw(0..4, cursor..end);
+                drawn += end - cursor;
+            }
         }
         self.stats.drawn = drawn;
     }
@@ -580,16 +687,7 @@ mod tests {
         for i in 0..4800 {
             scene.push(Node {
                 rect: [i as f32, 0.0, 1.0, 1.0],
-                radii: [0.0; 4],
-                angle: 0.0,
-                fill: [0.0; 4],
-                gradient: None,
-                border_widths: [0.0; 4],
-                border: [0.0; 4],
-                clip: None,
-                glyph: None,
-                blend: Blend::Normal,
-                shadow: crate::shadow::Shadow::None,
+                ..Node::default()
             });
         }
         assert!(

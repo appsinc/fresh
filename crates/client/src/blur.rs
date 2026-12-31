@@ -86,9 +86,7 @@ fn family(classes: &ClassList, theme: &Theme, prefix: &str) -> Option<f32> {
         {
             doc::layout::px(inner)
         } else {
-            theme
-                .get(Namespace::Blur, value)
-                .and_then(doc::layout::px)
+            theme.get(Namespace::Blur, value).and_then(doc::layout::px)
         };
         // An unparseable value keeps whatever stood, rather than clearing:
         // **better unchanged than wrong**, the same stance `paint::rgba`

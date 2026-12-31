@@ -65,6 +65,7 @@ pub(crate) fn demo_scene() -> Scene {
                 glyph: None,
                 blend: canvas::Blend::Normal,
                 shadow: canvas::Shadow::None,
+                ..Node::default()
             });
         }
     }
@@ -229,6 +230,13 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
             renderer.upload(f.device, f.queue, &list);
             self.uploaded = true;
         }
+
+        // The blur jobs' offscreen passes, encoded before Rune's main pass
+        // opens on this same encoder. A scene without blurs returns at the
+        // first branch, and a pan re-encodes nothing: the textures are keyed
+        // on the upload and the zoom, and the composite follows the view
+        // uniform on its own.
+        renderer.prepare(f.device, f.queue, f.encoder, &view, at);
 
         // Stage five, every frame. This is the whole of a pan.
         renderer.set_view(f.queue, &view, at);

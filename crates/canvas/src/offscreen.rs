@@ -124,6 +124,10 @@ pub fn render_with(
     let mut encoder = device.create_command_encoder(&gpu::CommandEncoderDescriptor {
         label: Some("golden"),
     });
+    // The blur passes, encoded before the main pass opens: exactly the
+    // ordering the desktop's compositor uses, so a golden exercises the
+    // same route a frame takes. A scene with no blurs encodes nothing.
+    renderer.prepare(device, queue, &mut encoder, &View::default(), placement);
     {
         let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
             label: Some("golden pass"),

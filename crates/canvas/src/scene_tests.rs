@@ -23,6 +23,8 @@ fn node(x: f32, y: f32) -> Node {
         glyph: None,
         blend: Blend::Normal,
         shadow: Shadow::None,
+        blur: None,
+        backdrop_blur: None,
     }
 }
 
@@ -208,6 +210,83 @@ fn a_rotated_node_near_the_viewport_edge_is_not_dropped() {
     );
 }
 
+/// A layer blur spills past the box by three sigma, and the cull must keep
+/// a node whose falloff is on screen while its box is not.
+#[test]
+fn a_blurred_node_just_off_screen_is_not_dropped() {
+    let shifted = Node {
+        rect: [104.0, 10.0, 10.0, 10.0],
+        ..node(0.0, 0.0)
+    };
+    let mut sharp = Scene::new();
+    sharp.push(shifted);
+    assert!(
+        sharp.visible_instances(&View::default(), AT).is_empty(),
+        "sharp, the node is past the right edge",
+    );
+    let mut soft = Scene::new();
+    soft.push(Node {
+        blur: Some(4.0),
+        ..shifted
+    });
+    assert_eq!(
+        soft.visible_instances(&View::default(), AT).len(),
+        1,
+        "its 12px falloff reaches into the view",
+    );
+}
+
+/// The draw list carries a job per blurred node, indexing the *culled*
+/// list, backdrop before layer, with sharp nodes emitting none.
+#[test]
+fn blur_jobs_index_the_culled_instances() {
+    let mut scene = Scene::new();
+    scene.push(node(-500.0, 0.0)); // culled away
+    scene.push(node(0.0, 0.0));
+    scene.push(Node {
+        blur: Some(2.0),
+        backdrop_blur: Some(3.0),
+        ..node(20.0, 0.0)
+    });
+    let list = scene.visible_draw_list(&View::default(), AT);
+    assert_eq!(list.instances.len(), 2, "the far node is culled");
+    assert_eq!(list.blurs.len(), 2);
+    assert!(list.blurs[0].backdrop, "backdrop composites first");
+    assert!(!list.blurs[1].backdrop);
+    assert_eq!(list.blurs[0].at, 1, "jobs index the culled list");
+    assert_eq!(list.blurs[1].at, 1);
+    assert_eq!(list.blurs[0].sigma, 3.0);
+    assert_eq!(list.blurs[1].sigma, 2.0);
+
+    let sharp = scene_of_sharp();
+    assert!(
+        sharp.draw_list().blurs.is_empty(),
+        "a scene without blurs carries no jobs and pays nothing",
+    );
+}
+
+fn scene_of_sharp() -> Scene {
+    let mut scene = Scene::new();
+    scene.push(node(0.0, 0.0));
+    scene.push(node(20.0, 0.0));
+    scene
+}
+
+/// The job cap is a documented degradation: nodes past it paint sharp
+/// rather than allocating without bound.
+#[test]
+fn blur_jobs_cap_at_the_documented_limit() {
+    let mut scene = Scene::new();
+    for i in 0..(crate::blur::MAX_JOBS + 4) {
+        scene.push(Node {
+            blur: Some(2.0),
+            ..node(i as f32 * 2.0, 0.0)
+        });
+    }
+    let list = scene.draw_list();
+    assert_eq!(list.blurs.len(), crate::blur::MAX_JOBS);
+}
+
 /// The shadow words ride rows 6 to 10 of the paint record, and a node
 /// with no shadow leaves them zero: byte-identical paint words are what
 /// keeps every existing scene drawing exactly what it drew.
@@ -388,6 +467,8 @@ mod glyph_tests {
             glyph: Some([0.25, 0.5, 0.3, 0.6]),
             blend: Blend::Normal,
             shadow: Shadow::None,
+            blur: None,
+            backdrop_blur: None,
         }
     }
 
