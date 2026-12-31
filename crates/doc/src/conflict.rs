@@ -173,6 +173,8 @@ const BARE_GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     ("visibility", &["visible", "invisible", "collapse"]),
+    ("list-style", &["list-none", "list-disc", "list-decimal"]),
+    ("list-position", &["list-inside", "list-outside"]),
     (
         "object-fit",
         &[

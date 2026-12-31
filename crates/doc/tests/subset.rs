@@ -583,3 +583,36 @@ fn arbitrary_shadow_lists_are_accepted_and_shapes_are_not() {
     rejected("shadow-[red_wine]");
     rejected("shadow-[1px]");
 }
+
+/// 0045's image fill: the one url() the subset carries is a reference into
+/// the file's own assets/ directory. Anything else url-shaped stays out.
+#[test]
+fn an_asset_url_is_the_only_url() {
+    let (classes, report) = parse("bg-[url(assets/3fa9c1.png)]");
+    assert!(report.rejects().is_empty(), "{:?}", report.rejects());
+    assert_eq!(classes.accepted().len(), 1);
+
+    assert!(matches!(
+        rejected("bg-[url(https://example.com/x.png)]"),
+        Reject::BadArbitrary { .. }
+    ));
+    assert!(matches!(
+        rejected("bg-[url(assets/a.png),url(assets/b.png)]"),
+        Reject::BadArbitrary { .. }
+    ));
+}
+
+/// 0045's text lists: style and position are separate conflict groups, so a
+/// style write replaces the standing style and leaves the position alone.
+#[test]
+fn list_keywords_merge_as_two_groups() {
+    let (classes, report) = parse("list-disc list-inside");
+    assert!(report.rejects().is_empty(), "{:?}", report.rejects());
+    let text = doc::layout::apply(&classes, &["list-decimal"], &theme()).text();
+    assert!(
+        text.contains("list-decimal")
+            && text.contains("list-inside")
+            && !text.contains("list-disc"),
+        "{text}",
+    );
+}

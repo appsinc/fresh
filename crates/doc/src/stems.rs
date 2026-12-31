@@ -484,6 +484,14 @@ pub const STEMS: &[Stem] = &[
         Section::Fill,
         false,
     ),
+    // Text lists (0045): the marker style and where it sits. Two conflict
+    // groups in `conflict.rs` keep one of each per node.
+    stem(
+        "list",
+        ValueSpec::Enum(&["none", "disc", "decimal", "inside", "outside"]),
+        Section::Typography,
+        false,
+    ),
     // --- Stroke -----------------------------------------------------------
     stem(
         "rounded-tl",

@@ -439,6 +439,29 @@ fn check_value(
         ) {
             return check_arbitrary_shadow(raw, inner);
         }
+        // The image fill (0045): `bg-[url(assets/<name>)]`, the one url()
+        // the subset carries, a reference into the file's own assets/
+        // directory. Only the bg family takes it, and only one of it.
+        if raw.strip_prefix("bg-").is_some_and(|v| v.starts_with('['))
+            && let Some(path) = inner
+                .strip_prefix("url(assets/")
+                .and_then(|v| v.strip_suffix(')'))
+        {
+            {
+                if !path.is_empty()
+                    && !path.contains("url(")
+                    && path
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_')
+                {
+                    return Ok(());
+                }
+                return Err(Reject::BadArbitrary {
+                    class: raw.to_string(),
+                    rule: "an asset reference is url(assets/<name>) with one plain file name",
+                });
+            }
+        }
         return check_arbitrary(raw, inner);
     }
 
