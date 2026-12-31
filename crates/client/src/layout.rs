@@ -449,7 +449,12 @@ fn style(layout: &Layout, parent: Axis) -> LayoutStyle {
     };
     let mut style = LayoutStyle::rune_base(direction);
 
-    if !layout.flex {
+    if layout.grid {
+        // A grid container (D-054). Display first: the track setters below
+        // latch the grid solver, but a `grid` class with no tracks is still
+        // a grid, one implicit column per CSS.
+        style.set_display(Display::Grid);
+    } else if !layout.flex {
         // Not a flex container. The engine's block solver is the honest
         // fallback; a frame that is not auto layout still stacks its children.
         style.set_display(Display::Block);
@@ -544,6 +549,8 @@ fn style(layout: &Layout, parent: Axis) -> LayoutStyle {
         style.set_max_height(length(px));
     }
 
+    grid_style(&mut style, layout);
+
     // `absolute` takes the node out of flow; its insets place it against the
     // parent's padding box, which is the CSS the class compiles to.
     if layout.absolute {
@@ -559,6 +566,106 @@ fn style(layout: &Layout, parent: Axis) -> LayoutStyle {
         });
     }
     style
+}
+
+/// The grid half of the lowering (D-054): the container's tracks and place
+/// shorthands, and the node's own placement as a grid item.
+///
+/// The item half is written whenever the classes state it, like `align_self`:
+/// against a parent that is not a grid the engine ignores a grid placement,
+/// which is also what CSS does, so no parent check is needed here.
+fn grid_style(style: &mut LayoutStyle, layout: &Layout) {
+    use doc::layout::GridTracks;
+
+    if layout.grid {
+        match layout.grid_cols {
+            Some(GridTracks::Count(n)) => style.set_equal_columns(n as usize),
+            Some(GridTracks::AutoFit(min)) => style.set_auto_fit_columns(min),
+            None => {}
+        }
+        match layout.grid_rows {
+            Some(GridTracks::Count(n)) => style.set_equal_rows(n as usize),
+            Some(GridTracks::AutoFit(min)) => style.set_auto_fit_rows(min),
+            None => {}
+        }
+        // The place shorthands set both axes at once. They run after the flex
+        // lowering above wrote `items-*`/`justify-*`, so when a hand-written
+        // list carries both spellings the shorthand wins; the write path never
+        // produces the pair, because the mode switch strips the family it
+        // leaves behind.
+        if let Some(place) = layout.place_items {
+            let value = place_items(place);
+            style.set_align_items(value);
+            style.set_justify_items(value);
+        }
+        if let Some(place) = layout.place_content {
+            let value = place_content(place);
+            style.set_align_content(value);
+            style.set_justify_content(value);
+        }
+    }
+
+    if let Some(col) = grid_line(layout.col_start, layout.col_end, layout.col_span) {
+        style.set_grid_column(col);
+    }
+    if let Some(row) = grid_line(layout.row_start, layout.row_end, layout.row_span) {
+        style.set_grid_row(row);
+    }
+    if let Some(place) = layout.place_self {
+        let value = place_items(place);
+        style.set_align_self(Some(value));
+        style.set_justify_self(Some(value));
+    }
+}
+
+/// One axis of a grid item's placement, composed the way Chrome resolves the
+/// Tailwind pair: `col-span-N` is the shorthand `span N / span N` (`full` is
+/// `1 / -1`), and `col-start-N` / `col-end-N` are the longhands that override
+/// their own half of it, because Tailwind's stylesheet orders the shorthand
+/// first.
+fn grid_line(
+    start: Option<i16>,
+    end: Option<i16>,
+    span: Option<doc::layout::Span>,
+) -> Option<rune_layout::Line<GridPlacement>> {
+    use doc::layout::Span;
+    if start.is_none() && end.is_none() && span.is_none() {
+        return None;
+    }
+    let (mut s, mut e) = match span {
+        Some(Span::Count(n)) => (GridPlacement::Span(n), GridPlacement::Span(n)),
+        Some(Span::Full) => (line(1), line(-1)),
+        None => (GridPlacement::Auto, GridPlacement::Auto),
+    };
+    if let Some(n) = start {
+        s = line(n);
+    }
+    if let Some(n) = end {
+        e = line(n);
+    }
+    Some(rune_layout::Line { start: s, end: e })
+}
+
+/// `place-*`'s item value, shared by `place-items` and `place-self`.
+const fn place_items(place: doc::layout::Place) -> AlignItems {
+    use doc::layout::Place;
+    match place {
+        Place::Start => AlignItems::START,
+        Place::Center => AlignItems::CENTER,
+        Place::End => AlignItems::END,
+        Place::Stretch => AlignItems::STRETCH,
+    }
+}
+
+/// `place-content`'s value: the same four words, on the content axis pair.
+const fn place_content(place: doc::layout::Place) -> AlignContent {
+    use doc::layout::Place;
+    match place {
+        Place::Start => AlignContent::START,
+        Place::Center => AlignContent::CENTER,
+        Place::End => AlignContent::END,
+        Place::Stretch => AlignContent::STRETCH,
+    }
 }
 
 /// The axis of `node`'s parent — what `Fill` and `flex-1` are measured against.

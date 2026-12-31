@@ -56,7 +56,7 @@ bytemuck = { version = "1", features = ["derive"] }
 # only rune-alloc, rune-unicode and rune-deflate, so it compiles to every target
 # the portable crates claim.
 rune-font = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
-rune-layout = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", default-features = false, features = ["block-layout"] }
+rune-layout = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", default-features = false, features = ["block-layout", "css-grid"] }
 # Still unused, joining when they do:
 #   rune-justify / rune-motion
 
