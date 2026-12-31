@@ -225,6 +225,64 @@ pub fn opacity_with(
     ))
 }
 
+/// The blend modes the GPU canvas can actually composite.
+///
+/// A deliberate subset of the `mix-blend-*` family: these three (plus the
+/// absence, [`Blend::Normal`]) are expressible as fixed-function blend states,
+/// and the rest of the CSS modes need a destination read the canvas pass does
+/// not have. Its own type rather than `canvas::Blend` because this crate does
+/// not depend on `canvas`; the desktop's flatten maps one onto the other.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Blend {
+    /// Source-over: no `mix-blend-*` class, or `mix-blend-normal`.
+    #[default]
+    Normal,
+    /// `mix-blend-multiply`.
+    Multiply,
+    /// `mix-blend-screen`.
+    Screen,
+    /// `mix-blend-plus-lighter`.
+    Plus,
+}
+
+/// A node's blend mode, from its `mix-blend-*` class.
+///
+/// **Every other `mix-blend-*` value resolves to [`Blend::Normal`].** The
+/// subset accepts the full CSS family, but overlay, darken and the rest need
+/// the destination in hand (`B(Cb, Cs)` with both colours) and the pass never
+/// reads its target back. Rendering them as the nearest fixed-function state
+/// would be a picture of a different design, so an unrenderable mode draws as
+/// normal, honestly, until the renderer grows a destination read.
+#[must_use]
+pub fn blend(classes: &ClassList) -> Blend {
+    classes
+        .accepted()
+        .iter()
+        .filter_map(|class| class.utility.strip_prefix("mix-blend-"))
+        // Last wins, same as the fill above.
+        .next_back()
+        .map_or(Blend::Normal, |mode| match mode {
+            "multiply" => Blend::Multiply,
+            "screen" => Blend::Screen,
+            "plus-lighter" => Blend::Plus,
+            _ => Blend::Normal,
+        })
+}
+
+/// [`blend`], from a node in the mode in force.
+#[must_use]
+pub fn blend_with(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> Blend {
+    blend(&crate::layout::classes_with(
+        editor, node, active, library, theme,
+    ))
+}
+
 fn opacity_value(value: &str) -> Option<f32> {
     let fraction = if let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
         match inner.strip_suffix('%') {
@@ -272,6 +330,58 @@ mod tests {
     fn overflow_hidden_and_clip_both_cut_content() {
         assert!(clips_content(&classes("flex overflow-hidden")));
         assert!(clips_content(&classes("overflow-clip")));
+    }
+
+    #[test]
+    fn blend_reads_the_four_renderable_modes() {
+        assert_eq!(blend(&classes("mix-blend-normal")), Blend::Normal);
+        assert_eq!(blend(&classes("flex mix-blend-multiply")), Blend::Multiply);
+        assert_eq!(blend(&classes("mix-blend-screen")), Blend::Screen);
+        assert_eq!(blend(&classes("mix-blend-plus-lighter")), Blend::Plus);
+    }
+
+    #[test]
+    fn no_blend_class_is_normal() {
+        assert_eq!(blend(&classes("flex w-full")), Blend::Normal);
+        assert_eq!(blend(&classes("")), Blend::Normal);
+    }
+
+    /// The modes the pass cannot render resolve to normal, not to the nearest
+    /// thing that compiles: overlay needs the destination in hand, and a wrong
+    /// blend is a design decision made for the user.
+    #[test]
+    fn unrenderable_modes_resolve_to_normal() {
+        for class in [
+            "mix-blend-overlay",
+            "mix-blend-darken",
+            "mix-blend-lighten",
+            "mix-blend-color-dodge",
+            "mix-blend-difference",
+            "mix-blend-luminosity",
+        ] {
+            assert_eq!(blend(&classes(class)), Blend::Normal, "{class}");
+        }
+    }
+
+    #[test]
+    fn the_last_blend_class_wins() {
+        assert_eq!(
+            blend(&classes("mix-blend-multiply mix-blend-screen")),
+            Blend::Screen,
+        );
+    }
+
+    /// A variant-prefixed blend only applies in its variant's state, exactly
+    /// like every other utility: the reader sees the *resolved* list, and a
+    /// `dark:mix-blend-multiply` in light mode is not in it.
+    #[test]
+    fn a_variant_prefixed_blend_waits_for_its_variant() {
+        let theme = Theme::default();
+        let (list, _) = doc::class::parse("dark:mix-blend-multiply", &theme);
+        let light = doc::resolve::resolved_list(&list, &doc::resolve::Active::light());
+        assert_eq!(blend(&light), Blend::Normal);
+        let dark = doc::resolve::resolved_list(&list, &doc::resolve::Active::dark());
+        assert_eq!(blend(&dark), Blend::Multiply);
     }
 
     #[test]
