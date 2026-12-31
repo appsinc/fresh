@@ -21,6 +21,7 @@ use rune_paint::Instance;
 /// rectangles.
 use rune_paint::{KIND_GLYPH, KIND_RECT};
 
+use crate::shadow::{InnerShadow, Shadow};
 use crate::view::{Placement, View};
 
 /// How a node composites over what is already painted beneath it.
@@ -77,18 +78,26 @@ pub struct Run {
 /// | 3   | gradient stop 1 colour rgba | gradients |
 /// | 4   | gradient stop 2 colour rgba | gradients |
 /// | 5   | x, y, z: stop positions 0..1; w: stop count (0 means not a gradient) | gradients |
-/// | 6   | reserved (shadows) | shadows |
-/// | 7   | reserved (shadows) | shadows |
+/// | 6   | x: 1.0 when this instance is a drop-shadow quad; y: sigma, z: pad (canvas units) | shadows |
+/// | 7   | inner shadow 1: offset x, offset y, sigma, spread (canvas units) | shadows |
+/// | 8   | inner shadow 1 colour rgba (sRGB; zero alpha means no layer) | shadows |
+/// | 9   | inner shadow 2: offset x, offset y, sigma, spread | shadows |
+/// | 10  | inner shadow 2 colour rgba | shadows |
+/// | 11  | reserved | nobody |
+///
+/// Rows 6 to 11 were added for shadows: two rows cannot hold a drop-shadow
+/// control word plus two inner layers (eight floats each), and squatting on
+/// the gradient rows would collide with the work being built beside this.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct PaintRec {
-    pub words: [[f32; 4]; 8],
+    pub words: [[f32; 4]; 12],
 }
 
 impl Default for PaintRec {
     fn default() -> Self {
         Self {
-            words: [[0.0; 4]; 8],
+            words: [[0.0; 4]; 12],
         }
     }
 }
@@ -147,6 +156,29 @@ pub struct Node {
     /// 128-byte instance ABI: the blend unit is pipeline state, so it rides
     /// beside the instances as [`Run`]s rather than inside them.
     pub blend: Blend,
+    /// This node's part in the shadow work: a drop-shadow quad, inner
+    /// shadows on its own fragment, or (almost always) [`Shadow::None`].
+    /// Rides the paint record, rows 6 to 10, never the 128-byte ABI.
+    pub shadow: Shadow,
+}
+
+impl Default for Node {
+    /// The zero node: an invisible, unrotated, unclipped rect. What a struct
+    /// literal fills the fields it does not care about with.
+    fn default() -> Self {
+        Self {
+            rect: [0.0; 4],
+            radii: [0.0; 4],
+            angle: 0.0,
+            fill: [0.0; 4],
+            border_widths: [0.0; 4],
+            border: [0.0; 4],
+            clip: None,
+            glyph: None,
+            blend: Blend::Normal,
+            shadow: Shadow::None,
+        }
+    }
 }
 
 impl Node {
@@ -172,6 +204,24 @@ impl Node {
     pub fn paint_rec(&self) -> PaintRec {
         let mut rec = PaintRec::default();
         rec.words[0] = self.border_widths;
+        match self.shadow {
+            Shadow::None => {}
+            Shadow::Quad { sigma, pad } => {
+                rec.words[6] = [1.0, sigma, pad, 0.0];
+            }
+            Shadow::Inner(layers) => {
+                for (at, layer) in layers.iter().enumerate() {
+                    let InnerShadow {
+                        offset,
+                        sigma,
+                        spread,
+                        colour,
+                    } = *layer;
+                    rec.words[7 + at * 2] = [offset[0], offset[1], sigma, spread];
+                    rec.words[8 + at * 2] = colour;
+                }
+            }
+        }
         rec
     }
 
@@ -344,6 +394,7 @@ mod tests {
             clip: None,
             glyph: None,
             blend: Blend::Normal,
+            shadow: Shadow::None,
         }
     }
 
@@ -638,6 +689,7 @@ mod glyph_tests {
             clip: None,
             glyph: Some([0.25, 0.5, 0.3, 0.6]),
             blend: Blend::Normal,
+            shadow: Shadow::None,
         }
     }
 

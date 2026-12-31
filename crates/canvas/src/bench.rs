@@ -107,6 +107,7 @@ pub fn scene_of(count: usize) -> Scene {
             clip: None,
             glyph: None,
             blend: crate::scene::Blend::Normal,
+            shadow: crate::shadow::Shadow::None,
         });
     }
     scene

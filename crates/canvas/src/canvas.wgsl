@@ -27,10 +27,10 @@ struct View {
 @group(0) @binding(2) var atlas_sampler: sampler;
 // Per-instance paint words, row-for-row beside the instance buffer: the
 // values the fixed 128-byte ABI has no room for. Row 0 is border widths
-// (top, right, bottom, left, canvas units); the rest belong to gradients
-// and shadows per the layout table on `scene::PaintRec`.
+// (top, right, bottom, left, canvas units); rows 1 to 5 belong to gradients
+// and rows 6 to 11 to shadows, per the layout table on `scene::PaintRec`.
 struct PaintRec {
-    words: array<vec4<f32>, 8>,
+    words: array<vec4<f32>, 12>,
 }
 @group(0) @binding(3) var<storage, read> paint: array<PaintRec>;
 
@@ -141,6 +141,100 @@ fn clip_coverage(clip: vec4<f32>, at: vec2<f32>) -> f32 {
     return 1.0 - smoothstep(-0.5, 0.5, d);
 }
 
+// ---- Shadows: the analytic rounded-rectangle Gaussian ---------------------
+//
+// Evan Wallace's technique: along x a closed-form 1D Gaussian integral via an
+// erf approximation, along y a numerical integral of four Gaussian-weighted
+// samples. Sigma is the CSS blur radius halved, converted to pixels by the
+// caller. Self-contained on purpose: nothing below reads these unless a
+// shadow row is set, so a zero paint record paints what it always painted.
+
+// The normalised Gaussian, for the y-axis samples.
+fn shadow_gaussian(x: f32, sigma: f32) -> f32 {
+    let pi = 3.141592653589793;
+    return exp(-(x * x) / (2.0 * sigma * sigma)) / (sqrt(2.0 * pi) * sigma);
+}
+
+// Abramowitz-Stegun's four-term erf approximation, both ends at once.
+fn shadow_erf(x: vec2<f32>) -> vec2<f32> {
+    let s = sign(x);
+    let a = abs(x);
+    var r = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    r = r * r;
+    return s - s / (r * r);
+}
+
+// The blurred coverage of one row of the rounded box: the exact integral of
+// the Gaussian across the row's horizontal extent, whose half-width shrinks
+// as the row enters the corner circle.
+fn shadow_row(x: f32, y: f32, sigma: f32, corner: f32, half_size: vec2<f32>) -> f32 {
+    let delta = min(half_size.y - corner - abs(y), 0.0);
+    let curved = half_size.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
+    let integral = 0.5 + 0.5 * shadow_erf((vec2<f32>(x) + vec2<f32>(-curved, curved)) * (sqrt(0.5) / sigma));
+    return integral.y - integral.x;
+}
+
+// Blurred coverage of a rounded box of `half_size` centred at the origin,
+// sampled at `point`, all in pixels. The corner radius is the quadrant's,
+// picked the way `rounded_box` picks it, and clamped so the geometry stays a
+// box. Sigma has a small floor so a zero-blur shadow is a sharp edge with
+// one pixel of softness rather than a division by zero.
+fn shadow_mask(point: vec2<f32>, half_size: vec2<f32>, sigma: f32, radii: vec4<f32>) -> f32 {
+    if half_size.x <= 0.0 || half_size.y <= 0.0 {
+        return 0.0;
+    }
+    var corner = radii.y;
+    if point.x < 0.0 {
+        corner = select(radii.x, radii.w, point.y > 0.0);
+    } else {
+        corner = select(radii.y, radii.z, point.y > 0.0);
+    }
+    corner = min(corner, min(half_size.x, half_size.y));
+    let s = max(sigma, 0.35);
+
+    // The Gaussian is effectively zero past three sigma, so integrate y over
+    // the part of that window the box actually covers.
+    let low = point.y - half_size.y;
+    let high = point.y + half_size.y;
+    let start = clamp(-3.0 * s, low, high);
+    let end = clamp(3.0 * s, low, high);
+
+    let step = (end - start) / 4.0;
+    var y = start + step * 0.5;
+    var value = 0.0;
+    for (var i = 0; i < 4; i++) {
+        value += shadow_row(point.x, point.y - y, s, corner, half_size) * shadow_gaussian(y, s) * step;
+        y += step;
+    }
+    return clamp(value, 0.0, 1.0);
+}
+
+// One inner shadow layer composited over `colour` (straight alpha, sRGB
+// values, the space the fill arrives in). `geom` is offset xy, sigma, spread
+// in canvas units; a zero-alpha tint is the absent layer.
+fn inner_shadow_layer(
+    colour: vec4<f32>,
+    geom: vec4<f32>,
+    tint: vec4<f32>,
+    local: vec2<f32>,
+    half_size: vec2<f32>,
+    radii: vec4<f32>,
+    scale: f32,
+) -> vec4<f32> {
+    if tint.a <= 0.0 {
+        return colour;
+    }
+    let inner_half = max(half_size - vec2<f32>(geom.w * scale), vec2<f32>(0.0));
+    let inner_radii = max(radii - vec4<f32>(geom.w * scale), vec4<f32>(0.0));
+    let covered = shadow_mask(local - geom.xy * scale, inner_half, geom.z * scale, inner_radii);
+    let sa = tint.a * (1.0 - covered);
+    let out_a = sa + colour.a * (1.0 - sa);
+    let rgb = (tint.rgb * sa + colour.rgb * colour.a * (1.0 - sa)) / max(out_a, 0.00001);
+    return vec4<f32>(rgb, out_a);
+}
+
+// ---- End shadows ----------------------------------------------------------
+
 // The exact piecewise sRGB EOTF, not `pow(2.2)`.
 //
 // The approximation was wrong by up to 9/255, and worst in the dark end:
@@ -182,6 +276,27 @@ fn shade(in: Out) -> vec4<f32> {
         return vec4<f32>(glyph_rgb, in.fill.a * coverage * clipped);
     }
 
+    // ---- Shadows: a drop-shadow quad shades the Gaussian and returns -----
+    // Row 6 marks it: the quad's rect is the shadowed box expanded by `pad`
+    // (row 6 z, canvas units) so the falloff has room, and the inner box is
+    // recovered here by shrinking the quad back. Sigma rides in row 6 y.
+    let shadow_word = paint[in.paint_index].words[6];
+    if shadow_word.x > 0.5 {
+        let scale = view.transform.x;
+        let inner_half = in.half_size - vec2<f32>(shadow_word.z * scale);
+        let mask = shadow_mask(in.local, inner_half, shadow_word.y * scale, in.radii);
+        if mask * clipped <= 0.0 {
+            discard;
+        }
+        let shadow_rgb = select(
+            in.fill.rgb,
+            srgb_to_linear(in.fill.rgb),
+            view.flags.x > 0.5,
+        );
+        return vec4<f32>(shadow_rgb, in.fill.a * mask * clipped);
+    }
+    // ---- End shadows ------------------------------------------------------
+
     let d = rounded_box(in.local, in.half_size, in.radii);
 
     // One pixel of analytic coverage at the outer edge. Without this a zoomed
@@ -193,6 +308,31 @@ fn shade(in: Out) -> vec4<f32> {
     }
 
     var colour = in.fill;
+    // ---- Shadows: inner layers shade the node's own fragment -------------
+    // Rows 7 to 10, two layers, composited over the fill before the border:
+    // inside the box, darkening toward the edges, source-over in the same
+    // sRGB values the fill arrives in (which is where a browser composites
+    // box-shadow too). A zero-alpha layer is absent, so a zero record leaves
+    // the fill untouched.
+    colour = inner_shadow_layer(
+        colour,
+        paint[in.paint_index].words[7],
+        paint[in.paint_index].words[8],
+        in.local,
+        in.half_size,
+        in.radii,
+        view.transform.x,
+    );
+    colour = inner_shadow_layer(
+        colour,
+        paint[in.paint_index].words[9],
+        paint[in.paint_index].words[10],
+        in.local,
+        in.half_size,
+        in.radii,
+        view.transform.x,
+    );
+    // ---- End shadows ------------------------------------------------------
     // Border widths per side (top, right, bottom, left), canvas units in the
     // paint record, scaled to pixels here like every other length. The
     // border region is the gap between the outer box and an inner rounded
@@ -215,7 +355,10 @@ fn shade(in: Out) -> vec4<f32> {
         );
         let inner = rounded_box(in.local - inner_offset, inner_half, inner_radii);
         let on_border = smoothstep(-0.5, 0.5, inner);
-        colour = mix(in.fill, in.border, on_border);
+        // `colour`, not `in.fill`: the border sits over the inner-shadowed
+        // fill (a one-word shadow edit; identical when no shadow rows are
+        // set, because colour is then exactly in.fill).
+        colour = mix(colour, in.border, on_border);
     }
 
     // `Instance.fill` is **sRGB**, because that is what every caller writes:
