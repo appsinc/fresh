@@ -400,6 +400,21 @@ pub(crate) fn scene(
         // stroke is the document's.
         let stroke = client::paint::stroke_with(editor, rect.node, active, &library, &theme);
         let fill = client::paint::fill_with(editor, rect.node, rect.active, &library, &theme);
+        // The node's gradient, resolved like its fill. It carries the
+        // composed group opacity itself, because the layers composite at
+        // full strength and the result fades once, in the shader; so a
+        // gradient node's fill word stays unfaded too, being the layer
+        // under the gradient rather than the finished colour.
+        let gradient = crate::gradient::gradient_of(
+            editor,
+            rect.node,
+            rect.active,
+            &library,
+            &theme,
+            rect.w,
+            rect.h,
+            alpha,
+        );
         // The node's own `mix-blend-*`, resolved like its fill. Deliberately
         // not inherited: CSS blends an element against what is beneath it,
         // and its children blend for themselves.
@@ -418,7 +433,12 @@ pub(crate) fn scene(
             // file's own theme.
             radii: client::radius::radii_with(editor, rect.node, rect.active, &library, &theme),
             angle: spin.angle,
-            fill: [fill[0], fill[1], fill[2], fill[3] * alpha],
+            fill: if gradient.is_some() {
+                fill
+            } else {
+                [fill[0], fill[1], fill[2], fill[3] * alpha]
+            },
+            gradient,
             // The selected node gets a ring, which is the only thing on the
             // canvas that follows the *editor* rather than the artwork.
             border_widths: if selected {
@@ -480,6 +500,7 @@ pub(crate) fn scene(
                 SELECTION_RING[2],
                 0.12,
             ],
+            gradient: None,
             border_widths: [1.0; 4],
             border: SELECTION_RING,
             clip: None,
@@ -505,6 +526,7 @@ pub(crate) fn scene(
             radii: [h.min(w) / 2.0; 4],
             angle: 0.0,
             fill: SELECTION_RING,
+            gradient: None,
             border_widths: [0.0; 4],
             border: SELECTION_RING,
             clip: None,
@@ -616,6 +638,7 @@ fn guide(rect: [f32; 4]) -> Node {
         radii: [0.0; 4],
         angle: 0.0,
         fill: SNAP_GUIDE,
+        gradient: None,
         border_widths: [0.0; 4],
         border: SNAP_GUIDE,
         clip: None,
@@ -719,6 +742,7 @@ fn handles(scene: &mut Scene, spin: &crate::rotate::Spin, w: f32, h: f32) {
             radii: [1.5; 4],
             angle: spin.angle,
             fill: HANDLE_FILL,
+            gradient: None,
             border_widths: [1.0; 4],
             border: SELECTION_RING,
             clip: None,

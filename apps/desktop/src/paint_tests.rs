@@ -292,3 +292,126 @@ fn the_selection_ring_does_not_fade_with_the_node() {
     assert_eq!(drawn.fill[3], 0.5, "the fill fades");
     assert_eq!(drawn.border[3], 1.0, "the ring does not");
 }
+
+/// A gradient class stack reaches the GPU node as resolved paint: kind,
+/// angle, stops through the document's own theme, and the defaults CSS
+/// fills in (from at 0%, to at 100%).
+#[test]
+fn a_gradient_reaches_the_scene_resolved() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(&mut s, frame, "w-10 h-10 bg-linear-to-r from-ink to-page");
+
+    let scene = scene_of(&mut s);
+    let drawn = node_of(&scene, &s, node).expect("drawn");
+    let gradient = drawn.gradient.expect("a gradient");
+    assert_eq!(
+        gradient.kind,
+        canvas::GradientKind::Linear {
+            angle: 90.0_f32.to_radians()
+        },
+        "to-r is exactly a quarter turn",
+    );
+    assert_eq!(gradient.count, 2);
+    assert_eq!(gradient.positions[0], 0.0);
+    assert_eq!(gradient.positions[1], 1.0);
+    // `--color-ink` is #18181B and `--color-page` #FFFFFF, from the seed.
+    let ink = [
+        0x18 as f32 / 255.0,
+        0x18 as f32 / 255.0,
+        0x1B as f32 / 255.0,
+        1.0,
+    ];
+    assert_eq!(gradient.stops[0], ink);
+    assert_eq!(gradient.stops[1], [1.0, 1.0, 1.0, 1.0]);
+    assert_eq!(gradient.blend, canvas::LayerBlend::Normal);
+    assert_eq!(gradient.opacity, 1.0);
+}
+
+/// A corner gradient's angle comes from the solved box, not from a constant:
+/// CSS aims `to top right` perpendicular to the neighbouring diagonal, which
+/// is 45 degrees only in a square.
+#[test]
+fn a_corner_gradient_takes_its_angle_from_the_solved_box() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(
+        &mut s,
+        frame,
+        "w-[200px] h-[100px] bg-linear-to-tr from-ink to-page",
+    );
+
+    let scene = scene_of(&mut s);
+    let gradient = node_of(&scene, &s, node)
+        .expect("drawn")
+        .gradient
+        .expect("a gradient");
+    let canvas::GradientKind::Linear { angle } = gradient.kind else {
+        panic!("a corner resolves to a linear angle");
+    };
+    let want = 100.0_f32.atan2(200.0);
+    assert!(
+        (angle - want).abs() < 1e-5,
+        "a 200 by 100 box aims to-tr at {want} rad, got {angle}",
+    );
+}
+
+/// A faded gradient node fades **once**: the opacity rides in the record and
+/// the fill word stays unfaded, because the shader composites the layers at
+/// full strength and fades the result, which is what CSS does.
+#[test]
+fn a_gradient_node_fades_once_through_the_record() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(
+        &mut s,
+        frame,
+        "w-10 h-10 bg-ink bg-linear-to-r from-ink to-page opacity-50",
+    );
+
+    let scene = scene_of(&mut s);
+    let drawn = node_of(&scene, &s, node).expect("drawn");
+    assert_eq!(
+        drawn.fill[3], 1.0,
+        "the underlay stays full strength; the record fades the composite",
+    );
+    assert_eq!(drawn.gradient.expect("a gradient").opacity, 0.5);
+}
+
+/// `bg-blend-*` rides beside the gradient, resolved like it; and a radial
+/// keeps no angle.
+#[test]
+fn bg_blend_rides_with_the_gradient() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(
+        &mut s,
+        frame,
+        "w-10 h-10 bg-muted bg-radial from-ink to-page bg-blend-multiply",
+    );
+
+    let scene = scene_of(&mut s);
+    let gradient = node_of(&scene, &s, node)
+        .expect("drawn")
+        .gradient
+        .expect("a gradient");
+    assert_eq!(gradient.kind, canvas::GradientKind::Radial);
+    assert_eq!(gradient.blend, canvas::LayerBlend::Multiply);
+}
+
+/// No gradient classes, no record rows: the common case stays the plain
+/// solid it always was, and the zero record keeps the shader on its old path.
+#[test]
+fn a_solid_node_carries_no_gradient() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(&mut s, frame, "w-10 h-10 bg-ink");
+
+    let scene = scene_of(&mut s);
+    assert_eq!(node_of(&scene, &s, node).expect("drawn").gradient, None);
+}

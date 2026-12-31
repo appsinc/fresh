@@ -80,6 +80,7 @@ pub(crate) fn glyphs(
                 radii: [0.0; 4],
                 angle: spin.angle,
                 fill,
+                gradient: None,
                 border_widths: [0.0; 4],
                 border: [0.0; 4],
                 clip,

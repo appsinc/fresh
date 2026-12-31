@@ -25,6 +25,7 @@ mod export;
 mod field_edit;
 mod frame;
 mod glyph_scene;
+mod gradient;
 mod home;
 mod input;
 mod inspector;
