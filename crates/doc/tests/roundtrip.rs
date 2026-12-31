@@ -74,6 +74,18 @@ const UTILITIES: &[&str] = &[
     "m-4",
     "-mt-4",
     "aspect-square",
+    // gradients, every shape: kind, angle, stop colour, stop position
+    "bg-linear-to-r",
+    "bg-linear-45",
+    "-bg-linear-45",
+    "bg-radial",
+    "bg-conic-180",
+    "from-accent",
+    "from-10%",
+    "via-text",
+    "via-50%",
+    "to-bg",
+    "to-90%",
     // refused, for the inert half of the guarantee
     "backdrop-hue-rotate-15",
     "space-y-4",

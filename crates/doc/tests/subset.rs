@@ -85,6 +85,110 @@ fn mix_blend_accepts_plus_lighter_and_bg_blend_does_not() {
     assert!(!parse("mix-blend-plus-darker").1.is_authorable());
 }
 
+// --- gradients --------------------------------------------------------------
+
+/// The three gradient shapes, in Tailwind v4's spellings: `bg-linear-to-*`
+/// for a side or corner, `bg-linear-<angle>` for an explicit angle,
+/// `bg-radial`, and `bg-conic` with or without a from-angle.
+#[test]
+fn gradient_kinds_parse_in_their_v4_spellings() {
+    for class in [
+        "bg-linear-to-r",
+        "bg-linear-to-tl",
+        "bg-linear-45",
+        "-bg-linear-45",
+        "bg-linear-[33deg]",
+        "bg-radial",
+        "bg-conic",
+        "bg-conic-180",
+        "-bg-conic-90",
+        "bg-conic-[45deg]",
+    ] {
+        assert!(parse(class).1.is_authorable(), "{class}");
+    }
+}
+
+#[test]
+fn gradient_angles_refuse_what_is_not_an_angle() {
+    // A keyword is not an angle; the to-side forms carry the keywords.
+    assert!(matches!(
+        rejected("bg-linear-up"),
+        Reject::BadValue { .. } | Reject::UnknownToken { .. }
+    ));
+    assert!(!parse("bg-conic-soft").1.is_authorable());
+    // `bg-linear-to-x` is not one of the eight sides and corners.
+    assert!(!parse("bg-linear-to-x").1.is_authorable());
+}
+
+/// A positioned radial (`bg-radial-[at_50%_75%]`) is real Tailwind and
+/// deliberately out: the subset's arbitrary values are literal lengths,
+/// colours and numbers, and a gradient position is none of those. A parity
+/// gap, recorded here rather than silently.
+#[test]
+fn a_positioned_radial_is_refused() {
+    assert!(!parse("bg-radial-[at_50%_75%]").1.is_authorable());
+}
+
+/// Stop colours and stop positions, Tailwind v4's `from-<color>` and
+/// `from-<percentage>` forms, on all three stops.
+#[test]
+fn gradient_stops_take_colours_and_percent_positions() {
+    for class in [
+        "from-accent",
+        "via-text",
+        "to-bg",
+        "from-transparent",
+        "from-0%",
+        "from-10%",
+        "via-30%",
+        "via-50%",
+        "to-90%",
+        "to-100%",
+        "from-[#0D99FF]",
+    ] {
+        assert!(parse(class).1.is_authorable(), "{class}");
+    }
+}
+
+/// A stop position past the box is refused, not clamped: Tailwind accepts any
+/// positive integer here, and the overflow forms are a recorded parity gap.
+#[test]
+fn stop_positions_past_100_percent_are_refused() {
+    assert!(matches!(
+        rejected("from-150%"),
+        Reject::OutOfRange { max: 100, .. }
+    ));
+    assert!(!parse("via-101%").1.is_authorable());
+    // And a malformed percentage is not a position at all.
+    assert!(!parse("to-ten%").1.is_authorable());
+}
+
+/// One stem, two properties: a stop's position must never override its
+/// colour on a merge, the way `text-ui text-accent` keeps both.
+#[test]
+fn a_stop_position_does_not_displace_its_colour() {
+    let (classes, report) = parse("from-accent from-10% to-bg to-90%");
+    assert!(report.is_authorable());
+    assert_eq!(classes.accepted().len(), 4, "all four survive");
+}
+
+/// One background-image per node: the gradient kinds displace one another
+/// on a merge, whatever their shape.
+#[test]
+fn gradient_kinds_share_one_merge_group() {
+    let theme = theme();
+    let base = parse("bg-linear-to-r").0;
+    let over = parse("bg-radial").0;
+    let merged = doc::conflict::merge_with(base.accepted(), over.accepted(), &theme);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].utility, "bg-radial");
+
+    let over = parse("bg-conic-45").0;
+    let merged = doc::conflict::merge_with(base.accepted(), over.accepted(), &theme);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].utility, "bg-conic-45");
+}
+
 // --- value forms ----------------------------------------------------------
 
 #[test]

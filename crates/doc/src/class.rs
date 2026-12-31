@@ -456,6 +456,27 @@ fn check_value(
             }
             token_or_reject(raw, ns, value, theme)
         }
+        ValueSpec::GradientStop { ns, keywords } => {
+            if keywords.contains(&value) {
+                return Ok(());
+            }
+            // `from-10%`: a stop position. Bounded at 100 because a stop past
+            // the box has no handle on the canvas; Tailwind itself accepts any
+            // positive integer here, and the overflow forms are refused rather
+            // than silently clamped.
+            if let Some(percent) = value.strip_suffix('%') {
+                return match percent.parse::<u16>() {
+                    Ok(n) if n <= 100 => Ok(()),
+                    _ => Err(Reject::OutOfRange {
+                        class: raw.to_string(),
+                        family,
+                        min: 0,
+                        max: 100,
+                    }),
+                };
+            }
+            token_or_reject(raw, ns, value, theme)
+        }
         ValueSpec::Int { max, keywords } => {
             if keywords.contains(&value) {
                 return Ok(());

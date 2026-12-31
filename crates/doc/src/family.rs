@@ -43,6 +43,14 @@ pub enum ValueSpec {
         ns: Namespace,
         keywords: &'static [&'static str],
     },
+    /// A gradient stop: a `--ns-*` colour, an arbitrary colour, a keyword,
+    /// **or an integer percentage position** (`from-10%`), which is Tailwind
+    /// v4's `from-<percentage>` form. One stem, two properties, exactly like
+    /// `text-`; `conflict` tells them apart by the trailing `%`.
+    GradientStop {
+        ns: Namespace,
+        keywords: &'static [&'static str],
+    },
     /// A bounded integer, or a keyword.
     Int {
         max: u16,
