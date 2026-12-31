@@ -170,6 +170,55 @@ pub(crate) fn scene_dragging(s: &mut State) {
     s.drag_by(target.0 - press.0, target.1 - press.1);
 }
 
+/// Scene setup: an image fill selected, with its editor open on the Crop
+/// grid (0045).
+///
+/// Driven through the tool's own path: the bytes go through
+/// `insert_image_bytes` (so the capture proves the place, the decode and
+/// the insert), then the Fit well's Crop and one grid press, exactly what
+/// a hand would do. The store points at a scratch directory so a capture
+/// never writes into the person's real cache.
+pub(crate) fn scene_image(s: &mut State) {
+    scene_live(s);
+    let dir = std::env::temp_dir().join(format!("fresh-scene-image-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    s.assets = crate::assets::Assets::at(Some(dir));
+
+    // A tiny two-band png generated on the spot: enough texels to see the
+    // crop move, no fixture file to rot.
+    let (w, h) = (320_u32, 200_u32);
+    let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for _ in 0..w {
+            if y < h / 2 {
+                pixels.extend_from_slice(&[0x25, 0x63, 0xEB, 0xFF]);
+            } else {
+                pixels.extend_from_slice(&[0xD9, 0xD9, 0xD9, 0xFF]);
+            }
+        }
+    }
+    let png = canvas::image::Image {
+        width: w,
+        height: h,
+        pixels,
+    }
+    .to_png();
+
+    // Into the artboard, not beside it: the seed selects a Button instance,
+    // which takes no children, and the page fallback poses the image on the
+    // dark canvas.
+    if let Some(frame) = crate::document::page(&s.doc.editor)
+        .map(|page| s.doc.editor.children(page))
+        .and_then(|layers| layers.first().copied())
+    {
+        s.doc.editor.selection_mut().select(frame);
+    }
+    s.insert_image_bytes(png, "image/png");
+    s.image_open = true;
+    s.choose_image_fit("crop");
+    s.set_image_position("top-left");
+}
+
 /// Scene setup: the Theme panel, with a variable's editor open.
 ///
 /// **D-27, with a document behind it**: the sections are the theme node's own
