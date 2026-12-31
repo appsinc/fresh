@@ -349,3 +349,108 @@ fn leading_tracking_and_indent_write_and_clear_their_families() {
     assert!(!class(&editor).contains("indent"), "{}", class(&editor));
     assert!(class(&editor).contains("p-2"), "the padding survived");
 }
+
+/// What a Set command wrote for `node`: the class string the change produced.
+fn written(editor: &Editor, node: NodeId, go: Change) -> String {
+    match change(editor, node, go, &theme()) {
+        Command::Set { value, .. } => value,
+        other => panic!("a layout edit is a Set, got {other:?}"),
+    }
+}
+
+/// The Grid mode press (D-054): flex spellings go, `grid` arrives with a
+/// two-column seed, and gap survives because it is the same family.
+#[test]
+fn grid_mode_converts_and_keeps_the_gap() {
+    let mut editor = Editor::new(1);
+    let frame = add(&mut editor, ROOT, "flex flex-col flex-wrap gap-2 p-4");
+    let value = written(&editor, frame, Change::GridMode);
+    assert_eq!(value, "gap-2 p-4 grid grid-cols-2");
+
+    editor
+        .run(change(&editor, frame, Change::GridMode, &theme()))
+        .expect("to grid");
+    // And back: a direction press strips the grid families and restores flex.
+    let back = written(&editor, frame, Change::Direction(Axis::Row));
+    assert_eq!(back, "flex flex-row gap-2 p-4");
+}
+
+/// A Grid press on a frame that already carries tracks keeps them rather
+/// than stamping the two-column seed over a designer's choice.
+#[test]
+fn grid_mode_keeps_standing_tracks() {
+    let mut editor = Editor::new(1);
+    let frame = add(&mut editor, ROOT, "grid grid-cols-4 gap-2");
+    let value = written(&editor, frame, Change::GridMode);
+    assert_eq!(value, "gap-2 grid grid-cols-4");
+}
+
+/// The steppers: a count replaces a count, the auto-fit form replaces a
+/// count (same family), and a count replaces the auto-fit form back.
+#[test]
+fn track_writes_replace_within_their_family() {
+    let mut editor = Editor::new(1);
+    let frame = add(&mut editor, ROOT, "grid grid-cols-2 gap-2");
+
+    let cols = written(&editor, frame, Change::GridCols(5));
+    assert_eq!(cols, "gap-2 grid grid-cols-5");
+
+    let fit = written(&editor, frame, Change::FitColumns(240.0));
+    assert_eq!(
+        fit,
+        "gap-2 grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))]"
+    );
+
+    editor
+        .run(change(&editor, frame, Change::FitColumns(240.0), &theme()))
+        .expect("fit");
+    let back = written(&editor, frame, Change::GridCols(3));
+    assert_eq!(back, "gap-2 grid grid-cols-3");
+
+    let rows = written(&editor, frame, Change::GridRows(Some(2)));
+    assert!(rows.contains("grid-rows-2"), "{rows}");
+    editor
+        .run(change(&editor, frame, Change::GridRows(Some(2)), &theme()))
+        .expect("rows");
+    let cleared = written(&editor, frame, Change::GridRows(None));
+    assert!(!cleared.contains("grid-rows"), "{cleared}");
+}
+
+/// Child-level writes: spans and place-self, and their removals, which
+/// strip the family rather than writing a zero.
+#[test]
+fn span_and_place_self_write_and_clear() {
+    let mut editor = Editor::new(1);
+    let grid = add(&mut editor, ROOT, "grid grid-cols-3");
+    let child = add(&mut editor, grid, "h-10");
+
+    let span = written(&editor, child, Change::ColSpan(Some(2)));
+    assert_eq!(span, "h-10 col-span-2");
+    editor
+        .run(change(&editor, child, Change::ColSpan(Some(2)), &theme()))
+        .expect("span");
+
+    let both = written(&editor, child, Change::RowSpan(Some(3)));
+    assert_eq!(both, "h-10 col-span-2 row-span-3");
+
+    let place = written(
+        &editor,
+        child,
+        Change::PlaceSelf(Some(doc::layout::Place::Center)),
+    );
+    assert_eq!(place, "h-10 col-span-2 place-self-center");
+
+    let off = written(&editor, child, Change::ColSpan(None));
+    assert_eq!(off, "h-10");
+}
+
+/// A mode switch only touches the container families: variant-carrying
+/// classes stay, exactly as `strip` promises (D-055, D-33).
+#[test]
+fn a_mode_switch_leaves_variant_classes_alone() {
+    let mut editor = Editor::new(1);
+    let frame = add(&mut editor, ROOT, "flex flex-row gap-2 md:flex-col");
+    let value = written(&editor, frame, Change::GridMode);
+    assert!(value.contains("md:flex-col"), "{value}");
+    assert!(value.contains("grid"), "{value}");
+}

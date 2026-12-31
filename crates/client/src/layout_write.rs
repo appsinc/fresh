@@ -120,6 +120,24 @@ pub enum Change {
     /// An absolute node's own position: the left and top insets.
     InsetX(f32),
     InsetY(f32),
+    /// Convert the container to grid layout (D-054). Gap and padding carry
+    /// over untouched because they are the same families; the flex spellings
+    /// it replaces are stripped rather than left inert on a grid.
+    GridMode,
+    /// The column count stepper. Writes `grid-cols-N`, replacing the
+    /// auto-fit template when one stands, because the two share a family.
+    GridCols(u16),
+    /// The row count stepper. `None` clears back to auto rows, which is the
+    /// absence of the class, never `grid-rows-0`.
+    GridRows(Option<u16>),
+    /// "Fit columns, min width N": the one auto-fit template, written as
+    /// the arbitrary value the subset carves out for it.
+    FitColumns(f32),
+    /// A child's span, per axis. `None` is auto: no class at all.
+    ColSpan(Option<u16>),
+    RowSpan(Option<u16>),
+    /// A grid child's own alignment override, both axes at once.
+    PlaceSelf(Option<doc::layout::Place>),
     /// The text's line height, px. `None` clears the family: the face's
     /// natural height is the absence of the class, never a zero.
     Leading(Option<f32>),
@@ -148,9 +166,106 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
     // wrapping, wrap implies a horizontal run (Figma's reading, and the only
     // one a designer expects), and the pad sets both axes in one step.
     let wraps: &[&str] = &["flex-wrap", "flex-nowrap", "flex-wrap-reverse"];
+    // What a mode switch retires. Exact names, not stems: `flex-` as a stem
+    // would also take a child's `flex-1`, which is not this container's
+    // business. Container-level grid families go the other way.
+    const FLEX_MODE: &[&str] = &[
+        "flex",
+        "inline-flex",
+        "flex-row",
+        "flex-row-reverse",
+        "flex-col",
+        "flex-col-reverse",
+        "flex-wrap",
+        "flex-nowrap",
+        "flex-wrap-reverse",
+    ];
+    const GRID_MODE: &[&str] = &[
+        "grid",
+        "inline-grid",
+        "grid-cols-",
+        "grid-rows-",
+        "place-items-",
+        "place-content-",
+        "auto-cols-",
+        "auto-rows-",
+    ];
     match change {
         Change::Direction(axis) => {
+            // Pressing a flex direction while the frame is a grid is the way
+            // back: the grid families go, and `flex` is written explicitly
+            // because the conflict group replaces `grid` only when a display
+            // class arrives to do it.
+            if base_layout(editor, node, theme).grid {
+                let drop: alloc::vec::Vec<&str> = GRID_MODE.iter().chain(wraps).copied().collect();
+                return set(
+                    node,
+                    reshape(editor, node, &drop, &["flex", axis.utility()], theme),
+                );
+            }
             return set(node, reshape(editor, node, wraps, &[axis.utility()], theme));
+        }
+        Change::GridMode => {
+            // Keep the tracks a previous grid spell left behind; seed two
+            // columns only when none stand, because a Grid press with no
+            // columns would otherwise paint a single-column stack that does
+            // not look like a mode change at all.
+            let utility = match base_layout(editor, node, theme).grid_cols {
+                Some(_) => None,
+                None => Some("grid-cols-2"),
+            };
+            let mut apply: alloc::vec::Vec<&str> = alloc::vec!["grid"];
+            apply.extend(utility);
+            return set(node, reshape(editor, node, FLEX_MODE, &apply, theme));
+        }
+        Change::GridCols(n) => {
+            let utility = alloc::format!("grid-cols-{}", n.clamp(1, 12));
+            return set(node, rewrite(editor, node, &[utility.as_str()], theme));
+        }
+        Change::GridRows(rows) => {
+            let value = match rows {
+                Some(n) => {
+                    let utility = alloc::format!("grid-rows-{}", n.clamp(1, 6));
+                    rewrite(editor, node, &[utility.as_str()], theme)
+                }
+                None => reshape(editor, node, &["grid-rows-"], &[], theme),
+            };
+            return set(node, value);
+        }
+        Change::FitColumns(px) => {
+            let min = (px.max(1.0).round()) as u32;
+            let utility = alloc::format!("grid-cols-[repeat(auto-fit,minmax({min}px,1fr))]");
+            return set(node, rewrite(editor, node, &[utility.as_str()], theme));
+        }
+        Change::ColSpan(span) => {
+            let value = match span {
+                Some(n) => {
+                    let utility = alloc::format!("col-span-{}", n.clamp(1, 12));
+                    rewrite(editor, node, &[utility.as_str()], theme)
+                }
+                None => reshape(editor, node, &["col-span-"], &[], theme),
+            };
+            return set(node, value);
+        }
+        Change::RowSpan(span) => {
+            let value = match span {
+                Some(n) => {
+                    let utility = alloc::format!("row-span-{}", n.clamp(1, 6));
+                    rewrite(editor, node, &[utility.as_str()], theme)
+                }
+                None => reshape(editor, node, &["row-span-"], &[], theme),
+            };
+            return set(node, value);
+        }
+        Change::PlaceSelf(place) => {
+            let value = match place {
+                Some(place) => {
+                    let utility = alloc::format!("place-self-{}", place.word());
+                    rewrite(editor, node, &[utility.as_str()], theme)
+                }
+                None => reshape(editor, node, &["place-self-"], &[], theme),
+            };
+            return set(node, value);
         }
         Change::Wrap(Wrap::None) => {
             return set(node, reshape(editor, node, wraps, &[], theme));
@@ -311,7 +426,14 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
         | Change::Radius(_)
         | Change::Leading(_)
         | Change::Tracking(_)
-        | Change::Indent(_) => {
+        | Change::Indent(_)
+        | Change::GridMode
+        | Change::GridCols(_)
+        | Change::GridRows(_)
+        | Change::FitColumns(_)
+        | Change::ColSpan(_)
+        | Change::RowSpan(_)
+        | Change::PlaceSelf(_) => {
             unreachable!("handled above")
         }
         Change::Gap(px) => doc::layout::spacing_utility("gap", px, theme),
@@ -345,6 +467,21 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
         Change::InsetY(px) => doc::layout::spacing_utility("top", px, theme),
     };
     set(node, rewrite(editor, node, &[utility.as_str()], theme))
+}
+
+/// The node's own base layout, resolved through the library: what a mode
+/// switch inspects before deciding what to strip, read at the light base for
+/// the same reason `change` writes there — a mode switch is not a variant
+/// override (D-33).
+fn base_layout(editor: &Editor, node: NodeId, theme: &Theme) -> doc::layout::Layout {
+    super::layout_of_with(
+        editor,
+        node,
+        parent_axis(editor, node, theme),
+        doc::resolve::Active::light(),
+        &crate::component::library(editor),
+        theme,
+    )
 }
 
 /// A typography length write: an arbitrary pixel value on `stem`, or the
