@@ -1,0 +1,140 @@
+//! Inspector edits: one field, one class write, one undo step.
+//!
+//! Split from `edit.rs` at the 800-line cap. The seam: everything here turns
+//! an inspector control's intent (step, exact value, variant choice) into a
+//! command, and nothing here touches the pointer or the canvas.
+
+use crate::State;
+
+impl State {
+    /// Move one inspector field by one notch.
+    ///
+    /// **The same path the `[` and `]` keys take**, lifted out of the key
+    /// handler so a click and a keystroke cannot mean different things. On a
+    /// number this is a step; on an enumeration it is the next member. Both
+    /// are "the control moved one notch", which is what both inputs mean.
+    pub(crate) fn step_layout(&mut self, field: crate::inspector::Field, forward: bool) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        if field == crate::inspector::Field::Rotation {
+            // One degree per press: the finest honest step for an angle, and
+            // the drag's 15-degree snap stays a Shift affair.
+            let current = crate::rotate::own_degrees(
+                &self.doc.editor,
+                node,
+                self.active(),
+                &client::component::library(&self.doc.editor),
+                &theme,
+            );
+            let step = if forward { 1.0 } else { -1.0 };
+            self.apply_rotation(node, current + step);
+            self.focus_layout(field);
+            return;
+        }
+        let Some(change) = field.step(&self.doc.editor, node, forward, &theme) else {
+            return;
+        };
+        let command = client::layout::change(&self.doc.editor, node, change, &theme);
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+        // Clicking a field is also how you choose it, so the keyboard carries
+        // on from wherever the pointer left off.
+        self.focus_layout(field);
+    }
+
+    /// Set one field to an exact value: what a typed entry commits and what
+    /// a scrub streams. Rotation routes to its own write path so the field
+    /// and the gesture cannot serialise differently.
+    pub(crate) fn set_field_to(&mut self, field: crate::inspector::Field, value: f32) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        if field == crate::inspector::Field::Rotation {
+            self.apply_rotation(node, value);
+            self.edits += 1;
+            return;
+        }
+        let theme = crate::document::theme(&self.doc.editor);
+        let Some(change) = field.set_to(&self.doc.editor, node, value, &theme) else {
+            return;
+        };
+        let command = client::layout::change(&self.doc.editor, node, change, &theme);
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
+    /// Run one layout change on the selection: what a control that is not a
+    /// stepper presses. Same pipe as `step_layout`, minus the step.
+    pub(crate) fn apply_change(&mut self, change: client::layout::Change) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let command = client::layout::change(&self.doc.editor, node, change, &theme);
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
+    /// Put the inspector's keyboard focus on a field.
+    fn focus_layout(&mut self, field: crate::inspector::Field) {
+        let rows = crate::inspector::focus_rows(&self.doc.editor);
+        if let Some(at) = rows
+            .iter()
+            .position(|f| matches!(f, crate::inspector::Focus::Layout(f) if *f == field))
+        {
+            self.field = at;
+        }
+    }
+
+    /// Select a variant value on the selected instance, by name.
+    ///
+    /// The write behind both paths: the dropdown picks it directly, `[` and
+    /// `]` cycle to it. One function, so a menu pick and a keystroke cannot
+    /// come to mean different things.
+    pub(crate) fn set_variant(&mut self, axis: &str, value: &str) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let library = client::component::library(&self.doc.editor);
+        let Some(command) =
+            client::component::set_variant(&self.doc.editor, node, &library, axis, value)
+        else {
+            return;
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
+    /// Cycle one of the document's colour variables to its next value.
+    ///
+    /// The same edit the `V` key makes, but on the token you clicked rather
+    /// than on whichever one the document calls its brand.
+    pub(crate) fn cycle_token(&mut self, token: &str) {
+        let theme = crate::document::theme(&self.doc.editor);
+        let next = crate::document::next_value(&theme, token, self.active());
+        let Some(command) =
+            client::theme::set(&self.doc.editor, doc::theme::Namespace::Color, token, &next)
+        else {
+            return;
+        };
+        if let Ok(applied) = self.doc.run(command) {
+            self.agent.record(&applied.ops);
+            self.edits += 1;
+        }
+    }
+
+    /// Show or hide the left rail.
+    pub(crate) const fn toggle_rail(&mut self) {
+        self.rail_open = !self.rail_open;
+    }
+}

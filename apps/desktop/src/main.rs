@@ -22,6 +22,7 @@ mod document;
 mod document_scene;
 mod edit;
 mod export;
+mod field_edit;
 mod frame;
 mod home;
 mod input;
