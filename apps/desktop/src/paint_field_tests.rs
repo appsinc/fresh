@@ -344,3 +344,47 @@ fn effects_and_gradient_controls_write_the_classes() {
     let (_, report) = doc::class::parse(&class_of(&s), &theme);
     assert!(report.rejects().is_empty(), "{:?}", report.rejects());
 }
+
+/// The gradient editor's writes: kind swaps keep the stops, the angle
+/// becomes an explicit class, a stop's position and colour land on the
+/// right stem, and everything stays in the subset.
+#[test]
+fn the_gradient_editor_writes_kind_angle_and_stops() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    let page = s.active_page().expect("a page");
+    let frame = s.doc.editor.children(page)[0];
+    s.doc.editor.selection_mut().select(frame);
+    let class_of = |s: &crate::State| {
+        s.doc
+            .editor
+            .document()
+            .get(frame, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    s.add_gradient();
+    s.choose_gradient_kind("conic");
+    let class = class_of(&s);
+    assert!(
+        class.contains("bg-conic") && class.contains("to-transparent"),
+        "the kind swapped and the stops survived: {class}",
+    );
+
+    s.set_gradient_angle(45.0);
+    assert!(class_of(&s).contains("bg-conic-45"), "{}", class_of(&s));
+
+    s.choose_gradient_kind("linear");
+    s.set_gradient_angle(90.0);
+    assert!(class_of(&s).contains("bg-linear-90"), "{}", class_of(&s));
+
+    s.set_stop_position(0, 25.0);
+    assert!(class_of(&s).contains("from-25%"), "{}", class_of(&s));
+    s.set_stop_colour(2, "17C964");
+    assert!(class_of(&s).contains("to-[#17C964]"), "{}", class_of(&s));
+
+    let theme = crate::document::theme(&s.doc.editor);
+    let (_, report) = doc::class::parse(&class_of(&s), &theme);
+    assert!(report.rejects().is_empty(), "{:?}", report.rejects());
+}

@@ -180,6 +180,8 @@ struct State {
     /// D-31: which shadow family's part editor is open (false outer,
     /// true inner).
     effect_open: Option<bool>,
+    /// D-31: whether the gradient editor is open under its fill entry.
+    gradient_open: bool,
     /// D-54: whether the command palette is up, and what is typed in it.
     palette_open: bool,
     palette_field: rune::TextEdit,
@@ -596,6 +598,7 @@ impl Default for State {
             eyedropper: false,
             stroke_unlinked: false,
             effect_open: None,
+            gradient_open: false,
             guides: (None, None),
             rail_tab: RailTab::Design,
             inspector_code: false,

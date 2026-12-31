@@ -35,6 +35,8 @@ pub(crate) enum Target {
     Token(String),
     /// The first layer of a shadow family (D-31's Effects swatch).
     Shadow { inset: bool },
+    /// One gradient stop: 0 from, 1 via, 2 to.
+    Stop(usize),
 }
 
 /// The picker, or nothing when it is closed.
@@ -106,6 +108,9 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
                         Target::Token(name) => name.clone(),
                         Target::Shadow { inset: false } => "Drop shadow".to_owned(),
                         Target::Shadow { inset: true } => "Inner shadow".to_owned(),
+                        Target::Stop(0) => "From stop".to_owned(),
+                        Target::Stop(1) => "Via stop".to_owned(),
+                        Target::Stop(_) => "To stop".to_owned(),
                     })
                     .font(body_style())
                     .color(c(p.text))
@@ -175,6 +180,7 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
                     Target::Stroke => "stroke-row",
                     Target::Shadow { inset: false } => "fx-outer",
                     Target::Shadow { inset: true } => "fx-inner",
+                    Target::Stop(_) => "grad-row",
                     _ => "fill-row",
                 },
                 rune::Side::Left,
@@ -276,6 +282,28 @@ impl State {
             Target::Token(name) => theme
                 .get(doc::theme::Namespace::Color, name)
                 .map(ToOwned::to_owned),
+            Target::Stop(stop) => {
+                let library = client::component::library(&self.doc.editor);
+                self.doc.editor.selection().key().and_then(|node| {
+                    client::gradient::gradient_with(
+                        &self.doc.editor,
+                        node,
+                        doc::Active::light(),
+                        &library,
+                        &theme,
+                    )
+                    .and_then(|g| g.stops.get(*stop).copied())
+                    .map(|found| {
+                        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                        format!(
+                            "{:02X}{:02X}{:02X}",
+                            byte(found.colour[0]),
+                            byte(found.colour[1]),
+                            byte(found.colour[2]),
+                        )
+                    })
+                })
+            }
             Target::Shadow { inset } => {
                 let library = client::component::library(&self.doc.editor);
                 let node = self.doc.editor.selection().key();
@@ -374,6 +402,32 @@ impl State {
             Some(Target::Token(_)) => self.picker = Some(Target::Token(token.to_owned())),
             // A shadow takes the token's colour and keeps its own alpha:
             // the two are edited by different controls on purpose.
+            Some(Target::Stop(stop)) => {
+                let stem = match stop {
+                    0 => "from",
+                    1 => "via",
+                    _ => "to",
+                };
+                let theme = crate::document::theme(&self.doc.editor);
+                if let Some(node) = self.doc.editor.selection().key() {
+                    let utility = format!("{stem}-{token}");
+                    let value = client::layout::rewrite(
+                        &self.doc.editor,
+                        node,
+                        &[utility.as_str()],
+                        &theme,
+                    );
+                    let command = client::Command::Set {
+                        node,
+                        key: client::layout::CLASS.into(),
+                        value,
+                    };
+                    if let Ok(applied) = self.doc.run(command) {
+                        self.agent.record(&applied.ops);
+                        self.edits += 1;
+                    }
+                }
+            }
             Some(Target::Shadow { inset }) => {
                 let theme = crate::document::theme(&self.doc.editor);
                 if let Some(rgba) = theme
@@ -466,8 +520,14 @@ impl State {
             Some(Target::Token(name)) => Some(name),
             Some(Target::Fill) => self.fill_token(),
             Some(Target::Stroke) => self.stroke_token(),
-            // A typed hex on a shadow goes through the colour setter, not
-            // a variable edit; alpha stays the layer's own.
+            // A typed hex on a stop or a shadow goes through its own
+            // setter, not a variable edit.
+            Some(Target::Stop(stop)) => {
+                self.set_stop_colour(stop, &value);
+                self.remember_colour(&value);
+                self.close_picker();
+                return;
+            }
             Some(Target::Shadow { inset }) => {
                 if let Some(rgba) = client::paint::rgba(&format!("#{value}")) {
                     self.set_shadow_colour(inset, rgba);
@@ -506,6 +566,9 @@ impl State {
                 let [h, s_, v, a] = self.picker_hsva;
                 let [r, g, b] = crate::picker_custom::hsv_to_rgb(h, s_, v);
                 self.set_shadow_colour(inset, [r, g, b, a]);
+            }
+            crate::picker::Target::Stop(stop) => {
+                self.set_stop_colour(stop, &hex);
             }
         }
     }

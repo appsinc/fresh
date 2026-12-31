@@ -321,6 +321,7 @@ pub(super) fn fill_group(
     editor: &Editor,
     node: crdt::NodeId,
     active: doc::Active,
+    gradient_open: bool,
 ) -> El {
     let library = client::component::library(editor);
     let theme = crate::document::theme(editor);
@@ -378,7 +379,7 @@ pub(super) fn fill_group(
                 }),
         ]
         .into_iter()
-        .chain(gradient_rows(p, editor, node, active))
+        .chain(gradient_rows(p, editor, node, active, gradient_open))
         .collect(),
     )
 }
@@ -438,7 +439,14 @@ pub(super) fn theme_swatches(p: Palette, editor: &Editor, active: doc::Active) -
 /// kind and stop count as the artboard words them, the minus that takes the
 /// whole image layer, and the bg-blend dropdown that composites the two
 /// background layers in-shader (the full CSS set; both colours are in hand).
-fn gradient_rows(p: Palette, editor: &Editor, node: crdt::NodeId, active: doc::Active) -> Vec<El> {
+#[allow(clippy::too_many_lines)]
+fn gradient_rows(
+    p: Palette,
+    editor: &Editor,
+    node: crdt::NodeId,
+    active: doc::Active,
+    gradient_open: bool,
+) -> Vec<El> {
     let theme = crate::document::theme(editor);
     let library = client::component::library(editor);
     let Some(gradient) = client::gradient::gradient_with(editor, node, active, &library, &theme)
@@ -486,7 +494,9 @@ fn gradient_rows(p: Palette, editor: &Editor, node: crdt::NodeId, active: doc::A
             .child(
                 ui::control::icon_cell("grad-del", &ui::icon::REMOVE, false, p)
                     .on_press(|st: &mut crate::State| st.remove_gradient()),
-            ),
+            )
+            .on_press(|st: &mut crate::State| st.gradient_open = !st.gradient_open),
+        gradient_editor(p, &gradient, gradient_open),
         row()
             .key("grad-blend")
             .w_full()
@@ -572,4 +582,178 @@ fn layer_blend_word(blend: client::gradient::LayerBlend) -> &'static str {
         B::Color => "Colour",
         B::Luminosity => "Luminosity",
     }
+}
+
+/// The gradient editor under its entry: the kind menu, the angle, and one
+/// row per stop with its swatch and position. Empty while closed.
+fn gradient_editor(p: Palette, gradient: &client::gradient::Gradient, open: bool) -> El {
+    if !open {
+        return col().key("grad-edit");
+    }
+    let kind_word = match gradient.kind {
+        client::gradient::Kind::Linear { .. } | client::gradient::Kind::LinearCorner(_) => "linear",
+        client::gradient::Kind::Radial => "radial",
+        client::gradient::Kind::Conic { .. } => "conic",
+    };
+    let angle = match gradient.kind {
+        client::gradient::Kind::Linear { angle } => Some(angle),
+        client::gradient::Kind::Conic { from } => Some(from),
+        // A corner's angle depends on the box; the field shows the editor
+        // writing an explicit angle instead.
+        client::gradient::Kind::LinearCorner(_) => Some(0.0),
+        client::gradient::Kind::Radial => None,
+    };
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+
+    let mut editor_col = col().key("grad-edit").w_full().gap(space::S2).child(
+        row()
+            .key("grad-kind-row")
+            .w_full()
+            .gap(space::S3)
+            .child(
+                row()
+                    .key("grad-kind")
+                    .grow(1.0)
+                    .h(24.0)
+                    .center_y()
+                    .px(space::S3)
+                    .gap(space::S3)
+                    .radius(ui::tokens::radius::CONTROL)
+                    .fill(c(p.well))
+                    .child(
+                        text(match kind_word {
+                            "linear" => "Linear",
+                            "radial" => "Radial",
+                            _ => "Conic",
+                        })
+                        .font(ui::control::body_style())
+                        .color(c(p.text))
+                        .grow(1.0),
+                    )
+                    .child(rune::icon(&ui::icon::CHEVRON, 9.0).color(c(p.text_faint)))
+                    .on_press(move |_st: &mut crate::State, tx: &mut rune::Tx| {
+                        let menu = rune::PopupMenu::picker(
+                            [
+                                ("linear", "Linear"),
+                                ("radial", "Radial"),
+                                ("conic", "Conic"),
+                            ],
+                            kind_word,
+                        );
+                        tx.popup_menu(menu, "grad-kind", |st: &mut crate::State, picked, _| {
+                            if let Some(choice) = picked {
+                                st.choose_gradient_kind(choice);
+                            }
+                        });
+                    }),
+            )
+            .children(angle.map(|degrees| {
+                row()
+                    .key("grad-angle")
+                    .w(72.0)
+                    .h(24.0)
+                    .center_y()
+                    .px(space::S3)
+                    .gap(space::S2)
+                    .radius(ui::tokens::radius::CONTROL)
+                    .fill(c(p.well))
+                    .child(rune::icon(&ui::icon::ANGLE, 11.0).color(c(p.text_faint)))
+                    .child(
+                        text(format!("{}\u{00B0}", degrees.round() as i32))
+                            .font(ui::control::mono_label_style())
+                            .color(c(p.text))
+                            .grow(1.0),
+                    )
+                    .on_press(move |st: &mut crate::State| {
+                        st.set_gradient_angle(degrees + 15.0);
+                    })
+                    .on_drag(
+                        move |st: &mut crate::State, d: &mut rune::Drag, _tx: &mut rune::Tx| {
+                            if d.phase == rune::Phase::Down {
+                                d.data = degrees;
+                            }
+                            if d.phase == rune::Phase::Move {
+                                st.set_gradient_angle(d.data + d.dx);
+                            }
+                        },
+                    )
+            })),
+    );
+
+    for (at, stop) in gradient.stops.iter().enumerate() {
+        let position = (stop.position * 100.0).round();
+        let label = match at {
+            0 => "From",
+            1 if gradient.stops.len() == 3 => "Via",
+            _ => "To",
+        };
+        // The stop index the write targets: via only exists in a three-stop
+        // run, so the last stop is always index 2 in the class vocabulary.
+        let index = if label == "From" {
+            0
+        } else if label == "Via" {
+            1
+        } else {
+            2
+        };
+        editor_col = editor_col.child(
+            row()
+                .key(format!("grad-stop-{at}"))
+                .w_full()
+                .h(26.0)
+                .center_y()
+                .gap(space::S3)
+                .child(
+                    el().key("ssw")
+                        .size(14.0, 14.0)
+                        .radius(3.0)
+                        .fill(rune::Color::srgba_u8(
+                            byte(stop.colour[0]),
+                            byte(stop.colour[1]),
+                            byte(stop.colour[2]),
+                            255,
+                        ))
+                        .border(1.0, c(p.line))
+                        .on_press(move |st: &mut crate::State| {
+                            st.open_picker(crate::picker::Target::Stop(index));
+                        }),
+                )
+                .child(
+                    text(label)
+                        .font(ui::control::label_style())
+                        .color(c(p.text_faint))
+                        .grow(1.0),
+                )
+                .child(
+                    row()
+                        .key("spos")
+                        .w(64.0)
+                        .h(22.0)
+                        .center_y()
+                        .px(space::S3)
+                        .radius(ui::tokens::radius::CONTROL)
+                        .fill(c(p.well))
+                        .child(
+                            text(format!("{position}%"))
+                                .font(ui::control::mono_label_style())
+                                .color(c(p.text))
+                                .grow(1.0),
+                        )
+                        .on_press(move |st: &mut crate::State| {
+                            st.set_stop_position(index, position + 5.0);
+                        })
+                        .on_drag(
+                            move |st: &mut crate::State, d: &mut rune::Drag, _tx: &mut rune::Tx| {
+                                if d.phase == rune::Phase::Down {
+                                    d.data = position;
+                                }
+                                if d.phase == rune::Phase::Move {
+                                    st.set_stop_position(index, d.data + d.dx);
+                                }
+                            },
+                        ),
+                ),
+        );
+    }
+    editor_col
 }

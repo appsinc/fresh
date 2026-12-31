@@ -573,6 +573,8 @@ pub(crate) struct Live<'a> {
     pub stroke_unlinked: bool,
     /// D-31: which shadow family's part editor is open.
     pub effect_open: Option<bool>,
+    /// D-31: whether the gradient editor is open.
+    pub gradient_open: bool,
     /// D-50: the comments sidebar, which takes the inspector's slot while
     /// it is up. Prebuilt by the caller for the reason Typography is.
     pub comments_panel: Option<El>,
@@ -622,6 +624,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         colour_row,
         stroke_unlinked,
         effect_open,
+        gradient_open,
         presence,
     } = v;
     col()
@@ -709,6 +712,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
                         colour_row,
                         stroke_unlinked,
                         effect_open,
+                        gradient_open,
                     ),
                 }),
         )

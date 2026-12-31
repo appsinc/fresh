@@ -68,6 +68,7 @@ pub(super) fn live_inspector_renaming(
         None,
         false,
         None,
+        false,
     )
 }
 
@@ -94,6 +95,7 @@ pub(super) fn live_inspector_full(
     colour_row: Option<usize>,
     stroke_unlinked: bool,
     effect_open: Option<bool>,
+    gradient_open: bool,
 ) -> El {
     let Some(node) = editor.selection().key() else {
         return page_inspector(p, editor, active, zoom, presence);
@@ -186,7 +188,7 @@ pub(super) fn live_inspector_full(
             ),
             p,
         ),
-        super::paint_panel::fill_group(p, editor, node, active),
+        super::paint_panel::fill_group(p, editor, node, active, gradient_open),
         inspector_rule("r-fill", p),
         // **Ours, not D-16's.** The artboard puts Stroke, Effects and Export
         // here; none of the three is in the document format yet, and three
@@ -297,7 +299,9 @@ fn page_inspector(
     if let Some(page) = crate::document::page(editor) {
         sections.push(inspector_rule("r-page", p));
         sections.push(prop_header("page-h", "Page", None, p));
-        sections.push(super::paint_panel::fill_group(p, editor, page, active));
+        sections.push(super::paint_panel::fill_group(
+            p, editor, page, active, false,
+        ));
     }
     inspector(p, sections)
 }

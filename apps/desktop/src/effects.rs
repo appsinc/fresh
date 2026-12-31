@@ -176,6 +176,100 @@ impl State {
         }
     }
 
+    /// The gradient editor's kind switch: the stops survive, the shape
+    /// swaps. Linear keeps or gains a direction; radial drops the angle it
+    /// cannot have.
+    pub(crate) fn choose_gradient_kind(&mut self, choice: &str) {
+        let families: &[&str] = &[
+            "bg-linear-to-",
+            "bg-linear-",
+            "bg-conic-",
+            "bg-conic",
+            "bg-radial",
+        ];
+        let utility = match choice {
+            "linear" => "bg-linear-to-b",
+            "radial" => "bg-radial",
+            "conic" => "bg-conic",
+            _ => return,
+        };
+        self.restrip_then(families, &[utility]);
+    }
+
+    /// The angle field: linear gets `bg-linear-N`, conic `bg-conic-N`,
+    /// radial has no angle and refuses quietly.
+    pub(crate) fn set_gradient_angle(&mut self, degrees: f32) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        let Some(gradient) = client::gradient::gradient_with(
+            &self.doc.editor,
+            node,
+            doc::Active::light(),
+            &library,
+            &theme,
+        ) else {
+            return;
+        };
+        let degrees = degrees.rem_euclid(360.0).round();
+        let utility = match gradient.kind {
+            client::gradient::Kind::Linear { .. } | client::gradient::Kind::LinearCorner(_) => {
+                format!("bg-linear-{degrees}")
+            }
+            client::gradient::Kind::Conic { .. } => format!("bg-conic-{degrees}"),
+            client::gradient::Kind::Radial => return,
+        };
+        self.restrip_then(
+            &["bg-linear-to-", "bg-linear-", "bg-conic-", "bg-conic"],
+            &[utility.as_str()],
+        );
+    }
+
+    /// One stop's position, as the percent class the subset carries.
+    pub(crate) fn set_stop_position(&mut self, stop: usize, percent: f32) {
+        let stem = match stop {
+            0 => "from",
+            1 => "via",
+            _ => "to",
+        };
+        let percent = percent.clamp(0.0, 100.0).round();
+        let utility = format!("{stem}-{percent}%");
+        self.rewrite_selection(&[utility.as_str()]);
+    }
+
+    /// One stop's colour, from the picker.
+    pub(crate) fn set_stop_colour(&mut self, stop: usize, hex: &str) {
+        let stem = match stop {
+            0 => "from",
+            1 => "via",
+            _ => "to",
+        };
+        let utility = format!("{stem}-[#{hex}]");
+        self.rewrite_selection(&[utility.as_str()]);
+    }
+
+    /// Strip families in every variant, then merge utilities in: the kind
+    /// and angle writes replace across the whole shape family, which the
+    /// single-group merge cannot do alone.
+    fn restrip_then(&mut self, families: &[&str], utilities: &[&str]) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let current = self
+            .doc
+            .editor
+            .document()
+            .get(node, client::layout::CLASS)
+            .unwrap_or_default();
+        let stripped = crate::picker::drop_family_everywhere(current, families);
+        let theme = crate::document::theme(&self.doc.editor);
+        let (classes, _) = doc::class::parse(&stripped, &theme);
+        let value = doc::layout::apply(&classes, utilities, &theme).text();
+        self.set_selection_class(node, value);
+    }
+
     /// One merge-respecting write on the selection.
     fn rewrite_selection(&mut self, utilities: &[&str]) {
         let Some(node) = self.doc.editor.selection().key() else {
