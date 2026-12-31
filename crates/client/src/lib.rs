@@ -39,6 +39,7 @@ extern crate alloc;
 pub mod command;
 pub mod component;
 pub mod editor;
+pub mod gradient;
 pub mod history;
 pub mod layout;
 pub mod live;
