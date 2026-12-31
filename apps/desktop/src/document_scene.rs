@@ -322,6 +322,37 @@ pub(crate) fn scene(
                 &theme,
                 alpha,
             ),
+            // The border's line style, document stroke only: the selection
+            // ring and the chrome edge are the editor speaking and stay
+            // solid whatever the node's classes say.
+            stroke_style: if selected || edge || stroke.is_none() {
+                canvas::StrokeStyle::Solid
+            } else {
+                match client::paint::stroke_style_with(
+                    editor,
+                    rect.node,
+                    rect.active,
+                    &library,
+                    &theme,
+                ) {
+                    client::paint::StrokeStyle::Solid => canvas::StrokeStyle::Solid,
+                    client::paint::StrokeStyle::Dashed => canvas::StrokeStyle::Dashed,
+                    client::paint::StrokeStyle::Dotted => canvas::StrokeStyle::Dotted,
+                }
+            },
+            // The document's blurs (0004's `blur-*` and `backdrop-blur-*`),
+            // resolved like its fill. The value is CSS's own `filter`
+            // parameter, already a standard deviation (`client::blur`), so
+            // it crosses to the GPU unhalved; the editor's chrome below
+            // never blurs.
+            blur: client::blur::layer_with(editor, rect.node, rect.active, &library, &theme),
+            backdrop_blur: client::blur::backdrop_with(
+                editor,
+                rect.node,
+                rect.active,
+                &library,
+                &theme,
+            ),
         });
         // The node's text, laid out along its own box. Cut by the node's own
         // content clip rather than the inherited one: text is this node's
@@ -371,6 +402,7 @@ pub(crate) fn scene(
             glyph: None,
             blend: Blend::Normal,
             shadow: Shadow::None,
+            ..Node::default()
         });
     }
     // **What the resize snapped to.** A size that jumped without saying why
@@ -398,6 +430,7 @@ pub(crate) fn scene(
             glyph: None,
             blend: Blend::Normal,
             shadow: Shadow::None,
+            ..Node::default()
         });
     }
     scene
@@ -514,6 +547,7 @@ fn guide(rect: [f32; 4]) -> Node {
         glyph: None,
         blend: Blend::Normal,
         shadow: Shadow::None,
+        ..Node::default()
     }
 }
 
@@ -619,6 +653,7 @@ fn handles(scene: &mut Scene, spin: &crate::rotate::Spin, w: f32, h: f32) {
             glyph: None,
             blend: Blend::Normal,
             shadow: Shadow::None,
+            ..Node::default()
         });
     }
 }

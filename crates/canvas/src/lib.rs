@@ -30,6 +30,9 @@ extern crate alloc;
 /// Measuring what an interaction costs us, against the budgets in
 /// `0005-canvas-renderer.md`.
 pub mod bench;
+pub mod blur;
+mod blur_pass;
+pub mod dash;
 pub mod gradient;
 pub mod image;
 pub mod offscreen;
@@ -40,6 +43,8 @@ pub mod scene;
 pub mod shadow;
 pub mod view;
 
+pub use blur::BlurJob;
+pub use dash::StrokeStyle;
 pub use gradient::{Gradient, Kind as GradientKind, LayerBlend};
 pub use photon::{Frame as TraceFrame, Missing, Report as PhotonReport};
 pub use render::{Renderer, Stats};

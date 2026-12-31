@@ -104,6 +104,17 @@ pub(crate) const NEW_FILE_TOKENS: &[(Namespace, &str, &str)] = &[
         "sm",
         "inset 0 2px 4px rgb(0 0 0 / 0.05)",
     ),
+    // The blur scale, Tailwind v4's own values, shared by `blur-*` and
+    // `backdrop-blur-*` exactly as `--blur-*` is in Tailwind itself. Without
+    // these every token blur class is rejected by the subset, the same gap
+    // the shadow scale above closed for `shadow-*`.
+    (Namespace::Blur, "xs", "4px"),
+    (Namespace::Blur, "sm", "8px"),
+    (Namespace::Blur, "md", "12px"),
+    (Namespace::Blur, "lg", "16px"),
+    (Namespace::Blur, "xl", "24px"),
+    (Namespace::Blur, "2xl", "40px"),
+    (Namespace::Blur, "3xl", "64px"),
 ];
 
 pub(crate) const TOKENS: &[(Namespace, &str, &str)] = &[
@@ -206,4 +217,15 @@ pub(crate) const TOKENS: &[(Namespace, &str, &str)] = &[
         "sm",
         "inset 0 2px 4px rgb(0 0 0 / 0.05)",
     ),
+    // The blur scale, Tailwind v4's own values, shared by `blur-*` and
+    // `backdrop-blur-*` exactly as `--blur-*` is in Tailwind itself. Without
+    // these every token blur class is rejected by the subset, the same gap
+    // the shadow scale above closed for `shadow-*`.
+    (Namespace::Blur, "xs", "4px"),
+    (Namespace::Blur, "sm", "8px"),
+    (Namespace::Blur, "md", "12px"),
+    (Namespace::Blur, "lg", "16px"),
+    (Namespace::Blur, "xl", "24px"),
+    (Namespace::Blur, "2xl", "40px"),
+    (Namespace::Blur, "3xl", "64px"),
 ];

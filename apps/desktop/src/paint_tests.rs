@@ -532,3 +532,70 @@ fn a_clipped_nodes_shadow_is_cut_by_the_same_rect() {
     assert!(nodes[at].clip.is_some(), "the node is clipped");
     assert_eq!(quad.clip, nodes[at].clip, "and its shadow is cut the same");
 }
+
+/// The blur classes reach the scene **unhalved**: `filter: blur()`'s value
+/// is already a standard deviation, where a box-shadow's radius is twice
+/// one. Resolution has its own tests in `crates/client`; this proves the
+/// flatten carries the number into the GPU model without the halving that
+/// would be correct for every other blur in the file.
+#[test]
+fn blur_classes_reach_the_scene_unhalved() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(&mut s, frame, "w-[40px] h-[40px] blur-sm backdrop-blur-md");
+
+    let scene = scene_of(&mut s);
+    let drawn = node_of(&scene, &s, node).expect("drawn");
+    assert_eq!(drawn.blur, Some(8.0), "--blur-sm is 8px, and sigma is 8");
+    assert_eq!(drawn.backdrop_blur, Some(12.0));
+
+    // And the draw list carries their jobs, backdrop first.
+    let list = scene.draw_list();
+    assert_eq!(list.blurs.len(), 2);
+    assert!(list.blurs[0].backdrop);
+
+    // A plain node carries neither, and no job.
+    let plain = add(&mut s, frame, "w-[40px] h-[40px] bg-ink");
+    let scene = scene_of(&mut s);
+    let drawn = node_of(&scene, &s, plain).expect("drawn");
+    assert_eq!((drawn.blur, drawn.backdrop_blur), (None, None));
+}
+
+/// The border style keywords reach the scene as the GPU's own enum, and
+/// only on the document's stroke: a bare `border` stays solid.
+#[test]
+fn border_style_classes_reach_the_scene() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let dashed = add(&mut s, frame, "w-[40px] h-[40px] border border-dashed");
+    let dotted = add(&mut s, frame, "w-[40px] h-[40px] border-2 border-dotted");
+    let plain = add(&mut s, frame, "w-[40px] h-[40px] border");
+
+    let scene = scene_of(&mut s);
+    let node = node_of(&scene, &s, dashed).expect("drawn");
+    assert_eq!(node.stroke_style, canvas::StrokeStyle::Dashed);
+    assert_eq!(node.border_widths, [1.0; 4]);
+    let node = node_of(&scene, &s, dotted).expect("drawn");
+    assert_eq!(node.stroke_style, canvas::StrokeStyle::Dotted);
+    let node = node_of(&scene, &s, plain).expect("drawn");
+    assert_eq!(node.stroke_style, canvas::StrokeStyle::Solid);
+}
+
+/// The selection ring is the editor speaking and stays solid whatever the
+/// node's own border style says: a dashed ring would read as the node's
+/// stroke changing when it is selected.
+#[test]
+fn the_selection_ring_stays_solid_on_a_dashed_node() {
+    let mut s = empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("a frame");
+    let node = add(&mut s, frame, "w-[40px] h-[40px] border border-dashed");
+    s.doc.editor.selection_mut().select(node);
+
+    let scene = scene_of(&mut s);
+    let drawn = node_of(&scene, &s, node).expect("drawn");
+    assert_eq!(drawn.border_widths, [2.0; 4], "the ring's width");
+    assert_eq!(drawn.stroke_style, canvas::StrokeStyle::Solid);
+}

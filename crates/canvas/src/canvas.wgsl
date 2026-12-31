@@ -239,6 +239,123 @@ fn inner_shadow_layer(
 
 // ---- End shadows ----------------------------------------------------------
 
+// ---- Dashed and dotted borders --------------------------------------------
+//
+// Chrome's measured pattern, mirrored from `dash.rs` (whose tests pin the
+// numbers): dashed is a run of max(2w, 6px-css) with a nominal gap of
+// run - w, dotted is square dots of w at a nominal gap of w, and each side
+// fits n = round((L + G) / (D + G)) dashes corner to corner, stretching the
+// gaps, with a full dash at both ends. All in device pixels here; the 6px
+// floor is a CSS length, so it scales by the zoom. A side that cannot fit
+// two dashes draws solid, Chrome's own degeneracy.
+
+// (dash, period) for one side; period <= 0 means draw the side solid.
+fn dash_pattern(width: f32, dotted: bool, length: f32, scale: f32) -> vec2<f32> {
+    var d = width;
+    var g0 = width;
+    if !dotted {
+        d = max(2.0 * width, 6.0 * scale);
+        g0 = d - width;
+    }
+    if length < 2.0 * d || width <= 0.0 {
+        return vec2<f32>(d, 0.0);
+    }
+    // floor(x + 0.5), not round(): WGSL rounds half to even and Chrome's
+    // measured counts round half away from zero.
+    let n = floor((length + g0) / (d + g0) + 0.5);
+    if n < 2.0 {
+        return vec2<f32>(d, 0.0);
+    }
+    let gap = (length - n * d) / (n - 1.0);
+    if gap <= 0.0 {
+        return vec2<f32>(d, 0.0);
+    }
+    return vec2<f32>(d, d + gap);
+}
+
+// Coverage of the dash pattern at `t` along a side of `length`, antialiased
+// by one pixel at each run's end like every other edge in this shader.
+fn dash_coverage(t: f32, width: f32, dotted: bool, length: f32, scale: f32) -> f32 {
+    let p = dash_pattern(width, dotted, length, scale);
+    if p.y <= 0.0 {
+        return 1.0;
+    }
+    let f = t - floor(t / p.y) * p.y;
+    var dist: f32;
+    if f <= p.x {
+        // Inside a dash: negative distance to its nearer end.
+        dist = -min(f, p.x - f);
+    } else {
+        // In a gap: distance to the nearer of this dash's end and the next
+        // dash's start, which wraps the period.
+        dist = min(f - p.x, p.y - f);
+    }
+    return 1.0 - smoothstep(-0.5, 0.5, dist);
+}
+
+// A dotted side's coverage: **round dots**, which is what Chrome paints
+// (verified by eye against a width-6 render; the dash form draws squares).
+// Disks of diameter `width` centred on the border's centreline, at the
+// fitted period; `dn` is the fragment's distance from that centreline.
+fn dot_coverage(t: f32, dn: f32, width: f32, length: f32) -> f32 {
+    let p = dash_pattern(width, true, length, 1.0);
+    if p.y <= 0.0 {
+        return 1.0;
+    }
+    let f = t - floor(t / p.y) * p.y;
+    // Nearest dot centre: this period's, or the next one's across the wrap.
+    let dt = min(abs(f - width * 0.5), abs(f - (p.y + width * 0.5)));
+    let dist = sqrt(dt * dt + dn * dn) - width * 0.5;
+    return 1.0 - smoothstep(-0.5, 0.5, dist);
+}
+
+// The dash mask for a border fragment: pick the side the fragment belongs
+// to (the smallest penetration relative to that side's width, which is the
+// miter split for uniform widths), then run that side's pattern along its
+// axis. **The corner cut**: on a rounded corner `t` still advances by the
+// axis, not the arc length, so a tight corner's dashes read slightly
+// stretched; Chrome bends them around the curve instead. Exact on every
+// straight run, and the goldens pin the square-cornered form.
+fn dash_mask(local: vec2<f32>, half_size: vec2<f32>, bw: vec4<f32>, dotted: bool, scale: f32) -> f32 {
+    let from_top = local.y + half_size.y;
+    let from_right = half_size.x - local.x;
+    let from_bottom = half_size.y - local.y;
+    let from_left = local.x + half_size.x;
+    // Penetration ratios; a zero-width side never claims a fragment.
+    let eps = 1e-4;
+    let rt = from_top / max(bw.x, eps);
+    let rr = from_right / max(bw.y, eps);
+    let rb = from_bottom / max(bw.z, eps);
+    let rl = from_left / max(bw.w, eps);
+    let horizontal_len = 2.0 * half_size.x;
+    let vertical_len = 2.0 * half_size.y;
+    let least = min(min(rt, rr), min(rb, rl));
+    var t = from_left;
+    var penetration = from_top;
+    var width = bw.x;
+    var length = horizontal_len;
+    if least == rb {
+        penetration = from_bottom;
+        width = bw.z;
+    } else if least == rr {
+        t = from_top;
+        penetration = from_right;
+        width = bw.y;
+        length = vertical_len;
+    } else if least != rt {
+        t = from_top;
+        penetration = from_left;
+        width = bw.w;
+        length = vertical_len;
+    }
+    if dotted {
+        return dot_coverage(t, penetration - width * 0.5, width, length);
+    }
+    return dash_coverage(t, width, false, length, scale);
+}
+
+// ---- End dashes ------------------------------------------------------------
+
 // The exact piecewise sRGB EOTF, not `pow(2.2)`.
 //
 // The approximation was wrong by up to 9/255, and worst in the dark end:
@@ -650,7 +767,16 @@ fn shade(in: Out) -> vec4<f32> {
             vec4<f32>(0.0),
         );
         let inner = rounded_box(in.local - inner_offset, inner_half, inner_radii);
-        let on_border = smoothstep(-0.5, 0.5, inner);
+        var on_border = smoothstep(-0.5, 0.5, inner);
+        // A dashed or dotted style gates the border with its pattern; the
+        // gaps show the fill beneath, which is CSS's own border-box
+        // background-clip. Row 11's zero word is solid, so an untouched
+        // scene multiplies by exactly 1.0 and stays byte-identical.
+        let style = rec.words[11].x;
+        if style > 0.5 && on_border > 0.0 {
+            on_border = on_border
+                * dash_mask(in.local, in.half_size, bw, style > 1.5, view.transform.x);
+        }
         // `colour`, not `in.fill`: the border sits over the inner-shadowed
         // fill (a one-word shadow edit; identical when no shadow rows are
         // set, because colour is then exactly in.fill).

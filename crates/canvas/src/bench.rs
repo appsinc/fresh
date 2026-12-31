@@ -109,6 +109,9 @@ pub fn scene_of(count: usize) -> Scene {
             glyph: None,
             blend: crate::scene::Blend::Normal,
             shadow: crate::shadow::Shadow::None,
+            blur: None,
+            backdrop_blur: None,
+            stroke_style: crate::dash::StrokeStyle::Solid,
         });
     }
     scene
@@ -202,6 +205,64 @@ pub fn drag(iterations: usize, nodes: usize) -> Measurement {
     }
 }
 
+/// [`scene_of`], with the first `blurred` nodes carrying a layer or
+/// backdrop blur, alternating: the shape of a file with frosted panels on
+/// it. The first nodes, because they sit at the grid's origin where the
+/// default view is looking; blurring culled nodes would measure nothing.
+#[must_use]
+pub fn scene_of_blurred(count: usize, blurred: usize) -> Scene {
+    let mut scene = scene_of(count);
+    #[allow(clippy::cast_precision_loss, clippy::cast_sign_loss)]
+    let side = (count as f64).sqrt().ceil() as usize;
+    #[allow(clippy::cast_precision_loss, clippy::cast_sign_loss)]
+    let block = (blurred as f64).sqrt().ceil() as usize;
+    let nodes = scene.nodes_mut();
+    let mut marked = 0;
+    // A square block at the grid's origin, where the default view looks:
+    // blurring culled nodes would measure nothing.
+    'rows: for row in 0..block {
+        for col in 0..block {
+            let Some(node) = nodes.get_mut(row * side + col) else {
+                break 'rows;
+            };
+            if marked % 2 == 0 {
+                node.blur = Some(8.0);
+            } else {
+                node.backdrop_blur = Some(8.0);
+            }
+            marked += 1;
+            if marked == blurred {
+                break 'rows;
+            }
+        }
+    }
+    scene
+}
+
+/// **Drag with frosted glass on screen** — the drag budget again, with the
+/// draw list carrying its [`crate::blur::MAX_JOBS`] blur jobs. What this
+/// measures is the CPU half of blur per edit: job emission and the culled
+/// re-emit. The GPU half (the offscreen passes) is measured where a device
+/// exists, in `crates/goldens`, and recorded in the todo as a measurement.
+#[must_use]
+pub fn drag_blurred(iterations: usize, nodes: usize) -> Measurement {
+    let at = placement();
+    let mut scene = scene_of_blurred(nodes, crate::blur::MAX_JOBS);
+    let view = View::default();
+    let mut samples = time(iterations, || {
+        if let Some(node) = scene.nodes_mut().first_mut() {
+            node.rect[0] += 1.0;
+        }
+        let list = scene.visible_draw_list(&view, at);
+        (list.instances.len(), list.blurs.len())
+    });
+    Measurement {
+        name: "drag, blurred",
+        budget: Duration::from_micros(4_000),
+        measured: Percentiles::of(&mut samples),
+    }
+}
+
 /// **Open a 10k-node file** — budget 400 ms, for the scene-building share of it.
 ///
 /// Only our part: no parse, no component resolution, no text shaping. Named
@@ -226,6 +287,7 @@ pub fn all(iterations: usize, nodes: usize) -> Vec<Measurement> {
         pan(iterations),
         zoom(iterations, nodes),
         drag(iterations, nodes),
+        drag_blurred(iterations, nodes),
         build_scene((iterations / 100).max(10), nodes),
     ]
 }
@@ -344,6 +406,20 @@ mod tests {
     fn the_scene_is_the_size_it_says() {
         assert_eq!(scene_of(10_000).len(), 10_000);
         assert_eq!(scene_of(1).len(), 1);
+    }
+
+    /// The apparatus check for the blurred drag: the draw list the bench
+    /// times must actually carry jobs, or it measures the sharp path under
+    /// a blurred name.
+    #[test]
+    fn the_blurred_bench_scene_really_emits_jobs() {
+        let scene = super::scene_of_blurred(10_000, crate::blur::MAX_JOBS);
+        let list = scene.visible_draw_list(&crate::View::default(), super::placement());
+        assert!(
+            list.blurs.len() >= crate::blur::MAX_JOBS / 2,
+            "most of the marked nodes sit in the default view: {} jobs",
+            list.blurs.len(),
+        );
     }
 
     /// The assertion that makes the budgets real rather than decorative.

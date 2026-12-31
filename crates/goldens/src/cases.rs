@@ -68,6 +68,43 @@ pub fn cases() -> Vec<Case> {
                     .bordered_sides([10.0, 10.0, 2.0, 2.0], 0x2563EB),
             ],
         },
+        // **The dash cases, square corners, both styles.** The pattern is
+        // Chrome's measured one (`canvas::dash` pins the numbers): the
+        // 4px dash at 8 on 4 off, the 2px dash held at 6 on by the 6px
+        // floor, and the dotted squares at w on w off, all fitted corner
+        // to corner with the gaps stretched. The geometries repeat the
+        // probes the pattern was measured from, so the fit under diff is
+        // the verified one. Rounded dashed corners are a documented cut
+        // (the pattern follows the side's axis, Chrome bends around the
+        // arc), so no rounded case stands here.
+        Case {
+            name: "border-dashed",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 200.0, 96.0, 0xECEDEE)
+                    .bordered(4.0, 0x11181C)
+                    .dashed(),
+                Rect::solid(228.0, 16.0, 20.0, 96.0, 0xFFFFFF)
+                    .bordered(2.0, 0x2563EB)
+                    .dashed(),
+            ],
+        },
+        Case {
+            name: "border-dotted",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 200.0, 96.0, 0xFFFFFF)
+                    .bordered(4.0, 0x11181C)
+                    .dotted(),
+                Rect::solid(228.0, 16.0, 20.0, 96.0, 0xFFFFFF)
+                    .bordered(6.0, 0xF31260)
+                    .dotted(),
+            ],
+        },
         // A child overflowing an overflow-hidden parent is visibly cut. The
         // child sticks out of the parent on the right and the bottom; the
         // overhang must not paint.
@@ -238,6 +275,89 @@ pub fn cases() -> Vec<Case> {
                     .rotated(30.0),
             ],
         },
+        // **The blur cases.** The canvas blurs premultiplied encoded sRGB,
+        // the space a browser runs CSS filters in, so the *blur itself* is
+        // diffable; what is not is a translucent result composited over the
+        // frame, because our target blends in linear light where Chrome
+        // blends encoded bytes (the same recorded split the blend and
+        // opacity pins document). So the Chrome-diffed cases keep every
+        // composite at alpha 0 or 1 — opaque blurred content, a glass pane
+        // with no fill — and the translucent falloff band is pinned by
+        // value in `tests/blur_pins.rs` with the exact kernel math.
+        //
+        // The sigma convention is under test as much as the kernel:
+        // `filter: blur()`'s parameter is a standard deviation (unlike
+        // box-shadow's radius, which is twice one), and a halving on either
+        // side moves the blurred seam's whole profile.
+        //
+        // A layer blur over opaque content: a conic gradient's hard seam,
+        // blurred. The rect overhangs the frame by more than three sigma on
+        // every side, so everything visible is alpha-one and the composite
+        // is exact on both sides; what the diff compares is the kernel and
+        // the sigma, written across the seam's transition band. Sigma 8 is
+        // the LOD rule's full-resolution ceiling (k = 1).
+        Case {
+            name: "blur-layer",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(-32.0, -32.0, 320.0, 192.0, 0xFFFFFF)
+                    .with_gradient(Gradient::two(
+                        Shape::Conic { from: 45.0 },
+                        0x2563EB,
+                        0xF5A524,
+                    ))
+                    .blurred(8.0),
+            ],
+        },
+        // The same seam past the LOD threshold: sigma 12 renders the region
+        // at half resolution (k = 2) and blurs 6 there, against Chrome's
+        // full-resolution Gaussian. This is the case that measures what the
+        // documented downsample rule actually costs.
+        Case {
+            name: "blur-layer-lod",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(-48.0, -48.0, 352.0, 224.0, 0xFFFFFF)
+                    .with_gradient(Gradient::two(
+                        Shape::Conic { from: 45.0 },
+                        0x2563EB,
+                        0xF5A524,
+                    ))
+                    .blurred(12.0),
+            ],
+        },
+        // A backdrop blur: a frosted pane with **no fill of its own** over
+        // hard-edged artwork. Three constructions keep the diff honest:
+        // the green plate covers the pane's whole sample region (its rect
+        // plus three sigma), so the patch comes out opaque and replaces
+        // rather than blends, staying out of the linear-versus-encoded
+        // split; the bars sit more than three sigma inside the pane's
+        // edges, because Chromium clips the backdrop image to the element
+        // box and clamps its edges (the spec says the infinite backdrop)
+        // and keeping the backdrop uniform where that clamp bites makes
+        // the artifact moot; and the pane has rounded corners, so the
+        // mask's clip against the blurred patch is under test too. The
+        // glassy translucent-fill form real documents use is pinned by
+        // value in `blur_pins.rs`.
+        Case {
+            name: "blur-backdrop",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(8.0, 0.0, 240.0, 128.0, 0x17C964),
+                Rect::solid(96.0, 44.0, 24.0, 40.0, 0x7828C8),
+                Rect::solid(144.0, 44.0, 24.0, 40.0, 0x11181C),
+                Rect::solid(48.0, 24.0, 160.0, 80.0, 0xFFFFFF)
+                    .rounded(12.0)
+                    .faded(0.0)
+                    .backdrop_blurred(4.0),
+            ],
+        },
         // **The gradient cases, one per kind, diffed against Chrome in the
         // very space the CSS declares (`in oklab`).** The midpoints are where
         // a wrong interpolation space is unmissable: sRGB-mixed and
@@ -375,6 +495,7 @@ pub fn text_case() -> (Scene, typeset::atlas::Atlas, u32, u32) {
                 glyph: Some(p.uv),
                 blend: Blend::Normal,
                 shadow: canvas::Shadow::None,
+                ..Node::default()
             });
         }
         pen += font.advance_width(gid, Some(SIZE), &[]).unwrap_or(0.0);

@@ -213,6 +213,52 @@ pub fn stroke_with(
     Some((colour, widths.unwrap_or([1.0; 4])))
 }
 
+/// How a border's line is drawn: the subset's three `border-*` style
+/// keywords. Its own type rather than `canvas`'s because this crate does
+/// not depend on `canvas`; the desktop's flatten maps one onto the other.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StrokeStyle {
+    /// The default, and what `border-solid` writes back.
+    #[default]
+    Solid,
+    /// `border-dashed`.
+    Dashed,
+    /// `border-dotted`.
+    Dotted,
+}
+
+/// A node's border style, from the `border-solid` / `border-dashed` /
+/// `border-dotted` keywords. Last wins, like the fill; no keyword is solid,
+/// which is CSS's own initial value for a border that has a width.
+#[must_use]
+pub fn stroke_style(classes: &ClassList) -> StrokeStyle {
+    classes
+        .accepted()
+        .iter()
+        .filter_map(|class| match class.utility.as_str() {
+            "border-solid" => Some(StrokeStyle::Solid),
+            "border-dashed" => Some(StrokeStyle::Dashed),
+            "border-dotted" => Some(StrokeStyle::Dotted),
+            _ => None,
+        })
+        .next_back()
+        .unwrap_or_default()
+}
+
+/// [`stroke_style`], from a node in the mode in force.
+#[must_use]
+pub fn stroke_style_with(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> StrokeStyle {
+    stroke_style(&crate::layout::classes_with(
+        editor, node, active, library, theme,
+    ))
+}
+
 /// A border side's width value: a bare integer in pixels, or an arbitrary
 /// length.
 fn side_width(value: &str) -> Option<f32> {
@@ -413,6 +459,60 @@ mod tests {
     fn opacity_clamps_the_way_css_does() {
         assert_eq!(opacity(&classes("opacity-[1.5]")), 1.0);
         assert_eq!(opacity(&classes("opacity-[150%]")), 1.0);
+    }
+
+    /// The acceptance test the dash work leans on: the three style
+    /// keywords must survive the subset's parse, or the reader below never
+    /// sees them. `classes()` parses with the real tables, so a keyword
+    /// dropped from `bare.rs` fails here, not in a render.
+    #[test]
+    fn the_border_style_keywords_are_accepted_and_read() {
+        assert_eq!(stroke_style(&classes("border")), StrokeStyle::Solid);
+        assert_eq!(
+            stroke_style(&classes("border border-solid")),
+            StrokeStyle::Solid
+        );
+        assert_eq!(
+            stroke_style(&classes("border border-dashed")),
+            StrokeStyle::Dashed
+        );
+        assert_eq!(
+            stroke_style(&classes("border-2 border-dotted")),
+            StrokeStyle::Dotted
+        );
+    }
+
+    /// Two style keywords on one node resolve the way CSS resolves them:
+    /// by stylesheet order, not attribute order. The utilities share a
+    /// specificity, so the later *rule* wins, and the canonical list the
+    /// reader walks is sorted into exactly that order; `border-dotted`
+    /// therefore beats `border-solid` wherever each sits in the string.
+    /// (The write path never produces the pair: `border:style` is one
+    /// conflict group in `doc::conflict`, so a style write replaces the
+    /// old keyword.)
+    #[test]
+    fn a_keyword_pair_resolves_by_stylesheet_order_like_css() {
+        assert_eq!(
+            stroke_style(&classes("border-dashed border-dotted")),
+            StrokeStyle::Dotted
+        );
+        assert_eq!(
+            stroke_style(&classes("border-dotted border-solid")),
+            StrokeStyle::Dotted
+        );
+        assert_eq!(
+            stroke_style(&classes("border-solid border-dotted")),
+            StrokeStyle::Dotted
+        );
+    }
+
+    /// A colour or width in the same family must not read as a style: the
+    /// prefixes share a stem and a sloppy match would turn `border-dashed`
+    /// handling into a trap for `border-double` style typos too.
+    #[test]
+    fn other_border_classes_are_not_styles() {
+        assert_eq!(stroke_style(&classes("border-2")), StrokeStyle::Solid);
+        assert_eq!(stroke_style(&classes("flex w-full")), StrokeStyle::Solid);
     }
 
     #[test]
