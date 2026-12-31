@@ -25,6 +25,14 @@ struct View {
 // conditional binding would mean two pipelines.
 @group(0) @binding(1) var atlas: texture_2d<f32>;
 @group(0) @binding(2) var atlas_sampler: sampler;
+// Per-instance paint words, row-for-row beside the instance buffer: the
+// values the fixed 128-byte ABI has no room for. Row 0 is border widths
+// (top, right, bottom, left, canvas units); the rest belong to gradients
+// and shadows per the layout table on `scene::PaintRec`.
+struct PaintRec {
+    words: array<vec4<f32>, 8>,
+}
+@group(0) @binding(3) var<storage, read> paint: array<PaintRec>;
 
 struct In {
     @location(0) rect: vec4<f32>,
@@ -54,10 +62,12 @@ struct Out {
     // The clip rect in target pixels, so the fragment can test its own
     // position against it. Zero extent means unclipped.
     @location(8) clip: vec4<f32>,
+    // Which paint record this quad reads. Flat: one instance, one record.
+    @location(9) @interpolate(flat) paint_index: u32,
 }
 
 @vertex
-fn vs(@builtin(vertex_index) i: u32, in: In) -> Out {
+fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) instance: u32, in: In) -> Out {
     // A triangle strip: (0,0) (1,0) (0,1) (1,1).
     let corner = vec2<f32>(f32(i & 1u), f32((i >> 1u) & 1u));
 
@@ -99,6 +109,9 @@ fn vs(@builtin(vertex_index) i: u32, in: In) -> Out {
     // The clip arrives in canvas units and the fragment compares against its
     // own pixel position, so it goes through the same transform the quad did.
     out.clip = vec4<f32>(in.clip.xy * scale + translate, in.clip.zw * scale + translate);
+    // instance_index starts at the draw call's first_instance, which is
+    // exactly the run's offset into the shared buffers.
+    out.paint_index = instance;
     return out;
 }
 
@@ -180,9 +193,27 @@ fn shade(in: Out) -> vec4<f32> {
     }
 
     var colour = in.fill;
-    if in.border_width > 0.0 {
-        // Inside the border ring when the distance from the edge is within it.
-        let inner = d + in.border_width;
+    // Border widths per side (top, right, bottom, left), canvas units in the
+    // paint record, scaled to pixels here like every other length. The
+    // border region is the gap between the outer box and an inner rounded
+    // box inset by each side's width, the way CSS draws uneven borders:
+    // with four equal widths the inner box is the uniform inset, and its
+    // distance field equals the old `d + width` ring exactly, so the
+    // uniform case is pixel-identical to what this shader always drew.
+    let bw = paint[in.paint_index].words[0] * view.transform.x;
+    if bw.x > 0.0 || bw.y > 0.0 || bw.z > 0.0 || bw.w > 0.0 {
+        let inner_offset = vec2<f32>((bw.w - bw.y) * 0.5, (bw.x - bw.z) * 0.5);
+        let inner_half = max(
+            in.half_size - vec2<f32>((bw.w + bw.y) * 0.5, (bw.x + bw.z) * 0.5),
+            vec2<f32>(0.0),
+        );
+        // Each inner corner loses the larger of its two adjacent widths,
+        // CSS's circular approximation of the elliptical inner edge.
+        let inner_radii = max(
+            in.radii - vec4<f32>(max(bw.x, bw.w), max(bw.x, bw.y), max(bw.z, bw.y), max(bw.z, bw.w)),
+            vec4<f32>(0.0),
+        );
+        let inner = rounded_box(in.local - inner_offset, inner_half, inner_radii);
         let on_border = smoothstep(-0.5, 0.5, inner);
         colour = mix(in.fill, in.border, on_border);
     }

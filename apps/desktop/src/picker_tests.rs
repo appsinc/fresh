@@ -224,10 +224,13 @@ fn a_stroke_is_added_pointed_at_a_variable_and_removed() {
     );
     let theme = crate::document::theme(&s.doc.editor);
     let library = client::component::library(&s.doc.editor);
-    let (colour, width) =
+    let (colour, widths) =
         client::paint::stroke_with(&s.doc.editor, node, s.active(), &library, &theme)
             .expect("the canvas now draws it");
-    assert_eq!(width, 1.0);
+    assert_eq!(
+        widths, [1.0; 4],
+        "the border shorthand is 1px on every side"
+    );
     assert!(colour[3] > 0.0, "a real colour, not transparent");
 
     // Re-pointing replaces the colour and keeps the border.
@@ -277,7 +280,7 @@ fn the_canvas_draws_the_stroke_until_the_ring_outranks_it() {
         .iter()
         .find(|n| n.rect[0] == own.x + inset && n.rect[1] == own.y + inset)
         .expect("the node is in the scene");
-    assert_eq!(drawn.border_width, 2.0, "selected: the ring wins");
+    assert_eq!(drawn.border_widths, [2.0; 4], "selected: the ring wins");
 
     s.doc.editor.selection_mut().clear();
     let scene = crate::document_scene::scene(
@@ -293,7 +296,10 @@ fn the_canvas_draws_the_stroke_until_the_ring_outranks_it() {
         .iter()
         .find(|n| n.rect[0] == own.x + inset && n.rect[1] == own.y + inset)
         .expect("still in the scene");
-    assert_eq!(drawn.border_width, 1.0, "unselected: the stroke draws");
+    assert_eq!(
+        drawn.border_widths, [1.0; 4],
+        "unselected: the stroke draws"
+    );
     let brand = client::paint::rgba("#2563EB").expect("brand");
     assert_eq!(drawn.border, brand, "in the colour the variable names");
 }

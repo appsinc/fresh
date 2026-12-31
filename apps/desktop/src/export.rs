@@ -173,7 +173,7 @@ impl State {
                 // presentation of the page, not the node's own pixels.
                 angle: 0.0,
                 fill,
-                border_width: 0.0,
+                border_widths: [0.0; 4],
                 border: [0.0; 4],
                 clip: None,
                 glyph: None,

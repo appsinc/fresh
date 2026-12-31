@@ -421,12 +421,12 @@ pub(crate) fn scene(
             fill: [fill[0], fill[1], fill[2], fill[3] * alpha],
             // The selected node gets a ring, which is the only thing on the
             // canvas that follows the *editor* rather than the artwork.
-            border_width: if selected {
-                2.0
+            border_widths: if selected {
+                [2.0; 4]
             } else if edge {
-                1.0
+                [1.0; 4]
             } else {
-                stroke.map_or(0.0, |(_, width)| width)
+                stroke.map_or([0.0; 4], |(_, widths)| widths)
             },
             // The opacity fades the document's own stroke and never the
             // editor's: a selection ring on a faded node still has to read.
@@ -480,7 +480,7 @@ pub(crate) fn scene(
                 SELECTION_RING[2],
                 0.12,
             ],
-            border_width: 1.0,
+            border_widths: [1.0; 4],
             border: SELECTION_RING,
             clip: None,
             glyph: None,
@@ -505,7 +505,7 @@ pub(crate) fn scene(
             radii: [h.min(w) / 2.0; 4],
             angle: 0.0,
             fill: SELECTION_RING,
-            border_width: 0.0,
+            border_widths: [0.0; 4],
             border: SELECTION_RING,
             clip: None,
             glyph: None,
@@ -616,7 +616,7 @@ fn guide(rect: [f32; 4]) -> Node {
         radii: [0.0; 4],
         angle: 0.0,
         fill: SNAP_GUIDE,
-        border_width: 0.0,
+        border_widths: [0.0; 4],
         border: SNAP_GUIDE,
         clip: None,
         glyph: None,
@@ -719,7 +719,7 @@ fn handles(scene: &mut Scene, spin: &crate::rotate::Spin, w: f32, h: f32) {
             radii: [1.5; 4],
             angle: spin.angle,
             fill: HANDLE_FILL,
-            border_width: 1.0,
+            border_widths: [1.0; 4],
             border: SELECTION_RING,
             clip: None,
             glyph: None,

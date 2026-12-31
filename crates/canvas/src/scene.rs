@@ -58,14 +58,51 @@ pub struct Run {
     pub count: u32,
 }
 
+/// Per-instance paint words, in a storage buffer beside the 128-byte ABI.
+///
+/// **This is T3's "own primitive format" door opening** (0005): the ABI has
+/// no room for per-side border widths, gradient stops or shadow geometry,
+/// so they ride in a parallel record the fragment stage indexes by
+/// `instance_index`. The ABI instance stays untouched, which keeps the
+/// Rune-pipeline door open for everything the ABI can express.
+///
+/// Layout, one vec4 per row. A row a feature does not use stays zero, and a
+/// zero record must always mean "what the ABI alone would have drawn":
+///
+/// | row | words | owner |
+/// |-----|-------|-------|
+/// | 0   | border widths top, right, bottom, left (canvas units) | strokes |
+/// | 1   | x: paint kind (0 solid, 1 linear, 2 radial, 3 conic); yzw: geometry (angle or centre and radius, in unit space) | gradients |
+/// | 2   | gradient stop 0 colour rgba (sRGB) | gradients |
+/// | 3   | gradient stop 1 colour rgba | gradients |
+/// | 4   | gradient stop 2 colour rgba | gradients |
+/// | 5   | x, y, z: stop positions 0..1; w: stop count (0 means not a gradient) | gradients |
+/// | 6   | reserved (shadows) | shadows |
+/// | 7   | reserved (shadows) | shadows |
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct PaintRec {
+    pub words: [[f32; 4]; 8],
+}
+
+impl Default for PaintRec {
+    fn default() -> Self {
+        Self {
+            words: [[0.0; 4]; 8],
+        }
+    }
+}
+
 /// Instances ready to upload, with the blend runs that partition them.
 ///
-/// One type rather than a pair of slices, because the two only mean anything
-/// together: runs index into exactly this instance list, and handing the
-/// renderer one without the other is how an index goes stale.
+/// One type rather than a pair of slices, because the three only mean
+/// anything together: runs index into exactly this instance list, the paint
+/// records sit row-for-row beside it, and handing the renderer one without
+/// the others is how an index goes stale.
 #[derive(Debug, Clone, Default)]
 pub struct DrawList {
     pub instances: Vec<Instance>,
+    pub paint: Vec<PaintRec>,
     pub runs: Vec<Run>,
 }
 
@@ -87,8 +124,9 @@ pub struct Node {
     pub angle: f32,
     /// Straight (non-premultiplied) RGBA, 0..=1.
     pub fill: [f32; 4],
-    /// Border width in canvas units. Zero draws no border.
-    pub border_width: f32,
+    /// Border widths in canvas units: top, right, bottom, left, CSS order.
+    /// All zero draws no border; four equal values are the uniform case.
+    pub border_widths: [f32; 4],
     pub border: [f32; 4],
     /// The rectangle this node is cut to, `[x0, y0, x1, y1]` in canvas space,
     /// when an `overflow-hidden` ancestor clips it. `None` draws unclipped.
@@ -129,6 +167,14 @@ impl Node {
         [cx - ex, cy - ey, cx + ex, cy + ey]
     }
 
+    /// This node's paint record, row-for-row beside [`Node::instance`].
+    #[must_use]
+    pub fn paint_rec(&self) -> PaintRec {
+        let mut rec = PaintRec::default();
+        rec.words[0] = self.border_widths;
+        rec
+    }
+
     /// This node as a Rune instance.
     ///
     /// Only the words our shader reads are filled. `fade` stays zero: a layer
@@ -150,7 +196,13 @@ impl Node {
             // ever handed to Rune's own pipeline (the T1 to T3 door), the
             // angle moves words first.
             params: [
-                self.border_width,
+                // The ABI's single width word carries the widest side, for
+                // the Rune-pipeline door; our shader reads the per-side
+                // truth from the paint record instead.
+                self.border_widths[0]
+                    .max(self.border_widths[1])
+                    .max(self.border_widths[2])
+                    .max(self.border_widths[3]),
                 if self.glyph.is_some() {
                     KIND_GLYPH
                 } else {
@@ -250,6 +302,7 @@ fn list<'a>(nodes: impl Iterator<Item = &'a Node>) -> DrawList {
     let mut out = DrawList::default();
     for node in nodes {
         out.instances.push(node.instance());
+        out.paint.push(node.paint_rec());
         match out.runs.last_mut() {
             Some(run) if run.blend == node.blend => run.count += 1,
             _ => out.runs.push(Run {
@@ -286,7 +339,7 @@ mod tests {
             radii: [2.0; 4],
             angle: 0.0,
             fill: [1.0, 0.0, 0.0, 1.0],
-            border_width: 1.0,
+            border_widths: [1.0; 4],
             border: [0.0, 0.0, 0.0, 1.0],
             clip: None,
             glyph: None,
@@ -580,7 +633,7 @@ mod glyph_tests {
             radii: [0.0; 4],
             angle: 0.0,
             fill: [0.1, 0.1, 0.1, 1.0],
-            border_width: 0.0,
+            border_widths: [0.0; 4],
             border: [0.0; 4],
             clip: None,
             glyph: Some([0.25, 0.5, 0.3, 0.6]),

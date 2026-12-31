@@ -23,7 +23,7 @@ pub struct Rect {
     pub angle: f32,
     /// sRGB, as a designer writes it.
     pub fill: u32,
-    pub border_width: f32,
+    pub border_widths: [f32; 4],
     pub border: u32,
     /// The rectangle this one is cut to, `[x0, y0, x1, y1]`, when an
     /// overflow-hidden ancestor clips it.
@@ -43,7 +43,7 @@ impl Rect {
             radii: [0.0; 4],
             angle: 0.0,
             fill,
-            border_width: 0.0,
+            border_widths: [0.0; 4],
             border: 0,
             clip: None,
             blend: Blend::Normal,
@@ -65,7 +65,15 @@ impl Rect {
 
     #[must_use]
     pub const fn bordered(mut self, width: f32, colour: u32) -> Self {
-        self.border_width = width;
+        self.border_widths = [width; 4];
+        self.border = colour;
+        self
+    }
+
+    /// One width per side: top, right, bottom, left, CSS order.
+    #[must_use]
+    pub const fn bordered_sides(mut self, widths: [f32; 4], colour: u32) -> Self {
+        self.border_widths = widths;
         self.border = colour;
         self
     }
@@ -123,7 +131,7 @@ impl Case {
                 radii: r.radii,
                 angle: r.angle.to_radians(),
                 fill: srgb_to_rgba(r.fill),
-                border_width: r.border_width,
+                border_widths: r.border_widths,
                 border: srgb_to_rgba(r.border),
                 clip: r.clip,
                 glyph: None,
@@ -142,10 +150,10 @@ impl Case {
     pub fn html(&self) -> String {
         let mut body = String::new();
         for r in &self.rects {
-            let border = if r.border_width > 0.0 {
+            let [bt, br, bb, bl] = r.border_widths;
+            let border = if bt > 0.0 || br > 0.0 || bb > 0.0 || bl > 0.0 {
                 format!(
-                    "border:{}px solid {};box-sizing:border-box;",
-                    r.border_width,
+                    "border-style:solid;border-color:{};border-width:{bt}px {br}px {bb}px {bl}px;box-sizing:border-box;",
                     hex(r.border)
                 )
             } else {
@@ -265,6 +273,25 @@ pub fn cases() -> Vec<Case> {
             rects: vec![
                 Rect::solid(16.0, 16.0, 96.0, 96.0, 0x7828C8).corners([32.0, 0.0, 16.0, 8.0]),
                 Rect::solid(144.0, 16.0, 96.0, 96.0, 0xF5A524).corners([0.0, 48.0, 0.0, 48.0]),
+            ],
+        },
+        // Uneven border widths. The per-side inner box is the thing under
+        // test: with four different widths a swapped pair or a mirrored
+        // inset renders a plausible border that is simply on the wrong
+        // sides, which the uniform case can never catch. The square one
+        // exercises the straight-edge insets, the rounded one the corner
+        // radius reduction against CSS's own inner-edge geometry.
+        Case {
+            name: "border-sides",
+            width: 256,
+            height: 128,
+            background: 0xFFFFFF,
+            rects: vec![
+                Rect::solid(16.0, 16.0, 96.0, 96.0, 0xECEDEE)
+                    .bordered_sides([8.0, 2.0, 4.0, 12.0], 0x11181C),
+                Rect::solid(144.0, 16.0, 96.0, 96.0, 0xECEDEE)
+                    .rounded(20.0)
+                    .bordered_sides([10.0, 10.0, 2.0, 2.0], 0x2563EB),
             ],
         },
         // A child overflowing an overflow-hidden parent is visibly cut. The
@@ -387,7 +414,7 @@ pub fn text_case() -> (Scene, typeset::atlas::Atlas, u32, u32) {
                 radii: [0.0; 4],
                 angle: 0.0,
                 fill: srgb_to_rgba(0x11181C),
-                border_width: 0.0,
+                border_widths: [0.0; 4],
                 border: [0.0; 4],
                 clip: None,
                 glyph: Some(p.uv),

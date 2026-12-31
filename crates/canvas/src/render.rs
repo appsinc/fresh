@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use rune_gpu as gpu;
 use rune_paint::Instance;
 
-use crate::scene::{Blend, DrawList, Run};
+use crate::scene::{Blend, DrawList, PaintRec, Run};
 use crate::view::{Placement, View, ViewUniform};
 
 const SHADER: &str = include_str!("canvas.wgsl");
@@ -49,6 +49,15 @@ pub struct Renderer {
     atlas: gpu::Texture,
     atlas_revision: u64,
     instances: gpu::Buffer,
+    /// The paint records, row-for-row beside the instances (`PaintRec`'s
+    /// doc table owns the layout). A storage buffer because the words do
+    /// not fit the fixed 128-byte vertex ABI.
+    paint: gpu::Buffer,
+    /// Kept so the bind group can be rebuilt when the paint buffer grows:
+    /// a bind group holds the *old* buffer by reference, so growth without
+    /// a rebind would draw stale paint.
+    atlas_view: gpu::TextureView,
+    sampler: gpu::Sampler,
     capacity: u64,
     count: u32,
     /// The blend runs partitioning the uploaded instances, uploaded with them
@@ -112,6 +121,18 @@ impl Renderer {
                     count: None,
                     ty: gpu::BindingType::Sampler(gpu::SamplerBindingType::Filtering),
                 },
+                // The paint records: everything the 128-byte ABI has no room
+                // for, indexed by instance_index in the fragment stage.
+                gpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: gpu::ShaderStages::FRAGMENT,
+                    count: None,
+                    ty: gpu::BindingType::Buffer {
+                        ty: gpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                },
             ],
         });
         let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
@@ -151,25 +172,16 @@ impl Renderer {
             min_filter: gpu::FilterMode::Linear,
             ..gpu::SamplerDescriptor::default()
         });
-        let bind = device.create_bind_group(&gpu::BindGroupDescriptor {
-            label: Some("canvas view"),
-            layout: &bind_layout,
-            entries: &[
-                gpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                gpu::BindGroupEntry {
-                    binding: 1,
-                    resource: gpu::BindingResource::TextureView(&atlas_view),
-                },
-                gpu::BindGroupEntry {
-                    binding: 2,
-                    resource: gpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
         let instances = Self::instance_buffer(device, INITIAL_CAPACITY);
+        let paint = Self::paint_buffer(device, INITIAL_CAPACITY);
+        let bind = Self::bind_group(
+            device,
+            &bind_layout,
+            &uniform,
+            &atlas_view,
+            &sampler,
+            &paint,
+        );
         Self {
             module,
             layout,
@@ -180,6 +192,9 @@ impl Renderer {
             atlas,
             atlas_revision: 0,
             instances,
+            paint,
+            atlas_view,
+            sampler,
             capacity: INITIAL_CAPACITY,
             count: 0,
             runs: Vec::new(),
@@ -196,6 +211,47 @@ impl Renderer {
         })
     }
 
+    fn paint_buffer(device: &gpu::Device, capacity: u64) -> gpu::Buffer {
+        device.create_buffer(&gpu::BufferDescriptor {
+            label: Some("canvas paint"),
+            size: capacity * core::mem::size_of::<PaintRec>() as u64,
+            usage: gpu::BufferUsages::STORAGE | gpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn bind_group(
+        device: &gpu::Device,
+        layout: &gpu::BindGroupLayout,
+        uniform: &gpu::Buffer,
+        atlas_view: &gpu::TextureView,
+        sampler: &gpu::Sampler,
+        paint: &gpu::Buffer,
+    ) -> gpu::BindGroup {
+        device.create_bind_group(&gpu::BindGroupDescriptor {
+            label: Some("canvas view"),
+            layout,
+            entries: &[
+                gpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                gpu::BindGroupEntry {
+                    binding: 1,
+                    resource: gpu::BindingResource::TextureView(atlas_view),
+                },
+                gpu::BindGroupEntry {
+                    binding: 2,
+                    resource: gpu::BindingResource::Sampler(sampler),
+                },
+                gpu::BindGroupEntry {
+                    binding: 3,
+                    resource: paint.as_entire_binding(),
+                },
+            ],
+        })
+    }
+
     /// Replace the instance buffer's contents. **Stages one to four** — this is
     /// the edit path, and a pan must never reach it.
     ///
@@ -206,6 +262,11 @@ impl Renderer {
     ///
     /// Grows the buffer when it has to, which is why it needs the device.
     pub fn upload(&mut self, device: &gpu::Device, queue: &gpu::Queue, list: &DrawList) {
+        debug_assert_eq!(
+            list.instances.len(),
+            list.paint.len(),
+            "paint records ride row-for-row beside the instances",
+        );
         let needed = list.instances.len() as u64;
         if needed > self.capacity {
             // Double until it fits, so a growing file does not reallocate per frame.
@@ -214,9 +275,23 @@ impl Renderer {
                 capacity *= 2;
             }
             self.instances = Self::instance_buffer(device, capacity);
+            self.paint = Self::paint_buffer(device, capacity);
+            // The bind group holds the old paint buffer by reference, so
+            // growth without a rebind would draw stale paint words.
+            self.bind = Self::bind_group(
+                device,
+                &self.bind_layout,
+                &self.uniform,
+                &self.atlas_view,
+                &self.sampler,
+                &self.paint,
+            );
             self.capacity = capacity;
         }
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&list.instances));
+        if !list.paint.is_empty() {
+            queue.write_buffer(&self.paint, 0, bytemuck::cast_slice(&list.paint));
+        }
         self.count = list.instances.len() as u32;
         self.runs.clear();
         self.runs.extend_from_slice(&list.runs);
@@ -508,7 +583,7 @@ mod tests {
                 radii: [0.0; 4],
                 angle: 0.0,
                 fill: [0.0; 4],
-                border_width: 0.0,
+                border_widths: [0.0; 4],
                 border: [0.0; 4],
                 clip: None,
                 glyph: None,

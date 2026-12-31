@@ -141,20 +141,46 @@ pub fn stroke_with(
     active: Active,
     library: &doc::jsx::Library,
     theme: &Theme,
-) -> Option<(Rgba, f32)> {
+) -> Option<(Rgba, [f32; 4])> {
     let classes = crate::layout::classes_with(editor, node, active, library, theme);
     let mut present = false;
     let mut colour: Option<Rgba> = None;
+    // CSS order: top, right, bottom, left. `border` alone is the 1px
+    // shorthand; a side class refines exactly its side, last wins.
+    let mut widths: Option<[f32; 4]> = None;
     for class in classes.accepted() {
         if class.utility == "border" {
             present = true;
+            widths.get_or_insert([1.0; 4]);
+        } else if let Some(value) = class.utility.strip_prefix("border-t-") {
+            if let Some(px) = doc::layout::length(value, theme) {
+                present = true;
+                widths.get_or_insert([0.0; 4])[0] = px;
+            }
+        } else if let Some(value) = class.utility.strip_prefix("border-r-") {
+            if let Some(px) = doc::layout::length(value, theme) {
+                present = true;
+                widths.get_or_insert([0.0; 4])[1] = px;
+            }
+        } else if let Some(value) = class.utility.strip_prefix("border-b-") {
+            if let Some(px) = doc::layout::length(value, theme) {
+                present = true;
+                widths.get_or_insert([0.0; 4])[2] = px;
+            }
+        } else if let Some(value) = class.utility.strip_prefix("border-l-") {
+            if let Some(px) = doc::layout::length(value, theme) {
+                present = true;
+                widths.get_or_insert([0.0; 4])[3] = px;
+            }
         } else if let Some(token) = class.utility.strip_prefix("border-") {
-            // The side and style variants (`border-t`, `border-dashed`) are
-            // in the subset but not in this renderer yet; a colour is the
-            // half the inspector writes.
+            // The style variants (`border-dashed`) are in the subset but not
+            // in this renderer yet; a colour is the half the inspector
+            // writes, and it implies the 1px shorthand like Tailwind's own
+            // border reset does.
             if let Some(found) = theme.get(Namespace::Color, token).and_then(rgba) {
                 present = true;
                 colour = Some(found);
+                widths.get_or_insert([1.0; 4]);
             }
         }
     }
@@ -162,7 +188,7 @@ pub fn stroke_with(
         return None;
     }
     let colour = colour.unwrap_or_else(|| text_colour(editor, node, active, library, theme));
-    Some((colour, 1.0))
+    Some((colour, widths.unwrap_or([1.0; 4])))
 }
 
 /// Whether a node cuts its content to its own box.
