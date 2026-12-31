@@ -583,6 +583,7 @@ mod tests {
                 radii: [0.0; 4],
                 angle: 0.0,
                 fill: [0.0; 4],
+                gradient: None,
                 border_widths: [0.0; 4],
                 border: [0.0; 4],
                 clip: None,
