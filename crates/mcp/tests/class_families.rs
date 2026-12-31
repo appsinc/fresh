@@ -77,6 +77,13 @@ const FAMILIES: &[&str] = &[
     "line-through align-middle",
     "indent-4 capitalize",
     "tabular-nums oldstyle-nums",
+    // Phase D's families (0045): the flip buttons and the List control.
+    // Everything those controls write, one agent write each.
+    "-scale-x-100",
+    "-scale-x-100 -scale-y-100",
+    "list-disc list-inside",
+    "list-decimal",
+    "list-disc list-outside",
 ];
 
 #[test]

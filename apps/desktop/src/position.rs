@@ -337,6 +337,48 @@ impl State {
         self.set_class(node, value);
     }
 
+    /// The Position block's flip buttons (0045): `-scale-x-100` /
+    /// `-scale-y-100` through the same merge as every class write. Turning
+    /// one off strips its family in every variant, like every remove: a
+    /// `dark:-scale-x-100` left behind would be a button that lies.
+    pub(crate) fn toggle_flip(&mut self, horizontal: bool) {
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        let (x, y) = client::layout::flips_with(
+            &self.doc.editor,
+            node,
+            doc::Active::light(),
+            &library,
+            &theme,
+        );
+        let on = if horizontal { x } else { y };
+        let value = if on {
+            let family: &[&str] = if horizontal {
+                &["-scale-x-"]
+            } else {
+                &["-scale-y-"]
+            };
+            let current = self
+                .doc
+                .editor
+                .document()
+                .get(node, client::layout::CLASS)
+                .unwrap_or_default();
+            crate::picker::drop_family_everywhere(current, family)
+        } else {
+            let utility = if horizontal {
+                "-scale-x-100"
+            } else {
+                "-scale-y-100"
+            };
+            client::layout::rewrite(&self.doc.editor, node, &[utility], &theme)
+        };
+        self.set_class(node, value);
+    }
+
     /// D-29's Clip content toggle: `overflow-hidden`, or its clean absence.
     pub(crate) fn toggle_clip(&mut self) {
         let Some(node) = self.doc.editor.selection().key() else {
@@ -556,6 +598,51 @@ mod tests {
         assert!(
             class.contains("bottom-") && !class.contains("top-"),
             "{class}",
+        );
+    }
+
+    /// The flip buttons toggle `-scale-x-100` / `-scale-y-100` independently,
+    /// and off strips the family in every variant, like every remove.
+    #[test]
+    fn flips_toggle_their_classes_and_strip_across_variants() {
+        let mut s = crate::State::default();
+        crate::scenes::scene_live(&mut s);
+        let page = s.active_page().expect("a page");
+        let frame = s.doc.editor.children(page)[0];
+        s.doc.editor.selection_mut().select(frame);
+        let class_of = |s: &crate::State| {
+            s.doc
+                .editor
+                .document()
+                .get(frame, client::layout::CLASS)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let flips = |s: &crate::State| {
+            let theme = crate::document::theme(&s.doc.editor);
+            let library = client::component::library(&s.doc.editor);
+            client::layout::flips_with(&s.doc.editor, frame, doc::Active::light(), &library, &theme)
+        };
+
+        s.toggle_flip(true);
+        assert!(class_of(&s).contains("-scale-x-100"));
+        assert_eq!(flips(&s), (true, false));
+        s.toggle_flip(false);
+        assert_eq!(flips(&s), (true, true), "the two axes are independent");
+
+        s.toggle_flip(true);
+        let class = class_of(&s);
+        assert!(!class.contains("scale-x"), "off is absence: {class}");
+        assert!(class.contains("-scale-y-100"), "{class}");
+
+        // A variant-prefixed flip goes with the base one, like every remove.
+        let seeded = format!("{} dark:-scale-y-100", class_of(&s));
+        s.set_class(frame, seeded);
+        s.toggle_flip(false);
+        let class = class_of(&s);
+        assert!(
+            !class.contains("scale-y"),
+            "every variant stripped: {class}"
         );
     }
 

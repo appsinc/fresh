@@ -465,6 +465,8 @@ struct State {
     drag_start: (f32, f32),
     /// Which canvas tool is in force.
     tool: crate::tools::Tool,
+    /// Which primitive the Shape tool draws, from the caret menu (0045).
+    shape: crate::tools::ShapeKind,
     /// The glyph atlas the canvas draws text from.
     ///
     /// **A `RefCell`, because it is a cache.** `build_scene` takes `&self` by
@@ -640,6 +642,7 @@ impl Default for State {
             clipboard: Vec::new(),
             drag: None,
             tool: crate::tools::Tool::default(),
+            shape: crate::tools::ShapeKind::default(),
             atlas: core::cell::RefCell::new(typeset::atlas::Atlas::new()),
             collapsed: std::collections::HashSet::new(),
             folded: std::collections::HashSet::new(),

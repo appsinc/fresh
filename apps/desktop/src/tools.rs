@@ -1,15 +1,18 @@
 //! The canvas tools: which one is in force, and what each one does.
 //!
-//! **Four of the nine work, and the other five say so.** D-16 draws nine, and
+//! **Six of the nine work, and the other three say so.** D-16 draws nine, and
 //! the toolbar draws all nine, because leaving some out would make the product
 //! disagree with its own design. What it does not do is let you press one that
-//! does nothing: the five that have no behaviour yet are dimmed with
+//! does nothing: the three that have no behaviour yet are dimmed with
 //! `--opacity-disabled` and refuse the press, which is the difference between
 //! a control that is not ready and a control that is broken.
 //!
 //! Each becomes available when its own todo lands. The pen needs a path
-//! primitive, image needs an asset pipeline, component needs the library
-//! picker (D-26), and comment needs the thread model (D-49).
+//! primitive, image needs an asset pipeline, and component needs the library
+//! picker (D-26).
+//!
+//! **Shape works now** (0045): rectangle, ellipse and line, picked from the
+//! caret menu and inserted through the same `insert_here` as every tool.
 //!
 //! **Text works now.** It was held back while the canvas could not draw it:
 //! there was no text measurement and `canvas::Node` carried rect, radius, fill
@@ -28,6 +31,77 @@
 //! them.
 
 use ui::chrome::ToolCell;
+
+/// Which primitive the Shape tool draws (0045).
+///
+/// Three, deliberately: polygon and star wait for the vector story (D-023
+/// tier 3), and the menu does not promise them. Each seed is a `div` the
+/// subset already carries, so a shape is an ordinary node from its first
+/// moment: same inspector, same serialisation, nothing special-cased.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ShapeKind {
+    #[default]
+    Rectangle,
+    Ellipse,
+    Line,
+}
+
+impl ShapeKind {
+    /// The caret menu's entries, `(id, label)`, in the order drawn.
+    pub(crate) const MENU: [(&'static str, &'static str); 3] = [
+        ("rectangle", "Rectangle"),
+        ("ellipse", "Ellipse"),
+        ("line", "Line"),
+    ];
+
+    /// The menu id this kind answers to.
+    pub(crate) const fn id(self) -> &'static str {
+        match self {
+            Self::Rectangle => "rectangle",
+            Self::Ellipse => "ellipse",
+            Self::Line => "line",
+        }
+    }
+
+    pub(crate) fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "rectangle" => Some(Self::Rectangle),
+            "ellipse" => Some(Self::Ellipse),
+            "line" => Some(Self::Line),
+            _ => None,
+        }
+    }
+
+    /// The toolbar glyph while this kind is armed, the way Figma's shape
+    /// cell wears whichever shape was last picked.
+    pub(crate) const fn icon(self) -> &'static rune::Icon {
+        match self {
+            Self::Rectangle => &ui::icon::SQUARE,
+            Self::Ellipse => &ui::icon::CIRCLE,
+            Self::Line => &ui::icon::LINE,
+        }
+    }
+
+    /// What a node this kind inserts is called, tagged, and classed.
+    ///
+    /// `#D9D9D9` is a literal, not a token, because a shape is artwork and
+    /// artwork does not follow the app theme (D-022); it is the grey every
+    /// designer already knows as "a new shape". The line is a 1px-high div
+    /// at the rectangle's width: with no drag gesture yet, the three seeds
+    /// share one footprint so a click means the same size whichever shape
+    /// is armed.
+    pub(crate) const fn seed(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Rectangle => ("Rectangle", "div", "w-[100px] h-[100px] bg-[#D9D9D9]"),
+            Self::Ellipse => (
+                "Ellipse",
+                "div",
+                "w-[100px] h-[100px] rounded-full bg-[#D9D9D9]",
+            ),
+            Self::Line => ("Line", "div", "w-[100px] h-[1px] bg-[#D9D9D9]"),
+        }
+    }
+}
 
 /// What a click on the canvas does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -68,26 +142,27 @@ impl Tool {
     pub(crate) const fn available(self) -> bool {
         matches!(
             self,
-            Self::Select | Self::Hand | Self::Frame | Self::Text | Self::Comment
+            Self::Select | Self::Hand | Self::Frame | Self::Shape | Self::Text | Self::Comment
         )
     }
 
     /// Whether a click with this tool inserts a node.
     pub(crate) const fn inserts(self) -> bool {
-        matches!(self, Self::Frame | Self::Text)
+        matches!(self, Self::Frame | Self::Shape | Self::Text)
     }
 
     /// The glyph, and whether the tool has more than one shape behind it.
-    /// **No carets.** The artboard draws one on five of these, promising a
-    /// menu of related shapes behind each. There is no such menu, and a caret
-    /// that opens nothing is a control that lies about what it is. They come
-    /// back with the menus they stand for.
+    /// **One caret, on Shape, because its menu now exists** (0045). The
+    /// artboard draws one on five of these, promising a menu of related
+    /// shapes behind each; a caret that opens nothing is a control that lies
+    /// about what it is, so the other four stay caret-less until their menus
+    /// are real.
     const fn glyph(self) -> (&'static rune::Icon, bool) {
         match self {
             Self::Select => (&ui::icon::SELECT, false),
             Self::Hand => (&ui::icon::HAND, false),
             Self::Frame => (&ui::icon::FRAME, false),
-            Self::Shape => (&ui::icon::SQUARE, false),
+            Self::Shape => (&ui::icon::SQUARE, true),
             Self::Pen => (&ui::icon::PEN, false),
             Self::Text => (&ui::icon::TYPE, false),
             Self::Image => (&ui::icon::IMAGE, false),
@@ -101,9 +176,14 @@ impl Tool {
     /// The class is the node's layout (0034), so a frame arrives as auto
     /// layout: D-033 makes that what a frame *is*, and one that arrived
     /// without it would be a frame the inspector has nothing to say about.
-    pub(crate) const fn seed(self) -> Option<(&'static str, &'static str, &'static str)> {
+    pub(crate) const fn seed(
+        self,
+        shape: ShapeKind,
+    ) -> Option<(&'static str, &'static str, &'static str)> {
         match self {
             Self::Frame => Some(("Frame", "div", "flex flex-col gap-2 p-4 bg-page")),
+            // The Shape tool defers to whichever primitive is armed.
+            Self::Shape => Some(shape.seed()),
             // **`#text`, not `span`.** `Kind::from_tag` reads this exact tag
             // and anything else falls through to `Frame`, so the layer came
             // out carrying the frame glyph in the rail while calling itself
@@ -135,6 +215,7 @@ impl Tool {
             Self::Select => Some("V"),
             Self::Hand => Some("H"),
             Self::Frame => Some("F"),
+            Self::Shape => Some("R"),
             Self::Text => Some("T"),
             Self::Comment => Some("C"),
             _ => None,
@@ -173,12 +254,13 @@ impl Tool {
 /// **The handler and the dimmed state come from the same `available`.** Two
 /// places deciding which tools are real is how a control ends up looking
 /// disabled and still acting, or looking live and doing nothing.
-pub(crate) fn dock(current: Tool, p: ui::tokens::Palette) -> rune::El {
+pub(crate) fn dock(current: Tool, shape: ShapeKind, p: ui::tokens::Palette) -> rune::El {
     let cells = Tool::BAR
         .iter()
         .enumerate()
         .map(|(i, tool)| match tool {
             None => ui::chrome::tool_divider(&format!("div{i}"), p),
+            Some(Tool::Shape) => shape_cell(i, current, shape, p),
             Some(tool) => {
                 let tool = *tool;
                 let cell =
@@ -192,4 +274,145 @@ pub(crate) fn dock(current: Tool, p: ui::tokens::Palette) -> rune::El {
         })
         .collect();
     ui::chrome::toolbar(p, cells)
+}
+
+/// The Shape tool's cell: the armed primitive's glyph, pressed to arm the
+/// tool, with the caret as its own press target opening the shape menu. Two
+/// controls in one row, the same shape as the layer rows' fold triangle.
+fn shape_cell(i: usize, current: Tool, shape: ShapeKind, p: ui::tokens::Palette) -> rune::El {
+    let cell = ToolCell {
+        icon: shape.icon(),
+        caret: true,
+        active: current == Tool::Shape,
+        available: true,
+    };
+    // 32 tall so the caret's hit area is the cell's own height: an 8px glyph
+    // alone would be a target nobody could mean to press.
+    let caret = rune::el()
+        .key("shape-caret")
+        .center()
+        .size(14.0, 32.0)
+        .child(ui::chrome::tool_caret(&cell, p))
+        .on_press(move |st: &mut crate::State, tx: &mut rune::Tx| open_shape_menu(st, tx));
+    ui::chrome::tool_cell_with_caret(&format!("tool{i}"), &cell, caret, p)
+        .on_press(|st: &mut crate::State| st.choose_tool(Tool::Shape))
+}
+
+/// The caret's menu: a native popup like every other menu (D-57's reasoning:
+/// dismissal, keyboard walking and edge flipping come from the OS), listing
+/// the three primitives with the armed one checked.
+fn open_shape_menu(st: &mut crate::State, tx: &mut rune::Tx) {
+    let current = st.shape.id();
+    let menu = rune::PopupMenu::picker(ShapeKind::MENU, current);
+    tx.popup_menu(menu, "shape-caret", |st: &mut crate::State, picked, _| {
+        if let Some(kind) = picked.and_then(ShapeKind::from_id) {
+            st.choose_shape(kind);
+        }
+    });
+}
+
+impl crate::State {
+    /// Arm one primitive: the menu's pick, and what a future `R`/`O`/`L`
+    /// would call. Arms the Shape tool with it, because picking a shape and
+    /// not arming it would be a menu that answers and changes nothing.
+    pub(crate) fn choose_shape(&mut self, kind: ShapeKind) {
+        self.shape = kind;
+        self.choose_tool(Tool::Shape);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A state with an empty file open and a frame to insert into.
+    fn fixture() -> crate::State {
+        let mut s = crate::live::fixture::empty_file();
+        s.insert_frame(600.0, 400.0);
+        s
+    }
+
+    fn class_of(s: &crate::State, node: crdt::NodeId) -> String {
+        s.doc
+            .editor
+            .document()
+            .get(node, client::layout::CLASS)
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// Each primitive inserts its own shape: a filled rect, a `rounded-full`
+    /// ellipse, a 1px line; and every seed survives the subset's parser,
+    /// because a stored class the canvas ignores is worse than an error.
+    #[test]
+    fn each_shape_kind_inserts_its_own_class_shape() {
+        for (kind, name, must_have) in [
+            (ShapeKind::Rectangle, "Rectangle", "h-[100px]"),
+            (ShapeKind::Ellipse, "Ellipse", "rounded-full"),
+            (ShapeKind::Line, "Line", "h-[1px]"),
+        ] {
+            let mut s = fixture();
+            s.choose_shape(kind);
+            assert_eq!(s.tool, Tool::Shape, "picking a shape arms the tool");
+            s.insert_here();
+            let node = s.doc.editor.selection().key().expect("the new shape");
+            let class = class_of(&s, node);
+            assert!(class.contains(must_have), "{name}: {class}");
+            assert!(class.contains("bg-[#D9D9D9]"), "{name} has ink: {class}");
+            assert_eq!(
+                s.doc
+                    .editor
+                    .document()
+                    .get(node, client::tree::NAME)
+                    .unwrap_or_default(),
+                name,
+            );
+            let theme = crate::document::theme(&s.doc.editor);
+            let (_, report) = doc::class::parse(&class, &theme);
+            assert!(
+                report.rejects().is_empty(),
+                "{name}: the subset rejected {:?}",
+                report.rejects(),
+            );
+            assert_eq!(s.tool, Tool::Select, "the tool disarms after inserting");
+        }
+    }
+
+    /// The three seeds share one width, so a click means one size whichever
+    /// primitive is armed.
+    #[test]
+    fn the_shape_seeds_share_one_footprint() {
+        for kind in [ShapeKind::Rectangle, ShapeKind::Ellipse, ShapeKind::Line] {
+            let (_, _, class) = kind.seed();
+            assert!(class.contains("w-[100px]"), "{kind:?}: {class}");
+        }
+    }
+
+    /// The caret mounts on the Shape cell, exactly once, and nowhere else:
+    /// the no-dead-caret rule, honoured now that there is a menu behind it.
+    #[test]
+    fn the_shape_caret_mounts_exactly_once() {
+        fn count(e: &rune::El, key: &str) -> usize {
+            usize::from(e.key.as_deref() == Some(key))
+                + e.children
+                    .iter()
+                    .map(|child| count(child, key))
+                    .sum::<usize>()
+        }
+        let s = fixture();
+        let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+        assert_eq!(count(&view, "shape-caret"), 1, "the caret is mounted once");
+    }
+
+    /// The menu's ids resolve, nothing beyond the three is promised, and the
+    /// cell's glyph follows the armed primitive.
+    #[test]
+    fn the_menu_offers_exactly_the_three_primitives() {
+        for (id, _) in ShapeKind::MENU {
+            assert!(ShapeKind::from_id(id).is_some(), "{id} resolves");
+        }
+        assert_eq!(ShapeKind::from_id("polygon"), None, "nothing promised");
+        assert_eq!(ShapeKind::Ellipse.icon().name, ui::icon::CIRCLE.name);
+        assert_eq!(ShapeKind::Line.icon().name, ui::icon::LINE.name);
+    }
 }

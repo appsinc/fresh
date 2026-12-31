@@ -278,7 +278,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             active: s.selection_active(),
             file: s.file.as_ref().map_or("Untitled", |f| f.name.as_str()),
             status: &status(s, p, &size, breakpoint),
-            dock: crate::tools::dock(s.tool, p),
+            dock: crate::tools::dock(s.tool, s.shape, p),
             rail: s.rail_open,
             zoom: s.view.zoom,
             rows: s.visible_rows(),

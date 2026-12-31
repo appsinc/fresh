@@ -625,3 +625,59 @@ fn blend_and_stacking_reach_the_scene() {
         );
     }
 }
+
+/// A plain frame (no auto layout) still offers Clip content (0045): the row
+/// mounts in the panel's None branch and writes the same `overflow-hidden`
+/// the auto-layout row does.
+#[test]
+fn a_plain_frame_still_offers_clip_content() {
+    fn count(e: &rune::El, key: &str) -> usize {
+        usize::from(e.key.as_deref() == Some(key))
+            + e.children
+                .iter()
+                .map(|child| count(child, key))
+                .sum::<usize>()
+    }
+
+    let mut s = crate::live::fixture::empty_file();
+    s.insert_frame(400.0, 300.0);
+    let frame = s.doc.editor.selection().key().expect("the frame");
+    // Strip the flex classes: a plain frame, the import case.
+    let theme = crate::document::theme(&s.doc.editor);
+    let value = client::layout::reshape(
+        &s.doc.editor,
+        frame,
+        &["flex", "flex-col", "flex-row"],
+        &[],
+        &theme,
+    );
+    s.doc
+        .run(client::Command::Set {
+            node: frame,
+            key: client::layout::CLASS.into(),
+            value,
+        })
+        .expect("a plain frame");
+
+    let view = crate::live::live_view(&s, ui::tokens::Palette::DARK, true);
+    assert_eq!(
+        count(&view, "f-none"),
+        1,
+        "the None branch is the one drawn"
+    );
+    assert_eq!(count(&view, "f-clip"), 1, "and it offers Clip content");
+
+    s.toggle_clip();
+    let class = s
+        .doc
+        .editor
+        .document()
+        .get(frame, client::layout::CLASS)
+        .unwrap_or_default()
+        .to_owned();
+    assert!(class.contains("overflow-hidden"), "{class}");
+    assert!(
+        crate::position::info(&s.doc.editor, frame).clipped,
+        "the row's checkbox reads what it wrote",
+    );
+}

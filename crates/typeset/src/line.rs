@@ -66,6 +66,9 @@ pub struct Options {
     /// `line-clamp-n`.
     pub clamp: Option<u32>,
     pub figures: Figures,
+    /// The `list-*` classes: a marker per paragraph, hanging or inline.
+    /// The arithmetic and its stated approximations live in [`crate::list`].
+    pub list: crate::list::List,
 }
 
 impl Options {
@@ -84,6 +87,7 @@ impl Options {
                 lining: false,
                 oldstyle: false,
             },
+            list: crate::list::List::NONE,
         }
     }
 
@@ -216,6 +220,11 @@ fn glyph_of(
 /// Break `text` into lines: typed `\n` always, soft wraps at whitespace when
 /// `wrap` gives a width. [`Options::clamp`] cuts the tail here, so measuring
 /// and drawing cannot disagree about how many lines exist.
+///
+/// A list narrows the lines rather than widening the block: an outside
+/// marker's gutter comes off the wrap width, and an inside marker's slot
+/// rides the paragraph indent, so every caller that adds
+/// [`crate::list::gutter`] back gets the same total the box was given.
 #[must_use]
 pub fn lines(text: &str, options: &Options, wrap: Option<f32>) -> Vec<Line> {
     let Some(font) = face_of(options.face) else {
@@ -223,6 +232,13 @@ pub fn lines(text: &str, options: &Options, wrap: Option<f32>) -> Vec<Line> {
     };
     let Ok(cmap) = font.cmap() else {
         return Vec::new();
+    };
+    let gutter = crate::list::gutter(text, options);
+    let slot = crate::list::slot(text, options);
+    let wrap = wrap.map(|w| (w - gutter).max(0.0));
+    let effective = Options {
+        indent: options.indent + slot,
+        ..*options
     };
     let digits = digit_map(options.face, options.size, options.figures);
     let advance = |ch: char| {
@@ -245,7 +261,7 @@ pub fn lines(text: &str, options: &Options, wrap: Option<f32>) -> Vec<Line> {
         paragraph_lines(
             paragraph,
             paragraph_start,
-            options,
+            &effective,
             wrap,
             &advance,
             &mut out,
@@ -364,7 +380,10 @@ fn paragraph_lines(
 #[must_use]
 pub fn extent(text: &str, options: &Options, wrap: Option<f32>) -> (f32, f32) {
     let laid = lines(text, options, wrap);
-    let width = laid.iter().map(|l| l.width).fold(0.0f32, f32::max);
+    // An outside marker's gutter is part of the block: a hugging box must
+    // grow by it or the markers would hang outside their own node.
+    let gutter = crate::list::gutter(text, options);
+    let width = gutter + laid.iter().map(|l| l.width).fold(0.0f32, f32::max);
     let height = laid.len() as f32 * options.leading_px();
     (width, height)
 }
@@ -472,11 +491,16 @@ pub fn flow(
         .advance_width(ellipsis_gid, Some(options.size), &[])
         .unwrap_or(0.0)
         + options.tracking;
+    // List markers: the outside gutter shifts every line right; each
+    // paragraph's first line also gets its marker's glyphs, placed below.
+    let gutter = crate::list::gutter(text, options);
+    let marker_gap = crate::list::gap(options.size);
+    let mut item = 0usize;
 
     let mut out = Flow {
         glyphs: Vec::new(),
         rules: Vec::new(),
-        width: laid.iter().map(|l| l.width).fold(0.0f32, f32::max),
+        width: gutter + laid.iter().map(|l| l.width).fold(0.0f32, f32::max),
         height,
     };
     for (index, line) in laid.iter().enumerate() {
@@ -484,7 +508,7 @@ pub fn flow(
             stack_top + index as f32 * leading + (leading - natural) / 2.0 + metrics.ascent;
         let slice = &text[line.start..line.end];
         let content = line.width - line.indent;
-        let avail = box_w - line.indent;
+        let avail = box_w - gutter - line.indent;
         // An ellipsis is only as truncated as the box: a clamp of one with no
         // wrap still shows the whole line when it fits.
         let truncating =
@@ -500,13 +524,37 @@ pub fn flow(
         } else {
             0.0
         };
-        let mut pen = line.indent
+        let mut pen = gutter
+            + line.indent
             + match align {
                 Align::Left | Align::Justify => 0.0,
                 Align::Center => ((avail - content) / 2.0).max(0.0),
                 Align::Right => (avail - content).max(0.0),
             };
         let line_x = pen;
+        // A paragraph's first line wears its marker: hanging in the gutter
+        // for `list-outside`, flowing just before the text for `list-inside`.
+        let starts_paragraph =
+            line.start == 0 || text.as_bytes().get(line.start - 1) == Some(&b'\n');
+        if starts_paragraph {
+            if let Some(marker) = crate::list::marker_text(options.list.marker, item) {
+                let end_x = if options.list.inside {
+                    pen - marker_gap
+                } else {
+                    gutter - marker_gap
+                };
+                crate::list::place_marker(
+                    &font,
+                    &cmap,
+                    &marker,
+                    options.size,
+                    end_x,
+                    baseline,
+                    &mut out.glyphs,
+                );
+            }
+            item += 1;
+        }
         // Built per line so an ellipsis can drop trailing whitespace before
         // it lands, without reaching back into other lines' glyphs.
         let mut placed: Vec<(char, PlacedGlyph)> = Vec::new();

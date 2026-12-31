@@ -44,6 +44,7 @@ pub(crate) fn section(s: &crate::State, p: Palette) -> Vec<El> {
     }
     if s.type_details {
         rows.push(case_row(p));
+        rows.push(list_row(&run, p));
         rows.push(decoration_figures_row(&run, p));
     }
     vec![
@@ -492,7 +493,7 @@ fn details_toggle(s: &crate::State, p: Palette) -> El {
         .center_y()
         .gap(space::S2)
         .child(
-            text("Case, decoration, OpenType")
+            text("Case, lists, decoration, OpenType")
                 .font(ui::control::micro_style())
                 .color(c(p.text_dim))
                 .grow(1.0),
@@ -526,6 +527,39 @@ fn case_row(p: Palette) -> El {
         .child(cell("tc-up", &ui::icon::UPPERCASE, "uppercase"))
         .child(cell("tc-low", &ui::icon::LOWERCASE, "lowercase"))
         .child(cell("tc-cap", &ui::icon::TITLE_CASE, "capitalize"))
+}
+
+/// The List cells (0045): none, bulleted, numbered, the three the parity
+/// table names. One active cell, because the marker styles are a conflict
+/// group; None is the absence of the family, never a fourth class shown.
+fn list_row(run: &client::layout::TextRun, p: Palette) -> El {
+    use typeset::list::Marker;
+    let cell = |key: &'static str, icon: &'static rune::Icon, on: bool, write: &'static str| {
+        icon_cell(key, icon, on, p).on_press(move |st: &mut crate::State| st.choose_list(write))
+    };
+    let marker = run.list.marker;
+    row()
+        .key("ty-list")
+        .w_full()
+        .gap(space::S1)
+        .child(cell(
+            "tli-none",
+            &ui::icon::REMOVE,
+            marker == Marker::None,
+            "none",
+        ))
+        .child(cell(
+            "tli-disc",
+            &ui::icon::LIST_BULLET,
+            marker == Marker::Disc,
+            "disc",
+        ))
+        .child(cell(
+            "tli-dec",
+            &ui::icon::LIST_ORDERED,
+            marker == Marker::Decimal,
+            "decimal",
+        ))
 }
 
 /// Decoration cells beside the figures dropdown.

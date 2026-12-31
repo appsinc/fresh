@@ -163,6 +163,19 @@ impl State {
         }
     }
 
+    /// One pick from the List cells (0045): None is the absence of the whole
+    /// family, position included; Bulleted and Numbered replace each other
+    /// through the `list-style` conflict group and leave `list-inside` /
+    /// `list-outside` standing, so switching the marker keeps the position.
+    pub(crate) fn choose_list(&mut self, choice: &str) {
+        match choice {
+            "none" => self.set_type_many(&["list-"], &[]),
+            "disc" => self.set_type("list-disc"),
+            "decimal" => self.set_type("list-decimal"),
+            _ => {}
+        }
+    }
+
     /// One pick from the figures dropdown. Default is the absence of all
     /// four keywords, never a fifth class.
     pub(crate) fn choose_figures(&mut self, choice: &str) {
