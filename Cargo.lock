@@ -594,6 +594,7 @@ dependencies = [
  "oxc_parser",
  "oxc_span",
  "proptest",
+ "sha2 0.10.9",
  "wasm-bindgen-test",
 ]
 
