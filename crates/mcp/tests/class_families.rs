@@ -77,13 +77,16 @@ const FAMILIES: &[&str] = &[
     "line-through align-middle",
     "indent-4 capitalize",
     "tabular-nums oldstyle-nums",
-    // Phase D's families (0045): the flip buttons and the List control.
-    // Everything those controls write, one agent write each.
+    // Phase D's families (0045): the flip buttons, the List control and
+    // the image fill's asset url. Everything those controls write, one
+    // agent write each.
     "-scale-x-100",
     "-scale-x-100 -scale-y-100",
     "list-disc list-inside",
     "list-decimal",
     "list-disc list-outside",
+    "bg-[url(assets/0123456789abcdef0123456789abcdef.png)] bg-cover",
+    "bg-[url(assets/3fa9c1d2e4b5a6978123456789abcdef.webp)] bg-contain bg-center",
 ];
 
 #[test]

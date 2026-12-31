@@ -305,6 +305,10 @@ fn every_mutating_tool_supports_a_dry_run() {
         ("create_frame", json!({ "parent": 1 })),
         ("move_node", json!({ "node": 2, "parent": 0 })),
         ("remove_node", json!({ "node": 2 })),
+        (
+            "place_image",
+            json!({ "node": 1, "asset": "0123456789abcdef0123456789abcdef.png" }),
+        ),
     ];
 
     for (name, args) in cases {

@@ -12,6 +12,7 @@
 //! list kept in a transport drifts the first time a tool is added — silently,
 //! and in the direction of allowing writes.
 
+pub(crate) mod assets;
 pub(crate) mod colour;
 mod comments;
 pub(crate) mod components;
@@ -34,6 +35,7 @@ pub fn all() -> Vec<Tool> {
     let mut tools = document::all();
     tools.extend(workspace::all());
     tools.extend(comments::all());
+    tools.extend(assets::tools());
     tools
 }
 
@@ -161,7 +163,7 @@ mod tests {
     /// is the plan rather than only the score.
     #[test]
     fn every_editor_action_has_a_tool() {
-        const ACTIONS: [(&str, &str); 23] = [
+        const ACTIONS: [(&str, &str); 25] = [
             ("read the document", "get_document"),
             ("inspect a node", "get_node"),
             ("read the theme", "get_tokens"),
@@ -192,6 +194,9 @@ mod tests {
             ("copy a node as JSX source", "get_jsx"),
             ("search the file", "search_nodes"),
             ("delete a layer", "remove_node"),
+            // Phase D (0045): the Image tool's two halves.
+            ("upload an image", "upload_asset"),
+            ("place an image", "place_image"),
         ];
         // Not yet, and each is a line in `0013-editor-production.md`:
         //   export a node        -> export_node       (2)

@@ -411,6 +411,17 @@ pub(crate) fn agent_commands(s: &mut crate::State) -> bool {
                 parent,
             } => s.agent_comment(&id, &file, &body, node.as_deref(), parent.as_deref()),
             Command::ResolveComment { id, .. } => s.agent_resolve(&id),
+            // The same store the Image tool will use (0045): cache now, so
+            // the canvas draws it this frame; the upload queue drains through
+            // the frame loop the moment there is a token to drain with.
+            Command::UploadAsset {
+                file,
+                content_type,
+                bytes,
+                ..
+            } => {
+                let _ = s.assets.place(&file, bytes, &content_type);
+            }
         }
     }
 

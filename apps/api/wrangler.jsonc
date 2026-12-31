@@ -50,6 +50,14 @@
     { "name": "FRESH_MCP_LIMIT", "namespace_id": "1001", "simple": { "limit": 600, "period": 60 } }
   ],
 
+  // Image bytes, content-addressed under <owner id>/<name> (0045). Zero
+  // egress is load-bearing (0007-cloudflare.md). `wrangler dev` simulates the
+  // bucket locally; in production it must exist before the first deploy that
+  // ships this binding: `wrangler r2 bucket create fresh-assets`.
+  "r2_buckets": [
+    { "binding": "FRESH_ASSETS", "bucket_name": "fresh-assets" }
+  ],
+
   "services": [
     { "binding": "FRESH_AUTH", "service": "fresh-auth" }
   ],

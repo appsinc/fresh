@@ -23,6 +23,7 @@
 
 extern crate alloc;
 
+pub mod assets;
 pub mod bare;
 pub mod class;
 pub mod colour_use;

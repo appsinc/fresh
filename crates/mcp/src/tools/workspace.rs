@@ -219,6 +219,7 @@ pub fn call<W: Workspace>(host: &mut W, name: &str, args: &Value) -> Result<Tool
         "restore_file" => set_archived(host, args, false),
         "create_project" => create_project(host, args),
         "rename_project" => rename_project(host, args),
+        "upload_asset" => super::assets::upload_asset(host, args),
         "list_comments" | "add_comment" | "resolve_comment" => {
             super::comments::call(host, name, args)
         }

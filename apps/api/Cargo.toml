@@ -17,6 +17,9 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 getrandom.workspace = true
 crdt.workspace = true
+# Asset names: the upload route mints the same content-addressed name the
+# desktop computes offline, because both call doc::assets (0045).
+doc.workspace = true
 docwire.workspace = true
 ids.workspace = true
 mcp.workspace = true
@@ -83,4 +86,9 @@ test = false
 [[test]]
 name = "manage"
 path = "tests/manage.rs"
+test = false
+
+[[test]]
+name = "assets_live"
+path = "tests/assets_live.rs"
 test = false

@@ -12,6 +12,7 @@
 
 #![forbid(unsafe_code)]
 
+mod asset;
 mod comment;
 mod file;
 mod folder;
@@ -19,6 +20,7 @@ mod page;
 mod share;
 mod sql;
 
+pub use asset::{Asset, get_asset, record_asset};
 pub use comment::{Comment, create_comment, list_comments, resolve_comment};
 pub use file::{
     File, Owner, create_file, delete_file, get_file, get_file_including_deleted,

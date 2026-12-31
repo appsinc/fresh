@@ -256,6 +256,17 @@ pub enum Command {
     },
     #[serde(rename_all = "camelCase")]
     ResolveComment { id: String, file: String },
+    /// Image bytes for the asset store (0045). The name is already the
+    /// content hash (`doc::assets`), computed by the tool, so the transport
+    /// carries bytes it never has to interpret: the Worker puts them in R2
+    /// and records the row, the desktop caches them and queues the upload.
+    #[serde(rename_all = "camelCase")]
+    UploadAsset {
+        file: String,
+        name: String,
+        content_type: String,
+        bytes: Vec<u8>,
+    },
 }
 
 /// What one call will touch, decided from its name and arguments alone.
@@ -311,6 +322,18 @@ pub fn plan(name: &str, args: &serde_json::Value) -> Load {
         "rename_project" => Load {
             workspaces: true,
             projects: Some(workspace),
+            ..Load::default()
+        },
+        // An upload needs the file in hand: the file id is what authorizes
+        // it, and validating against the loaded page is what keeps a foreign
+        // id the same NoSuchFile answer everywhere.
+        "upload_asset" => Load {
+            workspaces: true,
+            files: Some(FileQuery {
+                workspace,
+                limit: MAX_PAGE,
+                ..FileQuery::default()
+            }),
             ..Load::default()
         },
         // The comment tools need the file in hand (the id is validated

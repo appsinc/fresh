@@ -10,6 +10,7 @@
 
 mod align;
 mod api;
+mod assets;
 mod auth;
 mod brand;
 mod breakpoint;
@@ -135,6 +136,13 @@ struct State {
     doc: client::Live<NativeSocket>,
     /// Who we are talking to, once there is a token to talk with.
     api: Option<api::Api>,
+    /// The local asset cache and its upload queue (0045). `default` gets a
+    /// store with no directory, so no test writes into the real cache;
+    /// `serving` points it at the machine's own.
+    assets: assets::Assets,
+    /// The edit count the asset scan last ran at. `u64::MAX` forces the
+    /// first frame of a live editor to scan.
+    assets_scanned: u64,
     /// The file that is open, when one is.
     file: Option<api::FileRow>,
     /// What the dashboard draws. Empty until it has been fetched.
@@ -528,6 +536,8 @@ impl Default for State {
             // network, handled by the same queue.
             doc: client::Live::new(editor, NativeSocket::offline(), "offline"),
             api: None,
+            assets: assets::Assets::at(None),
+            assets_scanned: u64::MAX,
             file: None,
             workspace: api::Workspace::default(),
             server: api::Workspace::default(),
@@ -675,6 +685,7 @@ impl State {
     fn serving() -> Self {
         let mut state = Self::default();
         state.mcp_http = mcp::serve(&state.agent);
+        state.assets = assets::Assets::new();
         // The one process that is a person launching the app is the one process
         // that plays the launch animation.
         state.splash_on = true;
