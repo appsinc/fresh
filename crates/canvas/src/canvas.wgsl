@@ -199,10 +199,14 @@ fn shadow_mask(point: vec2<f32>, half_size: vec2<f32>, sigma: f32, radii: vec4<f
     let start = clamp(-3.0 * s, low, high);
     let end = clamp(3.0 * s, low, high);
 
-    let step = (end - start) / 4.0;
+    // Eight midpoint samples. Evan Wallace ships four; the extra four cost
+    // a handful of ALU on shadow fragments alone and halve the integration
+    // step, which is what lets the inset golden meet the Chrome bar honestly
+    // instead of by widening a tolerance.
+    let step = (end - start) / 8.0;
     var y = start + step * 0.5;
     var value = 0.0;
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < 8; i++) {
         value += shadow_row(point.x, point.y - y, s, corner, half_size) * shadow_gaussian(y, s) * step;
         y += step;
     }

@@ -180,7 +180,13 @@ mod tests {
         // (40+2, 30+2) plus pad 18 on each side.
         assert_eq!(n.rect, [144.0 - 60.0, 140.0 - 50.0, 120.0, 100.0]);
         assert_eq!(n.radii, [10.0; 4], "a round corner grows by the spread");
-        assert_eq!(n.shadow, Shadow::Quad { sigma: 6.0, pad: 18.0 });
+        assert_eq!(
+            n.shadow,
+            Shadow::Quad {
+                sigma: 6.0,
+                pad: 18.0
+            }
+        );
         assert_eq!(n.fill, [0.0, 0.0, 0.0, 0.5]);
         assert_eq!(n.border_widths, [0.0; 4], "a shadow has no border");
     }
