@@ -39,6 +39,9 @@ const BARE_GROUPS: &[(&str, &[&str])] = &[
         "position",
         &["static", "relative", "absolute", "fixed", "sticky"],
     ),
+    // One background-image per node: the bare radial and conic forms share
+    // the group the gradient stems resolve to in `group_of_with`.
+    ("bg:image", &["bg-radial", "bg-conic"]),
     (
         "display",
         &[
@@ -342,6 +345,29 @@ pub fn group_of_with(class: &Class, theme: Option<&Theme>) -> Option<Group> {
                     "border:width".to_string()
                 }
             }
+            // `from-accent` and `from-10%` are two properties wearing one
+            // stem (a stop's colour and its position), split by syntax alone:
+            // a position is the only value that ends in `%`. Without the
+            // split, writing a position deleted the colour beside it.
+            ("from" | "via" | "to", _) => {
+                let inner = value
+                    .strip_prefix('[')
+                    .and_then(|v| v.strip_suffix(']'))
+                    .unwrap_or(&value);
+                if inner
+                    .strip_suffix('%')
+                    .is_some_and(|n| n.parse::<f32>().is_ok())
+                {
+                    format!("{}:position", stem.name)
+                } else {
+                    format!("{}:color", stem.name)
+                }
+            }
+            // One background-image per node, whatever its shape: a radial
+            // replaces a linear the way Tailwind's own `bg-image` merge
+            // group does. The bare `bg-radial`/`bg-conic` join through
+            // `BARE_GROUPS` below.
+            ("bg-linear-to" | "bg-linear" | "bg-conic", _) => "bg:image".to_string(),
             _ => stem.name.to_string(),
         },
         Match::Bare { name, .. } => BARE_GROUPS

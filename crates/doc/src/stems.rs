@@ -429,6 +429,14 @@ pub const STEMS: &[Stem] = &[
         Section::Fill,
         false,
     ),
+    // `bg-linear-45` and `-bg-linear-45`: an explicit gradient angle, the
+    // Tailwind v4 spelling (`linear-gradient(45deg in oklab, ...)`). Signed
+    // because Tailwind's negative form is the leading dash, like `-rotate-*`.
+    stem("bg-linear", ValueSpec::Angle, Section::Fill, true),
+    // `bg-conic-45` and `-bg-conic-45`: the conic gradient's from-angle
+    // (`conic-gradient(from 45deg in oklab, ...)`). The bare `bg-conic`
+    // (no angle) lives in `BARE`.
+    stem("bg-conic", ValueSpec::Angle, Section::Fill, true),
     stem("bg-blend", ValueSpec::Enum(BLEND), Section::Fill, false),
     stem(
         "bg",
@@ -436,21 +444,25 @@ pub const STEMS: &[Stem] = &[
         Section::Fill,
         false,
     ),
+    // `from-accent` is a stop colour; `from-10%` is that stop's position
+    // (Tailwind v4's `from-<percentage>` form). One stem carries both, the
+    // way `text-` carries a size and a colour, and `conflict` splits them so
+    // a position never overrides a colour.
     stem(
         "from",
-        Color(Namespace::Color, &["transparent", "current"]),
+        GradientStop(Namespace::Color, &["transparent", "current"]),
         Section::Fill,
         false,
     ),
     stem(
         "via",
-        Color(Namespace::Color, &["transparent", "current"]),
+        GradientStop(Namespace::Color, &["transparent", "current"]),
         Section::Fill,
         false,
     ),
     stem(
         "to",
-        Color(Namespace::Color, &["transparent", "current"]),
+        GradientStop(Namespace::Color, &["transparent", "current"]),
         Section::Fill,
         false,
     ),
@@ -745,6 +757,10 @@ const fn Length(ns: Namespace, keywords: &'static [&'static str]) -> ValueSpec {
 #[allow(non_snake_case)]
 const fn Color(ns: Namespace, keywords: &'static [&'static str]) -> ValueSpec {
     ValueSpec::Color { ns, keywords }
+}
+#[allow(non_snake_case)]
+const fn GradientStop(ns: Namespace, keywords: &'static [&'static str]) -> ValueSpec {
+    ValueSpec::GradientStop { ns, keywords }
 }
 const fn stem(name: &'static str, value: ValueSpec, section: Section, signed: bool) -> Stem {
     Stem {

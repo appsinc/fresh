@@ -297,7 +297,11 @@ pub fn refers(body: &str, ns: Namespace, token: &str) -> bool {
     use crate::family::{Match, ValueSpec, lookup};
     match lookup(body) {
         Some(Match::Stem { stem, value, .. }) if value == token => match stem.value {
-            ValueSpec::Length { ns: owner, .. } | ValueSpec::Color { ns: owner, .. } => owner == ns,
+            ValueSpec::Length { ns: owner, .. }
+            | ValueSpec::Color { ns: owner, .. }
+            // A stop position (`from-10%`) never equals a token name, so the
+            // colour half of the stop stem is the only half that can match.
+            | ValueSpec::GradientStop { ns: owner, .. } => owner == ns,
             ValueSpec::MaxWidthStem { .. } => {
                 matches!(ns, Namespace::Container | Namespace::Spacing)
             }

@@ -144,6 +144,21 @@ impl State {
                 &library,
                 &theme,
             );
+            // The gradient exports as it draws, through the same shader the
+            // canvas uses, so there is no solid-colour fallback to document:
+            // the export is the exact path and paints the real thing. The
+            // export does not compose group opacity (see the fill below), so
+            // the composite's own fade is 1.
+            let gradient = crate::gradient::gradient_of(
+                &self.doc.editor,
+                rect.node,
+                rect.active,
+                &library,
+                &theme,
+                rect.w,
+                rect.h,
+                1.0,
+            );
             // The node's blend exports as it draws: a multiplied layer
             // flattened to normal would be a picture of a different design.
             let blend = crate::document_scene::blend_of(
@@ -173,6 +188,7 @@ impl State {
                 // presentation of the page, not the node's own pixels.
                 angle: 0.0,
                 fill,
+                gradient,
                 border_widths: [0.0; 4],
                 border: [0.0; 4],
                 clip: None,

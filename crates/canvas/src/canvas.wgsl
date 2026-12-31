@@ -153,6 +153,285 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, c <= vec3<f32>(0.04045));
 }
 
+// Its exact inverse, for a colour computed in linear light (a gradient
+// midpoint) that has to rejoin the sRGB path every solid fill takes.
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let lo = c * 12.92;
+    let hi = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+
+// --- Gradients --------------------------------------------------------------
+//
+// Rows 1 to 5 of the paint record (see `scene::PaintRec`): kind and angle,
+// three stop colours, stop positions and count. Interpolation is in **Oklab,
+// premultiplied**, because that is what the document's CSS says: Tailwind v4
+// emits every gradient utility with `in oklab` (behind an `@supports (in
+// lab, ...)` every browser we diff against passes), and CSS interpolates
+// stops premultiplied in the chosen space. The goldens' HTML twins declare
+// `in oklab` explicitly, so Chrome paints the space this computes.
+
+const TAU: f32 = 6.28318530717958647;
+
+fn linear_to_oklab(c: vec3<f32>) -> vec3<f32> {
+    let l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
+    let m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
+    let s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
+    let lc = pow(max(l, 0.0), 1.0 / 3.0);
+    let mc = pow(max(m, 0.0), 1.0 / 3.0);
+    let sc = pow(max(s, 0.0), 1.0 / 3.0);
+    return vec3<f32>(
+        0.2104542553 * lc + 0.7936177850 * mc - 0.0040720468 * sc,
+        1.9779984951 * lc - 2.4285922050 * mc + 0.4505937099 * sc,
+        0.0259040371 * lc + 0.7827717662 * mc - 0.8086757660 * sc,
+    );
+}
+
+fn oklab_to_linear(lab: vec3<f32>) -> vec3<f32> {
+    let lc = lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z;
+    let mc = lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z;
+    let sc = lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z;
+    let l = lc * lc * lc;
+    let m = mc * mc * mc;
+    let s = sc * sc * sc;
+    return vec3<f32>(
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+    );
+}
+
+// A stop (straight sRGB) into the interpolation space: Oklab plus alpha.
+fn stop_to_oklab(stop: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(linear_to_oklab(srgb_to_linear(stop.rgb)), stop.a);
+}
+
+// Mix two stops the way CSS does: premultiplied in the interpolation space,
+// so a fade to transparent does not drag the colour toward transparent
+// black on its way.
+fn mix_stop(a: vec4<f32>, b: vec4<f32>, t: f32) -> vec4<f32> {
+    let m = mix(vec4<f32>(a.xyz * a.w, a.w), vec4<f32>(b.xyz * b.w, b.w), t);
+    return vec4<f32>(m.xyz / max(m.w, 1e-6), m.w);
+}
+
+// Where `t` sits in the `a..b` segment, clamped. The epsilon makes two
+// coincident stops a hard edge rather than a division by zero, which is
+// CSS's own reading of an equal-position pair.
+fn segment(t: f32, a: f32, b: f32) -> f32 {
+    return clamp((t - a) / max(b - a, 1e-6), 0.0, 1.0);
+}
+
+// The gradient's colour at this fragment, straight alpha, **encoded sRGB**:
+// the caller blends it with the solid fill in encoded space (where Chrome
+// runs background-blend-mode) and the end of `shade` linearises once.
+fn gradient_at(rec: PaintRec, local: vec2<f32>, half_size: vec2<f32>) -> vec4<f32> {
+    let kind = rec.words[1].x;
+    var t = 0.0;
+    if kind < 1.5 {
+        // CSS linear: 0deg points up, positive turns clockwise, and the
+        // line's length is |w sin| + |h cos|, which puts its ends where the
+        // corners project, exactly the spec's gradient line. `local` is the
+        // unrotated frame, so a turned node's gradient turns with it.
+        let a = rec.words[1].y;
+        let dir = vec2<f32>(sin(a), -cos(a));
+        let len = abs(2.0 * half_size.x * dir.x) + abs(2.0 * half_size.y * dir.y);
+        t = dot(local, dir) / max(len, 1e-4) + 0.5;
+    } else if kind < 2.5 {
+        // CSS's default radial: a farthest-corner ellipse centred in the
+        // box, which is the farthest-side ellipse (the half size) scaled
+        // through the corner: sqrt(2) exactly, when centred.
+        let radius = max(half_size * sqrt(2.0), vec2<f32>(1e-4));
+        t = length(local / radius);
+    } else {
+        // Conic, swept clockwise from the given angle; fract wraps the way
+        // the full turn does.
+        let swept = atan2(local.x, -local.y) - rec.words[1].y;
+        t = fract(swept / TAU);
+    }
+    let stops = rec.words[5];
+    let c0 = stop_to_oklab(rec.words[2]);
+    let c1 = stop_to_oklab(rec.words[3]);
+    var lab = vec4<f32>(0.0);
+    if stops.w > 2.5 {
+        let c2 = stop_to_oklab(rec.words[4]);
+        if t < stops.y {
+            lab = mix_stop(c0, c1, segment(t, stops.x, stops.y));
+        } else {
+            lab = mix_stop(c1, c2, segment(t, stops.y, stops.z));
+        }
+    } else {
+        lab = mix_stop(c0, c1, segment(t, stops.x, stops.y));
+    }
+    let rgb = clamp(linear_to_srgb(oklab_to_linear(lab.xyz)), vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(rgb, clamp(lab.w, 0.0, 1.0));
+}
+
+// --- background-blend-mode ---------------------------------------------------
+//
+// The gradient layer over the solid fill, with both colours in hand, so the
+// full CSS set is computable exactly (unlike `mix-blend-*`, which is limited
+// to what the fixed-function blend unit expresses). Everything here runs on
+// **encoded sRGB** values, which is the space Chrome's own background
+// blending runs in; the result rejoins the solid-fill path and is linearised
+// once, at the end of `shade`, like every other colour.
+
+fn hard_light(cb: vec3<f32>, cs: vec3<f32>) -> vec3<f32> {
+    let lo = 2.0 * cb * cs;
+    let hi = vec3<f32>(1.0) - 2.0 * (vec3<f32>(1.0) - cb) * (vec3<f32>(1.0) - cs);
+    return select(hi, lo, cs <= vec3<f32>(0.5));
+}
+
+fn dodge_channel(cb: f32, cs: f32) -> f32 {
+    if cb <= 0.0 {
+        return 0.0;
+    }
+    if cs >= 1.0 {
+        return 1.0;
+    }
+    return min(1.0, cb / (1.0 - cs));
+}
+
+fn burn_channel(cb: f32, cs: f32) -> f32 {
+    if cb >= 1.0 {
+        return 1.0;
+    }
+    if cs <= 0.0 {
+        return 0.0;
+    }
+    return 1.0 - min(1.0, (1.0 - cb) / cs);
+}
+
+fn soft_light_channel(cb: f32, cs: f32) -> f32 {
+    if cs <= 0.5 {
+        return cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb);
+    }
+    var d = sqrt(cb);
+    if cb <= 0.25 {
+        d = ((16.0 * cb - 12.0) * cb + 4.0) * cb;
+    }
+    return cb + (2.0 * cs - 1.0) * (d - cb);
+}
+
+// The non-separable modes' helpers, from CSS Compositing 1 verbatim,
+// including its legacy 0.3/0.59/0.11 luma weights (which are also what
+// browsers run).
+fn lum(c: vec3<f32>) -> f32 {
+    return dot(c, vec3<f32>(0.3, 0.59, 0.11));
+}
+
+fn clip_colour(c: vec3<f32>) -> vec3<f32> {
+    let l = lum(c);
+    let lo = min(c.r, min(c.g, c.b));
+    let hi = max(c.r, max(c.g, c.b));
+    var out = c;
+    if lo < 0.0 {
+        out = vec3<f32>(l) + (out - vec3<f32>(l)) * l / max(l - lo, 1e-6);
+    }
+    if hi > 1.0 {
+        out = vec3<f32>(l) + (out - vec3<f32>(l)) * (1.0 - l) / max(hi - l, 1e-6);
+    }
+    return out;
+}
+
+fn set_lum(c: vec3<f32>, l: f32) -> vec3<f32> {
+    return clip_colour(c + vec3<f32>(l - lum(c)));
+}
+
+fn sat(c: vec3<f32>) -> f32 {
+    return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+}
+
+// SetSat: min to zero, max to s, mid scaled between, the spec's sort-free
+// reading.
+fn set_sat(c: vec3<f32>, s: f32) -> vec3<f32> {
+    let lo = min(c.r, min(c.g, c.b));
+    let hi = max(c.r, max(c.g, c.b));
+    if hi > lo {
+        return (c - vec3<f32>(lo)) * s / (hi - lo);
+    }
+    return vec3<f32>(0.0);
+}
+
+// B(Cb, Cs): the mode's mixed colour. The indices are
+// `canvas::gradient::LayerBlend`'s, pinned by a test on the Rust side.
+fn blend_mode(mode: u32, cb: vec3<f32>, cs: vec3<f32>) -> vec3<f32> {
+    switch mode {
+        case 1u: {
+            return cb * cs;
+        }
+        case 2u: {
+            return cb + cs - cb * cs;
+        }
+        case 3u: {
+            // Overlay is hard-light with the layers swapped.
+            return hard_light(cs, cb);
+        }
+        case 4u: {
+            return min(cb, cs);
+        }
+        case 5u: {
+            return max(cb, cs);
+        }
+        case 6u: {
+            return vec3<f32>(
+                dodge_channel(cb.r, cs.r),
+                dodge_channel(cb.g, cs.g),
+                dodge_channel(cb.b, cs.b),
+            );
+        }
+        case 7u: {
+            return vec3<f32>(
+                burn_channel(cb.r, cs.r),
+                burn_channel(cb.g, cs.g),
+                burn_channel(cb.b, cs.b),
+            );
+        }
+        case 8u: {
+            return hard_light(cb, cs);
+        }
+        case 9u: {
+            return vec3<f32>(
+                soft_light_channel(cb.r, cs.r),
+                soft_light_channel(cb.g, cs.g),
+                soft_light_channel(cb.b, cs.b),
+            );
+        }
+        case 10u: {
+            return abs(cb - cs);
+        }
+        case 11u: {
+            return cb + cs - 2.0 * cb * cs;
+        }
+        case 12u: {
+            return set_lum(set_sat(cs, sat(cb)), lum(cb));
+        }
+        case 13u: {
+            return set_lum(set_sat(cb, sat(cs)), lum(cb));
+        }
+        case 14u: {
+            return set_lum(cs, lum(cb));
+        }
+        case 15u: {
+            return set_lum(cb, lum(cs));
+        }
+        default: {
+            return cs;
+        }
+    }
+}
+
+// The gradient layer blended over the solid fill, CSS Compositing 1: the
+// source colour is first mixed toward B(Cb, Cs) by the backdrop's alpha,
+// then composited source-over. Straight alpha in, straight alpha out. With
+// no fill beneath (alpha 0) this is the gradient unchanged, which is why a
+// gradient without `bg-*` needs no special case.
+fn layered(mode: u32, grad: vec4<f32>, under: vec4<f32>) -> vec4<f32> {
+    let mixed = mix(grad.rgb, blend_mode(mode, under.rgb, grad.rgb), under.a);
+    let alpha = grad.a + under.a * (1.0 - grad.a);
+    let colour = (grad.a * mixed + (1.0 - grad.a) * under.a * under.rgb) / max(alpha, 1e-6);
+    return vec4<f32>(colour, alpha);
+}
+
 // The whole fragment, shared by both entry points below. Returns straight
 // (non-premultiplied) alpha, in linear light when the target encodes sRGB on
 // write and in sRGB when it does not, exactly as `fs` always has.
@@ -192,7 +471,20 @@ fn shade(in: Out) -> vec4<f32> {
         discard;
     }
 
+    let rec = paint[in.paint_index];
     var colour = in.fill;
+    // A gradient paints over the solid fill the way CSS layers a
+    // background-image over its background-color, through the node's
+    // background-blend-mode. The composite then fades once by the group
+    // opacity in the record: fading the layers separately before
+    // compositing them would not be CSS. A zero kind word is a plain solid
+    // fill and this branch never runs, so an untouched scene stays
+    // byte-identical.
+    if rec.words[1].x > 0.5 {
+        let grad = gradient_at(rec, in.local, in.half_size);
+        colour = layered(u32(round(rec.words[1].w)), grad, in.fill);
+        colour.a = colour.a * rec.words[1].z;
+    }
     // Border widths per side (top, right, bottom, left), canvas units in the
     // paint record, scaled to pixels here like every other length. The
     // border region is the gap between the outer box and an inner rounded
@@ -200,7 +492,7 @@ fn shade(in: Out) -> vec4<f32> {
     // with four equal widths the inner box is the uniform inset, and its
     // distance field equals the old `d + width` ring exactly, so the
     // uniform case is pixel-identical to what this shader always drew.
-    let bw = paint[in.paint_index].words[0] * view.transform.x;
+    let bw = rec.words[0] * view.transform.x;
     if bw.x > 0.0 || bw.y > 0.0 || bw.z > 0.0 || bw.w > 0.0 {
         let inner_offset = vec2<f32>((bw.w - bw.y) * 0.5, (bw.x - bw.z) * 0.5);
         let inner_half = max(

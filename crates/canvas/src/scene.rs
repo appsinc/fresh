@@ -72,8 +72,8 @@ pub struct Run {
 /// | row | words | owner |
 /// |-----|-------|-------|
 /// | 0   | border widths top, right, bottom, left (canvas units) | strokes |
-/// | 1   | x: paint kind (0 solid, 1 linear, 2 radial, 3 conic); yzw: geometry (angle or centre and radius, in unit space) | gradients |
-/// | 2   | gradient stop 0 colour rgba (sRGB) | gradients |
+/// | 1   | x: paint kind (0 solid, 1 linear, 2 radial, 3 conic); y: angle in radians (linear direction or conic from); z: group opacity over the composite; w: bg-blend mode index | gradients |
+/// | 2   | gradient stop 0 colour rgba (sRGB, straight) | gradients |
 /// | 3   | gradient stop 1 colour rgba | gradients |
 /// | 4   | gradient stop 2 colour rgba | gradients |
 /// | 5   | x, y, z: stop positions 0..1; w: stop count (0 means not a gradient) | gradients |
@@ -124,6 +124,11 @@ pub struct Node {
     pub angle: f32,
     /// Straight (non-premultiplied) RGBA, 0..=1.
     pub fill: [f32; 4],
+    /// A gradient painted over the fill, the way CSS layers a
+    /// `background-image` over its `background-color`. `None` is a plain
+    /// solid fill, and writes nothing to the paint record, so a scene with
+    /// no gradients stays byte-identical to what it was.
+    pub gradient: Option<crate::gradient::Gradient>,
     /// Border widths in canvas units: top, right, bottom, left, CSS order.
     /// All zero draws no border; four equal values are the uniform case.
     pub border_widths: [f32; 4],
@@ -172,6 +177,9 @@ impl Node {
     pub fn paint_rec(&self) -> PaintRec {
         let mut rec = PaintRec::default();
         rec.words[0] = self.border_widths;
+        if let Some(gradient) = &self.gradient {
+            gradient.write(&mut rec);
+        }
         rec
     }
 
@@ -339,6 +347,7 @@ mod tests {
             radii: [2.0; 4],
             angle: 0.0,
             fill: [1.0, 0.0, 0.0, 1.0],
+            gradient: None,
             border_widths: [1.0; 4],
             border: [0.0, 0.0, 0.0, 1.0],
             clip: None,
@@ -373,6 +382,40 @@ mod tests {
             i.fade, [0; 4],
             "never write a fade word we do not understand"
         );
+    }
+
+    /// A plain node's paint record is zero outside the border row, which is
+    /// the encoding's whole contract: zero means "what the ABI alone would
+    /// have drawn", so an untouched scene stays byte-identical.
+    #[test]
+    fn a_plain_nodes_record_is_zero_outside_the_border_row() {
+        let rec = node(0.0, 0.0).paint_rec();
+        assert_eq!(rec.words[0], [1.0; 4], "the border widths");
+        for (row, words) in rec.words.iter().enumerate().skip(1) {
+            assert_eq!(*words, [0.0; 4], "row {row}");
+        }
+    }
+
+    /// A gradient node's record carries the gradient rows beside the border
+    /// row, so neither owner tramples the other.
+    #[test]
+    fn a_gradient_rides_beside_the_border_widths() {
+        let gradient = crate::gradient::Gradient {
+            kind: crate::gradient::Kind::Linear { angle: 1.0 },
+            stops: [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], [0.0; 4]],
+            positions: [0.0, 1.0, 0.0],
+            count: 2,
+            blend: crate::gradient::LayerBlend::Normal,
+            opacity: 1.0,
+        };
+        let rec = Node {
+            gradient: Some(gradient),
+            ..node(0.0, 0.0)
+        }
+        .paint_rec();
+        assert_eq!(rec.words[0], [1.0; 4], "the border widths survive");
+        assert_eq!(rec.words[1], [1.0, 1.0, 1.0, 0.0], "kind and angle");
+        assert_eq!(rec.words[5][3], 2.0, "the stop count");
     }
 
     /// The rotation rides in `params[2]`, which is shadow sigma in Rune's ABI
@@ -633,6 +676,7 @@ mod glyph_tests {
             radii: [0.0; 4],
             angle: 0.0,
             fill: [0.1, 0.1, 0.1, 1.0],
+            gradient: None,
             border_widths: [0.0; 4],
             border: [0.0; 4],
             clip: None,

@@ -102,6 +102,7 @@ pub fn scene_of(count: usize) -> Scene {
             radii: [8.0; 4],
             angle: 0.0,
             fill: [0.09, 0.09, 0.11, 1.0],
+            gradient: None,
             border_widths: [1.0; 4],
             border: [0.2, 0.2, 0.24, 1.0],
             clip: None,
