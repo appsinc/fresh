@@ -202,7 +202,9 @@ pub(crate) fn auto_layout_group(
                         .grow(1.0)
                         .gap(space::S3)
                         .child(direction_segments(&layout, focused(0), p))
-                        .child(stepper(
+                        // In a column the field's own grow is vertical slack,
+                        // so the row gives it back its 24px.
+                        .child(row().key("al-gap").w_full().h(24.0).child(stepper(
                             "f-gap",
                             &NumField {
                                 lead: Lead::Glyph(&ui::icon::GAP),
@@ -212,7 +214,7 @@ pub(crate) fn auto_layout_group(
                             },
                             Field::Gap,
                             p,
-                        )),
+                        ))),
                 )
                 .child(anchor_pad(&layout, focused(3), p)),
             padding_section(&layout, field, offset, entry, padding_unlinked, p),
