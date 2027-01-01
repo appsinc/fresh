@@ -546,14 +546,29 @@ impl Editor {
     /// Ops that would re-create whatever `ops` is about to remove.
     ///
     /// Read before the removal lands, because afterwards the document keeps
-    /// only a tombstone and there is nothing left to capture.
+    /// only a tombstone and there is nothing left to capture. Only nodes named
+    /// by a `RemoveNode` in `ops` are captured: a child moved out of a wrapper
+    /// before the wrapper is removed (as in `Command::Restructure`'s inverse)
+    /// is still under the wrapper at snapshot time, so capturing the whole
+    /// subtree would emit spurious `InsertNode` and stale `SetProperty` ops
+    /// for live nodes on redo.
     fn snapshot_removals(&self, ops: &[Op]) -> Vec<Op> {
-        let mut out = Vec::new();
+        let mut removed: Vec<NodeId> = Vec::new();
         for op in ops {
             if let Op::RemoveNode { node, .. } = op
                 && self.is_live(*node)
+                && !removed.contains(node)
             {
-                self.capture(*node, &mut out);
+                removed.push(*node);
+            }
+        }
+        let mut out = Vec::new();
+        for &node in &removed {
+            let parent_removed = self
+                .placement_of(node)
+                .is_some_and(|(parent, _)| removed.contains(&parent));
+            if !parent_removed {
+                self.capture_in(node, &removed, &mut out);
             }
         }
         out
@@ -589,6 +604,34 @@ impl Editor {
         }
         for child in self.document.children(node) {
             self.capture(child, out);
+        }
+    }
+
+    /// Ops that would re-create `node`, recursing only into children also
+    /// listed in `include`.
+    fn capture_in(&self, node: NodeId, include: &[NodeId], out: &mut Vec<Op>) {
+        let Some((parent, index)) = self.placement_of(node) else {
+            return;
+        };
+        let placeholder = Stamp::new(0, self.actor);
+        out.push(Op::InsertNode {
+            node,
+            parent,
+            index,
+            stamp: placeholder,
+        });
+        for (key, value) in self.properties(node) {
+            out.push(Op::SetProperty {
+                node,
+                key,
+                value,
+                stamp: placeholder,
+            });
+        }
+        for child in self.document.children(node) {
+            if include.contains(&child) {
+                self.capture_in(child, include, out);
+            }
         }
     }
 

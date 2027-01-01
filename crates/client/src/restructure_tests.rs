@@ -242,3 +242,37 @@ fn a_reference_past_the_inserts_refuses_and_applies_nothing() {
     assert_eq!(editor.children(frame), before, "nothing applied");
     assert_eq!(editor.history().undo_depth(), 0, "nothing recorded");
 }
+
+#[test]
+fn redo_after_banded_undo_preserves_collaborator_edits_on_moved_children() {
+    let (mut editor, frame, a, b) = frame_of_two();
+    editor.run(convert(frame, a, b)).expect("the batch applies");
+    editor.undo().expect("one undo");
+
+    // While the conversion is undone, a collaborator edits a child that had
+    // been moved out of the wrapper before the wrapper was removed.
+    let collaborator = crdt::Stamp::new(5_000, 2);
+    editor.receive(&[crdt::Op::SetProperty {
+        node: a,
+        key: "prop:name".to_string(),
+        value: "Collaborator chip".to_string(),
+        stamp: collaborator,
+    }]);
+
+    let applied = editor.redo().expect("one redo");
+    // No spurious InsertNode or stale SetProperty ops for the live children.
+    assert!(
+        !applied.ops.iter().any(|op| matches!(
+            op,
+            crdt::Op::InsertNode { node, .. } if *node == a || *node == b
+        )),
+        "redo must not re-insert live moved children",
+    );
+    assert_eq!(
+        editor.document().get(a, "prop:name"),
+        Some("Collaborator chip"),
+        "collaborator edit on moved child survived redo",
+    );
+    let wrapper = wrapper_of(&editor, frame);
+    assert_eq!(editor.children(wrapper), vec![a, b]);
+}
