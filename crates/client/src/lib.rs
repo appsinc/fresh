@@ -56,7 +56,7 @@ pub mod svg;
 pub mod theme;
 pub mod tree;
 
-pub use command::{Command, Place, Refusal};
+pub use command::{Command, NodeRef, Place, Refusal};
 pub use editor::{Applied, Editor, ROOT};
 pub use history::{Entry, History};
 pub use layout::{Rect, Space};

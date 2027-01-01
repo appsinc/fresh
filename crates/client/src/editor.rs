@@ -222,7 +222,26 @@ impl Editor {
         let redo_ops = if restore.is_empty() {
             rewrite(&entry.ops, &remap)
         } else {
-            restore
+            // The capture carries everything the undo removed: the subtree,
+            // its properties, its placements. What it cannot carry is the
+            // part of the original command that touched *other* nodes: a
+            // class write on a surviving frame, a reorder of a sibling
+            // (`Command::Restructure` does both beside its inserts). Keep
+            // those, and drop only the ops the capture supersedes.
+            let captured: Vec<NodeId> = restore
+                .iter()
+                .filter_map(|op| match op {
+                    Op::InsertNode { node, .. } => Some(*node),
+                    _ => None,
+                })
+                .collect();
+            let mut redo = restore;
+            redo.extend(
+                rewrite(&entry.ops, &remap)
+                    .into_iter()
+                    .filter(|op| !captured.contains(&op.node())),
+            );
+            redo
         };
         let redo_inverse = rewrite(&entry.inverse, &remap);
         self.history.pushed_redo(Entry {
@@ -515,6 +534,12 @@ impl Editor {
                 }];
                 Ok((ops, inverse, Vec::new()))
             }
+
+            Command::Restructure {
+                inserts,
+                moves,
+                sets,
+            } => restructure::lower(self, inserts, moves, sets),
         }
     }
 
@@ -672,6 +697,9 @@ fn rewrite(ops: &[Op], remap: &[(NodeId, NodeId)]) -> Vec<Op> {
         .collect()
 }
 
+#[path = "restructure.rs"]
+mod restructure;
+
 #[cfg(test)]
 #[path = "editor_id_tests.rs"]
 mod editor_id_tests;
@@ -679,3 +707,7 @@ mod editor_id_tests;
 #[cfg(test)]
 #[path = "batch_tests.rs"]
 mod batch_tests;
+
+#[cfg(test)]
+#[path = "restructure_tests.rs"]
+mod restructure_tests;
