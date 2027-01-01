@@ -36,6 +36,7 @@
 
 extern crate alloc;
 
+pub mod autolayout;
 pub mod blur;
 pub mod command;
 pub mod component;
