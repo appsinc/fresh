@@ -782,3 +782,7 @@ mod scene_tests;
 #[cfg(test)]
 #[path = "optimistic_tests.rs"]
 mod optimistic_tests;
+
+#[cfg(test)]
+#[path = "scale_tests.rs"]
+mod scale_tests;
