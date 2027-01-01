@@ -54,7 +54,7 @@ pub(crate) struct Module {
 /// returned: a file we cannot parse is a file we do not touch.
 pub(crate) fn split(source: &str, report: &mut Report) -> Result<Module, String> {
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, source, SourceType::jsx()).parse();
+    let parsed = Parser::new(&allocator, source, SourceType::tsx()).parse();
     if let Some(first) = parsed.diagnostics.first() {
         let offset = first
             .labels
@@ -90,32 +90,56 @@ pub(crate) fn split(source: &str, report: &mut Report) -> Result<Module, String>
                 }
             }
             ast::Statement::VariableDeclaration(var) => {
-                for declarator in &var.declarations {
-                    let Some(name) = declarator.id.get_identifier_name() else {
-                        continue;
-                    };
-                    if matches!(&declarator.init, Some(ast::Expression::CallExpression(call))
-                        if call.callee.is_specific_id("cva"))
-                    {
-                        tables.push((name.to_string(), text(source, var.span)));
-                    } else {
-                        report.push(
-                            "module",
-                            &snippet(source, var.span),
-                            Disposition::Dropped {
-                                reason: "a top-level value that is not a cva() table is a \
-                                         program, and the design file is not one (D-019)"
-                                    .to_string(),
-                            },
-                        );
+                collect_variable_declaration(
+                    source,
+                    var,
+                    None,
+                    &mut tables,
+                    &mut pending_props,
+                    report,
+                );
+            }
+            ast::Statement::ExportDeclaration(decl) => match &decl.declaration {
+                ast::Declaration::FunctionDeclaration(function) => {
+                    if let Some((name, body, params)) = read_function(source, function, false) {
+                        let body = attach_props(&mut pending_props, body);
+                        functions.push((name, body, params));
                     }
                 }
-            }
-            ast::Statement::ExportDeclaration(decl) => {
-                // `export const props = { … }`: our own prop declarations,
-                // attached to the component that follows them.
-                pending_props = Some(text(source, decl.span));
-            }
+                ast::Declaration::VariableDeclaration(var) => {
+                    collect_variable_declaration(
+                        source,
+                        var,
+                        Some(decl.span),
+                        &mut tables,
+                        &mut pending_props,
+                        report,
+                    );
+                }
+                ast::Declaration::TSTypeAliasDeclaration(_)
+                | ast::Declaration::TSInterfaceDeclaration(_) => {
+                    report.push(
+                        "module",
+                        &snippet(source, decl.span),
+                        Disposition::Dropped {
+                            reason: "a type declaration carries no runtime UI and is \
+                                     dropped during import"
+                                .to_string(),
+                        },
+                    );
+                }
+                _ => {
+                    report.push(
+                        "module",
+                        &snippet(source, decl.span),
+                        Disposition::Dropped {
+                            reason: "only exported functions, cva() tables, and `props` \
+                                     are carried from a module"
+                                .to_string(),
+                        },
+                    );
+                }
+            },
             ast::Statement::FunctionDeclaration(function) => {
                 if let Some((name, body, params)) = read_function(source, function, false) {
                     let body = attach_props(&mut pending_props, body);
@@ -163,7 +187,7 @@ pub(crate) fn split(source: &str, report: &mut Report) -> Result<Module, String>
     let assemble = |body: &str| -> String {
         let mut out = String::new();
         for (table, decl) in &tables {
-            if body.contains(&format!("{table}(")) {
+            if calls_table(body, table) {
                 out.push_str(decl);
                 out.push_str("\n\n");
             }
@@ -235,6 +259,78 @@ fn destructured(pattern: &ast::BindingPattern<'_>) -> Vec<Param> {
         .collect()
 }
 
+/// Route a top-level (or exported) `const` declaration: `export const props`
+/// attaches to the next component, `cva(...)` joins `tables`, anything else
+/// is reported as dropped.
+fn collect_variable_declaration(
+    source: &str,
+    var: &ast::VariableDeclaration<'_>,
+    export_span: Option<oxc_span::Span>,
+    tables: &mut Vec<(String, String)>,
+    pending_props: &mut Option<String>,
+    report: &mut Report,
+) {
+    let single = var.declarations.len() == 1;
+    for declarator in &var.declarations {
+        let Some(name) = declarator.id.get_identifier_name() else {
+            continue;
+        };
+        if export_span.is_some() && name.as_str() == "props" {
+            let props_text = if single {
+                text(source, export_span.unwrap_or(var.span))
+            } else {
+                format!(
+                    "export {} {};",
+                    var.kind.as_str(),
+                    text(source, declarator.span)
+                )
+            };
+            *pending_props = Some(props_text);
+        } else if matches!(&declarator.init, Some(ast::Expression::CallExpression(call))
+            if call.callee.is_specific_id("cva"))
+        {
+            let decl_text = if single {
+                text(source, var.span)
+            } else {
+                format!("{} {};", var.kind.as_str(), text(source, declarator.span))
+            };
+            tables.push((name.to_string(), decl_text));
+        } else {
+            report.push(
+                "module",
+                &snippet(source, export_span.unwrap_or(var.span)),
+                Disposition::Dropped {
+                    reason: "a top-level value that is not a cva() table is a \
+                             program, and the design file is not one (D-019)"
+                        .to_string(),
+                },
+            );
+        }
+    }
+}
+
+/// Identifier-safe check for whether `body` calls `table(...)`, so `card`
+/// does not match `discard(` or `obj.card(`.
+fn calls_table(body: &str, table: &str) -> bool {
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut search_from = 0usize;
+    while let Some(rel) = body[search_from..].find(table) {
+        let start = search_from + rel;
+        let end = start + table.len();
+        let before_ok = body[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_ident(c) && c != '.');
+        let after_ok = body[end..].trim_start().starts_with('(');
+        if before_ok && after_ok {
+            return true;
+        }
+        let step = body[start..].chars().next().map_or(1, char::len_utf8);
+        search_from = start + step;
+    }
+    false
+}
+
 /// A literal default, JSON-encoded the way `export const props` carries it.
 fn json_default(expression: &ast::Expression<'_>) -> Option<String> {
     match expression {
@@ -246,6 +342,15 @@ fn json_default(expression: &ast::Expression<'_>) -> Option<String> {
             Some(if literal.value { "true" } else { "false" }.to_string())
         }
         ast::Expression::NumericLiteral(literal) => Some(literal.raw_str().to_string()),
+        ast::Expression::UnaryExpression(unary) => match (unary.operator, &unary.argument) {
+            (ast::UnaryOperator::UnaryNegation, ast::Expression::NumericLiteral(literal)) => {
+                Some(format!("-{}", literal.raw_str()))
+            }
+            (ast::UnaryOperator::UnaryPlus, ast::Expression::NumericLiteral(literal)) => {
+                Some(literal.raw_str().to_string())
+            }
+            _ => None,
+        },
         _ => None,
     }
 }

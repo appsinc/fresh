@@ -23,7 +23,10 @@ use alloc::vec::Vec;
 use oxc_allocator::Allocator;
 use oxc_ast::ast;
 use oxc_parser::Parser;
-use oxc_span::{SourceType, Span};
+use oxc_span::{GetSpan, SourceType, Span};
+
+use crate::paper::module::snippet;
+use crate::report::{Disposition, Report};
 
 /// One span replaced by new text.
 struct Edit {
@@ -31,31 +34,56 @@ struct Edit {
     text: String,
 }
 
+/// What kind of `className` attribute an element already carries.
+enum ClassAttr {
+    None,
+    Literal(Span),
+    Dynamic,
+}
+
 /// Rewrite every `style` attribute in the module into classes.
 ///
 /// Returns the source untouched when it has no style attribute, and `None`
 /// when the text does not parse at all; the caller reports that through the
 /// module splitter, which produces the better message.
-#[must_use]
-pub(crate) fn convert(source: &str) -> Option<String> {
+///
+/// Dynamic style expressions, unconvertible object entries, and conflicts
+/// with a non-literal `className={...}` are recorded on `report` instead of
+/// being silently dropped or emitting an empty/duplicate `className`.
+pub(crate) fn convert(source: &str, report: &mut Report) -> Option<String> {
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, source, SourceType::jsx()).parse();
+    let parsed = Parser::new(&allocator, source, SourceType::tsx()).parse();
     if !parsed.diagnostics.is_empty() {
         return None;
     }
 
     let mut edits: Vec<Edit> = Vec::new();
-    for statement in &parsed.program.body {
-        match statement {
+    for stmt in &parsed.program.body {
+        match stmt {
             ast::Statement::FunctionDeclaration(function) => {
-                function_body(source, function, &mut edits);
+                function_body(source, function, report, &mut edits);
             }
-            ast::Statement::ExportDefaultDeclaration(decl) => {
-                if let ast::ExportDefaultDeclarationKind::FunctionDeclaration(function) =
-                    &decl.declaration
-                {
-                    function_body(source, function, &mut edits);
+            ast::Statement::ExportDefaultDeclaration(decl) => match &decl.declaration {
+                ast::ExportDefaultDeclarationKind::FunctionDeclaration(function) => {
+                    function_body(source, function, report, &mut edits);
                 }
+                other => {
+                    if let Some(expr) = other.as_expression() {
+                        expression(source, expr, report, &mut edits);
+                    }
+                }
+            },
+            ast::Statement::ExportDeclaration(decl) => match &decl.declaration {
+                ast::Declaration::FunctionDeclaration(function) => {
+                    function_body(source, function, report, &mut edits);
+                }
+                ast::Declaration::VariableDeclaration(var) => {
+                    variable_declaration(source, var, report, &mut edits);
+                }
+                _ => {}
+            },
+            ast::Statement::VariableDeclaration(var) => {
+                variable_declaration(source, var, report, &mut edits);
             }
             _ => {}
         }
@@ -81,32 +109,167 @@ pub(crate) fn convert(source: &str) -> Option<String> {
     Some(out)
 }
 
-fn function_body(source: &str, function: &ast::Function<'_>, edits: &mut Vec<Edit>) {
-    let Some(body) = &function.body else { return };
-    for statement in &body.statements {
-        if let ast::Statement::ReturnStatement(ret) = statement
-            && let Some(argument) = &ret.argument
-        {
-            expression(source, argument, edits);
+fn variable_declaration(
+    source: &str,
+    var: &ast::VariableDeclaration<'_>,
+    report: &mut Report,
+    edits: &mut Vec<Edit>,
+) {
+    for declarator in &var.declarations {
+        if let Some(init) = &declarator.init {
+            expression(source, init, report, edits);
         }
     }
 }
 
-fn expression(source: &str, expr: &ast::Expression<'_>, edits: &mut Vec<Edit>) {
-    match expr {
-        ast::Expression::JSXElement(element) => jsx_element(source, element, edits),
-        ast::Expression::JSXFragment(fragment) => children(source, &fragment.children, edits),
-        ast::Expression::ParenthesizedExpression(inner) => {
-            expression(source, &inner.expression, edits);
+fn function_body(
+    source: &str,
+    function: &ast::Function<'_>,
+    report: &mut Report,
+    edits: &mut Vec<Edit>,
+) {
+    let Some(body) = &function.body else { return };
+    for stmt in &body.statements {
+        statement(source, stmt, report, edits);
+    }
+}
+
+fn statement(source: &str, stmt: &ast::Statement<'_>, report: &mut Report, edits: &mut Vec<Edit>) {
+    match stmt {
+        ast::Statement::ReturnStatement(ret) => {
+            if let Some(argument) = &ret.argument {
+                expression(source, argument, report, edits);
+            }
+        }
+        ast::Statement::BlockStatement(block) => {
+            for inner in &block.body {
+                statement(source, inner, report, edits);
+            }
+        }
+        ast::Statement::IfStatement(if_stmt) => {
+            statement(source, &if_stmt.consequent, report, edits);
+            if let Some(alternate) = &if_stmt.alternate {
+                statement(source, alternate, report, edits);
+            }
+        }
+        ast::Statement::SwitchStatement(switch) => {
+            for case in &switch.cases {
+                for inner in &case.consequent {
+                    statement(source, inner, report, edits);
+                }
+            }
+        }
+        ast::Statement::TryStatement(try_stmt) => {
+            for inner in &try_stmt.block.body {
+                statement(source, inner, report, edits);
+            }
+            if let Some(handler) = &try_stmt.handler {
+                for inner in &handler.body.body {
+                    statement(source, inner, report, edits);
+                }
+            }
+            if let Some(finalizer) = &try_stmt.finalizer {
+                for inner in &finalizer.body {
+                    statement(source, inner, report, edits);
+                }
+            }
+        }
+        ast::Statement::ForStatement(f) => statement(source, &f.body, report, edits),
+        ast::Statement::ForInStatement(f) => statement(source, &f.body, report, edits),
+        ast::Statement::ForOfStatement(f) => statement(source, &f.body, report, edits),
+        ast::Statement::WhileStatement(w) => statement(source, &w.body, report, edits),
+        ast::Statement::DoWhileStatement(dw) => statement(source, &dw.body, report, edits),
+        ast::Statement::LabeledStatement(l) => statement(source, &l.body, report, edits),
+        ast::Statement::VariableDeclaration(var) => {
+            variable_declaration(source, var, report, edits);
+        }
+        ast::Statement::FunctionDeclaration(function) => {
+            function_body(source, function, report, edits);
+        }
+        ast::Statement::ExpressionStatement(es) => {
+            expression(source, &es.expression, report, edits);
         }
         _ => {}
     }
 }
 
-fn jsx_element(source: &str, element: &ast::JSXElement<'_>, edits: &mut Vec<Edit>) {
+fn expression(
+    source: &str,
+    expr: &ast::Expression<'_>,
+    report: &mut Report,
+    edits: &mut Vec<Edit>,
+) {
+    match expr {
+        ast::Expression::JSXElement(element) => jsx_element(source, element, report, edits),
+        ast::Expression::JSXFragment(fragment) => {
+            children(source, &fragment.children, report, edits);
+        }
+        ast::Expression::ParenthesizedExpression(inner) => {
+            expression(source, &inner.expression, report, edits);
+        }
+        ast::Expression::ConditionalExpression(cond) => {
+            expression(source, &cond.consequent, report, edits);
+            expression(source, &cond.alternate, report, edits);
+        }
+        ast::Expression::LogicalExpression(log) => {
+            expression(source, &log.left, report, edits);
+            expression(source, &log.right, report, edits);
+        }
+        ast::Expression::ArrowFunctionExpression(arrow) => match &arrow.body {
+            ast::ArrowFunctionBody::FunctionBody(body) => {
+                for stmt in &body.statements {
+                    statement(source, stmt, report, edits);
+                }
+            }
+            other => {
+                if let Some(inner) = other.as_expression() {
+                    expression(source, inner, report, edits);
+                }
+            }
+        },
+        ast::Expression::FunctionExpression(function) => {
+            function_body(source, function, report, edits);
+        }
+        ast::Expression::CallExpression(call) => {
+            for arg in &call.arguments {
+                if let Some(inner) = arg.as_expression() {
+                    expression(source, inner, report, edits);
+                }
+            }
+        }
+        ast::Expression::ArrayExpression(array) => {
+            for item in &array.elements {
+                if let Some(inner) = item.as_expression() {
+                    expression(source, inner, report, edits);
+                }
+            }
+        }
+        ast::Expression::SequenceExpression(seq) => {
+            for inner in &seq.expressions {
+                expression(source, inner, report, edits);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn jsx_element(
+    source: &str,
+    element: &ast::JSXElement<'_>,
+    report: &mut Report,
+    edits: &mut Vec<Edit>,
+) {
+    let tag = source
+        .get(
+            element.opening_element.name.span().start as usize
+                ..element.opening_element.name.span().end as usize,
+        )
+        .unwrap_or("element");
+
     // The element's own style attribute, merged into its className when it
-    // has one, or standing in for it when it does not.
-    let mut class_literal: Option<Span> = None;
+    // has a literal one, reported on conflict when className is dynamic, or
+    // standing in for it when it has none.
+    let mut class_attr = ClassAttr::None;
     let mut style: Option<(Span, Vec<(String, String)>)> = None;
 
     for attribute in &element.opening_element.attributes {
@@ -117,68 +280,113 @@ fn jsx_element(source: &str, element: &ast::JSXElement<'_>, edits: &mut Vec<Edit
             continue;
         };
         match name.name.as_str() {
-            "className" => {
-                if let Some(ast::JSXAttributeValue::StringLiteral(literal)) = &attribute.value {
-                    class_literal = Some(literal.span);
+            "className" => match &attribute.value {
+                Some(ast::JSXAttributeValue::StringLiteral(literal)) => {
+                    class_attr = ClassAttr::Literal(literal.span);
                 }
-            }
+                Some(_) => {
+                    class_attr = ClassAttr::Dynamic;
+                }
+                None => {}
+            },
             "style" => {
-                style = Some((attribute.span, declarations(&attribute.value)));
+                style = Some((
+                    attribute.span,
+                    declarations(source, tag, attribute.span, &attribute.value, report),
+                ));
             }
             _ => {}
         }
 
         // Styles can also hide inside attribute values that are elements.
         if let Some(ast::JSXAttributeValue::Element(inner)) = &attribute.value {
-            jsx_element(source, inner, edits);
+            jsx_element(source, inner, report, edits);
         }
         if let Some(ast::JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
             && let Some(inner) = container.expression.as_expression()
         {
-            expression(source, inner, edits);
+            expression(source, inner, report, edits);
         }
     }
 
     if let Some((span, declarations)) = style {
-        let classes: Vec<String> = declarations
+        let classes = declarations
             .iter()
             .map(|(property, value)| utility(property, value))
-            .collect();
-        let classes = classes.join(" ");
-        match class_literal {
-            // `className="a b"` plus `style=…`: extend the literal, drop the
-            // style attribute. The literal's span includes its quotes.
-            Some(literal) => {
-                let existing = source
-                    .get(literal.start as usize + 1..literal.end as usize - 1)
-                    .unwrap_or_default();
-                edits.push(Edit {
-                    span: literal,
-                    text: format!("\"{existing} {classes}\""),
-                });
+            .collect::<Vec<String>>()
+            .join(" ");
+        match class_attr {
+            // `className={expr}` plus `style=...`: preserve the dynamic
+            // className, drop the style attribute so neither a duplicate
+            // className nor E-JSX-012 reaches `doc`, and report the conflict.
+            ClassAttr::Dynamic => {
+                let reason = if classes.is_empty() {
+                    "cannot merge style into dynamic className={...} expression \
+                     without emitting a duplicate className"
+                        .to_string()
+                } else {
+                    format!(
+                        "cannot merge style (`{classes}`) into dynamic className={{...}} \
+                         expression without emitting a duplicate className"
+                    )
+                };
+                report.push(tag, &snippet(source, span), Disposition::Dropped { reason });
                 edits.push(Edit {
                     span,
                     text: String::new(),
                 });
             }
-            None => edits.push(Edit {
-                span,
-                text: format!("className=\"{classes}\""),
-            }),
+            // `className="a b"` plus `style=...`: extend the literal, drop the
+            // style attribute. The literal's span includes its quotes.
+            ClassAttr::Literal(literal) => {
+                if !classes.is_empty() {
+                    let existing = source
+                        .get(literal.start as usize + 1..literal.end as usize - 1)
+                        .unwrap_or_default();
+                    let text = if existing.is_empty() {
+                        format!("\"{classes}\"")
+                    } else {
+                        format!("\"{existing} {classes}\"")
+                    };
+                    edits.push(Edit {
+                        span: literal,
+                        text,
+                    });
+                }
+                edits.push(Edit {
+                    span,
+                    text: String::new(),
+                });
+            }
+            ClassAttr::None => {
+                let text = if classes.is_empty() {
+                    String::new()
+                } else {
+                    format!("className=\"{classes}\"")
+                };
+                edits.push(Edit { span, text });
+            }
         }
     }
 
-    children(source, &element.children, edits);
+    children(source, &element.children, report, edits);
 }
 
-fn children(source: &str, list: &oxc_allocator::Vec<'_, ast::JSXChild<'_>>, edits: &mut Vec<Edit>) {
+fn children(
+    source: &str,
+    list: &oxc_allocator::Vec<'_, ast::JSXChild<'_>>,
+    report: &mut Report,
+    edits: &mut Vec<Edit>,
+) {
     for child in list {
         match child {
-            ast::JSXChild::Element(element) => jsx_element(source, element, edits),
-            ast::JSXChild::Fragment(fragment) => children(source, &fragment.children, edits),
+            ast::JSXChild::Element(element) => jsx_element(source, element, report, edits),
+            ast::JSXChild::Fragment(fragment) => {
+                children(source, &fragment.children, report, edits);
+            }
             ast::JSXChild::ExpressionContainer(container) => {
                 if let Some(inner) = container.expression.as_expression() {
-                    expression(source, inner, edits);
+                    expression(source, inner, report, edits);
                 }
             }
             _ => {}
@@ -190,8 +398,16 @@ fn children(source: &str, list: &oxc_allocator::Vec<'_, ast::JSXChild<'_>>, edit
 ///
 /// Two forms arrive: `style="width: 100px"` and `style={{ width: "100px" }}`.
 /// React's object form makes a bare number a px length except on the
-/// unitless properties, and the conversion honours that.
-fn declarations(value: &Option<ast::JSXAttributeValue<'_>>) -> Vec<(String, String)> {
+/// unitless properties, and the conversion honours that. Dynamic expressions,
+/// spreads, computed keys, and non-literal property values are reported as
+/// dropped rather than silently vanishing.
+fn declarations(
+    source: &str,
+    tag: &str,
+    attr_span: Span,
+    value: &Option<ast::JSXAttributeValue<'_>>,
+    report: &mut Report,
+) -> Vec<(String, String)> {
     match value {
         Some(ast::JSXAttributeValue::StringLiteral(literal)) => literal
             .value
@@ -209,6 +425,14 @@ fn declarations(value: &Option<ast::JSXAttributeValue<'_>>) -> Vec<(String, Stri
             let Some(ast::Expression::ObjectExpression(object)) =
                 container.expression.as_expression()
             else {
+                report.push(
+                    tag,
+                    &snippet(source, attr_span),
+                    Disposition::Dropped {
+                        reason: "dynamic style expression cannot be converted to classes"
+                            .to_string(),
+                    },
+                );
                 return Vec::new();
             };
             object
@@ -216,30 +440,101 @@ fn declarations(value: &Option<ast::JSXAttributeValue<'_>>) -> Vec<(String, Stri
                 .iter()
                 .filter_map(|property| {
                     let ast::ObjectPropertyKind::ObjectProperty(p) = property else {
+                        report.push(
+                            tag,
+                            &snippet(source, property.span()),
+                            Disposition::Dropped {
+                                reason: "spread property in style object cannot be converted \
+                                         to classes"
+                                    .to_string(),
+                            },
+                        );
                         return None;
                     };
-                    let name = kebab(
-                        p.key
-                            .static_name()
-                            .as_ref()
-                            .and_then(oxc_ast::StaticPropertyName::as_str)?,
-                    );
+                    let key_name = p.key.static_name();
+                    let Some(static_name) = key_name
+                        .as_ref()
+                        .and_then(oxc_ast::StaticPropertyName::as_str)
+                    else {
+                        report.push(
+                            tag,
+                            &snippet(source, p.span),
+                            Disposition::Dropped {
+                                reason: "computed style property key cannot be converted \
+                                         to classes"
+                                    .to_string(),
+                            },
+                        );
+                        return None;
+                    };
+                    let name = kebab(static_name);
                     let value = match &p.value {
                         ast::Expression::StringLiteral(s) => s.value.as_str()?.to_string(),
                         ast::Expression::NumericLiteral(n) => {
-                            if UNITLESS.contains(&name.as_str()) {
-                                n.raw_str().to_string()
-                            } else {
-                                format!("{}px", n.raw_str())
+                            format_number(&name, &n.raw_str(), false)
+                        }
+                        ast::Expression::UnaryExpression(unary) => {
+                            match (unary.operator, &unary.argument) {
+                                (
+                                    ast::UnaryOperator::UnaryNegation,
+                                    ast::Expression::NumericLiteral(n),
+                                ) => format_number(&name, &n.raw_str(), true),
+                                (
+                                    ast::UnaryOperator::UnaryPlus,
+                                    ast::Expression::NumericLiteral(n),
+                                ) => format_number(&name, &n.raw_str(), false),
+                                _ => {
+                                    report.push(
+                                        tag,
+                                        &snippet(source, p.span),
+                                        Disposition::Dropped {
+                                            reason: "dynamic style property value cannot be \
+                                                     converted to classes"
+                                                .to_string(),
+                                        },
+                                    );
+                                    return None;
+                                }
                             }
                         }
-                        _ => return None,
+                        _ => {
+                            report.push(
+                                tag,
+                                &snippet(source, p.span),
+                                Disposition::Dropped {
+                                    reason: "dynamic style property value cannot be \
+                                             converted to classes"
+                                        .to_string(),
+                                },
+                            );
+                            return None;
+                        }
                     };
                     Some((name, value))
                 })
                 .collect()
         }
-        _ => Vec::new(),
+        _ => {
+            report.push(
+                tag,
+                &snippet(source, attr_span),
+                Disposition::Dropped {
+                    reason: "style attribute without a static value cannot be converted \
+                             to classes"
+                        .to_string(),
+                },
+            );
+            Vec::new()
+        }
+    }
+}
+
+fn format_number(name: &str, raw: &str, negative: bool) -> String {
+    let prefix = if negative { "-" } else { "" };
+    if UNITLESS.contains(&name) {
+        format!("{prefix}{raw}")
+    } else {
+        format!("{prefix}{raw}px")
     }
 }
 
@@ -320,8 +615,8 @@ fn exact(property: &str, value: &str) -> Option<String> {
         "min-height" => length(value).then(|| format!("min-h-[{value}]")),
         "max-width" => length(value).then(|| format!("max-w-[{value}]")),
         "max-height" => length(value).then(|| format!("max-h-[{value}]")),
-        "padding" => sides(value, "p"),
-        "margin" => sides(value, "m"),
+        "padding" => sides(value, "p", false),
+        "margin" => sides(value, "m", true),
         "background" | "background-color" => is_hex(value).then(|| format!("bg-[{value}]")),
         "color" => is_hex(value).then(|| format!("text-[{value}]")),
         "border-radius" => is_px(value).then(|| format!("rounded-[{value}]")),
@@ -331,17 +626,37 @@ fn exact(property: &str, value: &str) -> Option<String> {
     }
 }
 
-/// `padding: 16px`, `padding: 8px 16px`, `padding: 1px 2px 3px 4px`.
-fn sides(value: &str, stem: &str) -> Option<String> {
+/// `padding: 16px`, `padding: 8px 16px`, `padding: 1px 2px 3px 4px`, and
+/// signed lengths for `margin`.
+fn sides(value: &str, stem: &str, allow_negative: bool) -> Option<String> {
     let parts: Vec<&str> = value.split_whitespace().collect();
-    if !parts.iter().all(|part| is_px(part)) {
+    let valid = |part: &str| {
+        if allow_negative {
+            is_signed_px(part)
+        } else {
+            is_px(part)
+        }
+    };
+    if !parts.iter().all(|part| valid(part)) {
         return None;
     }
+    let class = |s: &str, part: &str| match part.strip_prefix('-') {
+        Some(abs) if allow_negative => format!("-{s}-[{abs}]"),
+        _ => format!("{s}-[{part}]"),
+    };
     match parts.as_slice() {
-        [all] => Some(format!("{stem}-[{all}]")),
-        [vertical, horizontal] => Some(format!("{stem}x-[{horizontal}] {stem}y-[{vertical}]")),
+        [all] => Some(class(stem, all)),
+        [vertical, horizontal] => Some(format!(
+            "{} {}",
+            class(&format!("{stem}x"), horizontal),
+            class(&format!("{stem}y"), vertical)
+        )),
         [top, right, bottom, left] => Some(format!(
-            "{stem}t-[{top}] {stem}r-[{right}] {stem}b-[{bottom}] {stem}l-[{left}]"
+            "{} {} {} {}",
+            class(&format!("{stem}t"), top),
+            class(&format!("{stem}r"), right),
+            class(&format!("{stem}b"), bottom),
+            class(&format!("{stem}l"), left)
         )),
         _ => None,
     }
@@ -367,6 +682,11 @@ fn is_px(value: &str) -> bool {
     value
         .strip_suffix("px")
         .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || c == '.'))
+}
+
+fn is_signed_px(value: &str) -> bool {
+    let value = value.strip_prefix('-').unwrap_or(value);
+    is_px(value)
 }
 
 fn is_percent(value: &str) -> bool {

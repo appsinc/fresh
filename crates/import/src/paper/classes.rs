@@ -228,41 +228,165 @@ fn rewrite_cva(
     out
 }
 
-/// Cut every top-level `@theme { … }` block out of the text.
+/// Cut every top-level `@theme { ... }` block out of the text.
 ///
 /// Returns `(css, rest)`: the blocks joined into one stylesheet for
 /// [`Theme::parse`], and the text with the blocks removed, which is the JSX
 /// module. Paper's token export is CSS custom properties, so a person
 /// pasting "the whole file" pastes both at once and this is what accepts it.
-pub(crate) fn split_theme(source: &str) -> (String, String) {
+///
+/// Comments (`//`, `/* ... */`) and string literals (`"..."`, `'...'`,
+/// `` `...` ``) are skipped verbatim so `@theme {` inside them is treated as
+/// text, not a block. An unclosed `@theme {` is reported as dropped and
+/// removed from `rest` rather than left as broken CSS in JSX text.
+pub(crate) fn split_theme(source: &str, report: &mut Report) -> (String, String) {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
     let mut css_body = String::new();
     let mut rest = String::new();
-    let mut remaining = source;
+    let mut seg_start = 0usize;
+    let mut i = 0usize;
 
-    while let Some(at) = remaining.find("@theme") {
-        // Only the at-rule itself: `@theme {`. The word inside a comment or a
-        // string is text, not a block.
-        let after = &remaining[at + "@theme".len()..];
-        let ws = after.len() - after.trim_start().len();
-        if !after.trim_start().starts_with('{') {
-            rest.push_str(&remaining[..at + "@theme".len()]);
-            remaining = after;
-            continue;
+    while i < len {
+        match bytes[i] {
+            b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                i = skip_block_comment(bytes, i + 2);
+            }
+            b'"' | b'\'' => {
+                i = skip_quoted(bytes, i, false);
+            }
+            b'`' => {
+                i = skip_quoted(bytes, i, true);
+            }
+            b'@' if source[i..].starts_with("@theme") && theme_boundary(source, i) => {
+                let after = &source[i + "@theme".len()..];
+                let ws = after.len() - after.trim_start().len();
+                if !after[ws..].starts_with('{') {
+                    i += "@theme".len();
+                    continue;
+                }
+                let body_start = i + "@theme".len() + ws + 1;
+                rest.push_str(&source[seg_start..i]);
+                match find_theme_close(bytes, body_start) {
+                    Some(close) => {
+                        css_body.push_str(&source[body_start..close]);
+                        css_body.push('\n');
+                        i = close + 1;
+                        seg_start = i;
+                    }
+                    None => {
+                        let snippet: String = source[i..].chars().take(40).collect();
+                        report.push(
+                            "@theme",
+                            &snippet,
+                            Disposition::Dropped {
+                                reason: "unclosed @theme block: missing closing `}`".to_string(),
+                            },
+                        );
+                        seg_start = len;
+                        break;
+                    }
+                }
+            }
+            _ => {
+                i += 1;
+            }
         }
-        let body_start = at + "@theme".len() + ws + 1;
-        let Some(close) = remaining[body_start..].find('}') else {
-            break;
-        };
-        rest.push_str(&remaining[..at]);
-        css_body.push_str(&remaining[body_start..body_start + close]);
-        css_body.push('\n');
-        remaining = &remaining[body_start + close + 1..];
     }
-    rest.push_str(remaining);
+    rest.push_str(&source[seg_start..]);
 
     if css_body.is_empty() {
         (String::new(), rest)
     } else {
         (format!("@theme {{\n{css_body}}}\n"), rest)
     }
+}
+
+/// True when `@theme` at `start` is not preceded by an identifier character.
+fn theme_boundary(source: &str, start: usize) -> bool {
+    source[..start]
+        .chars()
+        .next_back()
+        .is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '$'))
+}
+
+/// Advance past a `/* ... */` comment starting right after `/*`.
+fn skip_block_comment(bytes: &[u8], mut i: usize) -> usize {
+    let len = bytes.len();
+    while i + 1 < len {
+        if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+            return i + 2;
+        }
+        i += 1;
+    }
+    len
+}
+
+/// Advance past a quoted or template string starting at its opening delimiter.
+/// Single- and double-quoted strings stop at an unescaped newline so an
+/// apostrophe in JSX text (e.g. `It's`) cannot swallow the rest of the file.
+fn skip_quoted(bytes: &[u8], start: usize, allow_newline: bool) -> usize {
+    let quote = bytes[start];
+    let len = bytes.len();
+    let mut i = start + 1;
+    while i < len {
+        let b = bytes[i];
+        if b == b'\\' {
+            i = (i + 2).min(len);
+            continue;
+        }
+        if b == quote {
+            return i + 1;
+        }
+        if !allow_newline && b == b'\n' {
+            return i;
+        }
+        i += 1;
+    }
+    len
+}
+
+/// Find the closing `}` matching an already-opened `@theme {`, skipping
+/// comments and strings inside the block.
+fn find_theme_close(bytes: &[u8], start: usize) -> Option<usize> {
+    let len = bytes.len();
+    let mut depth = 1usize;
+    let mut i = start;
+    while i < len {
+        match bytes[i] {
+            b'/' if i + 1 < len && bytes[i + 1] == b'*' => {
+                i = skip_block_comment(bytes, i + 2);
+            }
+            b'/' if i + 1 < len && bytes[i + 1] == b'/' => {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'"' | b'\'' => {
+                i = skip_quoted(bytes, i, false);
+            }
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+                i += 1;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    None
 }

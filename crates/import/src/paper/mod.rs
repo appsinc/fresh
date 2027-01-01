@@ -84,13 +84,13 @@ pub fn import(source: &str, ours: &Theme) -> Result<Import, Refused> {
 
     // Tokens first: a conflict changes how every imported class spells
     // itself, so the merge must exist before any class is read.
-    let (css, jsx) = classes::split_theme(source);
+    let (css, jsx) = classes::split_theme(source, &mut report);
     let tokens = classes::merge(ours, &css, &mut report);
 
     // Inline-style mode: converted before `doc` sees the text, because the
     // subset refuses `style` outright (E-JSX-012). A parse failure here is
     // reported by the splitter below, which produces the better message.
-    let jsx = style::convert(&jsx).unwrap_or(jsx);
+    let jsx = style::convert(&jsx, &mut report).unwrap_or(jsx);
 
     let module = module::split(&jsx, &mut report).map_err(|message| Refused { message })?;
 

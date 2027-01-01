@@ -313,3 +313,276 @@ export default function Page() {
     };
     assert!(reason.contains("Card") || result.report.entries[0].node == "Card");
 }
+
+#[test]
+fn style_and_dynamic_classname_reports_conflict_without_duplicate() {
+    let source = r#"
+const box = cva("flex", {
+  variants: {
+    variant: {
+      plain: "bg-[#FFFFFF]",
+    },
+  },
+  defaultVariants: { variant: "plain" },
+});
+
+export default function Page({ variant = "plain" }) {
+  return (
+    <div className={box({ variant })} style={{ display: "flex", padding: 8 }}>
+      <span>Hello</span>
+    </div>
+  );
+}
+"#;
+    let result = import(source, &Theme::default()).expect("conflict does not break parse");
+    let printed = print_frame(&result.page);
+    assert!(
+        printed.contains("box(") || result.page.cva.contains_key("box"),
+        "dynamic className cva preserved:\n{printed}"
+    );
+    let dropped: Vec<&Entry> = result
+        .report
+        .entries
+        .iter()
+        .filter(|e| matches!(e.disposition, Disposition::Dropped { .. }))
+        .collect();
+    assert_eq!(dropped.len(), 1, "{:?}", result.report.entries);
+    let Disposition::Dropped { reason } = &dropped[0].disposition else {
+        unreachable!();
+    };
+    assert!(reason.contains("className"), "{reason}");
+}
+
+#[test]
+fn dynamic_styles_are_dropped_instead_of_emitting_empty_classname() {
+    let source = r#"
+export default function Page() {
+  return (
+    <div>
+      <div style={dynStyle} />
+      <div style={{ color: theme.fg }} />
+      <div style={{ display: "flex", ...base, [k]: 1, color: theme.fg }} />
+    </div>
+  );
+}
+"#;
+    let result = import(source, &Theme::default()).expect("dynamic styles do not break import");
+    let printed = print_frame(&result.page);
+    assert!(
+        !printed.contains("className=\"\""),
+        "must not emit empty className:\n{printed}"
+    );
+    assert!(
+        printed.contains("flex"),
+        "static declaration converted:\n{printed}"
+    );
+    assert_eq!(
+        result.report.dropped(),
+        5,
+        "expected 5 dropped style entries: {:?}",
+        result.report.entries
+    );
+}
+
+#[test]
+fn negative_numeric_style_literals_convert_or_stay_inert() {
+    let source = r#"
+export default function Page() {
+  return (
+    <div style={{ margin: -8 }}>
+      <span style={{ margin: "-4px 12px" }}>A</span>
+      <span style={{ padding: -8 }}>B</span>
+      <span style={{ zIndex: -1 }}>C</span>
+    </div>
+  );
+}
+"#;
+    let result = import(source, &Theme::default()).expect("negative styles import");
+    let printed = print_frame(&result.page);
+    assert!(printed.contains("-m-[8px]"), "{printed}");
+    assert!(printed.contains("-my-[4px]"), "{printed}");
+    assert!(printed.contains("mx-[12px]"), "{printed}");
+    let inert = items(&result.report.entries, |d| matches!(d, Disposition::Inert));
+    assert!(inert.contains(&"[padding:-8px]".to_owned()), "{inert:?}");
+    assert!(inert.contains(&"[z-index:-1]".to_owned()), "{inert:?}");
+    assert_eq!(result.report.dropped(), 0, "{:?}", result.report.entries);
+
+    let reparsed = parse_frame(&printed, "Page").expect("round-trips");
+    assert_eq!(reparsed, result.page);
+}
+
+#[test]
+fn style_walker_covers_named_exports_arrows_and_nested_returns() {
+    let source = r#"
+const Helper = () => (<div style={arrowStyle} />);
+
+export function Pill() {
+  return (<span style={{ padding: 4 }}>P</span>);
+}
+
+export function Badge({ flag = true }) {
+  if (flag) {
+    return (<span style={ifStyle}>A</span>);
+  } else {
+    return (<span style={elseStyle}>B</span>);
+  }
+}
+
+export default function Page() {
+  return (<div style={{ display: "flex" }}><Pill /></div>);
+}
+"#;
+    let result = import(source, &Theme::default()).expect("page imports");
+    let pill = result
+        .components
+        .iter()
+        .find(|c| c.name == "Pill")
+        .expect("exported Pill imports");
+    assert!(
+        pill.source.contains("p-[4px]"),
+        "export function style converted:\n{}",
+        pill.source
+    );
+    let dropped_items: Vec<&str> = result
+        .report
+        .entries
+        .iter()
+        .filter(|e| matches!(e.disposition, Disposition::Dropped { .. }))
+        .map(|e| e.item.as_str())
+        .collect();
+    for expected in ["arrowStyle", "ifStyle", "elseStyle"] {
+        assert!(
+            dropped_items.iter().any(|item| item.contains(expected)),
+            "missing `{expected}` in {dropped_items:?}"
+        );
+    }
+}
+
+#[test]
+fn module_routes_exports_cva_boundaries_and_negative_defaults() {
+    let source = r#"
+export const badge = cva("inline-flex", {
+  variants: {
+    tone: {
+      info: "flex",
+    },
+  },
+  defaultVariants: { tone: "info" },
+});
+
+const card = cva("flex");
+
+export function Badge({ tone = "info" }) {
+  return (<span className={badge({ tone })}>ok</span>);
+}
+
+export default function Page({ offset = -3 }) {
+  return (
+    <div className="flex">
+      <span>discard(this)</span>
+      <Badge />
+    </div>
+  );
+}
+"#;
+    let result = import(source, &Theme::default()).expect("module imports");
+    assert_eq!(result.components.len(), 1);
+    assert_eq!(result.components[0].name, "Badge");
+    assert!(
+        result.components[0].source.contains("const badge = cva("),
+        "exported cva routed into helper:\n{}",
+        result.components[0].source
+    );
+    assert!(
+        !result.components[0].source.contains("export const badge"),
+        "export keyword stripped on cva table:\n{}",
+        result.components[0].source
+    );
+    assert!(
+        !result.page.cva.contains_key("card"),
+        "discard( must not match card cva table"
+    );
+    assert_eq!(result.page.props.len(), 1);
+    let offset = result.page.props.get("offset").expect("offset prop");
+    assert_eq!(offset.default.as_deref(), Some("-3"));
+    assert_eq!(result.report.dropped(), 0, "{:?}", result.report.entries);
+}
+
+#[test]
+fn export_type_is_dropped_not_prepended_as_props() {
+    let source = r#"
+export type Tone = "info" | "warn";
+
+export function Badge() {
+  return (<span className="flex">ok</span>);
+}
+
+export default function Page() {
+  return (<div className="flex"><Badge /></div>);
+}
+"#;
+    let result = import(source, &Theme::default()).expect("export type does not poison next fn");
+    assert_eq!(result.components.len(), 1);
+    assert_eq!(result.components[0].name, "Badge");
+    assert!(
+        !result.components[0].source.contains("export type"),
+        "{}",
+        result.components[0].source
+    );
+    assert!(
+        result
+            .report
+            .entries
+            .iter()
+            .any(|e| matches!(e.disposition, Disposition::Dropped { .. })
+                && e.item.contains("export type")),
+        "{:?}",
+        result.report.entries
+    );
+}
+
+#[test]
+fn split_theme_skips_comments_and_strings_and_reports_unclosed_block() {
+    let source = r#"
+/* @theme { --color-fake-block: #111111; } */
+// @theme { --color-fake-line: #222222; }
+@theme {
+  --color-real: #123456;
+}
+const fakeStr = "@theme { --color-fake-str: #333333; }";
+export default function Page() {
+  return (
+    <div title="@theme { --color-fake-attr: #444444; }" className="flex">
+      <span>ok</span>
+    </div>
+  );
+}
+"#;
+    let result = import(source, &Theme::default()).expect("imports cleanly");
+    assert_eq!(result.tokens.len(), 1, "{:?}", result.tokens);
+    assert_eq!(result.tokens[0].1, "real");
+    assert_eq!(result.tokens[0].2, "#123456");
+    let printed = print_frame(&result.page);
+    assert!(
+        printed.contains("@theme { --color-fake-attr: #444444; }"),
+        "attribute string kept intact:\n{printed}"
+    );
+
+    let unclosed = r#"
+export default function Page() {
+  return (<div className="flex" />);
+}
+@theme { --color-broken: #000000;
+"#;
+    let result = import(unclosed, &Theme::default()).expect("unclosed @theme does not poison JSX");
+    assert!(result.tokens.is_empty(), "{:?}", result.tokens);
+    assert!(
+        result
+            .report
+            .entries
+            .iter()
+            .any(|e| matches!(&e.disposition, Disposition::Dropped { reason } if reason.contains("unclosed"))),
+        "{:?}",
+        result.report.entries
+    );
+}
