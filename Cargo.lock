@@ -1047,7 +1047,7 @@ version = "0.1.9-pre.1"
 
 [[package]]
 name = "import"
-version = "0.1.8-pre.1"
+version = "0.1.9-pre.1"
 dependencies = [
  "doc",
  "libm",
@@ -3298,7 +3298,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "typeset"
-version = "0.1.8-pre.1"
+version = "0.1.9-pre.1"
 dependencies = [
  "rune-font",
 ]
