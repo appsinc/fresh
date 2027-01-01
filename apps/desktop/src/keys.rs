@@ -273,6 +273,10 @@ pub(crate) enum Edit {
     ZoomActual,
     ZoomFit,
     ToggleRail,
+    /// Show or hide every frame's layout grid overlay (`⌃G`, Figma's chord).
+    ToggleLayoutGrids,
+    /// Show or hide the pixel grid at high zoom (`⌘'`, Figma's chord).
+    TogglePixelGrid,
 }
 
 impl Edit {
@@ -295,6 +299,8 @@ impl Edit {
         Self::ZoomActual,
         Self::ZoomFit,
         Self::ToggleRail,
+        Self::ToggleLayoutGrids,
+        Self::TogglePixelGrid,
     ];
 
     /// How the cheat sheet prints it.
@@ -317,6 +323,8 @@ impl Edit {
             Self::ZoomActual => "⌘0",
             Self::ZoomFit => "⇧1",
             Self::ToggleRail => "⌘\\",
+            Self::ToggleLayoutGrids => "⌃G",
+            Self::TogglePixelGrid => "⌘'",
         }
     }
 
@@ -348,7 +356,14 @@ impl Edit {
             Self::ZoomOut => "mod+minus",
             Self::ZoomActual => "mod+0",
             Self::ToggleRail => "mod+backslash",
-            Self::Delete | Self::ZoomFit => return None,
+            // `⌃G` is a Control chord `mod` cannot spell, and `⌘'` would be
+            // the first punctuation equivalent in the table; both would also
+            // differ by screen. They stay bare chords, resolved in `chords()`
+            // like Delete, so the menu item cannot eat them app-wide (the
+            // `⌘F` trap in AGENTS.md).
+            Self::Delete | Self::ZoomFit | Self::ToggleLayoutGrids | Self::TogglePixelGrid => {
+                return None;
+            }
         })
     }
 
@@ -363,9 +378,13 @@ impl Edit {
     /// is a control that looks broken whichever one is picked.
     pub(crate) const fn menu(self) -> Option<&'static str> {
         Some(match self {
-            Self::ZoomIn | Self::ZoomOut | Self::ZoomActual | Self::ZoomFit | Self::ToggleRail => {
-                "View"
-            }
+            Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ZoomActual
+            | Self::ZoomFit
+            | Self::ToggleRail
+            | Self::ToggleLayoutGrids
+            | Self::TogglePixelGrid => "View",
             // Figma's arrangement, and the reason it exists: these act on
             // what is selected in the *document*, which is not what Edit
             // means on this platform.
@@ -402,6 +421,8 @@ impl Edit {
             Self::ZoomActual => "Zoom to 100%",
             Self::ZoomFit => "Zoom to fit",
             Self::ToggleRail => "Show or hide the rail",
+            Self::ToggleLayoutGrids => "Layout grids",
+            Self::TogglePixelGrid => "Pixel grid",
         }
     }
 }
@@ -453,6 +474,15 @@ pub(crate) fn editing(k: &KeyEvent) -> Option<Edit> {
     }
     if k.is_command('\\') {
         return Some(Edit::ToggleRail);
+    }
+    // `⌘'` toggles the pixel grid, Figma's own chord.
+    if k.is_command('\'') {
+        return Some(Edit::TogglePixelGrid);
+    }
+    // `⌃G` toggles layout grids, Figma's own chord. Control, not Command:
+    // `⌘G` is Group, above.
+    if k.mods.ctrl && !k.mods.cmd && matches!(&k.key, Key::Text(c) if c.eq_ignore_ascii_case("g")) {
+        return Some(Edit::ToggleLayoutGrids);
     }
     // Delete, which every tool binds to both of these and neither takes a
     // modifier.

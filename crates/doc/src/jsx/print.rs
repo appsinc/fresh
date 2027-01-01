@@ -262,6 +262,9 @@ fn attributes_of(node: &Node) -> Vec<String> {
 }
 
 fn print_prop(name: &str, value: &str) -> String {
+    // Editor chrome prints as its `data-*` spelling (D-103): `prop:guides`
+    // becomes `data-guides="..."`, which is valid JSX a browser ignores.
+    let name = crate::chrome::data_attribute(name).unwrap_or(name);
     // A JSON string prints as a quoted attribute; everything else keeps its
     // literal form inside braces, which is what preserves `3` vs `"3"` vs `true`.
     json_unstring(value).map_or_else(

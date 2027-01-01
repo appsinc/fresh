@@ -328,6 +328,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             effect_open: s.effect_open,
             gradient_open: s.gradient_open,
             image_open: s.image_open,
+            grid_open: s.grid_open,
             alt: Some(&s.alt_field),
             comments_panel: s
                 .comments_open
@@ -414,6 +415,10 @@ mod canvas_tests;
 #[cfg(test)]
 #[path = "grid_tests.rs"]
 mod grid_tests;
+
+#[cfg(test)]
+#[path = "chrome_tests.rs"]
+mod chrome_tests;
 
 #[cfg(test)]
 #[path = "drag_tests.rs"]

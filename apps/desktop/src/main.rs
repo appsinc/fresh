@@ -17,6 +17,7 @@ mod breakpoint;
 mod canvas_host;
 #[path = "canvas_view.rs"]
 mod canvas_view;
+mod chrome_scene;
 mod comments;
 mod context_menu;
 mod document;
@@ -28,6 +29,7 @@ mod field_edit;
 mod frame;
 mod glyph_scene;
 mod gradient;
+mod guides;
 mod hit;
 mod home;
 mod image_decode;
@@ -36,6 +38,7 @@ mod input;
 mod inspector;
 mod keys;
 mod layers;
+mod layout_grid;
 mod listing;
 mod live;
 mod live_scenes;
@@ -520,6 +523,13 @@ struct State {
     /// `chords` has no `Tx`, and reading the OS clipboard needs one (0045).
     /// `on_key` settles it in the same keystroke.
     paste_wanted: bool,
+    /// Whether frames' layout grid overlays draw (`⌃G`). A viewport flag,
+    /// never document state: the grids themselves are `prop:layout-grid`.
+    grids_shown: bool,
+    /// Whether the pixel grid draws at high zoom (`⌘'`).
+    pixel_grid: bool,
+    /// Which Layout grid row's part editor is open in the inspector.
+    grid_open: Option<usize>,
 }
 
 impl Default for State {
@@ -681,6 +691,11 @@ impl Default for State {
             rail_open: true,
             canvas_slot: (936.0, 834.0),
             pointer: None,
+            // Figma's defaults: grids show (each is opt-in per frame), and
+            // the pixel grid appears the moment the zoom can resolve it.
+            grids_shown: true,
+            pixel_grid: true,
+            grid_open: None,
             paste_wanted: false,
         }
     }

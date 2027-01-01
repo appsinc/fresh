@@ -393,6 +393,10 @@ impl<'s> Cx<'s> {
                 return Err(self.reject(Rule::MemberAccess, n.span));
             }
         };
+        // Editor chrome arrives as its `data-*` spelling (D-103) and is
+        // stored under its prop name: `data-guides` is `prop:guides`. The
+        // inverse of `print_prop`, which is what keeps the round trip exact.
+        let name = crate::chrome::prop_of_attribute(&name).map_or(name, ToString::to_string);
 
         if name == "dangerouslySetInnerHTML" {
             return Err(self.reject(Rule::RawHtml, attribute.span));

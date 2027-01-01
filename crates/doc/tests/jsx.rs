@@ -372,3 +372,26 @@ fn a_parsed_frame_prints_back() {
     assert!(printed.contains("export default function Home()"));
     assert!(printed.contains(r#"<div className="flex gap-4" />"#));
 }
+
+// --- editor chrome (D-103) --------------------------------------------------
+
+#[test]
+fn chrome_data_attributes_store_as_props_and_print_back() {
+    let source = frame(concat!(
+        r#"    <div className="flex" data-guides="v204 h128 v396" "#,
+        r#"data-layout-grid="cols:12 gutter:24 margin:32 color:#FF00001A" />"#
+    ));
+    let tree = parse_frame(&source, "Home").expect("in the subset");
+    // Stored under the prop names D-103 fixes, not the data spelling.
+    assert_eq!(tree.root.get("prop:guides"), Some("\"v204 h128 v396\""));
+    assert_eq!(
+        tree.root.get("prop:layout-grid"),
+        Some("\"cols:12 gutter:24 margin:32 color:#FF00001A\"")
+    );
+    // And printed back as the data spelling, byte-stably.
+    let printed = print_frame(&tree);
+    assert!(printed.contains(r#"data-guides="v204 h128 v396""#));
+    assert!(printed.contains(r#"data-layout-grid="cols:12 gutter:24 margin:32 color:#FF00001A""#));
+    let again = parse_frame(&printed, "Home").expect("round trips");
+    assert_eq!(again.root, tree.root);
+}

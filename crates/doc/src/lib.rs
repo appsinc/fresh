@@ -25,6 +25,7 @@ extern crate alloc;
 
 pub mod assets;
 pub mod bare;
+pub mod chrome;
 pub mod class;
 pub mod colour_use;
 pub mod conflict;

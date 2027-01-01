@@ -104,6 +104,31 @@ impl canvas_host::HasView for State {
                     .rotate_left(3)
                     .wrapping_add(u64::from(value.to_bits()));
             }
+            // The precision chrome is screen-anchored (rulers) and
+            // screen-sized (labels, hairlines), so the live scene depends on
+            // the view: a pan or a zoom here rebuilds. The demo canvas keeps
+            // its uniform-only pan, which is where that budget is measured.
+            for value in [self.view.zoom, self.view.pan[0], self.view.pan[1]] {
+                generation = generation
+                    .rotate_left(9)
+                    .wrapping_add(u64::from(value.to_bits()));
+            }
+            generation = generation
+                .rotate_left(2)
+                .wrapping_add(u64::from(self.grids_shown))
+                .rotate_left(2)
+                .wrapping_add(u64::from(self.pixel_grid));
+            // A guide drag draws its preview from the drag itself.
+            if let Some(crate::edit::Drag::Guide {
+                at, delete, index, ..
+            }) = self.drag
+            {
+                generation = generation
+                    .rotate_left(13)
+                    .wrapping_add(u64::from(at.to_bits()))
+                    .wrapping_add(u64::from(delete))
+                    .wrapping_add(index.map_or(0, |i| i as u64 + 1));
+            }
             if let Some(node) = self.text_editing {
                 generation = generation.rotate_left(7).wrapping_add(node);
             }
@@ -131,8 +156,9 @@ impl canvas_host::HasView for State {
             // The palette is the *editor's*, which is why it is read here and
             // not inside `document`: the artwork's colours come from the
             // document and only its edge comes from the chrome.
-            let line = ui::tokens::Palette::new(dark).line_strong;
-            document_scene::scene(
+            let palette = ui::tokens::Palette::new(dark);
+            let line = palette.line_strong;
+            let mut scene = document_scene::scene(
                 &self.doc.editor,
                 page,
                 self.active(),
@@ -153,7 +179,12 @@ impl canvas_host::HasView for State {
                     },
                     editing: self.text_editing,
                 },
-            )
+            );
+            // The precision chrome, over everything: rulers, guides, layout
+            // grids, the pixel grid and the frame labels all ride this same
+            // scene (D-005), never Rune elements.
+            crate::chrome_scene::draw(&mut scene, self, page, &palette);
+            scene
         } else {
             canvas_host::demo_scene()
         }
