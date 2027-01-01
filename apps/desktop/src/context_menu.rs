@@ -55,7 +55,7 @@ fn layer_menu(at: rune::PointerPress, tx: &mut Tx) {
         text.parse::<rune::Shortcut>()
             .expect("a chord the table holds")
     };
-    let menu = PopupMenu::new()
+    let mut menu = PopupMenu::new()
         .item(PopupItem::new("copy", "Copy").key_equivalent(chord("mod+c")))
         .item(PopupItem::new("paste", "Paste").key_equivalent(chord("mod+v")))
         .item(PopupItem::new("duplicate", "Duplicate").key_equivalent(chord("mod+d")))
@@ -67,6 +67,17 @@ fn layer_menu(at: rune::PointerPress, tx: &mut Tx) {
         .separator()
         .item(PopupItem::new("copy-jsx", "Copy as JSX"))
         .item(PopupItem::new("copy-class", "Copy class string"))
+        .separator();
+    // Select same, one entry per criterion (0046), from the same table the
+    // handler resolves ids through. Flat rather than a submenu: the native
+    // popup has no nesting, and five short verbs read faster than a hover.
+    for (_, id, label) in client::select_same::Criterion::ALL {
+        menu = menu.item(PopupItem::new(
+            id,
+            format!("Select {}", label.to_lowercase()),
+        ));
+    }
+    let menu = menu
         .separator()
         .item(PopupItem::new("rename", "Rename").key_equivalent(chord("mod+r")))
         .item(PopupItem::new("lock", "Lock"))
@@ -87,6 +98,13 @@ fn layer_menu(at: rune::PointerPress, tx: &mut Tx) {
             Some("reset") => st.reset_overrides(),
             Some("copy-jsx") => st.copy_jsx(tx),
             Some("copy-class") => st.copy_class_string(tx),
+            Some(id) if client::select_same::Criterion::from_id(id).is_some() => {
+                // Resolved through the same table the items were built from,
+                // so a menu entry and its action cannot drift apart.
+                if let Some(criterion) = client::select_same::Criterion::from_id(id) {
+                    st.select_same(criterion);
+                }
+            }
             Some("rename") => {
                 if let Some(node) = st.doc.editor.selection().key() {
                     st.begin_rename(node);

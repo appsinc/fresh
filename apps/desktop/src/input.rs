@@ -137,6 +137,8 @@ pub(crate) fn run_edit(s: &mut State, edit: keys::Edit) {
         // this table deliberately does not have. `flush_paste` runs on the
         // next seam that does (see `svg_paste`).
         Edit::Paste => s.request_paste(),
+        Edit::CopyProps => s.copy_properties(),
+        Edit::PasteProps => s.paste_properties(),
         Edit::Duplicate => s.duplicate_selection(),
         Edit::Group => s.group_selection(),
         Edit::Ungroup => s.ungroup_selection(),

@@ -353,10 +353,21 @@ impl State {
                     h,
                 );
                 crate::document_scene::grip_at(cx, cy, rect, sel.spin.angle, reach).map(|grip| {
-                    Drag::Resize {
-                        grip,
-                        rect,
-                        angle: sel.spin.angle,
+                    // With the Scale tool armed, a corner grip scales the
+                    // selection instead of resizing one box (0046). Edge
+                    // grips keep resizing: one axis has no proportion.
+                    if self.tool == crate::tools::Tool::Scale && grip.x != 0 && grip.y != 0 {
+                        Drag::Scale {
+                            rect,
+                            grip,
+                            factor: 1.0,
+                        }
+                    } else {
+                        Drag::Resize {
+                            grip,
+                            rect,
+                            angle: sel.spin.angle,
+                        }
                     }
                 })
             });
@@ -472,6 +483,26 @@ impl State {
                 self.guides = snapped.map_or((None, None), |s| (s.guide_x, s.guide_y));
                 self.resize_selection((grip.x != 0).then_some(w), (grip.y != 0).then_some(h));
             }
+            Some(Drag::Scale { rect, grip, .. }) => {
+                let (dx, dy) = (dx / self.view.zoom, dy / self.view.zoom);
+                // The dominant travel decides the factor, so the gesture is
+                // proportional whichever way the hand wanders.
+                let fw = f32::from(grip.x).mul_add(dx, rect.2) / rect.2;
+                let fh = f32::from(grip.y).mul_add(dy, rect.3) / rect.3;
+                let factor = if (fw - 1.0).abs() >= (fh - 1.0).abs() {
+                    fw
+                } else {
+                    fh
+                };
+                // The floor the resize keeps, proportionally: no side may
+                // scale below the smallest grabbable box.
+                let floor = MIN_SIDE / rect.2.min(rect.3).max(MIN_SIDE);
+                self.drag = Some(Drag::Scale {
+                    rect,
+                    grip,
+                    factor: factor.max(floor),
+                });
+            }
             // Like a move, a rotation only turns the preview the canvas
             // draws; the class is written once, when the drag ends.
             Some(Drag::Rotate { .. }) => self.rotate_drag_to(dx, dy),
@@ -505,6 +536,9 @@ impl State {
         }
         if let Some(Drag::Guide { .. }) = self.drag {
             self.end_guide_drag();
+        }
+        if let Some(Drag::Scale { factor, .. }) = self.drag {
+            self.scale_selection(factor);
         }
         self.drag = None;
     }
@@ -602,6 +636,17 @@ pub(crate) enum Drag {
         at: f32,
         /// Whether releasing here deletes (the pointer is over the ruler).
         delete: bool,
+    },
+    /// Scaling the selection proportionally from a corner handle, with the
+    /// Scale tool armed (0046). Like `Move` and `Rotate`, it applies
+    /// nothing until the drag ends: `factor` is what the gesture has
+    /// reached, and the release is one write and one undo step.
+    Scale {
+        /// The selection's box at the press, the measure every factor is
+        /// taken against so events stay idempotent.
+        rect: (f32, f32, f32, f32),
+        grip: crate::document_scene::Grip,
+        factor: f32,
     },
     /// Turning the selection about its centre, from the band just outside a
     /// corner handle. Like `Move`, it applies nothing until the drag ends:

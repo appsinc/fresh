@@ -539,14 +539,34 @@ fn align_row(p: Palette) -> El {
             icon_cell("a-d", &ui::icon::DISTRIBUTE_V, false, p)
                 .on_press(|st: &mut crate::State| st.distribute()),
         )
-        // The overflow is D-16's; what belongs behind it is the alignments
-        // this row has no cell for, and that is the context menu's todo.
-        .child(ui::chrome::unbuilt(icon_cell(
-            "a-more",
-            &ui::icon::MORE,
-            false,
-            p,
-        )))
+        // D-16's overflow, live (0046): the batch arrangements the row has
+        // no cell for, as a native popup like every other menu. Tidy and
+        // distribute apply to a free-form (absolute) multi-selection; a
+        // selection they cannot apply to is left alone, quietly.
+        .child(icon_cell("a-more", &ui::icon::MORE, false, p).on_press(
+            |_st: &mut crate::State, tx: &mut rune::Tx| {
+                let menu = rune::PopupMenu::new()
+                    .item(rune::PopupItem::new("tidy", "Tidy up"))
+                    .item(rune::PopupItem::new(
+                        "dist-h",
+                        "Distribute horizontal spacing",
+                    ))
+                    .item(rune::PopupItem::new(
+                        "dist-v",
+                        "Distribute vertical spacing",
+                    ));
+                tx.popup_menu(
+                    menu,
+                    "a-more",
+                    |st: &mut crate::State, picked, _| match picked {
+                        Some("tidy") => st.tidy_up(),
+                        Some("dist-h") => st.distribute_spacing(true),
+                        Some("dist-v") => st.distribute_spacing(false),
+                        _ => {}
+                    },
+                );
+            },
+        ))
 }
 
 /// Opacity and corner radius.
@@ -637,6 +657,8 @@ fn appearance_group(
                 &NumField {
                     lead: Lead::Glyph(&ui::icon::OPACITY),
                     value: &opacity,
+                    mixed: crate::batch::mixed(editor, Field::Opacity)
+                        && !(entry.is_some() && focused_now(6)),
                     focused: focused_now(6),
                     ..NumField::default()
                 },
@@ -653,6 +675,8 @@ fn appearance_group(
                 &NumField {
                     lead: Lead::Glyph(&ui::icon::RADIUS),
                     value: &radius,
+                    mixed: crate::batch::mixed(editor, Field::Radius)
+                        && !(entry.is_some() && focused_now(7)),
                     focused: focused_now(7),
                     ..NumField::default()
                 },

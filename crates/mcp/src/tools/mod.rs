@@ -164,7 +164,10 @@ mod tests {
     /// is the plan rather than only the score.
     #[test]
     fn every_editor_action_has_a_tool() {
-        const ACTIONS: [(&str, &str); 25] = [
+        const ACTIONS: [(&str, &str); 26] = [
+            // Phase E (0046): the context menu's Select same, answered as
+            // ids because an agent has no selection to replace.
+            ("select nodes sharing a trait", "select_same"),
             ("read the document", "get_document"),
             ("inspect a node", "get_node"),
             ("read the theme", "get_tokens"),

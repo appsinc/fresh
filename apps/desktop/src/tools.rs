@@ -117,6 +117,11 @@ pub(crate) enum Tool {
     Select,
     /// Drag to move the view rather than the artwork.
     Hand,
+    /// Drag a selection corner to scale the selection proportionally,
+    /// lengths written as classes (0046). Reached by its letter alone:
+    /// Figma keeps scale off the toolbar too (it lives under the move
+    /// tool's menu), and D-16's dock draws nine cells, not ten.
+    Scale,
     /// Click to insert a frame into the selection.
     Frame,
     Shape,
@@ -150,6 +155,7 @@ impl Tool {
             self,
             Self::Select
                 | Self::Hand
+                | Self::Scale
                 | Self::Frame
                 | Self::Shape
                 | Self::Text
@@ -163,6 +169,20 @@ impl Tool {
         matches!(self, Self::Frame | Self::Shape | Self::Text)
     }
 
+    /// Every tool a bare letter arms: the dock's, plus Scale, which has no
+    /// dock cell. The cheat sheet and the key tests read this, so a letter
+    /// cannot be advertised without a tool behind it or vice versa.
+    pub(crate) const LETTERED: &'static [Self] = &[
+        Self::Select,
+        Self::Hand,
+        Self::Scale,
+        Self::Frame,
+        Self::Shape,
+        Self::Text,
+        Self::Image,
+        Self::Comment,
+    ];
+
     /// The glyph, and whether the tool has more than one shape behind it.
     /// **One caret, on Shape, because its menu now exists** (0045). The
     /// artboard draws one on five of these, promising a menu of related
@@ -172,6 +192,9 @@ impl Tool {
     const fn glyph(self) -> (&'static rune::Icon, bool) {
         match self {
             Self::Select => (&ui::icon::SELECT, false),
+            // Scale has no dock cell (it is not in `BAR`), so this glyph is
+            // never drawn; the arm exists because the match must be total.
+            Self::Scale => (&ui::icon::SELECT, false),
             Self::Hand => (&ui::icon::HAND, false),
             Self::Frame => (&ui::icon::FRAME, false),
             Self::Shape => (&ui::icon::SQUARE, true),
@@ -226,6 +249,7 @@ impl Tool {
         match self {
             Self::Select => Some("V"),
             Self::Hand => Some("H"),
+            Self::Scale => Some("K"),
             Self::Frame => Some("F"),
             Self::Shape => Some("R"),
             Self::Text => Some("T"),
@@ -240,6 +264,7 @@ impl Tool {
         match self {
             Self::Select => "Select tool",
             Self::Hand => "Hand tool",
+            Self::Scale => "Scale tool",
             Self::Frame => "Frame tool",
             Self::Shape => "Shape tool",
             Self::Pen => "Pen tool",

@@ -268,6 +268,15 @@ fn declared(doc: &crdt::Document) -> Vec<String> {
         .collect()
 }
 
+/// Whether the document declares a component by this name: what makes a
+/// node carrying it as a tag an instance. `select_same` asks too.
+pub(super) fn is_component(doc: &crdt::Document, name: &str) -> bool {
+    doc.children(ROOT_NODE)
+        .into_iter()
+        .filter(|node| doc.get(*node, "tag") == Some(TAG_VALUE))
+        .any(|node| doc.get(node, "prop:name") == Some(name))
+}
+
 /// The parsed definition an instance's tag names, if the document has one.
 fn definition_of(doc: &crdt::Document, name: &str) -> Option<doc::jsx::Tree> {
     doc.children(ROOT_NODE)

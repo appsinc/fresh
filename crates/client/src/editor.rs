@@ -376,6 +376,47 @@ impl Editor {
                 Ok((ops, inverse, Vec::new()))
             }
 
+            Command::SetMany { sets } => {
+                if sets.is_empty() {
+                    return Err(Refusal::Empty);
+                }
+                // All or nothing: a batch that half-applied would leave a
+                // selection the user believes they edited together in two
+                // different states, and the inverse below could not honestly
+                // describe what happened.
+                for (node, _, _) in sets {
+                    if !self.is_live(*node) {
+                        return Err(Refusal::NoSuchNode(*node));
+                    }
+                }
+                let mut ops = Vec::with_capacity(sets.len());
+                let mut inverse = Vec::with_capacity(sets.len());
+                for (node, key, value) in sets {
+                    // The same bargain as `Set`: a key that did not exist
+                    // inverts to the empty string, recorded rather than
+                    // hidden (D-035).
+                    let prior = self
+                        .document
+                        .get(*node, key)
+                        .map(alloc::borrow::ToOwned::to_owned)
+                        .unwrap_or_default();
+                    let stamp = self.stamp();
+                    ops.push(Op::SetProperty {
+                        node: *node,
+                        key: key.clone(),
+                        value: value.clone(),
+                        stamp,
+                    });
+                    inverse.push(Op::SetProperty {
+                        node: *node,
+                        key: key.clone(),
+                        value: prior,
+                        stamp,
+                    });
+                }
+                Ok((ops, inverse, Vec::new()))
+            }
+
             Command::Insert {
                 parent,
                 place,
@@ -634,3 +675,7 @@ fn rewrite(ops: &[Op], remap: &[(NodeId, NodeId)]) -> Vec<Op> {
 #[cfg(test)]
 #[path = "editor_id_tests.rs"]
 mod editor_id_tests;
+
+#[cfg(test)]
+#[path = "batch_tests.rs"]
+mod batch_tests;

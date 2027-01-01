@@ -27,6 +27,7 @@ pub(crate) fn grid_rows(
     offset: usize,
     entry: Option<&str>,
     padding_unlinked: bool,
+    mixed_padding: bool,
 ) -> Vec<El> {
     use doc::layout::GridTracks;
     let focused = |index: usize| index + offset == field;
@@ -127,6 +128,7 @@ pub(crate) fn grid_rows(
         offset,
         entry,
         padding_unlinked,
+        mixed_padding,
         p,
     ));
     out

@@ -1,0 +1,180 @@
+//! `State`'s resting values, split from `main.rs` at the 800-line cap.
+//!
+//! One impl, nothing else: the field list stays in `main.rs` beside the
+//! struct, and what each field starts as lives here.
+
+use crate::State;
+use crate::{
+    NativeSocket, Place, RailTab, api, assets, comments, document, manage, mcp, settings, signin,
+    splash, theme,
+};
+
+impl Default for State {
+    fn default() -> Self {
+        // The agent sees the document the designer opened, so both sides of the
+        // same file start from one history rather than two.
+        //
+        // **Seeded, not served.** `default` opens no socket and reads no stdin:
+        // it is what every test constructs, and a constructor that bound a port
+        // and took over stdin as a side effect would have 45 tests fighting over
+        // one port while a reader thread ate the harness's input. `serving`
+        // below is the one that starts the transports.
+        let (editor, seed) = document::seeded_with_ops();
+        let agent = mcp::LocalDoc::default();
+        agent.seed(&seed);
+        Self {
+            theme: theme::Theme::System,
+            screen: 0,
+            live: false,
+            auth: signin::SignIn::default(),
+            auth_rx: None,
+            waker: None,
+            auth_auto: true,
+            // D-01 is what somebody who downloaded the app sees first. The
+            // gallery is still a keypress away for us (D-079).
+            signin: true,
+            splash_on: false,
+            splash: splash::Splash::default(),
+            // Seeded rather than empty: an editor opening on a blank document
+            // would make the live screen prove nothing, and the seed is the
+            // artboard's own layer tree.
+            // Offline until a file is opened: the same state as a dropped
+            // network, handled by the same queue.
+            doc: client::Live::new(editor, NativeSocket::offline(), "offline"),
+            api: None,
+            assets: assets::Assets::at(None),
+            assets_scanned: u64::MAX,
+            file: None,
+            workspace: api::Workspace::default(),
+            server: api::Workspace::default(),
+            pending: Vec::new(),
+            seq: 0,
+            snapshots: 0,
+            flights: Vec::new(),
+            project: None,
+            place: Place::Editor,
+            preview: doc::resolve::Preview::default(),
+            palette_open: false,
+            palette_field: rune::TextEdit::default(),
+            field_entry: None,
+            palette_index: 0,
+            palette_last_query: String::new(),
+            insert_open: false,
+            export_open: false,
+            comments_open: false,
+            comments: Vec::new(),
+            comments_rx: None,
+            comment_writes: Vec::new(),
+            open_thread: None,
+            composing: None,
+            comment_field: rune::TextEdit::default(),
+            comment_filter: comments::Filter::Open,
+            toasts: Vec::new(),
+            last_sync: "synced",
+            share_open: false,
+            share_rx: None,
+            share_link: None,
+            share_patch_rx: None,
+            share_expiry: None,
+            landing_rx: None,
+            workspace_rx: None,
+            trouble: None,
+            saved_at: None,
+            was_syncing: false,
+            task_rx: None,
+            busy: false,
+            archive: Vec::new(),
+            found: None,
+            memberships: Vec::new(),
+            menu: None,
+            invite_card: true,
+            members: Vec::new(),
+            settings_tab: settings::Tab::default(),
+            shortcuts_open: false,
+            shortcuts_field: rune::TextEdit::default(),
+            invite_draft: rune::TextEdit::default(),
+            invite_role: "member".to_owned(),
+            invitations: Vec::new(),
+            team_permission: None,
+            billing: None,
+            feed: sync::WorkspaceFeed::idle(),
+            clock: 0.0,
+            copied: None,
+            agent_remote: false,
+            mcp_http: false,
+            now: 0,
+            shelf: manage::Shelf::Recents,
+            sort: manage::Sort::Edited,
+            sort_desc: true,
+            list: false,
+            selection: None,
+            prompt: None,
+            prompt_field: rune::TextEdit::default(),
+            focus_field: None,
+            workspace_filter: rune::TextEdit::default(),
+            searched: String::new(),
+            agent,
+            field: 0,
+            mode_dark: false,
+            edits: 0,
+            canvas: false,
+            view: canvas::View::default(),
+            picker: None,
+            drag_start: (0.0, 0.0),
+            padding_unlinked: false,
+            corners_unlinked: false,
+            colour_row: None,
+            picker_hsva: [0.0, 0.0, 1.0, 1.0],
+            picker_tab: 0,
+            eyedropper: false,
+            stroke_unlinked: false,
+            effect_open: None,
+            gradient_open: false,
+            image_open: false,
+            alt_node: None,
+            alt_field: rune::TextEdit::default(),
+            type_details: false,
+            text_editing: None,
+            text_field: rune::TextEdit::default(),
+            text_overlay_placed: false,
+            guides: (None, None),
+            rail_tab: RailTab::Design,
+            inspector_code: false,
+            component_filter: rune::TextEdit::default(),
+            export_scale: 1,
+            export_excluded: std::collections::HashSet::new(),
+            export_suffix: true,
+            export_dest: None,
+            export_status: None,
+            find_open: false,
+            find_field: rune::TextEdit::default(),
+            find_searched: String::new(),
+            find_all_pages: true,
+            token_open: None,
+            token_name: rune::TextEdit::default(),
+            token_value: rune::TextEdit::default(),
+            page: None,
+            renaming: None,
+            rename_field: rune::TextEdit::default(),
+            picker_hex: rune::TextEdit::default(),
+            recent_colours: Vec::new(),
+            clipboard: Vec::new(),
+            copied_props: None,
+            drag: None,
+            tool: crate::tools::Tool::default(),
+            shape: crate::tools::ShapeKind::default(),
+            atlas: core::cell::RefCell::new(typeset::atlas::Atlas::new()),
+            collapsed: std::collections::HashSet::new(),
+            folded: std::collections::HashSet::new(),
+            rail_open: true,
+            canvas_slot: (936.0, 834.0),
+            pointer: None,
+            // Figma's defaults: grids show (each is opt-in per frame), and
+            // the pixel grid appears the moment the zoom can resolve it.
+            grids_shown: true,
+            pixel_grid: true,
+            grid_open: None,
+            paste_wanted: false,
+        }
+    }
+}

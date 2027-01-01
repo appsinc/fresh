@@ -32,7 +32,7 @@ use crate::editor::Editor;
 
 #[path = "layout_write.rs"]
 mod layout_write;
-pub use layout_write::{Change, change, place, reshape, rewrite, without};
+pub use layout_write::{Change, change, change_all, class_for, place, reshape, rewrite, without};
 
 #[path = "text.rs"]
 mod text;

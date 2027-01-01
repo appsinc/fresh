@@ -43,6 +43,16 @@ pub enum Command {
         key: String,
         value: String,
     },
+    /// Set a property on several nodes at once: the inspector writing through
+    /// a multi-selection. One command, so the whole write is **one undo step**
+    /// that restores every node together; N separate `Set`s would take N
+    /// presses to unwind a single gesture.
+    ///
+    /// Each entry carries its own value because a class rewrite merges into
+    /// each node's *own* class list: two nodes given `gap-6` keep their
+    /// different paddings. Lowers to one `SetProperty` per entry, so the op
+    /// set stays at four (D-035) and merge semantics are unchanged.
+    SetMany { sets: Vec<(NodeId, String, String)> },
     /// Create a node under a parent, with its initial properties.
     Insert {
         parent: NodeId,
@@ -161,6 +171,16 @@ pub fn coalesces(previous: &Command, next: &Command) -> bool {
                 node: b, key: bk, ..
             },
         ) => a == b && ak == bk,
+        // A multi-select scrub is the same gesture as a single-field scrub:
+        // it coalesces while it keeps touching the same nodes and keys, in
+        // the same order. A selection change breaks the run, exactly like
+        // focusing a different field does.
+        (Command::SetMany { sets: a }, Command::SetMany { sets: b }) => {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b.iter())
+                    .all(|((an, ak, _), (bn, bk, _))| an == bn && ak == bk)
+        }
         _ => false,
     }
 }
@@ -174,6 +194,10 @@ pub fn describe(command: &Command) -> String {
             out.push_str(key);
             out
         }
+        Command::SetMany { sets } => match sets.first() {
+            Some((_, key, _)) => alloc::format!("Set {key} on {} nodes", sets.len()),
+            None => String::from("Set nothing"),
+        },
         Command::Insert { .. } => "Insert".to_string(),
         Command::Remove { nodes } if nodes.len() == 1 => "Delete".to_string(),
         Command::Remove { .. } => "Delete nodes".to_string(),

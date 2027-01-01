@@ -121,7 +121,7 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
             .mb(space::S2)
             .mt(space::S6),
     );
-    for tool in crate::tools::Tool::BAR.iter().flatten() {
+    for tool in crate::tools::Tool::LETTERED {
         if let Some(key) = tool.shortcut()
             && hit(&query, tool.label())
         {

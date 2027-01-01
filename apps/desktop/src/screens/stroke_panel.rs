@@ -125,7 +125,11 @@ fn stroke_controls(p: Palette, editor: &Editor, node: crdt::NodeId, stroke_unlin
         .unwrap_or([0.0; 4]);
     let uniform = widths.iter().all(|w| (w - widths[0]).abs() < 0.01);
     let open = stroke_unlinked || !uniform;
-    let shown = if uniform {
+    // Mixed two ways: four sides disagreeing on one node, or the selection's
+    // nodes disagreeing with each other. The word is the same because the
+    // meaning is: no single number is the truth of what is selected.
+    let across = crate::batch::mixed(editor, crate::inspector::Field::StrokeWidth);
+    let shown = if uniform && !across {
         format!("{}", widths[0].round() as i32)
     } else {
         "Mixed".to_owned()

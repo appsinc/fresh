@@ -325,6 +325,20 @@ pub fn group_of(class: &Class) -> Option<Group> {
 
 /// [`group_of`], with the theme that splits the overloaded stems.
 ///
+/// Whether an arbitrary value is a length: `[48px]`, `[1.5rem]`, `[2em]`.
+/// What separates an arbitrary size from an arbitrary colour on the stems
+/// that carry both.
+fn arbitrary_length(value: &str) -> bool {
+    let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) else {
+        return false;
+    };
+    ["px", "rem", "em"].iter().any(|unit| {
+        inner
+            .strip_suffix(unit)
+            .is_some_and(|n| n.parse::<f32>().is_ok())
+    })
+}
+
 /// **`text-` and `font-` are several properties wearing one stem**, and which
 /// property a class writes depends on what its value resolves to: `text-xl`
 /// is a size, `text-ink` a colour, `text-center` an alignment, and only the
@@ -342,7 +356,11 @@ pub fn group_of_with(class: &Class, theme: Option<&Theme>) -> Option<Group> {
             ("text", Some(theme)) => {
                 if matches!(value.as_str(), "left" | "center" | "right" | "justify") {
                     "text:align".to_string()
-                } else if theme.get(Namespace::Text, &value).is_some() {
+                } else if theme.get(Namespace::Text, &value).is_some() || arbitrary_length(&value) {
+                    // A token the theme sizes, or an arbitrary length:
+                    // `text-[48px]` is a size (the Scale tool writes it),
+                    // and grouping it with colour deleted the ink beside
+                    // it while leaving the old size standing.
                     "text:size".to_string()
                 } else {
                     "text:color".to_string()
@@ -490,6 +508,23 @@ mod tests {
 
     fn text(classes: &[Class]) -> Vec<String> {
         classes.iter().map(Class::text).collect()
+    }
+
+    /// An arbitrary text length is a size, not a colour: `text-[13px]`
+    /// must replace the token size and leave the ink standing, or the
+    /// Scale tool's write strips the colour on every drag (0046).
+    #[test]
+    fn an_arbitrary_text_length_replaces_the_size_and_keeps_the_colour() {
+        let merged = merge_with(&classes("text-accent"), &classes("text-[13px]"), &theme());
+        assert_eq!(text(&merged), ["text-accent", "text-[13px]"]);
+        // And two sizes are one group: the later write replaces.
+        let merged = merge_with(&classes("text-[13px]"), &classes("text-[20px]"), &theme());
+        assert_eq!(text(&merged), ["text-[20px]"]);
+
+        assert!(arbitrary_length("[48px]"));
+        assert!(arbitrary_length("[1.5rem]"));
+        assert!(!arbitrary_length("[#FFAA00]"));
+        assert!(!arbitrary_length("accent"));
     }
 
     /// The sentence from `0004-document-format.md`, as a test.

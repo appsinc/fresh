@@ -14,33 +14,32 @@ impl State {
     /// number this is a step; on an enumeration it is the next member. Both
     /// are "the control moved one notch", which is what both inputs mean.
     pub(crate) fn step_layout(&mut self, field: crate::inspector::Field, forward: bool) {
-        let Some(node) = self.doc.editor.selection().key() else {
+        if self.doc.editor.selection().is_empty() {
             return;
-        };
+        }
         let theme = crate::document::theme(&self.doc.editor);
         if field == crate::inspector::Field::Rotation {
             // One degree per press: the finest honest step for an angle, and
-            // the drag's 15-degree snap stays a Shift affair.
-            let current = crate::rotate::own_degrees(
-                &self.doc.editor,
-                node,
-                self.active(),
-                &client::component::library(&self.doc.editor),
-                &theme,
-            );
+            // the drag's 15-degree snap stays a Shift affair. Each node turns
+            // from its *own* angle, the stepper rule every field keeps.
+            let active = self.active();
+            let library = client::component::library(&self.doc.editor);
             let step = if forward { 1.0 } else { -1.0 };
-            self.apply_rotation(node, current + step);
+            self.set_class_on_selection(|editor, node, theme| {
+                let current = crate::rotate::own_degrees(editor, node, active, &library, theme);
+                let class = editor
+                    .document()
+                    .get(node, client::layout::CLASS)
+                    .unwrap_or_default();
+                Some(crate::rotate::rewrite(class, current + step))
+            });
             self.focus_layout(field);
             return;
         }
-        let Some(change) = field.step(&self.doc.editor, node, forward, &theme) else {
-            return;
-        };
-        let command = client::layout::change(&self.doc.editor, node, change, &theme);
-        if let Ok(applied) = self.doc.run(command) {
-            self.agent.record(&applied.ops);
-            self.edits += 1;
-        }
+        // Per node, so each one moves one notch from its own value: stepping
+        // a mixed selection keeps it mixed rather than levelling it, which
+        // is what "one notch" honestly means over several nodes.
+        self.apply_change_per_node(|editor, node| field.step(editor, node, forward, &theme));
         // Clicking a field is also how you choose it, so the keyboard carries
         // on from wherever the pointer left off.
         self.focus_layout(field);
@@ -79,9 +78,6 @@ impl State {
     /// canvas renders (0042): a mode that would silently draw as Normal is
     /// refused by never being offered. Normal is the absence of the class.
     pub(crate) fn choose_blend(&mut self, choice: &str) {
-        let Some(node) = self.doc.editor.selection().key() else {
-            return;
-        };
         let utility = match choice {
             "normal" => None,
             "multiply" => Some("mix-blend-multiply"),
@@ -89,20 +85,12 @@ impl State {
             "plus-lighter" => Some("mix-blend-plus-lighter"),
             _ => return,
         };
-        let theme = crate::document::theme(&self.doc.editor);
-        let value = match utility {
-            Some(utility) => client::layout::rewrite(&self.doc.editor, node, &[utility], &theme),
-            None => client::layout::without(&self.doc.editor, node, &["mix-blend-"], &theme),
-        };
-        let command = client::Command::Set {
-            node,
-            key: client::layout::CLASS.into(),
-            value,
-        };
-        if let Ok(applied) = self.doc.run(command) {
-            self.agent.record(&applied.ops);
-            self.edits += 1;
-        }
+        self.set_class_on_selection(|editor, node, theme| {
+            Some(match utility {
+                Some(utility) => client::layout::rewrite(editor, node, &[utility], theme),
+                None => client::layout::without(editor, node, &["mix-blend-"], theme),
+            })
+        });
     }
 
     /// One pick from D-29b's size menu: a sizing mode, or a new bound.
@@ -249,37 +237,25 @@ impl State {
     /// a scrub streams. Rotation routes to its own write path so the field
     /// and the gesture cannot serialise differently.
     pub(crate) fn set_field_to(&mut self, field: crate::inspector::Field, value: f32) {
-        let Some(node) = self.doc.editor.selection().key() else {
+        if self.doc.editor.selection().is_empty() {
             return;
-        };
+        }
         if field == crate::inspector::Field::Rotation {
-            self.apply_rotation(node, value);
-            self.edits += 1;
+            // A typed angle is a write-through: every selected node turns to
+            // exactly this, which is what replacing a mixed value means.
+            self.set_class_on_selection(|editor, node, _| {
+                let class = editor
+                    .document()
+                    .get(node, client::layout::CLASS)
+                    .unwrap_or_default();
+                Some(crate::rotate::rewrite(class, value))
+            });
             return;
         }
         let theme = crate::document::theme(&self.doc.editor);
-        let Some(change) = field.set_to(&self.doc.editor, node, value, &theme) else {
-            return;
-        };
-        let command = client::layout::change(&self.doc.editor, node, change, &theme);
-        if let Ok(applied) = self.doc.run(command) {
-            self.agent.record(&applied.ops);
-            self.edits += 1;
-        }
-    }
-
-    /// Run one layout change on the selection: what a control that is not a
-    /// stepper presses. Same pipe as `step_layout`, minus the step.
-    pub(crate) fn apply_change(&mut self, change: client::layout::Change) {
-        let Some(node) = self.doc.editor.selection().key() else {
-            return;
-        };
-        let theme = crate::document::theme(&self.doc.editor);
-        let command = client::layout::change(&self.doc.editor, node, change, &theme);
-        if let Ok(applied) = self.doc.run(command) {
-            self.agent.record(&applied.ops);
-            self.edits += 1;
-        }
+        // A typed number replaces across the selection; a node the field
+        // cannot apply to (X on a flow child) sits the write out.
+        self.apply_change_per_node(|editor, node| field.set_to(editor, node, value, &theme));
     }
 
     /// Put the inspector's keyboard focus on a field.

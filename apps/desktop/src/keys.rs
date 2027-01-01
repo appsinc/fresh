@@ -247,6 +247,25 @@ mod tests {
         assert_eq!(binding(&press(Key::Tab, Mods::default())), None);
         assert_eq!(binding(&chord('q', false)), None);
     }
+
+    /// The property clipboard rides the copy letters with Alt (0046), and
+    /// the plain chords still mean what they always did.
+    #[test]
+    fn alt_turns_copy_and_paste_into_the_property_clipboard() {
+        use super::{Edit, editing};
+        let alt_chord = |c: char| {
+            let mut mods = cmd();
+            mods.alt = true;
+            KeyEvent {
+                key: Key::Command(c),
+                mods,
+            }
+        };
+        assert_eq!(editing(&alt_chord('c')), Some(Edit::CopyProps));
+        assert_eq!(editing(&alt_chord('v')), Some(Edit::PasteProps));
+        assert_eq!(editing(&chord('c', false)), Some(Edit::Copy));
+        assert_eq!(editing(&chord('v', false)), Some(Edit::Paste));
+    }
 }
 
 /// What a chord does in the editor.
@@ -258,6 +277,11 @@ mod tests {
 pub(crate) enum Edit {
     Copy,
     Paste,
+    /// Figma's property clipboard: paint, effects and typography travel,
+    /// layout and position stay (0046). See `copy_props.rs` for the exact
+    /// family split.
+    CopyProps,
+    PasteProps,
     Duplicate,
     Group,
     Ungroup,
@@ -286,6 +310,8 @@ impl Edit {
         Self::Redo,
         Self::Copy,
         Self::Paste,
+        Self::CopyProps,
+        Self::PasteProps,
         Self::Duplicate,
         Self::Delete,
         Self::Group,
@@ -308,6 +334,8 @@ impl Edit {
         match self {
             Self::Copy => "⌘C",
             Self::Paste => "⌘V",
+            Self::CopyProps => "⌥⌘C",
+            Self::PasteProps => "⌥⌘V",
             Self::Duplicate => "⌘D",
             Self::Group => "⌘G",
             Self::Ungroup => "⇧⌘G",
@@ -343,6 +371,8 @@ impl Edit {
         Some(match self {
             Self::Copy => "mod+c",
             Self::Paste => "mod+v",
+            Self::CopyProps => "mod+alt+c",
+            Self::PasteProps => "mod+alt+v",
             Self::Duplicate => "mod+d",
             Self::Group => "mod+g",
             Self::Ungroup => "mod+shift+g",
@@ -388,7 +418,9 @@ impl Edit {
             // Figma's arrangement, and the reason it exists: these act on
             // what is selected in the *document*, which is not what Edit
             // means on this platform.
-            Self::Duplicate
+            Self::CopyProps
+            | Self::PasteProps
+            | Self::Duplicate
             | Self::Delete
             | Self::Group
             | Self::Ungroup
@@ -406,6 +438,8 @@ impl Edit {
         match self {
             Self::Copy => "Copy",
             Self::Paste => "Paste",
+            Self::CopyProps => "Copy properties",
+            Self::PasteProps => "Paste properties",
             Self::Duplicate => "Duplicate",
             Self::Group => "Group selection",
             Self::Ungroup => "Ungroup",
@@ -440,11 +474,21 @@ pub(crate) fn editing(k: &KeyEvent) -> Option<Edit> {
             Edit::Group
         });
     }
+    // Alt first: the property clipboard rides the same letters (0046), and
+    // checking the plain chord first would swallow both.
     if k.is_command('c') {
-        return Some(Edit::Copy);
+        return Some(if k.mods.alt {
+            Edit::CopyProps
+        } else {
+            Edit::Copy
+        });
     }
     if k.is_command('v') {
-        return Some(Edit::Paste);
+        return Some(if k.mods.alt {
+            Edit::PasteProps
+        } else {
+            Edit::Paste
+        });
     }
     if k.is_command('d') {
         return Some(Edit::Duplicate);
@@ -511,6 +555,8 @@ pub(crate) fn tool(k: &KeyEvent) -> Option<crate::tools::Tool> {
     Some(match c.to_ascii_lowercase().as_str() {
         "v" => crate::tools::Tool::Select,
         "h" => crate::tools::Tool::Hand,
+        // Figma's scale letter (0046).
+        "k" => crate::tools::Tool::Scale,
         "f" => crate::tools::Tool::Frame,
         // Figma's rectangle letter arms the Shape tool with whichever
         // primitive the caret menu last picked (0045).
