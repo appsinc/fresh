@@ -545,9 +545,13 @@ fn reads_and_writes_are_labelled_so_a_transport_can_gate_them() {
     // Named by what they do rather than listed, so a tool added to either
     // half has to be classified rather than inheriting a default.
     for tool in mcp::tools::all() {
+        // `select_same` is the one read outside the prefixes: it carries the
+        // context menu entry's own name (0046) because the two are one
+        // definition, and it answers ids without staging an op.
         let reads = tool.name.starts_with("get_")
             || tool.name.starts_with("list_")
-            || tool.name.starts_with("search_");
+            || tool.name.starts_with("search_")
+            || tool.name == "select_same";
         assert_eq!(
             tool.mutates, !reads,
             "{} is labelled wrongly — a `get_`/`list_`/`search_` tool reads and \

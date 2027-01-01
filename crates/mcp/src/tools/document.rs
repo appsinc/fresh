@@ -367,6 +367,7 @@ pub fn all() -> Vec<Tool> {
             }),
         },
     ];
+    out.extend(super::reads::tools());
     out.extend(super::theme::tools());
     out
 }
@@ -381,6 +382,7 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         "get_node" => super::reads::get_node(host, args),
         "get_tokens" => super::theme::get_tokens(host),
         "search_nodes" => super::reads::search_nodes(host, args),
+        "select_same" => super::reads::select_same(host, args),
         "get_jsx" => super::reads::get_jsx(host, args),
         "list_pages" => super::pages::list_pages(host),
         "create_page" => super::pages::create_page(host, args),

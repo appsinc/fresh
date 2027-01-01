@@ -1,59 +1,20 @@
 //! Select same: every node on a page that shares one trait with an exemplar.
 //!
-//! The context menu's five entries and the `select_same` MCP tool are the
-//! same scan (D-020): the menu replaces the client's selection with the
-//! answer, the tool returns the ids and lets the agent decide. One
-//! definition of "same", both surfaces.
-//!
-//! What "same" means, per criterion:
-//!
-//! - **Fill**: the node's resolved `bg-*` classes agree as a set, token or
-//!   arbitrary value alike. A node with no fill matches the other unfilled
-//!   nodes, which is what Figma's own menu does.
-//! - **Stroke**: the `border*` classes agree as a set: colour, width, style
-//!   and sides together, because a stroke is all of those at once.
-//! - **Font**: text nodes whose resolved face agrees: family and weight,
-//!   not size, matching the "same font" a type audit means.
-//! - **Component**: instances of the same component, by tag, which for an
-//!   instance *is* the component's name.
-//! - **Name**: `prop:name` equality, exact.
+//! The comparison itself is [`doc::select_same`], the one definition the
+//! context menu and the `select_same` MCP tool share (D-020). This module is
+//! the client's half: it resolves each node's utilities the way the editor
+//! resolves everything (through the component library), walks the page, and
+//! answers with ids.
 
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crdt::NodeId;
 use doc::theme::Theme;
 
+pub use doc::select_same::Criterion;
+
 use crate::editor::Editor;
-
-/// One trait the scan can match on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Criterion {
-    Fill,
-    Stroke,
-    Font,
-    Component,
-    Name,
-}
-
-impl Criterion {
-    /// Every criterion, with the id and label the menus and the tool share.
-    pub const ALL: [(Self, &'static str, &'static str); 5] = [
-        (Self::Fill, "fill", "Same fill"),
-        (Self::Stroke, "stroke", "Same stroke"),
-        (Self::Font, "font", "Same font"),
-        (Self::Component, "component", "Same component"),
-        (Self::Name, "name", "Same name"),
-    ];
-
-    #[must_use]
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL
-            .iter()
-            .find(|(_, name, _)| *name == id)
-            .map(|(criterion, _, _)| *criterion)
-    }
-}
 
 /// Every node under `page` matching `exemplar` on `criterion`, document
 /// order, the exemplar included. Empty when the exemplar cannot answer the
@@ -86,8 +47,8 @@ pub fn matching(
     out
 }
 
-/// The comparable fact a node offers for one criterion, or `None` when the
-/// criterion does not apply to it.
+/// The node's facts, resolved the editor's way, handed to the shared
+/// definition.
 fn signature(
     editor: &Editor,
     node: NodeId,
@@ -95,47 +56,21 @@ fn signature(
     library: &doc::jsx::Library,
     theme: &Theme,
 ) -> Option<String> {
-    match criterion {
-        Criterion::Fill => Some(family_signature(editor, node, library, theme, |utility| {
-            utility.starts_with("bg-")
-        })),
-        Criterion::Stroke => Some(family_signature(editor, node, library, theme, |utility| {
-            utility == "border" || utility.starts_with("border-")
-        })),
-        Criterion::Font => {
-            let run = crate::layout::text_of(editor, node, doc::Active::light(), library, theme)?;
-            Some(alloc::format!("{:?}", run.face))
-        }
-        Criterion::Component => {
-            let tag = editor.document().get(node, crate::tree::TAG)?;
-            crate::component::component_of(editor, node, library)?;
-            Some(tag.to_string())
-        }
-        Criterion::Name => editor
-            .document()
-            .get(node, crate::tree::NAME)
-            .map(ToString::to_string),
-    }
-}
-
-/// The node's accepted utilities in one family, sorted and joined: equal
-/// sets compare equal whatever order the class string keeps them in.
-fn family_signature(
-    editor: &Editor,
-    node: NodeId,
-    library: &doc::jsx::Library,
-    theme: &Theme,
-    keep: impl Fn(&str) -> bool,
-) -> String {
     let classes = crate::layout::classes_with(editor, node, doc::Active::light(), library, theme);
-    let mut family: Vec<String> = classes
+    let utilities: Vec<String> = classes
         .accepted()
         .iter()
         .map(|class| class.utility.clone())
-        .filter(|utility| keep(utility))
         .collect();
-    family.sort_unstable();
-    family.join(" ")
+    let tag = editor.document().get(node, crate::tree::TAG);
+    let facts = doc::select_same::Facts {
+        tag,
+        name: editor.document().get(node, crate::tree::NAME),
+        utilities: &utilities,
+        is_instance: crate::component::component_of(editor, node, library).is_some(),
+        is_text: tag == Some(doc::jsx::TEXT_TAG),
+    };
+    doc::select_same::signature(criterion, &facts)
 }
 
 #[cfg(test)]
@@ -261,13 +196,5 @@ mod tests {
             matching(&editor, n[0], n[1], Criterion::Component, &theme()).is_empty(),
             "a div is not an instance of anything",
         );
-    }
-
-    #[test]
-    fn every_criterion_id_resolves() {
-        for (criterion, id, _) in Criterion::ALL {
-            assert_eq!(Criterion::from_id(id), Some(criterion));
-        }
-        assert_eq!(Criterion::from_id("nonsense"), None);
     }
 }

@@ -34,6 +34,7 @@ pub mod jsx;
 pub mod layout;
 pub mod resolve;
 pub mod scope;
+pub mod select_same;
 pub mod stems;
 pub mod theme;
 
