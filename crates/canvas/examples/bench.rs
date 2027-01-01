@@ -14,8 +14,13 @@ fn main() {
         .and_then(|a| a.parse().ok())
         .unwrap_or(10_000);
 
-    let measurements = canvas::bench::all(iterations, nodes);
+    let mut measurements = canvas::bench::all(iterations, nodes);
     print!("{}", canvas::bench::report(&measurements, nodes));
+
+    // The structured file (0046's scale proof), beside the uniform grid.
+    let file = canvas::bench::file_benches(iterations, nodes);
+    print!("\n{}", canvas::bench::report(&file, nodes));
+    measurements.extend(file);
 
     let over: Vec<_> = measurements.iter().filter(|m| !m.within_budget()).collect();
     if over.is_empty() {
