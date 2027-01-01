@@ -92,3 +92,8 @@ test = false
 name = "assets_live"
 path = "tests/assets_live.rs"
 test = false
+
+[[test]]
+name = "import_live"
+path = "tests/import_live.rs"
+test = false
