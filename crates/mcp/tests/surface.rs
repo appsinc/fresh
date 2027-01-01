@@ -467,11 +467,18 @@ fn reads_and_writes_are_labelled_so_a_transport_can_gate_them() {
         // `import_report` reads the stored report back (0047): it is named
         // for the thing it returns, the way `select_same` is named for the
         // menu entry it mirrors, and it stages nothing.
+        // `interaction_report` reads a frame's wiring (0048) without staging
+        // an op, matching `import_report`.
+        // `export_tokens` and `check_a11y` are Phase H read-only document
+        // checks (0049) and stage nothing.
         let reads = tool.name.starts_with("get_")
             || tool.name.starts_with("list_")
             || tool.name.starts_with("search_")
             || tool.name == "select_same"
-            || tool.name == "import_report";
+            || tool.name == "import_report"
+            || tool.name == "interaction_report"
+            || tool.name == "export_tokens"
+            || tool.name == "check_a11y";
         assert_eq!(
             tool.mutates, !reads,
             "{} is labelled wrongly — a `get_`/`list_`/`search_` tool reads and \

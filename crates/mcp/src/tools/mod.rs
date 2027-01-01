@@ -19,7 +19,9 @@ mod comments;
 pub(crate) mod components;
 pub mod document;
 mod import;
+mod invite_ready;
 mod pages;
+mod proto;
 mod reads;
 mod structure;
 pub(crate) mod svg;
@@ -37,7 +39,9 @@ use crate::tool::{Scope, Tool};
 pub fn all() -> Vec<Tool> {
     let mut tools = document::all();
     tools.extend(autolayout::tools());
+    tools.extend(proto::tools());
     tools.extend(import::tools());
+    tools.extend(invite_ready::tools());
     tools.extend(workspace::all());
     tools.extend(comments::all());
     tools.extend(assets::tools());
@@ -168,7 +172,7 @@ mod tests {
     /// is the plan rather than only the score.
     #[test]
     fn every_editor_action_has_a_tool() {
-        const ACTIONS: [(&str, &str); 30] = [
+        const ACTIONS: [(&str, &str); 35] = [
             // Phase E (0046): the context menu's Select same, answered as
             // ids because an agent has no selection to replace.
             ("select nodes sharing a trait", "select_same"),
@@ -210,6 +214,13 @@ mod tests {
             ("import a Paper export", "import_paper"),
             ("import a Figma file", "import_figma"),
             ("read the last import report", "import_report"),
+            // Phase G (0048): prototyping interactions and flow inspection.
+            ("wire a prototype interaction", "set_interaction"),
+            ("list prototype flows", "list_flows"),
+            ("inspect a frame's interactions", "interaction_report"),
+            // Phase H (0049): invite-ready token export and a11y checks.
+            ("export design tokens", "export_tokens"),
+            ("check accessibility", "check_a11y"),
         ];
         // Not yet, and each is a line in `0013-editor-production.md`:
         //   export a node        -> export_node       (2)

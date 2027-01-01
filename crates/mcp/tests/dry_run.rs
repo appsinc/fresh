@@ -125,6 +125,10 @@ fn every_mutating_tool_supports_a_dry_run() {
             json!({ "node": 1, "asset": "0123456789abcdef0123456789abcdef.png" }),
         ),
         ("import_paper", json!({ "source": IMPORTABLE })),
+        (
+            "set_interaction",
+            json!({ "node": 2, "trigger": "click", "action": "navigate:1", "transition": "dissolve", "fixed": true }),
+        ),
     ];
 
     for (name, args) in cases {
