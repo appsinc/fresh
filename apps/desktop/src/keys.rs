@@ -304,6 +304,8 @@ pub(crate) enum Edit {
     ToggleLayoutGrids,
     /// Show or hide the pixel grid at high zoom (`⌘'`, Figma's chord).
     TogglePixelGrid,
+    /// Show or hide the selected layer (`⌘⇧H`, Figma's chord).
+    ToggleVisibility,
 }
 
 impl Edit {
@@ -323,6 +325,7 @@ impl Edit {
         Self::Rename,
         Self::MakeComponent,
         Self::Detach,
+        Self::ToggleVisibility,
         Self::Find,
         Self::ZoomIn,
         Self::ZoomOut,
@@ -347,6 +350,7 @@ impl Edit {
             Self::Rename => "⌘R",
             Self::MakeComponent => "⌥⌘K",
             Self::Detach => "⌥⌘B",
+            Self::ToggleVisibility => "⇧⌘H",
             Self::Find => "⌘F",
             Self::Delete => "⌫",
             Self::Undo => "⌘Z",
@@ -384,6 +388,7 @@ impl Edit {
             Self::Rename => "mod+r",
             Self::MakeComponent => "mod+alt+k",
             Self::Detach => "mod+alt+b",
+            Self::ToggleVisibility => "mod+shift+h",
             Self::Find => "mod+f",
             Self::Undo => "mod+z",
             Self::Redo => "mod+shift+z",
@@ -440,7 +445,8 @@ impl Edit {
             | Self::AutoLayout
             | Self::Rename
             | Self::MakeComponent
-            | Self::Detach => "Object",
+            | Self::Detach
+            | Self::ToggleVisibility => "Object",
             // Where macOS keeps Find; our item joins the system's Edit menu.
             Self::Find => "Edit",
             Self::Undo | Self::Redo | Self::Copy | Self::Paste => return None,
@@ -461,6 +467,7 @@ impl Edit {
             Self::Rename => "Rename layer",
             Self::MakeComponent => "Make component",
             Self::Detach => "Detach instance",
+            Self::ToggleVisibility => "Show or hide layer",
             Self::Find => "Find in file",
             Self::Delete => "Delete",
             Self::Undo => "Undo",
@@ -518,6 +525,9 @@ pub(crate) fn editing(k: &KeyEvent) -> Option<Edit> {
     }
     if k.is_command('b') && k.mods.alt {
         return Some(Edit::Detach);
+    }
+    if k.is_command('h') && k.mods.shift {
+        return Some(Edit::ToggleVisibility);
     }
     if k.is_command('f') {
         return Some(Edit::Find);

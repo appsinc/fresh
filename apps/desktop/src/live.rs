@@ -320,6 +320,15 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
                 Vec::new()
             },
             inspector_code: s.inspector_code,
+            proto_panel: if s.inspector_proto {
+                s.doc
+                    .editor
+                    .selection()
+                    .key()
+                    .map(|node| crate::screens::proto_panel::view_live(s, node, p))
+            } else {
+                None
+            },
             field_entry: s.field_entry.clone(),
             padding_unlinked: s.padding_unlinked,
             corners_unlinked: s.corners_unlinked,
@@ -355,6 +364,38 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
         .children(crate::presence::cursors(s, p))
         .children(crate::presence::follow_border(s))
         .children(crate::presence::follow_pill(s, p))
+        .children(
+            s.proto_session
+                .as_ref()
+                .map(|session| {
+                    crate::presentation::overlay_live(s, session, p).pin(
+                        Some(0.0),
+                        Some(0.0),
+                        Some(0.0),
+                        Some(0.0),
+                    )
+                })
+                .into_iter()
+                .collect::<Vec<_>>(),
+        )
+        .children(
+            s.onboarding_agent
+                .then(|| {
+                    crate::onboarding::connect_agent(
+                        crate::onboarding::ConnectAgentProps {
+                            mode: crate::onboarding::AgentMode::Local,
+                            harness: crate::onboarding::AgentHarness::ClaudeCode,
+                            copied: false,
+                            status_text: "Waiting for your agent to connect...",
+                            remote_url: None,
+                        },
+                        p,
+                    )
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                })
+                .into_iter()
+                .collect::<Vec<_>>(),
+        )
         // **Over the editor, the way it goes over the dashboard.** `⌘/` is
         // meant to answer "what was that key" at any moment; a reference that
         // only one of the product's two surfaces can show is one half of the

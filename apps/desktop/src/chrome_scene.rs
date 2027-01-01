@@ -102,6 +102,9 @@ pub(crate) fn draw(scene: &mut Scene, s: &crate::State, page: NodeId, p: &ui::to
     if let Some(pending) = &s.convert {
         ghosts(scene, &pending.ghosts, zoom);
     }
+    if s.inspector_proto {
+        proto_noodles(scene, editor, &rects, zoom);
+    }
     frame_labels(
         scene,
         editor,
@@ -116,6 +119,94 @@ pub(crate) fn draw(scene: &mut Scene, s: &crate::State, page: NodeId, p: &ui::to
         pixel_grid(scene, view, zoom, (sw, sh));
     }
     rulers(scene, s, &mut s.atlas.borrow_mut(), zoom, (sw, sh), &ink);
+}
+
+/// Prototype connection noodles drawn while the Prototype inspector tab is open.
+fn proto_noodles(scene: &mut Scene, editor: &Editor, rects: &[client::layout::Rect], zoom: f32) {
+    let rect_of = |id: NodeId| {
+        rects
+            .iter()
+            .find(|r| r.node == id)
+            .map(|r| [r.x + INSET, r.y + INSET, r.w, r.h])
+    };
+    let graph = client::proto::Graph::from_document(editor.document());
+    let selected = editor.selection().key();
+    let edges: Vec<crate::proto_noodles::Edge> = graph
+        .edges()
+        .iter()
+        .filter_map(|edge| {
+            let source_rect = rect_of(edge.source)?;
+            crate::proto_noodles::edge_from_interaction(
+                edge.source,
+                source_rect,
+                &edge.interaction,
+                rect_of,
+                selected == Some(edge.source),
+            )
+        })
+        .collect();
+    if edges.is_empty() {
+        return;
+    }
+    for noodle in crate::proto_noodles::compute(&edges) {
+        let thickness = (if noodle.selected { 2.0 } else { 1.5 }) / zoom;
+        let pts = crate::proto_noodles::sample(&noodle, 20);
+        for (idx, pair) in pts.windows(2).enumerate() {
+            if noodle.dashed && idx % 2 == 1 {
+                continue;
+            }
+            push_segment(scene, pair[0], pair[1], thickness, noodle.stroke);
+        }
+        let dot = 6.0 / zoom;
+        scene.push(Node {
+            rect: [
+                noodle.start[0] - dot * 0.5,
+                noodle.start[1] - dot * 0.5,
+                dot,
+                dot,
+            ],
+            radii: [dot * 0.5; 4],
+            fill: noodle.stroke,
+            ..Node::default()
+        });
+        push_segment(
+            scene,
+            noodle.arrowhead.left,
+            noodle.arrowhead.tip,
+            thickness,
+            noodle.stroke,
+        );
+        push_segment(
+            scene,
+            noodle.arrowhead.right,
+            noodle.arrowhead.tip,
+            thickness,
+            noodle.stroke,
+        );
+    }
+}
+
+/// Draw one rotated hairline quad from `a` to `b`.
+fn push_segment(scene: &mut Scene, a: [f32; 2], b: [f32; 2], thickness: f32, fill: [f32; 4]) {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let len = (dx * dx + dy * dy).sqrt();
+    if len <= 0.01 {
+        return;
+    }
+    let mid_x = (a[0] + b[0]) * 0.5;
+    let mid_y = (a[1] + b[1]) * 0.5;
+    scene.push(Node {
+        rect: [
+            mid_x - len * 0.5,
+            mid_y - thickness * 0.5,
+            len + thickness * 0.35,
+            thickness,
+        ],
+        angle: dy.atan2(dx),
+        fill,
+        ..Node::default()
+    });
 }
 
 /// The Add auto layout preview (0047): each planned box as a ghost outline,

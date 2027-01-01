@@ -185,6 +185,11 @@ pub(crate) fn run_edit(s: &mut State, edit: keys::Edit) {
         // chord causes is what rebuilds the canvas.
         Edit::ToggleLayoutGrids => s.grids_shown = !s.grids_shown,
         Edit::TogglePixelGrid => s.pixel_grid = !s.pixel_grid,
+        Edit::ToggleVisibility => {
+            if let Some(node) = s.doc.editor.selection().key() {
+                s.toggle_hidden(node);
+            }
+        }
     }
 }
 
@@ -243,18 +248,21 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
     // tested seam is the key alone — which means a modifier combination has to
     // be read here. The rail advertises `⌘F`; this is what makes that true
     // rather than a label.
+    // `⌘/` opens the keyboard shortcuts dialog everywhere, including offline
+    // (`s.api.is_none()`), as long as the sign-in gate and text modes are closed.
+    if !s.signin
+        && k.is_command('/')
+        && s.prompt.is_none()
+        && s.picker.is_none()
+        && s.renaming.is_none()
+    {
+        s.shortcuts_open = !s.shortcuts_open;
+        return Some(true);
+    }
+
     if s.api.is_some() && !s.signin {
         if k.is_command('o') && k.mods.shift {
             home::toggle(s);
-            return Some(true);
-        }
-        // **`⌘/` from anywhere**, which is what the dialog's own doc comment
-        // promises and what a key for "I do not know the keys" has to mean.
-        // Outside the dashboard's table below, because that table is only
-        // consulted on the dashboard and this is the one binding that cannot
-        // be: in the editor it did nothing at all.
-        if k.is_command('/') && s.prompt.is_none() && s.picker.is_none() && s.renaming.is_none() {
-            s.shortcuts_open = !s.shortcuts_open;
             return Some(true);
         }
         // **The dashboard's table, before anything that only sees a `Key`.**
@@ -279,6 +287,28 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
     // picker below does: a name being typed is the most specific thing on
     // screen, and a key it does not claim would reach a tool letter and
     // change the tool under the person's hands.
+    // Presentation mode owns Escape, R (restart), and Left (back) while open.
+    if s.proto_session.is_some() {
+        match &k.key {
+            Key::Escape => {
+                s.escape_presentation();
+                return Some(true);
+            }
+            Key::Left => {
+                s.back_presentation();
+                return Some(true);
+            }
+            Key::Text(t)
+                if t.eq_ignore_ascii_case("r") && !k.mods.cmd && !k.mods.ctrl && !k.mods.alt =>
+            {
+                s.restart_presentation();
+                return Some(true);
+            }
+            _ => {}
+        }
+        return Some(false);
+    }
+
     // Escape closes the shortcuts sheet wherever it was opened from. The
     // dashboard's own handler does this too, and only reaches it there.
     if s.shortcuts_open && matches!(k.key, Key::Escape) {

@@ -9,7 +9,7 @@
 use doc::theme::Namespace;
 use rune::{El, col, el, row, text};
 use ui::c;
-use ui::control::{body_style, icon_cell, micro_mono_style, mono_label_style};
+use ui::control::{body_style, icon_cell, label_style, micro_mono_style, mono_label_style};
 use ui::tokens::{Palette, radius, space};
 
 use crate::theme_panel::SECTIONS;
@@ -52,7 +52,75 @@ pub(crate) fn body(s: &crate::State, p: Palette) -> Vec<El> {
         }
         out.push(list);
     }
+    out.push(export_row(p));
     out
+}
+
+/// Compact token export row: copies CSS variables, Tailwind v4 `@theme`, or JS config.
+fn export_row(p: Palette) -> El {
+    let chip_btn = |key: &'static str, label: &'static str, format: u8| {
+        row()
+            .key(key)
+            .role("button")
+            .label(format!("Export {label}"))
+            .focusable(true)
+            .grow(1.0)
+            .h(24.0)
+            .center()
+            .radius(radius::CONTROL)
+            .fill(c(p.well))
+            .border(1.0, c(p.line))
+            .child(
+                text(label.to_owned())
+                    .font(label_style())
+                    .color(c(p.text_dim)),
+            )
+            .on_press(move |st: &mut crate::State, tx: &mut rune::Tx| {
+                let theme = crate::document::theme(&st.doc.editor);
+                let (name, output) = match format {
+                    0 => (
+                        "CSS variables",
+                        client::tokens_export::to_css_variables(&theme),
+                    ),
+                    1 => (
+                        "Tailwind v4 @theme",
+                        client::tokens_export::to_tailwind_v4(&theme),
+                    ),
+                    _ => (
+                        "Tailwind config",
+                        client::tokens_export::to_tailwind_config(&theme),
+                    ),
+                };
+                tx.copy(output);
+                st.toast(
+                    crate::toast::Tone::Accept,
+                    "Copied tokens",
+                    format!("{name} copied to clipboard."),
+                );
+            })
+    };
+
+    col()
+        .key("tok-export")
+        .w_full()
+        .gap(space::S2)
+        .px(space::S3)
+        .pt(space::S4)
+        .child(el().key("tok-export-rule").w_full().h(1.0).fill(c(p.line)))
+        .child(
+            text("EXPORT")
+                .font(ui::control::caps_style())
+                .color(c(p.text_faint)),
+        )
+        .child(
+            row()
+                .key("tok-export-btns")
+                .w_full()
+                .gap(space::S2)
+                .child(chip_btn("tok-exp-css", "CSS", 0))
+                .child(chip_btn("tok-exp-tw4", "TW v4", 1))
+                .child(chip_btn("tok-exp-cfg", "Config", 2)),
+        )
 }
 
 /// `Mode   [ Light | Dark ]`, the artboard's first row.

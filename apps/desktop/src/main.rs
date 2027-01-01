@@ -51,8 +51,11 @@ mod live_scenes;
 mod manage;
 mod mcp;
 mod mcp_workspace;
+#[cfg(test)]
+mod measure;
 mod menu_bar;
 mod menus;
+mod onboarding;
 mod optimistic;
 mod pages;
 mod palette;
@@ -60,6 +63,10 @@ mod picker;
 mod picker_custom;
 mod position;
 mod presence;
+mod presentation;
+mod proto_noodles;
+mod proto_scenes;
+mod proto_state;
 mod rail;
 mod rotate;
 mod scale;
@@ -474,6 +481,15 @@ struct State {
     rail_tab: RailTab,
     /// D-37: the inspector's Code tab is showing instead of Inspect.
     inspector_code: bool,
+    /// D-38: the inspector's Prototype tab is showing instead of Inspect.
+    /// Mutually exclusive with `inspector_code`.
+    inspector_proto: bool,
+    /// D-39: active presentation mode session over the document graph.
+    proto_session: Option<client::proto::Session>,
+    /// D-39: active device preset index inside presentation mode.
+    proto_device: usize,
+    /// D-04: whether the Connect your agent onboarding modal is overlaid.
+    onboarding_agent: bool,
     /// What the components library's search field holds.
     component_filter: rune::TextEdit,
     /// The export scale the inspector's Export section has chosen (D-34).
@@ -672,3 +688,6 @@ mod scale_tests;
 #[cfg(test)]
 #[path = "import_tests.rs"]
 mod import_tests;
+
+#[cfg(test)]
+mod recovery_tests;

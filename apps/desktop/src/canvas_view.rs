@@ -117,7 +117,9 @@ impl canvas_host::HasView for State {
                 .rotate_left(2)
                 .wrapping_add(u64::from(self.grids_shown))
                 .rotate_left(2)
-                .wrapping_add(u64::from(self.pixel_grid));
+                .wrapping_add(u64::from(self.pixel_grid))
+                .rotate_left(2)
+                .wrapping_add(u64::from(self.inspector_proto));
             // A guide drag draws its preview from the drag itself.
             if let Some(crate::edit::Drag::Guide {
                 at, delete, index, ..

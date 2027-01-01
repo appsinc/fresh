@@ -113,6 +113,18 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
             editing = editing.child(pair(edit.label(), edit.label(), edit.chord(), p));
         }
     }
+    // Chords resolved outside `Edit::ALL` in `input::chords` so they match
+    // actual bindings without widening the menu-bar enum.
+    for (label, chord) in [
+        ("Command palette", "⌘K"),
+        ("Export frames", "⇧⌘E"),
+        ("Quick insert", "⇧I"),
+        ("Dashboard / Editor", "⇧⌘O"),
+    ] {
+        if hit(&query, label) {
+            editing = editing.child(pair(label, label, chord, p));
+        }
+    }
     // The tools, which are bare letters rather than chords.
     let mut tools = col().key("sc-tools").w_full().gap(space::S1).child(
         text("TOOLS".to_owned())
