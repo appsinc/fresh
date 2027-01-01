@@ -10,9 +10,22 @@
 //! wasm like `doc` does, so it owns no I/O. The Figma API client is a trait
 //! the embedder implements; fixtures implement it from recorded JSON.
 
-#![no_std]
 extern crate alloc;
 
+pub mod paper;
 pub mod report;
+pub mod serial;
 
 pub use report::{Disposition, Entry, Report};
+
+/// The document property the last import's report is stored under, on the
+/// root node.
+///
+/// **On the document, not beside it.** Both MCP hosts rebuild their state
+/// from the op log on every request, so a report held in memory would be
+/// gone before `import_report` could read it; a report in a side table would
+/// exist on one host and not the other. A root property rides the same ops
+/// as everything else, survives a restart (D-079's test of done), and never
+/// reaches the serialised JSX: `mcp::file_source` prints the first page's
+/// subtree, and root properties are not part of any page.
+pub const REPORT_KEY: &str = "import:report";

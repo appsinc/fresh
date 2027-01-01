@@ -43,6 +43,7 @@ pub mod editor;
 pub mod gradient;
 pub mod history;
 pub mod image;
+pub mod importing;
 pub mod layout;
 pub mod live;
 pub mod page;

@@ -17,6 +17,7 @@ pub(crate) mod colour;
 mod comments;
 pub(crate) mod components;
 pub mod document;
+mod import;
 mod pages;
 mod reads;
 mod structure;
@@ -34,6 +35,7 @@ use crate::tool::{Scope, Tool};
 #[must_use]
 pub fn all() -> Vec<Tool> {
     let mut tools = document::all();
+    tools.extend(import::tools());
     tools.extend(workspace::all());
     tools.extend(comments::all());
     tools.extend(assets::tools());
