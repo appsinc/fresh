@@ -200,9 +200,70 @@ fn every_layout_field_changes_the_document_when_pressed() {
             );
             continue;
         }
+        // The grid trio answers only a grid container (D-054): stepping a
+        // track count on a flex frame would be a mode change nobody asked
+        // for. The companion block below proves they bite on a grid.
+        if matches!(
+            field,
+            crate::inspector::Field::GridCols
+                | crate::inspector::Field::GridRows
+                | crate::inspector::Field::FitMin
+        ) {
+            assert_eq!(
+                before, after,
+                "{field:?} must refuse a flex frame; it writes on grid containers",
+            );
+            continue;
+        }
         assert_ne!(
             before, after,
             "pressing {field:?} left the class string untouched",
+        );
+    }
+
+    // The grid trio, on the container it answers: a counted grid for the
+    // steppers, the auto-fit template for its minimum.
+    for (class, field) in [
+        ("grid grid-cols-2 w-[400px]", Field::GridCols),
+        ("grid grid-cols-2 w-[400px]", Field::GridRows),
+        (
+            "grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] w-[400px]",
+            Field::FitMin,
+        ),
+    ] {
+        let mut s = State::default();
+        crate::scenes::scene_live(&mut s);
+        let page = crate::document::page(&s.doc.editor).expect("a page");
+        let applied = s
+            .doc
+            .run(client::Command::Insert {
+                parent: page,
+                place: client::Place::Last,
+                props: vec![
+                    (client::tree::TAG.to_string(), "div".to_owned()),
+                    (client::layout::CLASS.to_string(), class.to_owned()),
+                ],
+            })
+            .expect("the grid frame lands");
+        let grid = applied
+            .ops
+            .iter()
+            .find_map(|op| match op {
+                crdt::Op::InsertNode { node, .. } => Some(*node),
+                _ => None,
+            })
+            .expect("a node id");
+        s.doc.editor.selection_mut().select(grid);
+        s.step_layout(field, true);
+        let after = s
+            .doc
+            .editor
+            .document()
+            .get(grid, client::layout::CLASS)
+            .unwrap_or_default();
+        assert_ne!(
+            class, after,
+            "pressing {field:?} left the grid's class string untouched",
         );
     }
 

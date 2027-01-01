@@ -154,6 +154,49 @@ impl State {
         self.apply_change(client::layout::Change::AlignSelf(align));
     }
 
+    /// One pick from the grid child's Place menu (D-054): a two-axis
+    /// override, or Auto, which is the absence of any place-self class.
+    pub(crate) fn choose_place_self(&mut self, choice: &str) {
+        use doc::layout::Place;
+        let place = match choice {
+            "auto" => None,
+            "start" => Some(Place::Start),
+            "center" => Some(Place::Center),
+            "end" => Some(Place::End),
+            "stretch" => Some(Place::Stretch),
+            _ => return,
+        };
+        self.apply_change(client::layout::Change::PlaceSelf(place));
+    }
+
+    /// The Fit columns toggle (D-054): on writes the one auto-fit template
+    /// at a 240px minimum, the width a card settles at in most inventories;
+    /// off returns to counted columns. The count the template replaced is
+    /// not stored anywhere, so off means two columns, the same seed the
+    /// Grid mode press uses.
+    pub(crate) fn toggle_fit_columns(&mut self) {
+        use client::layout::Change;
+        use doc::layout::GridTracks;
+        let Some(node) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let library = client::component::library(&self.doc.editor);
+        let layout = client::layout::layout_of_with(
+            &self.doc.editor,
+            node,
+            client::layout::parent_axis(&self.doc.editor, node, &theme),
+            doc::Active::light(),
+            &library,
+            &theme,
+        );
+        let change = match layout.grid_cols {
+            Some(GridTracks::AutoFit(_)) => Change::GridCols(2),
+            _ => Change::FitColumns(240.0),
+        };
+        self.apply_change(change);
+    }
+
     /// D-29b's stroke sides toggle, the corners bargain again: opening is
     /// free, closing while the sides disagree levels them to the top value
     /// through one uniform write.

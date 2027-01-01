@@ -21,23 +21,32 @@ use client::Editor;
 /// Whether the node sits inside an auto-layout parent: what decides if the
 /// child-level row (Self, Order) has anything to say.
 fn parent_is_flex(editor: &Editor, node: crdt::NodeId) -> bool {
+    parent_layout(editor, node).is_some_and(|l| l.flex && !l.grid)
+}
+
+/// Whether the node sits inside a grid parent: what decides if the span
+/// steppers and the Place well have anything to say (D-054).
+pub(crate) fn parent_is_grid(editor: &Editor, node: crdt::NodeId) -> bool {
+    parent_layout(editor, node).is_some_and(|l| l.grid)
+}
+
+/// The containing frame's layout, `None` at the root, shared by the two
+/// parent checks so they cannot read different facts.
+fn parent_layout(editor: &Editor, node: crdt::NodeId) -> Option<doc::layout::Layout> {
     let theme = crate::document::theme(editor);
     let library = client::component::library(editor);
-    let Some((parent, _)) = editor.document().placement(node) else {
-        return false;
-    };
+    let (parent, _) = editor.document().placement(node)?;
     if parent == client::ROOT {
-        return false;
+        return None;
     }
-    client::layout::layout_of_with(
+    Some(client::layout::layout_of_with(
         editor,
         parent,
         client::layout::parent_axis(editor, parent, &theme),
         doc::Active::light(),
         &library,
         &theme,
-    )
-    .flex
+    ))
 }
 
 /// D-29b's child row: the Self override and the Order among siblings.
@@ -168,6 +177,67 @@ pub(crate) fn auto_layout_group(
             .find(|(l, _)| *l == label)
             .map_or_else(String::new, |(_, v)| v.clone())
     };
+    // Grid mode (D-054): its own body, sharing the mode segments, gap,
+    // padding and sizing with the flex section through the same fields.
+    if layout.grid {
+        let mut body = vec![direction_segments(&layout, focused_now(0), p)];
+        body.extend(super::inspector_grid::grid_rows(
+            p,
+            &layout,
+            field,
+            offset,
+            entry,
+            padding_unlinked,
+        ));
+        body.push(
+            row()
+                .key("al-size")
+                .w_full()
+                .gap(space::S3)
+                .child(size_menu_field(
+                    "f-w",
+                    &NumField {
+                        lead: Lead::Letter("W"),
+                        value: &get("Width"),
+                        dropdown: true,
+                        focused: focused_now(4),
+                        ..NumField::default()
+                    },
+                    doc::layout::Dim::Width,
+                    p,
+                ))
+                .child(size_menu_field(
+                    "f-h",
+                    &NumField {
+                        lead: Lead::Letter("H"),
+                        value: &get("Height"),
+                        dropdown: true,
+                        focused: focused_now(5),
+                        ..NumField::default()
+                    },
+                    doc::layout::Dim::Height,
+                    p,
+                )),
+        );
+        if let Some(child_row) =
+            super::inspector_grid::grid_child_row(editor, node, &layout, field, offset, entry, p)
+        {
+            body.push(child_row);
+        }
+        if let Some(child_row) = self_order_row(editor, node, &layout, field, offset, entry, p) {
+            body.push(child_row);
+        }
+        let info = crate::position::info(editor, node);
+        body.push(
+            check_row("f-abs", "Absolute position", info.absolute, p)
+                .on_press(|st: &mut crate::State| st.toggle_absolute()),
+        );
+        body.push(
+            check_row("f-clip", "Clip content", info.clipped, p)
+                .on_press(|st: &mut crate::State| st.toggle_clip()),
+        );
+        return ui::chrome::prop_group("al", body);
+    }
     // A frame that is not auto layout has no direction or gap, and showing
     // zeroes would invent values it does not have.
     if rows.len() == 1 {
@@ -180,6 +250,11 @@ pub(crate) fn auto_layout_group(
             },
             p,
         )];
+        if let Some(child_row) =
+            super::inspector_grid::grid_child_row(editor, node, &layout, field, offset, entry, p)
+        {
+            body.push(child_row);
+        }
         if let Some(child_row) = self_order_row(editor, node, &layout, field, offset, entry, p) {
             body.push(child_row);
         }
@@ -260,6 +335,10 @@ pub(crate) fn auto_layout_group(
                     p,
                 )),
             bounds_block(&layout, field, offset, entry, p),
+            // A flex frame can still be a grid *child*: its spans and Place
+            // belong to the parent's tracks, not to its own mode.
+            super::inspector_grid::grid_child_row(editor, node, &layout, field, offset, entry, p)
+                .unwrap_or_else(|| col().key("grid-child")),
             self_order_row(editor, node, &layout, field, offset, entry, p)
                 .unwrap_or_else(|| col().key("al-child")),
             {
@@ -280,7 +359,7 @@ pub(crate) fn auto_layout_group(
 /// the bounds. A native popup rather than a drawn card, for the same reason
 /// the context menus are: dismissal, keyboard walking and edge flipping all
 /// come from the OS. `[` and `]` still cycle the focused field.
-fn size_menu_field(
+pub(crate) fn size_menu_field(
     key: &'static str,
     field: &ui::control::NumField<'_>,
     dim: doc::layout::Dim,
@@ -379,7 +458,7 @@ fn bounds_block(
 /// D-29's PADDING block: the caps header with the link toggle, then one
 /// field when the four sides agree, or the diamond of four when they do
 /// not (or when the designer holds it open).
-fn padding_section(
+pub(crate) fn padding_section(
     layout: &doc::layout::Layout,
     field: usize,
     offset: usize,
@@ -524,24 +603,33 @@ fn direction_segments(layout: &doc::layout::Layout, focused: bool, p: Palette) -
         .child(seg(
             "seg-row",
             &ui::icon::FORWARD,
-            !wrapped && matches!(layout.axis, Axis::Row | Axis::RowReverse),
+            !layout.grid && !wrapped && matches!(layout.axis, Axis::Row | Axis::RowReverse),
             Change::Direction(Axis::Row),
         ))
         .child(seg(
             "seg-col",
             &ui::icon::DIRECTION,
-            !wrapped && matches!(layout.axis, Axis::Column | Axis::ColumnReverse),
+            !layout.grid && !wrapped && matches!(layout.axis, Axis::Column | Axis::ColumnReverse),
             Change::Direction(Axis::Column),
         ))
         .child(seg(
             "seg-wrap",
             &ui::icon::WRAP,
-            wrapped,
+            !layout.grid && wrapped,
             if wrapped {
                 Change::Wrap(Wrap::None)
             } else {
                 Change::Wrap(Wrap::Wrap)
             },
+        ))
+        // Grid beside the flex directions (D-054): one mode control, so the
+        // way in and the way out are the same well. Pressing an axis while
+        // in grid converts back, which `Change::Direction` owns.
+        .child(seg(
+            "seg-grid",
+            &ui::icon::GRID,
+            layout.grid,
+            Change::GridMode,
         ));
     if focused {
         control = control.border(1.0, c(p.accent));
@@ -639,7 +727,7 @@ fn anchor_pad(layout: &doc::layout::Layout, focused: bool, p: Palette) -> El {
 }
 
 /// D-29's checkbox rows: the 14px tick and its label, one press target.
-fn check_row(key: &'static str, label: &'static str, on: bool, p: Palette) -> El {
+pub(crate) fn check_row(key: &'static str, label: &'static str, on: bool, p: Palette) -> El {
     let mut tick = row()
         .key("tick")
         .center()
