@@ -219,6 +219,10 @@ pub fn call<W: Workspace>(host: &mut W, name: &str, args: &Value) -> Result<Tool
         "restore_file" => set_archived(host, args, false),
         "create_project" => create_project(host, args),
         "rename_project" => rename_project(host, args),
+        "upload_asset" => super::assets::upload_asset(host, args),
+        "list_comments" | "add_comment" | "resolve_comment" => {
+            super::comments::call(host, name, args)
+        }
         _ => Err(super::document::unknown(name)),
     }
 }
@@ -400,7 +404,7 @@ fn workspace_of<W: Workspace>(host: &W, args: &Value) -> Result<String, ToolErro
     }
 }
 
-fn file_of<W: Workspace>(host: &W, args: &Value) -> Result<FileRow, ToolError> {
+pub(super) fn file_of<W: Workspace>(host: &W, args: &Value) -> Result<FileRow, ToolError> {
     let id = required(args, "file")?;
     host.files()
         .rows
@@ -433,11 +437,11 @@ fn optional_project<W: Workspace>(host: &W, args: &Value) -> Result<Option<Strin
     }
 }
 
-fn text(args: &Value, key: &str) -> Option<String> {
+pub(super) fn text(args: &Value, key: &str) -> Option<String> {
     args.get(key).and_then(Value::as_str).map(ToOwned::to_owned)
 }
 
-fn required(args: &Value, key: &'static str) -> Result<String, ToolError> {
+pub(super) fn required(args: &Value, key: &'static str) -> Result<String, ToolError> {
     match args.get(key) {
         Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.clone()),
         Some(Value::String(_)) => Err(ToolError::BadParameter {
@@ -454,7 +458,7 @@ fn required(args: &Value, key: &'static str) -> Result<String, ToolError> {
     }
 }
 
-fn refused(e: crate::HostError) -> ToolError {
+pub(super) fn refused(e: crate::HostError) -> ToolError {
     ToolError::HostRefused { message: e.message }
 }
 

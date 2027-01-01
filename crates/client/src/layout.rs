@@ -19,7 +19,6 @@
 //! model may only express what the engine can solve. A control we cannot lower
 //! to a `LayoutStyle` does not ship.
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use crdt::NodeId;
@@ -30,6 +29,15 @@ use doc::theme::Theme;
 use rune_layout::prelude::*;
 
 use crate::editor::Editor;
+
+#[path = "layout_write.rs"]
+mod layout_write;
+pub use layout_write::{Change, change, change_all, class_for, place, reshape, rewrite, without};
+
+#[path = "text.rs"]
+mod text;
+pub(crate) use text::text_run;
+pub use text::{TextAlign, TextRun, TextVAlign};
 
 /// The property carrying a node's `className`.
 ///
@@ -46,6 +54,12 @@ pub struct Rect {
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    /// The variants in force where this node sits (D-35): a frame is its own
+    /// viewport, so a node inside a 768-wide frame resolves `md:` and a node
+    /// inside a 390-wide one does not. Carried on the rect because paint runs
+    /// long after the solve, and recomputing it there would be a second
+    /// opinion about the same fact.
+    pub active: Active,
 }
 
 /// What space a frame is being laid out into.
@@ -129,6 +143,17 @@ pub fn solve_with(
         return Vec::new();
     }
 
+    // The text each node is, resolved once, parallel to `nodes`. Built before
+    // the store because `sync_node` needs to know which nodes are measured
+    // leaves, and the measure callback cannot reach the document.
+    let runs: Vec<Option<TextRun>> = nodes
+        .iter()
+        .map(|flat| {
+            let classes = classes_with(editor, flat.node, flat.active, library, theme);
+            text_run(editor, flat.node, &classes, theme)
+        })
+        .collect();
+
     let mut store = LayoutStore::new();
     store.begin_commit();
 
@@ -156,11 +181,17 @@ pub fn solve_with(
         if index == 0 {
             anchor_root(&mut node_style, &nodes[0].layout, space);
         }
+        // **A measure key marks this node as a measured leaf.** Without it the
+        // store never calls the measure callback and a text node lays out at
+        // zero whatever the callback would have said.
+        let measure = runs[index]
+            .is_some()
+            .then(|| u64::try_from(index).unwrap_or(u64::MAX));
         let (slot, was_dirty) = store.sync_node(
             nodes[index].node,
             u32::try_from(index).unwrap_or(u32::MAX),
             node_style,
-            None,
+            measure,
             false,
             mark,
             children_dirty,
@@ -173,7 +204,28 @@ pub fn solve_with(
     let Some(root_slot) = slots[0] else {
         return Vec::new();
     };
-    store.compute_layout(root_slot, space.available(), measure_leaf);
+    store.compute_layout(root_slot, space.available(), |input, context, st| {
+        let run = context.and_then(|at| runs.get(at)).and_then(Option::as_ref);
+        rune_layout::compute_leaf_layout(input, st, |known, available| {
+            let Some(run) = run else { return Size::ZERO };
+            // The wrap width is the box the engine is measuring into: a
+            // known width when the node has one, the definite available
+            // space when the parent constrains it, no wrap under
+            // max-content, and wrap-at-every-word under min-content, which
+            // is what min-content *means* for a paragraph.
+            let wrap = if run.wrap {
+                known.width.or(match available.width {
+                    AvailableSpace::Definite(w) => Some(w),
+                    AvailableSpace::MinContent => Some(0.0),
+                    AvailableSpace::MaxContent => None,
+                })
+            } else {
+                None
+            };
+            let (width, height) = typeset::line::extent(&run.text, &run.options(), wrap);
+            Size { width, height }
+        })
+    });
 
     let mut out: Vec<Rect> = Vec::with_capacity(nodes.len());
     for (index, node) in nodes.iter().enumerate() {
@@ -192,6 +244,7 @@ pub fn solve_with(
             y: oy + box_layout.y,
             w: box_layout.w,
             h: box_layout.h,
+            active: node.active,
         });
     }
     out
@@ -222,16 +275,6 @@ fn anchor_root(style: &mut LayoutStyle, layout: &Layout, space: Space) {
     }
 }
 
-/// A text leaf measures zero.
-///
-/// Real text measurement is `0010-roadmap.md` item 6 and needs a font stack. A
-/// leaf that measures zero is *visibly* wrong rather than subtly wrong, which is
-/// the right failure while it is missing — a guessed width would put a number on
-/// the canvas that nothing produced.
-fn measure_leaf(input: LayoutInput, _context: Option<usize>, st: &LayoutStyle) -> LayoutOutput {
-    rune_layout::compute_leaf_layout(input, st, |_, _| Size::ZERO)
-}
-
 /// One node, flattened with its parent's index and its resolved layout.
 struct Flat {
     node: NodeId,
@@ -242,6 +285,9 @@ struct Flat {
     /// `Fill` lowers differently along it and across it, and a `style()` that
     /// could not see it got that wrong in a way only the render showed.
     parent_axis: Axis,
+    /// The variants in force here: the enclosing frame's breakpoint rides
+    /// down the subtree (D-35).
+    active: Active,
 }
 
 fn flatten(
@@ -254,11 +300,38 @@ fn flatten(
     theme: &Theme,
     out: &mut Vec<Flat>,
 ) {
-    let layout = Layout::read(
-        &classes_with(editor, node, active, library, theme),
-        parent_axis,
-        theme,
-    );
+    // **A top-level frame is its own viewport (D-35).** Its width decides
+    // which breakpoint variants are in force for it and everything inside it,
+    // exactly as a browser window's width does. The width is read at the
+    // incoming breakpoint, because a frame's own size cannot depend on the
+    // breakpoint that size produces.
+    let active = if parent == 0 {
+        let base = classes_with(editor, node, active, library, theme);
+        match Layout::read(&base, parent_axis, theme).width {
+            doc::layout::Sizing::Fixed(width) => Active {
+                breakpoint: doc::resolve::Breakpoint::at_width(width),
+                ..active
+            },
+            _ => active,
+        }
+    } else {
+        active
+    };
+    let classes = classes_with(editor, node, active, library, theme);
+    // **`hidden` is `display: none`**: the node and its whole subtree leave
+    // the flow, siblings close over the gap, and — because the hit test runs
+    // this same solve — it stops being clickable too. The root is exempt: a
+    // hidden page would be a document that renders as nothing with no way to
+    // click it back.
+    if parent != usize::MAX
+        && classes
+            .accepted()
+            .iter()
+            .any(|class| class.utility == "hidden" && class.variants.is_empty())
+    {
+        return;
+    }
+    let layout = Layout::read(&classes, parent_axis, theme);
     let axis = layout.axis;
     let index = out.len();
     out.push(Flat {
@@ -266,6 +339,7 @@ fn flatten(
         parent,
         layout,
         parent_axis,
+        active,
     });
     for child in editor.children(node) {
         flatten(editor, child, index, axis, active, library, theme, out);
@@ -347,6 +421,21 @@ pub fn classes_with(
     resolved_list(&classes, &active)
 }
 
+/// Whether the node's own classes flip it (0045). The write side is the
+/// Position block's two flip buttons; the renderer reads the same classes,
+/// so the control and the canvas cannot disagree. One reader resolves both
+/// serialisations (`-scale-x-100` and `scale-x-[-1]`): [`crate::image::flips`].
+#[must_use]
+pub fn flips_with(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> (bool, bool) {
+    crate::image::flips(&classes_with(editor, node, active, library, theme))
+}
+
 /// Lower a [`Layout`] to the engine's style.
 ///
 /// Every arm here is a claim that our model and CSS agree. Where they cannot,
@@ -360,7 +449,12 @@ fn style(layout: &Layout, parent: Axis) -> LayoutStyle {
     };
     let mut style = LayoutStyle::rune_base(direction);
 
-    if !layout.flex {
+    if layout.grid {
+        // A grid container (D-054). Display first: the track setters below
+        // latch the grid solver, but a `grid` class with no tracks is still
+        // a grid, one implicit column per CSS.
+        style.set_display(Display::Grid);
+    } else if !layout.flex {
         // Not a flex container. The engine's block solver is the honest
         // fallback; a frame that is not auto layout still stacks its children.
         style.set_display(Display::Block);
@@ -416,70 +510,161 @@ fn style(layout: &Layout, parent: Axis) -> LayoutStyle {
         Sizing::Fill => grows = true,
         Sizing::Hug => {}
     }
+    // An explicit `grow` / `grow-0` wins over what sizing implied: the person
+    // (or the import) stated it. Folded into the flag rather than a second
+    // `set_grow` call, because `set_grow` also zeroes the flex basis; calling
+    // it with 0.0 would shrink a fixed-width child to nothing.
+    match layout.grow {
+        Some(true) => grows = true,
+        Some(false) => grows = false,
+        None => {}
+    }
     if grows {
         style.set_grow(1.0);
+    }
+
+    if let Some(align) = layout.align_self {
+        style.set_align_self(Some(match align {
+            Align::Start => AlignItems::START,
+            Align::Center => AlignItems::CENTER,
+            Align::End => AlignItems::END,
+            Align::Stretch => AlignItems::STRETCH,
+            Align::Baseline => AlignItems::BASELINE,
+        }));
+    }
+    if let Some(order) = layout.order {
+        style.set_order(order);
+    }
+
+    if let Some(px) = layout.min_width {
+        style.set_min_width(length(px));
+    }
+    if let Some(px) = layout.min_height {
+        style.set_min_height(length(px));
+    }
+    if let Some(px) = layout.max_width {
+        style.set_max_width(length(px));
+    }
+    if let Some(px) = layout.max_height {
+        style.set_max_height(length(px));
+    }
+
+    grid_style(&mut style, layout);
+
+    // `absolute` takes the node out of flow; its insets place it against the
+    // parent's padding box, which is the CSS the class compiles to.
+    if layout.absolute {
+        style.set_position_absolute();
+        let [top, right, bottom, left] = layout.inset;
+        let auto = rune_layout::LengthPercentageAuto::AUTO;
+        let side = |v: Option<f32>| v.map_or(auto, length);
+        style.set_inset(rune_layout::Rect {
+            top: side(top),
+            right: side(right),
+            bottom: side(bottom),
+            left: side(left),
+        });
     }
     style
 }
 
-/// The class string a layout change produces for a node.
+/// The grid half of the lowering (D-054): the container's tracks and place
+/// shorthands, and the node's own placement as a grid item.
 ///
-/// Returns the whole `className`, because that is what a [`crate::Command::Set`]
-/// carries. The merge is `doc`'s — `gap-4` → `gap-6` replaces, `p-6` survives —
-/// and nothing here does string surgery on a class list.
-#[must_use]
-pub fn rewrite(editor: &Editor, node: NodeId, utilities: &[&str], theme: &Theme) -> String {
-    let class = editor.document().get(node, CLASS).unwrap_or_default();
-    let (classes, _) = parse(class, theme);
-    doc::layout::apply(&classes, utilities, theme).text()
+/// The item half is written whenever the classes state it, like `align_self`:
+/// against a parent that is not a grid the engine ignores a grid placement,
+/// which is also what CSS does, so no parent check is needed here.
+fn grid_style(style: &mut LayoutStyle, layout: &Layout) {
+    use doc::layout::GridTracks;
+
+    if layout.grid {
+        match layout.grid_cols {
+            Some(GridTracks::Count(n)) => style.set_equal_columns(n as usize),
+            Some(GridTracks::AutoFit(min)) => style.set_auto_fit_columns(min),
+            None => {}
+        }
+        match layout.grid_rows {
+            Some(GridTracks::Count(n)) => style.set_equal_rows(n as usize),
+            Some(GridTracks::AutoFit(min)) => style.set_auto_fit_rows(min),
+            None => {}
+        }
+        // The place shorthands set both axes at once. They run after the flex
+        // lowering above wrote `items-*`/`justify-*`, so when a hand-written
+        // list carries both spellings the shorthand wins; the write path never
+        // produces the pair, because the mode switch strips the family it
+        // leaves behind.
+        if let Some(place) = layout.place_items {
+            let value = place_items(place);
+            style.set_align_items(value);
+            style.set_justify_items(value);
+        }
+        if let Some(place) = layout.place_content {
+            let value = place_content(place);
+            style.set_align_content(value);
+            style.set_justify_content(value);
+        }
+    }
+
+    if let Some(col) = grid_line(layout.col_start, layout.col_end, layout.col_span) {
+        style.set_grid_column(col);
+    }
+    if let Some(row) = grid_line(layout.row_start, layout.row_end, layout.row_span) {
+        style.set_grid_row(row);
+    }
+    if let Some(place) = layout.place_self {
+        let value = place_items(place);
+        style.set_align_self(Some(value));
+        style.set_justify_self(Some(value));
+    }
 }
 
-/// One edit the inspector can make.
-///
-/// Enumerable on purpose: every variant lowers to utilities that
-/// `0004-tailwind-subset.md` §3 already accepts, so a control that cannot be
-/// written here is a control that cannot be serialised, and that is a design
-/// problem to settle rather than a case to special-case later.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Change {
-    Direction(Axis),
-    Wrap(Wrap),
-    /// Both axes. A per-axis gap is `gap-x`/`gap-y` and is the same shape.
-    Gap(f32),
-    /// All four sides.
-    Padding(f32),
-    Align(Align),
-    Justify(Justify),
-    Size(doc::layout::Dim, Sizing),
-}
-
-/// The command that applies `change` to `node`.
-///
-/// A layout edit is a [`crate::Command::Set`] on `class` and nothing more. There
-/// is no layout-mutation path beside the command set, so undo, sync and MCP all
-/// see the same edit — which is the property that makes "all edits go through
-/// commands" worth having.
-#[must_use]
-pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> crate::Command {
-    // Edits are authored against the **base** layout, not the resolved one: a
-    // designer changing the gap while previewing dark mode is editing the gap,
-    // not creating a `dark:` override. Authoring a variant is the variant
-    // matrix's job (D-33), and doing it implicitly here would write overrides
-    // nobody asked for.
-    let parent = parent_axis(editor, node, theme);
-    let utility = match change {
-        Change::Direction(axis) => axis.utility().into(),
-        Change::Wrap(wrap) => wrap.utility().into(),
-        Change::Gap(px) => doc::layout::spacing_utility("gap", px, theme),
-        Change::Padding(px) => doc::layout::spacing_utility("p", px, theme),
-        Change::Align(align) => align.utility().into(),
-        Change::Justify(justify) => justify.utility().into(),
-        Change::Size(dim, sizing) => doc::layout::sizing_utility(dim, sizing, parent, theme),
+/// One axis of a grid item's placement, composed the way Chrome resolves the
+/// Tailwind pair: `col-span-N` is the shorthand `span N / span N` (`full` is
+/// `1 / -1`), and `col-start-N` / `col-end-N` are the longhands that override
+/// their own half of it, because Tailwind's stylesheet orders the shorthand
+/// first.
+fn grid_line(
+    start: Option<i16>,
+    end: Option<i16>,
+    span: Option<doc::layout::Span>,
+) -> Option<rune_layout::Line<GridPlacement>> {
+    use doc::layout::Span;
+    if start.is_none() && end.is_none() && span.is_none() {
+        return None;
+    }
+    let (mut s, mut e) = match span {
+        Some(Span::Count(n)) => (GridPlacement::Span(n), GridPlacement::Span(n)),
+        Some(Span::Full) => (line(1), line(-1)),
+        None => (GridPlacement::Auto, GridPlacement::Auto),
     };
-    crate::Command::Set {
-        node,
-        key: CLASS.into(),
-        value: rewrite(editor, node, &[utility.as_str()], theme),
+    if let Some(n) = start {
+        s = line(n);
+    }
+    if let Some(n) = end {
+        e = line(n);
+    }
+    Some(rune_layout::Line { start: s, end: e })
+}
+
+/// `place-*`'s item value, shared by `place-items` and `place-self`.
+const fn place_items(place: doc::layout::Place) -> AlignItems {
+    use doc::layout::Place;
+    match place {
+        Place::Start => AlignItems::START,
+        Place::Center => AlignItems::CENTER,
+        Place::End => AlignItems::END,
+        Place::Stretch => AlignItems::STRETCH,
+    }
+}
+
+/// `place-content`'s value: the same four words, on the content axis pair.
+const fn place_content(place: doc::layout::Place) -> AlignContent {
+    use doc::layout::Place;
+    match place {
+        Place::Start => AlignContent::START,
+        Place::Center => AlignContent::CENTER,
+        Place::End => AlignContent::END,
+        Place::Stretch => AlignContent::STRETCH,
     }
 }
 
@@ -565,4 +750,20 @@ fn infer_axis(editor: &Editor, node: NodeId, theme: &Theme) -> Axis {
     } else {
         Axis::Column
     }
+}
+
+/// The text one node is, resolved through its component and theme.
+///
+/// The renderer's entry point: the solve builds these for every node, and this
+/// answers for one without re-running it.
+#[must_use]
+pub fn text_of(
+    editor: &Editor,
+    node: NodeId,
+    active: Active,
+    library: &doc::jsx::Library,
+    theme: &Theme,
+) -> Option<TextRun> {
+    let classes = classes_with(editor, node, active, library, theme);
+    text_run(editor, node, &classes, theme)
 }

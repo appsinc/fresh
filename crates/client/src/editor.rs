@@ -129,9 +129,28 @@ impl Editor {
             // Keep our lamport ahead of anything we have seen, so our next edit
             // sorts after it rather than mysteriously losing to it.
             self.clock = self.clock.max(op.stamp().lamport);
+            // **And our counter ahead of any id we already minted.** A session
+            // that reopens a document it wrote earlier starts its counter at
+            // one, so the ids it is about to mint are the ids already in the
+            // document -- and an `InsertNode` carrying an existing id does not
+            // fail, it replaces. That destroyed a real file: the page a
+            // migration created took the first frame's id, and with it the
+            // frame's tag, name, class and the theme variables on it.
+            self.observe(op.node());
             self.document.apply(op);
         }
         self.prune_selection();
+    }
+
+    /// Push the id counter past `node` when it is one of ours.
+    ///
+    /// Only ours: another actor occupies the low bits of every id it can
+    /// produce, so its counter can never collide with this one's, and jumping
+    /// for it would waste the range for nothing.
+    fn observe(&mut self, node: NodeId) {
+        if node & 0xFFFF_FFFF == u64::from(self.actor) {
+            self.next = self.next.max((node >> 32) + 1);
+        }
     }
 
     /// Run a command.
@@ -203,7 +222,26 @@ impl Editor {
         let redo_ops = if restore.is_empty() {
             rewrite(&entry.ops, &remap)
         } else {
-            restore
+            // The capture carries everything the undo removed: the subtree,
+            // its properties, its placements. What it cannot carry is the
+            // part of the original command that touched *other* nodes: a
+            // class write on a surviving frame, a reorder of a sibling
+            // (`Command::Restructure` does both beside its inserts). Keep
+            // those, and drop only the ops the capture supersedes.
+            let captured: Vec<NodeId> = restore
+                .iter()
+                .filter_map(|op| match op {
+                    Op::InsertNode { node, .. } => Some(*node),
+                    _ => None,
+                })
+                .collect();
+            let mut redo = restore;
+            redo.extend(
+                rewrite(&entry.ops, &remap)
+                    .into_iter()
+                    .filter(|op| !captured.contains(&op.node())),
+            );
+            redo
         };
         let redo_inverse = rewrite(&entry.inverse, &remap);
         self.history.pushed_redo(Entry {
@@ -357,6 +395,47 @@ impl Editor {
                 Ok((ops, inverse, Vec::new()))
             }
 
+            Command::SetMany { sets } => {
+                if sets.is_empty() {
+                    return Err(Refusal::Empty);
+                }
+                // All or nothing: a batch that half-applied would leave a
+                // selection the user believes they edited together in two
+                // different states, and the inverse below could not honestly
+                // describe what happened.
+                for (node, _, _) in sets {
+                    if !self.is_live(*node) {
+                        return Err(Refusal::NoSuchNode(*node));
+                    }
+                }
+                let mut ops = Vec::with_capacity(sets.len());
+                let mut inverse = Vec::with_capacity(sets.len());
+                for (node, key, value) in sets {
+                    // The same bargain as `Set`: a key that did not exist
+                    // inverts to the empty string, recorded rather than
+                    // hidden (D-035).
+                    let prior = self
+                        .document
+                        .get(*node, key)
+                        .map(alloc::borrow::ToOwned::to_owned)
+                        .unwrap_or_default();
+                    let stamp = self.stamp();
+                    ops.push(Op::SetProperty {
+                        node: *node,
+                        key: key.clone(),
+                        value: value.clone(),
+                        stamp,
+                    });
+                    inverse.push(Op::SetProperty {
+                        node: *node,
+                        key: key.clone(),
+                        value: prior,
+                        stamp,
+                    });
+                }
+                Ok((ops, inverse, Vec::new()))
+            }
+
             Command::Insert {
                 parent,
                 place,
@@ -455,20 +534,41 @@ impl Editor {
                 }];
                 Ok((ops, inverse, Vec::new()))
             }
+
+            Command::Restructure {
+                inserts,
+                moves,
+                sets,
+            } => restructure::lower(self, inserts, moves, sets),
         }
     }
 
     /// Ops that would re-create whatever `ops` is about to remove.
     ///
     /// Read before the removal lands, because afterwards the document keeps
-    /// only a tombstone and there is nothing left to capture.
+    /// only a tombstone and there is nothing left to capture. Only nodes named
+    /// by a `RemoveNode` in `ops` are captured: a child moved out of a wrapper
+    /// before the wrapper is removed (as in `Command::Restructure`'s inverse)
+    /// is still under the wrapper at snapshot time, so capturing the whole
+    /// subtree would emit spurious `InsertNode` and stale `SetProperty` ops
+    /// for live nodes on redo.
     fn snapshot_removals(&self, ops: &[Op]) -> Vec<Op> {
-        let mut out = Vec::new();
+        let mut removed: Vec<NodeId> = Vec::new();
         for op in ops {
             if let Op::RemoveNode { node, .. } = op
                 && self.is_live(*node)
+                && !removed.contains(node)
             {
-                self.capture(*node, &mut out);
+                removed.push(*node);
+            }
+        }
+        let mut out = Vec::new();
+        for &node in &removed {
+            let parent_removed = self
+                .placement_of(node)
+                .is_some_and(|(parent, _)| removed.contains(&parent));
+            if !parent_removed {
+                self.capture_in(node, &removed, &mut out);
             }
         }
         out
@@ -504,6 +604,34 @@ impl Editor {
         }
         for child in self.document.children(node) {
             self.capture(child, out);
+        }
+    }
+
+    /// Ops that would re-create `node`, recursing only into children also
+    /// listed in `include`.
+    fn capture_in(&self, node: NodeId, include: &[NodeId], out: &mut Vec<Op>) {
+        let Some((parent, index)) = self.placement_of(node) else {
+            return;
+        };
+        let placeholder = Stamp::new(0, self.actor);
+        out.push(Op::InsertNode {
+            node,
+            parent,
+            index,
+            stamp: placeholder,
+        });
+        for (key, value) in self.properties(node) {
+            out.push(Op::SetProperty {
+                node,
+                key,
+                value,
+                stamp: placeholder,
+            });
+        }
+        for child in self.document.children(node) {
+            if include.contains(&child) {
+                self.capture_in(child, include, out);
+            }
         }
     }
 
@@ -611,3 +739,18 @@ fn rewrite(ops: &[Op], remap: &[(NodeId, NodeId)]) -> Vec<Op> {
         })
         .collect()
 }
+
+#[path = "restructure.rs"]
+mod restructure;
+
+#[cfg(test)]
+#[path = "editor_id_tests.rs"]
+mod editor_id_tests;
+
+#[cfg(test)]
+#[path = "batch_tests.rs"]
+mod batch_tests;
+
+#[cfg(test)]
+#[path = "restructure_tests.rs"]
+mod restructure_tests;

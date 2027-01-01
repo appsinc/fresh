@@ -34,6 +34,36 @@ pub mod tools;
 pub mod workspace;
 
 pub use diff::{Change, Diff};
+
+/// The document as JSX source: the first page's subtree, printed through the
+/// file's own printer, under a fixed component name.
+///
+/// What a share page renders (D-51): `apps/site` parses this with
+/// `doc::jsx::parse_frame`, reading the component name back out of the
+/// source itself, so the name here only has to be a valid identifier. A
+/// document from before pages existed has its root printed instead, and
+/// the reserved nodes (`#theme`, `#component`) are never part of a page.
+#[must_use]
+pub fn file_source(doc: &crdt::Document) -> String {
+    let root: crdt::NodeId = 0;
+    let page = doc
+        .children(root)
+        .into_iter()
+        .find(|node| doc.get(*node, "tag") == Some("#page"))
+        .unwrap_or(root);
+    let mut printed = tools::components::printed(doc, page);
+    // `#page` is a reserved tag the parser refuses as an element; as the
+    // frame's root it is just the frame, which is a `div`.
+    if printed.tag() == "#page" {
+        printed.set("tag", "div");
+    }
+    doc::jsx::print_frame(&doc::jsx::Tree {
+        name: "Frame".to_owned(),
+        props: doc::jsx::Props::default(),
+        cva: std::collections::BTreeMap::new(),
+        root: printed,
+    })
+}
 pub use log_host::LogHost;
 pub use memory::MemoryHost;
 pub use memory_workspace::MemoryWorkspace;
@@ -82,6 +112,27 @@ pub trait Host {
     /// rather than inventing them.
     fn theme(&self) -> Option<&doc::Theme> {
         None
+    }
+
+    /// Fetch and map a Figma file for `import_figma` (0047).
+    ///
+    /// A host that holds a Figma token (the desktop app's keychain, or a
+    /// future API binding) overrides this. The default refuses honestly so
+    /// the tool never accepts a personal access token as an argument.
+    ///
+    /// # Errors
+    /// [`ToolError::HostRefused`] when the host has no Figma credentials or
+    /// the fetch fails.
+    fn fetch_figma(
+        &mut self,
+        _file_key: &str,
+        _convert_auto_layout: bool,
+    ) -> Result<import::figma::Prepared, ToolError> {
+        Err(ToolError::HostRefused {
+            message:
+                "Figma import is not configured on this host: connect a Figma token in Fresh first"
+                    .to_owned(),
+        })
     }
 }
 

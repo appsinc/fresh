@@ -178,7 +178,9 @@ pub(crate) enum Sort {
 /// Which list the dashboard is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shelf {
-    /// Files that exist (D-06).
+    /// What was touched last, newest first (D-06).
+    Recents,
+    /// Files that exist, with their folders (D-08).
     Files,
     /// Files in the trash, with a way back (D-08).
     Archive,

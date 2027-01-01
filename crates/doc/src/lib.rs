@@ -23,15 +23,21 @@
 
 extern crate alloc;
 
+pub mod assets;
+pub mod autolayout;
 pub mod bare;
+pub mod chrome;
 pub mod class;
+pub mod colour_use;
 pub mod conflict;
 pub mod error;
 pub mod family;
+pub mod grid;
 pub mod jsx;
 pub mod layout;
 pub mod resolve;
 pub mod scope;
+pub mod select_same;
 pub mod stems;
 pub mod theme;
 

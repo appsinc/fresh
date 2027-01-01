@@ -7,6 +7,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Asset names are content hashes (0045), and this crate owns the one
+# definition of the name. Pure Rust, so it compiles to every target the
+# crate claims.
+sha2.workspace = true
+
 # The JSX front end (D-019). We accept a subset of what oxc parses and never
 # extend its grammar.
 oxc_allocator.workspace = true

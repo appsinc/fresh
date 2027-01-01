@@ -70,6 +70,150 @@ fn accepts_a_plain_utility_set() {
     assert!(classes.inert().is_empty());
 }
 
+/// `mix-blend-*` takes the 16 CSS blend keywords plus Tailwind's
+/// `plus-lighter`; `bg-blend-*` keeps the 16 alone, because
+/// `background-blend-mode` has no `plus-lighter` value.
+#[test]
+fn mix_blend_accepts_plus_lighter_and_bg_blend_does_not() {
+    assert!(parse("mix-blend-plus-lighter").1.is_authorable());
+    assert!(
+        parse("mix-blend-multiply mix-blend-screen")
+            .1
+            .is_authorable()
+    );
+    assert!(!parse("bg-blend-plus-lighter").1.is_authorable());
+    assert!(!parse("mix-blend-plus-darker").1.is_authorable());
+}
+
+/// The svg recolour stems (0045): `fill-*` and `stroke-*` take a colour
+/// token, an arbitrary colour, or the two keywords, and each is its own
+/// conflict group, so the last write per stem wins and the two never fight
+/// each other or `border-*`.
+#[test]
+fn fill_and_stroke_take_colours_and_last_wins() {
+    assert!(parse("fill-accent stroke-text").1.is_authorable());
+    assert!(parse("fill-[#17C964] stroke-[#0D99FF]").1.is_authorable());
+    assert!(parse("fill-none stroke-current").1.is_authorable());
+    assert!(!parse("fill-nonsense").1.is_authorable());
+
+    let merged = doc::layout::apply(
+        &parse("fill-accent stroke-text border-accent").0,
+        &["fill-bg"],
+        &theme(),
+    );
+    let text = merged.text();
+    assert!(text.contains("fill-bg"), "{text}");
+    assert!(!text.contains("fill-accent"), "one fill per node: {text}");
+    assert!(
+        text.contains("stroke-text") && text.contains("border-accent"),
+        "stroke and border are separate groups: {text}",
+    );
+}
+
+// --- gradients --------------------------------------------------------------
+
+/// The three gradient shapes, in Tailwind v4's spellings: `bg-linear-to-*`
+/// for a side or corner, `bg-linear-<angle>` for an explicit angle,
+/// `bg-radial`, and `bg-conic` with or without a from-angle.
+#[test]
+fn gradient_kinds_parse_in_their_v4_spellings() {
+    for class in [
+        "bg-linear-to-r",
+        "bg-linear-to-tl",
+        "bg-linear-45",
+        "-bg-linear-45",
+        "bg-linear-[33deg]",
+        "bg-radial",
+        "bg-conic",
+        "bg-conic-180",
+        "-bg-conic-90",
+        "bg-conic-[45deg]",
+    ] {
+        assert!(parse(class).1.is_authorable(), "{class}");
+    }
+}
+
+#[test]
+fn gradient_angles_refuse_what_is_not_an_angle() {
+    // A keyword is not an angle; the to-side forms carry the keywords.
+    assert!(matches!(
+        rejected("bg-linear-up"),
+        Reject::BadValue { .. } | Reject::UnknownToken { .. }
+    ));
+    assert!(!parse("bg-conic-soft").1.is_authorable());
+    // `bg-linear-to-x` is not one of the eight sides and corners.
+    assert!(!parse("bg-linear-to-x").1.is_authorable());
+}
+
+/// A positioned radial (`bg-radial-[at_50%_75%]`) is real Tailwind and
+/// deliberately out: the subset's arbitrary values are literal lengths,
+/// colours and numbers, and a gradient position is none of those. A parity
+/// gap, recorded here rather than silently.
+#[test]
+fn a_positioned_radial_is_refused() {
+    assert!(!parse("bg-radial-[at_50%_75%]").1.is_authorable());
+}
+
+/// Stop colours and stop positions, Tailwind v4's `from-<color>` and
+/// `from-<percentage>` forms, on all three stops.
+#[test]
+fn gradient_stops_take_colours_and_percent_positions() {
+    for class in [
+        "from-accent",
+        "via-text",
+        "to-bg",
+        "from-transparent",
+        "from-0%",
+        "from-10%",
+        "via-30%",
+        "via-50%",
+        "to-90%",
+        "to-100%",
+        "from-[#0D99FF]",
+    ] {
+        assert!(parse(class).1.is_authorable(), "{class}");
+    }
+}
+
+/// A stop position past the box is refused, not clamped: Tailwind accepts any
+/// positive integer here, and the overflow forms are a recorded parity gap.
+#[test]
+fn stop_positions_past_100_percent_are_refused() {
+    assert!(matches!(
+        rejected("from-150%"),
+        Reject::OutOfRange { max: 100, .. }
+    ));
+    assert!(!parse("via-101%").1.is_authorable());
+    // And a malformed percentage is not a position at all.
+    assert!(!parse("to-ten%").1.is_authorable());
+}
+
+/// One stem, two properties: a stop's position must never override its
+/// colour on a merge, the way `text-ui text-accent` keeps both.
+#[test]
+fn a_stop_position_does_not_displace_its_colour() {
+    let (classes, report) = parse("from-accent from-10% to-bg to-90%");
+    assert!(report.is_authorable());
+    assert_eq!(classes.accepted().len(), 4, "all four survive");
+}
+
+/// One background-image per node: the gradient kinds displace one another
+/// on a merge, whatever their shape.
+#[test]
+fn gradient_kinds_share_one_merge_group() {
+    let theme = theme();
+    let base = parse("bg-linear-to-r").0;
+    let over = parse("bg-radial").0;
+    let merged = doc::conflict::merge_with(base.accepted(), over.accepted(), &theme);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].utility, "bg-radial");
+
+    let over = parse("bg-conic-45").0;
+    let merged = doc::conflict::merge_with(base.accepted(), over.accepted(), &theme);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].utility, "bg-conic-45");
+}
+
 // --- value forms ----------------------------------------------------------
 
 #[test]
@@ -357,5 +501,208 @@ fn malformed_input_does_not_panic() {
         // The only contract is that it returns. Every token is either accepted or
         // preserved inert; nothing is dropped and nothing panics.
         assert_eq!(classes.len(), input.split_whitespace().count(), "{input:?}");
+    }
+}
+
+/// `font-` is two families wearing one stem, the way `0004-tailwind-subset.md`
+/// §3 tables it: a `--font-*` family, or a `--font-weight-*` weight (plus the
+/// bare hundreds).
+///
+/// The code only checked the weight namespace, so `font-mono` was rejected in
+/// any document — and D-30's family control had nothing it could write.
+#[test]
+fn font_resolves_family_and_weight() {
+    let theme = doc::Theme::parse(
+        r#"@theme {
+            --font-sans: "Inter";
+            --font-mono: "JetBrains Mono";
+            --font-weight-medium: 500;
+        }"#,
+    );
+    for ok in ["font-mono", "font-sans", "font-medium", "font-500"] {
+        let (classes, rejected) = doc::class::parse(ok, &theme);
+        assert_eq!(
+            classes.accepted().len(),
+            1,
+            "`{ok}` must parse: {rejected:?}",
+        );
+    }
+    let (_, rejected) = doc::class::parse("font-cursive", &theme);
+    assert_eq!(
+        rejected.rejects().len(),
+        1,
+        "an undeclared family is still refused"
+    );
+}
+
+/// `text-` alignment keywords, which the same table lists.
+#[test]
+fn text_alignment_keywords_parse() {
+    let theme = doc::Theme::parse("@theme { --color-ink: #111; }");
+    for ok in ["text-left", "text-center", "text-right", "text-justify"] {
+        let (classes, rejected) = doc::class::parse(ok, &theme);
+        assert_eq!(
+            classes.accepted().len(),
+            1,
+            "`{ok}` must parse: {rejected:?}",
+        );
+    }
+}
+
+/// `border-` wears two families on one stem (0043): a colour token, or a
+/// uniform width as Tailwind's bare-integer pixels or an arbitrary length.
+#[test]
+fn border_accepts_colours_and_widths_and_refuses_nonsense() {
+    for ok in [
+        "border",
+        "border-accent",
+        "border-transparent",
+        "border-2",
+        "border-0",
+        "border-[3px]",
+        "border-[#17C964]",
+    ] {
+        let (_, report) = parse(ok);
+        assert!(report.rejects().is_empty(), "{ok}: {:?}", report.rejects());
+    }
+    rejected("border-nonsense");
+}
+
+/// A border width write must not delete the colour beside it (0043): the
+/// two halves of the stem are different conflict groups.
+#[test]
+fn border_width_and_colour_merge_independently() {
+    let theme = theme();
+    let (base, _) = parse("border-accent border-2");
+    let (over, _) = parse("border-4");
+    let merged = doc::conflict::merge_with(base.accepted(), over.accepted(), &theme);
+    let text: Vec<&str> = merged.iter().map(|c| c.utility.as_str()).collect();
+    assert!(text.contains(&"border-accent"), "{text:?}");
+    assert!(text.contains(&"border-4"), "{text:?}");
+    assert!(!text.contains(&"border-2"), "{text:?}");
+
+    let (over, _) = parse("border-text");
+    let merged = doc::conflict::merge_with(base.accepted(), over.accepted(), &theme);
+    let text: Vec<&str> = merged.iter().map(|c| c.utility.as_str()).collect();
+    assert!(
+        text.contains(&"border-text") && text.contains(&"border-2"),
+        "{text:?}"
+    );
+    assert!(!text.contains(&"border-accent"), "{text:?}");
+}
+
+/// The Effects editor's own writes: an arbitrary shadow list, per layer two
+/// to four lengths then a literal colour, is in the subset; shapes that are
+/// not a shadow are refused.
+#[test]
+fn arbitrary_shadow_lists_are_accepted_and_shapes_are_not() {
+    for ok in [
+        "shadow-[8px_12px_32px_-4px_rgb(0_0_0_/_0.55)]",
+        "shadow-[0px_4px_24px_-1px_rgb(0_0_0_/_0.1),0px_2px_4px_-2px_rgb(0_0_0_/_0.1)]",
+        "shadow-[0_2px_#11181C]",
+        "inset-shadow-[0px_2px_4px_0px_rgb(0_0_0_/_0.05)]",
+    ] {
+        let (_, report) = parse(ok);
+        assert!(report.rejects().is_empty(), "{ok}: {:?}", report.rejects());
+    }
+    rejected("shadow-[red_wine]");
+    rejected("shadow-[1px]");
+}
+
+/// 0045's image fill: the one url() the subset carries is a reference into
+/// the file's own assets/ directory. Anything else url-shaped stays out.
+#[test]
+fn an_asset_url_is_the_only_url() {
+    let (classes, report) = parse("bg-[url(assets/3fa9c1.png)]");
+    assert!(report.rejects().is_empty(), "{:?}", report.rejects());
+    assert_eq!(classes.accepted().len(), 1);
+
+    assert!(matches!(
+        rejected("bg-[url(https://example.com/x.png)]"),
+        Reject::BadArbitrary { .. }
+    ));
+    assert!(matches!(
+        rejected("bg-[url(assets/a.png),url(assets/b.png)]"),
+        Reject::BadArbitrary { .. }
+    ));
+}
+
+/// 0045's image fill controls: the five object-fit keywords, the nine
+/// object-position keywords in Tailwind v4's spellings (corners vertical
+/// first: `object-top-left`, never v3's `object-left-top`), and the two
+/// repeat keywords.
+#[test]
+fn image_fit_position_and_repeat_keywords_parse() {
+    for ok in [
+        "object-contain",
+        "object-cover",
+        "object-fill",
+        "object-none",
+        "object-scale-down",
+        "object-top",
+        "object-right",
+        "object-bottom",
+        "object-left",
+        "object-center",
+        "object-top-left",
+        "object-top-right",
+        "object-bottom-left",
+        "object-bottom-right",
+        "bg-repeat",
+        "bg-no-repeat",
+    ] {
+        let (classes, report) = parse(ok);
+        assert!(report.rejects().is_empty(), "{ok}: {:?}", report.rejects());
+        assert_eq!(classes.accepted().len(), 1, "{ok}");
+    }
+    assert!(matches!(
+        rejected("object-left-top"),
+        Reject::BadValue { .. }
+    ));
+}
+
+/// 0045's text lists: style and position are separate conflict groups, so a
+/// style write replaces the standing style and leaves the position alone.
+#[test]
+fn list_keywords_merge_as_two_groups() {
+    let (classes, report) = parse("list-disc list-inside");
+    assert!(report.rejects().is_empty(), "{:?}", report.rejects());
+    let text = doc::layout::apply(&classes, &["list-decimal"], &theme()).text();
+    assert!(
+        text.contains("list-decimal")
+            && text.contains("list-inside")
+            && !text.contains("list-disc"),
+        "{text}",
+    );
+}
+
+/// D-054: exactly one grid template is in the subset, in its exact spelling.
+#[test]
+fn the_one_auto_fit_grid_template_is_accepted() {
+    let (classes, report) = parse("grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))]");
+    assert!(report.is_authorable(), "{:?}", report.rejects());
+    assert_eq!(classes.accepted().len(), 2);
+}
+
+/// Every other template shape is refused, and refused for being a template:
+/// the rule names the one accepted form rather than complaining about units.
+#[test]
+fn every_other_grid_template_is_refused_loudly() {
+    for class in [
+        "grid-cols-[200px_1fr]",
+        "grid-cols-[repeat(2,minmax(0,1fr))]",
+        "grid-cols-[repeat(auto-fill,minmax(240px,1fr))]",
+        "grid-cols-[repeat(auto-fit,minmax(240px,2fr))]",
+        "grid-cols-[repeat(auto-fit,_minmax(240px,_1fr))]",
+        "grid-rows-[repeat(auto-fit,minmax(240px,1fr))]",
+        "grid-rows-[100px_auto]",
+    ] {
+        match rejected(class) {
+            Reject::BadArbitrary { rule, .. } => assert!(
+                rule.contains("repeat(auto-fit,minmax"),
+                "{class} must be refused as a template, got rule: {rule}"
+            ),
+            other => panic!("{class}: expected BadArbitrary, got {other:?}"),
+        }
     }
 }

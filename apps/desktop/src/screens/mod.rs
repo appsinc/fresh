@@ -14,15 +14,39 @@ use ui::tokens::Palette;
 
 pub(crate) mod auth;
 pub(crate) mod collab;
+pub(crate) mod colour_panel;
 pub(crate) mod commands;
+pub(crate) mod comments;
+pub(crate) mod component_preview;
 pub(crate) mod dashboard;
 pub(crate) mod dashboard_more;
 pub(crate) mod editor;
 pub(crate) mod editor_depth;
+pub(crate) mod effects_panel;
+pub(crate) mod export_dialog;
 pub(crate) mod foundations;
+pub(crate) mod image_panel;
+pub(crate) mod import_dialog;
+pub(crate) mod insert;
+pub(crate) mod inspector_grid;
+pub(crate) mod inspector_layout;
+pub(crate) mod inspector_panel;
+pub(crate) mod inspector_position;
+pub(crate) mod instance_panel;
+pub(crate) mod jsx_panel;
+pub(crate) mod layout_grid_panel;
+pub(crate) mod paint_panel;
+pub(crate) mod palette;
 pub(crate) mod public;
+pub(crate) mod rail;
+pub(crate) mod search_panel;
 pub(crate) mod settings_screens;
+pub(crate) mod share_modal;
 pub(crate) mod shell;
+pub(crate) mod stroke_panel;
+pub(crate) mod theme_panel;
+pub(crate) mod toasts;
+pub(crate) mod typography_panel;
 
 /// One designed screen: its scene key, its caption, and how to draw it.
 ///
@@ -202,11 +226,6 @@ pub(crate) const SCREENS: &[Screen] = &[
 #[must_use]
 pub(crate) fn nth(i: usize, p: Palette) -> El {
     (SCREENS[i.min(SCREENS.len() - 1)].2)(p)
-}
-
-#[must_use]
-pub(crate) fn title(i: usize) -> &'static str {
-    SCREENS[i.min(SCREENS.len() - 1)].1
 }
 
 #[cfg(test)]

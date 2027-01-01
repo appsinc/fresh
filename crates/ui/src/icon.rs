@@ -13,6 +13,18 @@
 
 use rune::Icon;
 
+/// `interface/layout-dashboard`
+pub static DASHBOARD: Icon = Icon::svg(
+    "layout-dashboard",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="2"/>    <line x1="7" y1="2.75" x2="7" y2="13.25"/>    <line x1="2.25" y1="9.5" x2="7" y2="9.5"/>    <line x1="7" y1="6.5" x2="13.75" y2="6.5"/>  </g></svg>"##,
+);
+
+/// `ai/ai-agent`
+pub static AGENT: Icon = Icon::svg(
+    "ai-agent",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.5" y="6.25" width="11" height="7.5" rx="2"/>    <circle cx="5.75" cy="9.75" r="0.66" fill="currentColor" stroke="none"/>    <circle cx="10.25" cy="9.75" r="0.66" fill="currentColor" stroke="none"/>    <line x1="8" y1="6.25" x2="8" y2="4.5"/>    <path d="M8 1.5 C8.15 2.475 8.525 2.85 9.5 3 C8.525 3.15 8.15 3.525 8 4.5 C7.85 3.525 7.475 3.15 6.5 3 C7.475 2.85 7.85 2.475 8 1.5 Z"/>  </g></svg>"##,
+);
+
 /// `editor/select-pointer`
 pub static SELECT: Icon = Icon::svg(
     "select-pointer",
@@ -95,6 +107,66 @@ pub static PAGE: Icon = Icon::svg(
 pub static GROUP: Icon = Icon::svg(
     "group",
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M2.25 4.75 L2.25 3.25 C2.25 2.698 2.698 2.25 3.25 2.25 L4.75 2.25"/>    <path d="M11.25 2.25 L12.75 2.25 C13.302 2.25 13.75 2.698 13.75 3.25 L13.75 4.75"/>    <path d="M13.75 11.25 L13.75 12.75 C13.75 13.302 13.302 13.75 12.75 13.75 L11.25 13.75"/>    <path d="M4.75 13.75 L3.25 13.75 C2.698 13.75 2.25 13.302 2.25 12.75 L2.25 11.25"/>    <path d="M7.25 8.75 L5.55 8.75 C5.108 8.75 4.75 8.392 4.75 7.95 L4.75 5.55 C4.75 5.108 5.108 4.75 5.55 4.75 L7.95 4.75 C8.392 4.75 8.75 5.108 8.75 5.55 L8.75 7.25"/>    <rect x="7.25" y="7.25" width="4" height="4" rx="0.8"/>  </g></svg>"##,
+);
+
+/// `interface/spacing-gap`
+pub static GAP: Icon = Icon::svg(
+    "spacing-gap",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.25" width="2.5" height="11.5" rx="1"/>    <rect x="11.25" y="2.25" width="2.5" height="11.5" rx="1"/>    <line x1="8" y1="5" x2="8" y2="11"/>    <line x1="6.875" y1="5" x2="8" y2="5"/>    <line x1="6.875" y1="11" x2="8" y2="11"/>  </g></svg>"##,
+);
+
+/// `interface/padding`
+pub static PADDING: Icon = Icon::svg(
+    "padding",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/>    <line x1="6.5" y1="5" x2="9.5" y2="5"/>    <line x1="6.5" y1="11" x2="9.5" y2="11"/>    <line x1="5" y1="6.5" x2="5" y2="9.5"/>    <line x1="11" y1="6.5" x2="11" y2="9.5"/>  </g></svg>"##,
+);
+
+/// `editor/corner-radius`
+pub static RADIUS: Icon = Icon::svg(
+    "corner-radius",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M2.75 13.5 V9.25 A6.5 6.5 0 0 1 9.25 2.75 H13.5"/>    <circle cx="2.75" cy="2.75" r="0.66" fill="currentColor" stroke="none"/>    <circle cx="2.125" cy="5.125" r="0.66" fill="currentColor" stroke="none"/>    <circle cx="5.125" cy="2.125" r="0.66" fill="currentColor" stroke="none"/>  </g></svg>"##,
+);
+
+/// `arrows/rotation-angle`
+pub static ANGLE: Icon = Icon::svg(
+    "rotation-angle",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M2.5 2.25 L2.5 13.5 L13.75 13.5"/>    <path d="M5.551 6.648 A7.5 7.5 0 0 1 10 13.5"/>    <path d="M6.691 9.619 L5.551 6.648 L8.522 5.508"/>  </g></svg>"##,
+);
+
+/// `editor/opacity`
+pub static OPACITY: Icon = Icon::svg(
+    "opacity",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="8" cy="8" r="6"/>    <path d="M8 4 A4 4 0 0 0 8 12 Z"/>    <circle cx="10.5" cy="6" r="0.66" fill="currentColor" stroke="none"/>    <circle cx="10.5" cy="10" r="0.66" fill="currentColor" stroke="none"/>  </g></svg>"##,
+);
+
+/// `editor/flip-horizontal`
+pub static FLIP_H: Icon = Icon::svg(
+    "flip-horizontal",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M3.668 5.471 L5.331 7.491 C5.574 7.787 5.574 8.213 5.331 8.509 L3.668 10.529 C3.19 11.108 2.25 10.771 2.25 10.02 L2.25 5.98 C2.25 5.229 3.19 4.892 3.668 5.471 Z"/>    <path d="M12.332 5.471 L10.669 7.491 C10.426 7.787 10.426 8.213 10.669 8.509 L12.332 10.529 C12.81 11.108 13.75 10.771 13.75 10.02 L13.75 5.98 C13.75 5.229 12.81 4.892 12.332 5.471 Z"/>    <line x1="8" y1="2" x2="8" y2="3"/>    <line x1="8" y1="5.75" x2="8" y2="6.75"/>    <line x1="8" y1="9.25" x2="8" y2="10.25"/>    <line x1="8" y1="13" x2="8" y2="14"/>  </g></svg>"##,
+);
+
+/// `editor/flip-vertical`
+pub static FLIP_V: Icon = Icon::svg(
+    "flip-vertical",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g transform="rotate(90 8 8)">    <path d="M3.668 5.471 L5.331 7.491 C5.574 7.787 5.574 8.213 5.331 8.509 L3.668 10.529 C3.19 11.108 2.25 10.771 2.25 10.02 L2.25 5.98 C2.25 5.229 3.19 4.892 3.668 5.471 Z"/>    <path d="M12.332 5.471 L10.669 7.491 C10.426 7.787 10.426 8.213 10.669 8.509 L12.332 10.529 C12.81 11.108 13.75 10.771 13.75 10.02 L13.75 5.98 C13.75 5.229 12.81 4.892 12.332 5.471 Z"/>    <line x1="8" y1="2" x2="8" y2="3"/>    <line x1="8" y1="5.75" x2="8" y2="6.75"/>    <line x1="8" y1="9.25" x2="8" y2="10.25"/>    <line x1="8" y1="13" x2="8" y2="14"/>  </g></svg>"##,
+);
+
+/// `people/hand-open`
+pub static HAND: Icon = Icon::svg(
+    "hand-open",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M8 3.68 L7.97 3.71 L7.94 3.7 L7.86 3.52 L7.77 3.38 L7.63 3.23 L7.5 3.13 L7.34 3.03 L7.18 2.97 L6.89 2.92 L6.71 2.93 L6.54 2.96 L6.25 3.09 L6.12 3.18 L5.98 3.31 L5.88 3.44 L5.79 3.61 L5.72 3.82 L5.625 4.08 L5.625 9.29 L5.65 9.3 L5.63 9.28 L4.52 7.52 L4.29 7.3 L4.15 7.21 L3.98 7.14 L3.73 7.08 L3.45 7.09 L3.18 7.16 L2.94 7.3 L2.77 7.45 L2.61 7.67 L2.51 7.89 L2.46 8.18 L2.48 8.46 L2.57 8.72 L3.19 9.98 L3.58 10.73 L3.96 11.4 L4.28 11.91 L4.63 12.4 L5 12.83 L5.32 13.14 L5.61 13.36 L5.92 13.55 L6.23 13.7 L6.63 13.84 L6.99 13.92 L7.44 14 L7.93 14 L8.35 14 L8.82 13.93 L9.29 13.82 L9.68 13.68 L10.09 13.5 L10.47 13.28 L10.86 13.01 L11.22 12.69 L11.5 12.39 L11.75 12.07 L12.01 11.66 L12.22 11.24 L12.39 10.79 L12.52 10.33 L12.625 9.89 L12.625 9.45 L12.625 4.93 L12.55 4.62 L12.47 4.45 L12.37 4.29 L12.26 4.17 L12.13 4.06 L11.87 3.92 L11.69 3.87 L11.53 3.85 L11.25 3.87 L10.95 3.97 L10.72 4.12 L10.6 4.24 L10.49 4.38 L10.37 4.62 L10.32 4.63 L10.25 4.61 L10.25 3.06 L10.27 2.88 L10.22 2.72 L10.06 2.45 L9.87 2.25 L9.58 2.08 L9.29 2.01 L8.81 2.05 L8.66 2.11 L8.42 2.26 L8.23 2.46 L8.09 2.7 L8.02 2.95 L8 3.13 Z"/>    <path d="M8 7.54 L8 3.68"/>    <path d="M10.25 7.54 L10.25 4.61"/>  </g></svg>"##,
+);
+
+/// `interface/auto-layout`
+pub static AUTO_LAYOUT: Icon = Icon::svg(
+    "auto-layout",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.25" width="6.5" height="4.5" rx="1"/>    <rect x="2.25" y="9.25" width="6.5" height="4.5" rx="1"/>    <line x1="12" y1="2.75" x2="12" y2="13.25"/>    <path d="M10.25 11.5 L12 13.25 L13.75 11.5"/>  </g></svg>"##,
+);
+
+/// `files/layers`
+pub static LAYERS: Icon = Icon::svg(
+    "layers",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M8.381 2.206 L12.701 4.547 C13.26 4.849 13.26 5.651 12.701 5.953 L8.381 8.294 C8.143 8.422 7.857 8.422 7.619 8.294 L3.299 5.953 C2.74 5.651 2.74 4.849 3.299 4.547 L7.619 2.206 C7.857 2.078 8.143 2.078 8.381 2.206 Z"/>    <path d="M2 8 L8 11.25 L14 8"/>    <path d="M2 10.75 L8 14 L14 10.75"/>  </g></svg>"##,
 );
 
 /// `editor/boolean-subtract`
@@ -265,6 +337,24 @@ pub static WRAP: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.25" width="4.5" height="4.5" rx="1"/>    <rect x="9.25" y="2.25" width="4.5" height="4.5" rx="1"/>    <rect x="2.25" y="9.25" width="4.5" height="4.5" rx="1"/>    <path d="M13.25 9.5 V10.25 A2 2 0 0 1 11.25 12.25 H9.5"/>    <path d="M11 10.75 L9.5 12.25 L11 13.75"/>  </g></svg>"##,
 );
 
+/// `editor/border-all`
+pub static STROKE_SIDES: Icon = Icon::svg(
+    "border-all",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <line x1="2.5" y1="2.5" x2="13.5" y2="2.5"/>    <line x1="2.5" y1="13.5" x2="13.5" y2="13.5"/>    <line x1="2.5" y1="2.5" x2="2.5" y2="13.5"/>    <line x1="13.5" y1="2.5" x2="13.5" y2="13.5"/>    <line x1="2.5" y1="8" x2="13.5" y2="8"/>    <line x1="8" y1="2.5" x2="8" y2="13.5"/>  </g></svg>"##,
+);
+
+/// `editor/baseline`
+pub static BASELINE: Icon = Icon::svg(
+    "baseline",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M3.5 12.75 L8 2.25 L12.5 12.75"/>    <line x1="5.125" y1="9" x2="10.875" y2="9"/>    <line x1="1.75" y1="12.75" x2="14.25" y2="12.75"/>  </g></svg>"##,
+);
+
+/// `editor/independent-corners`
+pub static CORNERS: Icon = Icon::svg(
+    "independent-corners",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M2.5 6.75 A4.25 4.25 0 0 1 6.75 2.5"/>    <path d="M9.75 2.5 H12.5 A1 1 0 0 1 13.5 3.5 V6.25"/>    <path d="M13.5 9.25 V11 A2.5 2.5 0 0 1 11 13.5 H9.25"/>    <path d="M6.25 13.5 L2.5 13.5 L2.5 9.75"/>  </g></svg>"##,
+);
+
 /// `generic/link`
 pub static LINK: Icon = Icon::svg(
     "link",
@@ -379,6 +469,12 @@ pub static CHEVRON_UP: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g transform="rotate(-90 8 8)">    <path d="M5.875 3.75 L10.125 8 L5.875 12.25"/>  </g></svg>"##,
 );
 
+/// `arrows/chevron-right`
+pub static CHEVRON_RIGHT: Icon = Icon::svg(
+    "chevron-right",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M5.875 3.75 L10.125 8 L5.875 12.25"/>  </g></svg>"##,
+);
+
 /// `arrows/chevrons-up-down`
 pub static SWITCH: Icon = Icon::svg(
     "chevrons-up-down",
@@ -397,8 +493,112 @@ pub static LEARN: Icon = Icon::svg(
     r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M8 4 C6.5 3 4.5 2.75 2 2.75 V12.25 C4.5 12.25 6.5 12.5 8 13.5 C9.5 12.5 11.5 12.25 14 12.25 V2.75 C11.5 2.75 9.5 3 8 4 Z"/>    <line x1="8" y1="4" x2="8" y2="13.5"/>  </g></svg>"##,
 );
 
+/// `generic/circle-check`: a toast that reports something landed (D-59).
+pub static CIRCLE_CONFIRM: Icon = Icon::svg(
+    "circle-check",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="0.833" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="8" cy="8" r="6"/>    <path d="M5.25 8.25 L7.25 10.25 L10.75 6.25"/>  </g></svg>"##,
+);
+
+/// `security/x-circle`: a toast that reports a failure (D-59).
+pub static CIRCLE_REJECT: Icon = Icon::svg(
+    "x-circle",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="0.833" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="8" cy="8" r="6"/>    <line x1="5.75" y1="5.75" x2="10.25" y2="10.25"/>    <line x1="10.25" y1="5.75" x2="5.75" y2="10.25"/>  </g></svg>"##,
+);
+
+/// `symbols/star-4`: a runnable action in the command palette (D-54).
+pub static ACTION: Icon = Icon::svg(
+    "star-4",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="0.833" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M8.465 2.929 L9.688 6.03 C9.739 6.159 9.841 6.261 9.97 6.312 L13.071 7.535 C13.493 7.701 13.493 8.299 13.071 8.465 L9.97 9.688 C9.841 9.739 9.739 9.841 9.688 9.97 L8.465 13.071 C8.299 13.493 7.701 13.493 7.535 13.071 L6.312 9.97 C6.261 9.841 6.159 9.739 6.03 9.688 L2.929 8.465 C2.507 8.299 2.507 7.701 2.929 7.535 L6.03 6.312 C6.159 6.261 6.261 6.159 6.312 6.03 L7.535 2.929 C7.701 2.507 8.299 2.507 8.465 2.929 Z"/>  </g></svg>"##,
+);
+
+/// `editor/align-justify`: D-18's fourth text alignment cell (0044 §10).
+pub static JUSTIFY: Icon = Icon::svg(
+    "align-justify",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <line x1="2.25" y1="3.25" x2="13.75" y2="3.25"/>    <line x1="2.25" y1="6.375" x2="13.75" y2="6.375"/>    <line x1="2.25" y1="9.625" x2="13.75" y2="9.625"/>    <line x1="2.25" y1="12.75" x2="13.75" y2="12.75"/>  </g></svg>"##,
+);
+
+/// `editor/text-align-top`: the text stack pinned to its box's top (0044 §10).
+pub static TEXT_TOP: Icon = Icon::svg(
+    "text-align-top",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/>    <line x1="5" y1="4.25" x2="11" y2="4.25"/>    <line x1="5" y1="7.75" x2="9" y2="7.75"/>  </g></svg>"##,
+);
+
+/// `editor/text-align-middle`: the text stack centred in its box (0044 §10).
+pub static TEXT_MIDDLE: Icon = Icon::svg(
+    "text-align-middle",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/>    <line x1="5" y1="6.25" x2="11" y2="6.25"/>    <line x1="5" y1="9.75" x2="9" y2="9.75"/>  </g></svg>"##,
+);
+
+/// `editor/text-align-bottom`: the text stack pinned to its box's bottom (0044 §10).
+pub static TEXT_BOTTOM: Icon = Icon::svg(
+    "text-align-bottom",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/>    <line x1="5" y1="8.25" x2="11" y2="8.25"/>    <line x1="5" y1="11.75" x2="9" y2="11.75"/>  </g></svg>"##,
+);
+
+/// `editor/underline`: the underline decoration toggle (0044 §10).
+pub static UNDERLINE: Icon = Icon::svg(
+    "underline",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M4.25 2.25 V7 A3.75 3.75 0 0 0 11.75 7 V2.25"/>    <line x1="3.25" y1="13.75" x2="12.75" y2="13.75"/>  </g></svg>"##,
+);
+
+/// `editor/strikethrough`: the line-through decoration toggle (0044 §10).
+pub static STRIKETHROUGH: Icon = Icon::svg(
+    "strikethrough",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M11.75 2.75 H6.75 A2.375 2.375 0 0 0 4.375 5.125"/>    <path d="M9.25 8 A2.625 2.625 0 0 1 9.25 13.25 H4.25"/>    <line x1="2.25" y1="8" x2="13.75" y2="8"/>  </g></svg>"##,
+);
+
+/// `editor/uppercase`: the uppercase transform cell (0044 §10).
+pub static UPPERCASE: Icon = Icon::svg(
+    "uppercase",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M1.75 12.75 L4.5 3.25 L7.25 12.75"/>    <line x1="2.625" y1="9.75" x2="6.375" y2="9.75"/>    <path d="M9.25 3.25 H11.25 A2.25 2.25 0 0 1 11.25 7.75 H9.25 Z"/>    <path d="M9.25 7.75 H11.5 A2.5 2.5 0 0 1 11.5 12.75 H9.25 Z"/>  </g></svg>"##,
+);
+
+/// `editor/lowercase`: the lowercase transform cell (0044 §10).
+pub static LOWERCASE: Icon = Icon::svg(
+    "lowercase",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="4.5" cy="10.5" r="2.25"/>    <line x1="6.75" y1="8.25" x2="6.75" y2="12.75"/>    <line x1="9.25" y1="3.25" x2="9.25" y2="12.75"/>    <circle cx="11.5" cy="10.5" r="2.25"/>  </g></svg>"##,
+);
+
+/// `symbols/line-segment`: the Line entry in the shape tool's menu (0045).
+pub static LINE: Icon = Icon::svg(
+    "line-segment",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="3.75" cy="12.25" r="1.75"/>    <circle cx="12.25" cy="3.75" r="1.75"/>    <line x1="5" y1="11" x2="11" y2="5"/>  </g></svg>"##,
+);
+
+/// `editor/list-bullet`: the bulleted choice of D-18's List control (0045).
+pub static LIST_BULLET: Icon = Icon::svg(
+    "list-bullet",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <circle cx="2.75" cy="3.25" r="0.66" fill="currentColor" stroke="none"/>    <circle cx="2.75" cy="9.625" r="0.66" fill="currentColor" stroke="none"/>    <line x1="5.5" y1="3.25" x2="13.75" y2="3.25"/>    <line x1="5.5" y1="6.375" x2="11" y2="6.375"/>    <line x1="5.5" y1="9.625" x2="13.75" y2="9.625"/>    <line x1="5.5" y1="12.75" x2="10" y2="12.75"/>  </g></svg>"##,
+);
+
+/// `editor/list-ordered`: the numbered choice of D-18's List control (0045).
+pub static LIST_ORDERED: Icon = Icon::svg(
+    "list-ordered",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <line x1="2.25" y1="3.25" x2="3.75" y2="3.25"/>    <line x1="2.25" y1="6.375" x2="3.75" y2="6.375"/>    <line x1="2.25" y1="9.625" x2="3.75" y2="9.625"/>    <line x1="2.25" y1="12.75" x2="3.75" y2="12.75"/>    <line x1="6.75" y1="3.25" x2="13.75" y2="3.25"/>    <line x1="6.75" y1="6.375" x2="13.75" y2="6.375"/>    <line x1="6.75" y1="9.625" x2="13.75" y2="9.625"/>    <line x1="6.75" y1="12.75" x2="13.75" y2="12.75"/>  </g></svg>"##,
+);
+
+/// `editor/title-case`: the capitalize transform cell (0044 §10).
+pub static TITLE_CASE: Icon = Icon::svg(
+    "title-case",
+    r##"<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">  <g>    <path d="M1.75 12.75 L4.5 3.25 L7.25 12.75"/>    <line x1="2.625" y1="9.75" x2="6.375" y2="9.75"/>    <line x1="9.25" y1="3.25" x2="9.25" y2="12.75"/>    <circle cx="11.5" cy="10.5" r="2.25"/>  </g></svg>"##,
+);
+
 /// Every icon in the registry, for the gallery and the coverage tests.
 pub static ALL: &[&Icon] = &[
+    &ACTION,
+    &JUSTIFY,
+    &TEXT_TOP,
+    &TEXT_MIDDLE,
+    &TEXT_BOTTOM,
+    &UNDERLINE,
+    &STRIKETHROUGH,
+    &UPPERCASE,
+    &LOWERCASE,
+    &TITLE_CASE,
+    &CIRCLE_CONFIRM,
+    &CIRCLE_REJECT,
+    &DASHBOARD,
+    &AGENT,
     &SELECT,
     &PAN,
     &FRAME,
@@ -413,6 +613,16 @@ pub static ALL: &[&Icon] = &[
     &TEXT_LAYER,
     &PAGE,
     &GROUP,
+    &GAP,
+    &PADDING,
+    &RADIUS,
+    &ANGLE,
+    &OPACITY,
+    &FLIP_H,
+    &FLIP_V,
+    &HAND,
+    &AUTO_LAYOUT,
+    &LAYERS,
     &MASK,
     &COMMENT,
     &GRIP,
@@ -460,9 +670,13 @@ pub static ALL: &[&Icon] = &[
     &LIST,
     &CHEVRON,
     &CHEVRON_UP,
+    &CHEVRON_RIGHT,
     &SWITCH,
     &LOGOUT,
     &LEARN,
+    &LINE,
+    &LIST_BULLET,
+    &LIST_ORDERED,
 ];
 
 #[cfg(test)]

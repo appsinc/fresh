@@ -51,6 +51,10 @@ pub struct Link<T: Transport> {
     /// way through this type: ops are collected here and sent, peers arrive
     /// here and are read. Nothing about a peer is ever retried.
     peers: Presence,
+    /// Whether presence changed since the caller last asked. Ops return from
+    /// [`Link::receive`] and repaint that way; peers do not, and a cursor
+    /// that only moved when something else caused a frame looked frozen.
+    presence_dirty: bool,
 }
 
 impl<T: Transport> Link<T> {
@@ -69,6 +73,7 @@ impl<T: Transport> Link<T> {
             last_error: None,
             clock: 0.0,
             peers: Presence::new(),
+            presence_dirty: false,
         }
     }
 
@@ -209,7 +214,19 @@ impl<T: Transport> Link<T> {
     /// Returns how many peers expired.
     pub fn tick(&mut self, now: f64) -> usize {
         self.clock = now;
-        self.peers.expire(now)
+        let expired = self.peers.expire(now);
+        if expired > 0 {
+            self.presence_dirty = true;
+        }
+        expired
+    }
+
+    /// Whether a peer arrived, moved, left or expired since the last ask.
+    /// Taking it clears it: this is the caller's repaint edge.
+    pub const fn take_presence_dirty(&mut self) -> bool {
+        let dirty = self.presence_dirty;
+        self.presence_dirty = false;
+        dirty
     }
 
     /// Take whatever arrived, and return the ops for the caller to apply.
@@ -233,9 +250,13 @@ impl<T: Transport> Link<T> {
                     self.last_error = Some(reason);
                     self.status = Status::Conflict;
                 }
-                ServerMessage::Presence { peer } => self.peers.saw(peer, self.clock),
+                ServerMessage::Presence { peer } => {
+                    self.peers.saw(peer, self.clock);
+                    self.presence_dirty = true;
+                }
                 ServerMessage::PresenceLeft { actor } => {
                     self.peers.left(actor);
+                    self.presence_dirty = true;
                 }
                 // MCP replies belong to whoever asked; a document link ignores
                 // them rather than treating them as a protocol error.

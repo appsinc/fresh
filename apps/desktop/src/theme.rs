@@ -41,18 +41,6 @@ impl Theme {
             Self::Dark => Self::System,
         }
     }
-
-    /// For the gallery caption: what was asked for, and what it resolved to.
-    /// Takes the already-resolved value, because the caller has it and
-    /// resolving twice is how the two drift.
-    pub(crate) fn caption(self, dark: bool) -> &'static str {
-        match (self, dark) {
-            (Self::System, true) => "system · dark",
-            (Self::System, false) => "system · light",
-            (_, true) => "dark",
-            (_, false) => "light",
-        }
-    }
 }
 
 #[cfg(test)]
@@ -76,14 +64,5 @@ mod tests {
             t = t.next();
         }
         assert_eq!(t, Theme::System, "three presses is a round trip");
-    }
-
-    #[test]
-    fn the_caption_names_the_source_as_well_as_the_result() {
-        // "dark" alone cannot tell you whether the app is following the OS.
-        assert_eq!(Theme::System.caption(true), "system · dark");
-        assert_eq!(Theme::System.caption(false), "system · light");
-        // An explicit theme does not claim to be following anything.
-        assert_eq!(Theme::Dark.caption(true), "dark");
     }
 }

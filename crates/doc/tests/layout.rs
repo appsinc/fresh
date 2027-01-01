@@ -189,3 +189,73 @@ fn reading_a_written_layout_gives_back_what_was_written() {
         );
     }
 }
+
+#[test]
+fn position_and_child_overrides_read_out_of_the_classes() {
+    let l = read("absolute left-4 top-2 -bottom-1 right-auto");
+    assert!(l.absolute);
+    assert_eq!(l.inset, [Some(8.0), None, Some(-4.0), Some(16.0)]);
+
+    let l = read("relative left-4");
+    assert!(!l.absolute, "relative keeps the node in flow");
+    assert_eq!(l.inset[3], Some(16.0), "but the inset is still remembered");
+
+    let l = read("inset-x-2 inset-y-4");
+    assert_eq!(l.inset, [Some(16.0), Some(8.0), Some(16.0), Some(8.0)]);
+
+    let l = read("min-w-2 max-w-4 min-h-1 max-h-2");
+    assert_eq!((l.min_width, l.max_width), (Some(8.0), Some(16.0)));
+    assert_eq!((l.min_height, l.max_height), (Some(4.0), Some(8.0)));
+
+    let l = read("self-end grow-0 order-2");
+    assert_eq!(l.align_self, Some(doc::layout::Align::End));
+    assert_eq!(l.grow, Some(false));
+    assert_eq!(l.order, Some(2));
+
+    let l = read("self-auto grow order-first");
+    assert_eq!(l.align_self, None);
+    assert_eq!(l.grow, Some(true));
+    assert_eq!(l.order, Some(-9999));
+}
+
+#[test]
+fn a_grid_container_reads_its_tracks_out_of_the_classes() {
+    use doc::layout::{GridTracks, Place};
+    let l = read("grid grid-cols-3 grid-rows-2 gap-4");
+    assert!(l.grid);
+    assert!(!l.flex);
+    assert_eq!(l.grid_cols, Some(GridTracks::Count(3)));
+    assert_eq!(l.grid_rows, Some(GridTracks::Count(2)));
+    assert_eq!(l.gap, (16.0, 16.0), "gap is the same field flex uses");
+
+    let l = read("grid grid-cols-none");
+    assert_eq!(l.grid_cols, None, "none is the absence of explicit tracks");
+
+    let l = read("grid place-items-center place-content-end");
+    assert_eq!(l.place_items, Some(Place::Center));
+    assert_eq!(l.place_content, Some(Place::End));
+}
+
+#[test]
+fn the_one_auto_fit_template_reads_as_its_minimum() {
+    use doc::layout::GridTracks;
+    let l = read("grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))]");
+    assert_eq!(l.grid_cols, Some(GridTracks::AutoFit(240.0)));
+}
+
+#[test]
+fn a_grid_child_reads_span_lines_and_place_self() {
+    use doc::layout::{Place, Span};
+    let l = read("col-span-2 row-span-full place-self-stretch");
+    assert_eq!(l.col_span, Some(Span::Count(2)));
+    assert_eq!(l.row_span, Some(Span::Full));
+    assert_eq!(l.place_self, Some(Place::Stretch));
+
+    let l = read("col-start-2 col-end-4 row-start-1 row-end-3");
+    assert_eq!((l.col_start, l.col_end), (Some(2), Some(4)));
+    assert_eq!((l.row_start, l.row_end), (Some(1), Some(3)));
+
+    let l = read("col-start-auto row-end-auto");
+    assert_eq!(l.col_start, None, "auto is the absence of a line");
+    assert_eq!(l.row_end, None);
+}

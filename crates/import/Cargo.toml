@@ -1,0 +1,36 @@
+[package]
+name = "import"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+doc = { workspace = true }
+# Float math helpers (atan2 for gradient angles, round). Already in the
+# workspace tree transitively; named so the version is ours.
+libm = "0.2"
+# The Paper export is a JSX *module* (several components in one file), which
+# `doc` deliberately refuses (one component per file). The importer parses the
+# module itself to slice it into the per-component files `doc` does accept,
+# with the same parser `doc` uses so the two cannot disagree on syntax.
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_parser.workspace = true
+oxc_span.workspace = true
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+# The report and the Figma REST document are JSON. Matches `crates/mcp` and
+# compiles cleanly to native, browser wasm and Workers wasm.
+serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# The opt-in live smoke behind FIGMA_TOKEN. Native only: the fixtures carry
+# every other test, on every target.
+ureq = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test.workspace = true
+
+[lints]
+workspace = true

@@ -32,6 +32,28 @@ const BLEND: &[&str] = &[
     "color",
     "luminosity",
 ];
+/// `mix-blend-*` only: Tailwind gives the element family `plus-lighter` on
+/// top of the 16 CSS blend keywords, and `background-blend-mode` has no such
+/// value, so `bg-blend-*` keeps [`BLEND`] alone.
+const MIX_BLEND: &[&str] = &[
+    "normal",
+    "multiply",
+    "screen",
+    "overlay",
+    "darken",
+    "lighten",
+    "color-dodge",
+    "color-burn",
+    "hard-light",
+    "soft-light",
+    "difference",
+    "exclusion",
+    "hue",
+    "saturation",
+    "color",
+    "luminosity",
+    "plus-lighter",
+];
 
 /// Stems, each taking a value. Matched longest-first, so `border-t` beats
 /// `border` on `border-t-2`.
@@ -122,7 +144,9 @@ pub const STEMS: &[Stem] = &[
     ),
     stem(
         "max-w",
-        Length(Namespace::Container, SIZE_WORDS),
+        ValueSpec::MaxWidthStem {
+            keywords: SIZE_WORDS,
+        },
         Section::Sizing,
         false,
     ),
@@ -405,6 +429,14 @@ pub const STEMS: &[Stem] = &[
         Section::Fill,
         false,
     ),
+    // `bg-linear-45` and `-bg-linear-45`: an explicit gradient angle, the
+    // Tailwind v4 spelling (`linear-gradient(45deg in oklab, ...)`). Signed
+    // because Tailwind's negative form is the leading dash, like `-rotate-*`.
+    stem("bg-linear", ValueSpec::Angle, Section::Fill, true),
+    // `bg-conic-45` and `-bg-conic-45`: the conic gradient's from-angle
+    // (`conic-gradient(from 45deg in oklab, ...)`). The bare `bg-conic`
+    // (no angle) lives in `BARE`.
+    stem("bg-conic", ValueSpec::Angle, Section::Fill, true),
     stem("bg-blend", ValueSpec::Enum(BLEND), Section::Fill, false),
     stem(
         "bg",
@@ -412,21 +444,25 @@ pub const STEMS: &[Stem] = &[
         Section::Fill,
         false,
     ),
+    // `from-accent` is a stop colour; `from-10%` is that stop's position
+    // (Tailwind v4's `from-<percentage>` form). One stem carries both, the
+    // way `text-` carries a size and a colour, and `conflict` splits them so
+    // a position never overrides a colour.
     stem(
         "from",
-        Color(Namespace::Color, &["transparent", "current"]),
+        GradientStop(Namespace::Color, &["transparent", "current"]),
         Section::Fill,
         false,
     ),
     stem(
         "via",
-        Color(Namespace::Color, &["transparent", "current"]),
+        GradientStop(Namespace::Color, &["transparent", "current"]),
         Section::Fill,
         false,
     ),
     stem(
         "to",
-        Color(Namespace::Color, &["transparent", "current"]),
+        GradientStop(Namespace::Color, &["transparent", "current"]),
         Section::Fill,
         false,
     ),
@@ -444,8 +480,29 @@ pub const STEMS: &[Stem] = &[
     ),
     stem(
         "object",
-        ValueSpec::Enum(&["top", "right", "bottom", "left", "center"]),
+        // The nine object-position keywords. The corners are Tailwind v4's
+        // spellings (verified against its object-position docs 2026-12-31):
+        // vertical first, `object-top-left`, not v3's `object-left-top`.
+        ValueSpec::Enum(&[
+            "top",
+            "right",
+            "bottom",
+            "left",
+            "center",
+            "top-left",
+            "top-right",
+            "bottom-left",
+            "bottom-right",
+        ]),
         Section::Fill,
+        false,
+    ),
+    // Text lists (0045): the marker style and where it sits. Two conflict
+    // groups in `conflict.rs` keep one of each per node.
+    stem(
+        "list",
+        ValueSpec::Enum(&["none", "disc", "decimal", "inside", "outside"]),
+        Section::Typography,
         false,
     ),
     // --- Stroke -----------------------------------------------------------
@@ -517,31 +574,45 @@ pub const STEMS: &[Stem] = &[
     ),
     stem(
         "border-t",
-        Length(Namespace::Spacing, &[]),
+        ValueSpec::Int {
+            max: 64,
+            keywords: &[],
+        },
         Section::Stroke,
         false,
     ),
     stem(
         "border-r",
-        Length(Namespace::Spacing, &[]),
+        ValueSpec::Int {
+            max: 64,
+            keywords: &[],
+        },
         Section::Stroke,
         false,
     ),
     stem(
         "border-b",
-        Length(Namespace::Spacing, &[]),
+        ValueSpec::Int {
+            max: 64,
+            keywords: &[],
+        },
         Section::Stroke,
         false,
     ),
     stem(
         "border-l",
-        Length(Namespace::Spacing, &[]),
+        ValueSpec::Int {
+            max: 64,
+            keywords: &[],
+        },
         Section::Stroke,
         false,
     ),
     stem(
         "border",
-        Color(Namespace::Color, &["transparent", "current"]),
+        ValueSpec::BorderStem {
+            keywords: &["transparent", "current"],
+        },
         Section::Stroke,
         false,
     ),
@@ -609,7 +680,12 @@ pub const STEMS: &[Stem] = &[
         Section::Effects,
         false,
     ),
-    stem("mix-blend", ValueSpec::Enum(BLEND), Section::Effects, false),
+    stem(
+        "mix-blend",
+        ValueSpec::Enum(MIX_BLEND),
+        Section::Effects,
+        false,
+    ),
     // --- Typography -------------------------------------------------------
     stem(
         "leading",
@@ -656,12 +732,7 @@ pub const STEMS: &[Stem] = &[
         Section::Typography,
         false,
     ),
-    stem(
-        "font",
-        Length(Namespace::FontWeight, &[]),
-        Section::Typography,
-        false,
-    ),
+    stem("font", ValueSpec::FontStem, Section::Typography, false),
     stem("text", ValueSpec::TextStem, Section::Typography, false),
     // --- Overflow ---------------------------------------------------------
     stem(
@@ -707,6 +778,10 @@ const fn Length(ns: Namespace, keywords: &'static [&'static str]) -> ValueSpec {
 #[allow(non_snake_case)]
 const fn Color(ns: Namespace, keywords: &'static [&'static str]) -> ValueSpec {
     ValueSpec::Color { ns, keywords }
+}
+#[allow(non_snake_case)]
+const fn GradientStop(ns: Namespace, keywords: &'static [&'static str]) -> ValueSpec {
+    ValueSpec::GradientStop { ns, keywords }
 }
 const fn stem(name: &'static str, value: ValueSpec, section: Section, signed: bool) -> Stem {
     Stem {

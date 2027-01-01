@@ -47,3 +47,8 @@ pub(crate) fn text(value: &(dyn ToSql + Sync)) -> Param<'_> {
 pub(crate) fn flag(value: &(dyn ToSql + Sync)) -> Param<'_> {
     (value, Type::BOOL)
 }
+
+/// A `bigint` parameter — hours, counts, anything integral.
+pub(crate) fn int8(value: &(dyn ToSql + Sync)) -> Param<'_> {
+    (value, Type::INT8)
+}

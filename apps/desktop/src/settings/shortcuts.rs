@@ -19,9 +19,9 @@
 //! app, or bound in the app and absent here, because there is one table and
 //! this renders it. `keys.rs` has the test that keeps it honest.
 
-use rune::{El, col, el, row, text};
+use rune::{El, col, el, icon, row, text};
 use ui::c;
-use ui::control::{label_style, title_style, ui_style};
+use ui::control::{caps_style, label_style, status_style, title_style, ui_style};
 use ui::tokens::{Palette, radius, space};
 
 use crate::State;
@@ -33,7 +33,7 @@ use crate::keys::Action;
 /// somebody looking for "how do I rename" scans *Files*, not *F-keys*.
 const GROUPS: [(&str, &[Action]); 4] = [
     (
-        "Files",
+        "FILES",
         &[
             Action::NewFile,
             Action::NewProject,
@@ -42,13 +42,18 @@ const GROUPS: [(&str, &[Action]); 4] = [
             Action::Delete,
         ],
     ),
-    ("Finding things", &[Action::Search, Action::Refresh]),
+    ("FINDING THINGS", &[Action::Search, Action::Refresh]),
     (
-        "View",
+        "VIEW",
         &[Action::GridView, Action::ListView, Action::Settings],
     ),
-    ("Everywhere", &[Action::Shortcuts]),
+    ("EVERYWHERE", &[Action::Shortcuts]),
 ];
+
+/// Whether a row survives the search field. An empty query keeps all.
+fn hit(query: &str, label: &str) -> bool {
+    query.is_empty() || label.to_lowercase().contains(query)
+}
 
 /// The dialog, or nothing when it is closed.
 pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
@@ -56,29 +61,83 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
         return None;
     }
 
-    let mut body = col().key("sc-body").w_full().gap(space::S7);
+    // **Two columns, because one did not fit.** The editor's half doubled the
+    // list, and a single column ran past the bottom of the window: what it
+    // clipped was precisely the editor keys this sheet had just gained. A
+    // reference is scanned rather than read, so the fix is to put it all on
+    // screen at once rather than to make somebody scroll for the half they
+    // came for.
+    let query = s.shortcuts_field.text.trim().to_lowercase();
+    let mut dashboard = col().key("sc-left").grow(1.0).gap(space::S7);
     for (title, actions) in GROUPS {
+        let kept: Vec<Action> = actions
+            .iter()
+            .copied()
+            .filter(|action| hit(&query, action.label()))
+            .collect();
+        if kept.is_empty() {
+            continue;
+        }
         let mut group = col().key(title).w_full().gap(space::S1).child(
             text(title.to_owned())
-                .font(label_style())
+                .font(caps_style())
                 .color(c(p.text_faint))
                 .mb(space::S2),
         );
-        for action in actions {
-            group = group.child(line(*action, p));
+        for action in kept {
+            group = group.child(line(action, p));
         }
-        body = body.child(group);
+        dashboard = dashboard.child(group);
     }
 
     // Escape is the one key with no `Action`: it is handled directly in
     // `manage::keys` because what it closes depends on what is open, and a
     // table entry could not say that. It is still listed, because a person
     // looking for "how do I get out of this" looks here.
-    body = body.child(pair("sc-close", "Close a dialog", "esc", p).mt(space::S6));
+    if hit(&query, "Close a dialog") {
+        dashboard = dashboard.child(pair("sc-close", "Close a dialog", "esc", p).mt(space::S6));
+    }
+
+    // **The editor's own, from the table that binds them.** `keys::Edit`
+    // carries both the chord and the label, so this list cannot drift from
+    // what the keyboard actually does -- which is the whole reason the
+    // dashboard's half is a table too.
+    let mut editing = col().key("sc-right").grow(1.0).gap(space::S1).child(
+        text("IN THE EDITOR".to_owned())
+            .font(caps_style())
+            .color(c(p.text_faint))
+            .mb(space::S2),
+    );
+    for edit in crate::keys::Edit::ALL {
+        if hit(&query, edit.label()) {
+            editing = editing.child(pair(edit.label(), edit.label(), edit.chord(), p));
+        }
+    }
+    // The tools, which are bare letters rather than chords.
+    let mut tools = col().key("sc-tools").w_full().gap(space::S1).child(
+        text("TOOLS".to_owned())
+            .font(caps_style())
+            .color(c(p.text_faint))
+            .mb(space::S2)
+            .mt(space::S6),
+    );
+    for tool in crate::tools::Tool::LETTERED {
+        if let Some(key) = tool.shortcut()
+            && hit(&query, tool.label())
+        {
+            tools = tools.child(pair(tool.label(), tool.label(), key, p));
+        }
+    }
+    let body = row()
+        .key("sc-body")
+        .w_full()
+        .gap(space::S8)
+        .child(dashboard)
+        .child(editing.child(tools));
 
     let panel = col()
         .key("shortcuts")
-        .w(520.0)
+        .w(720.0)
         .radius(radius::MODAL)
         .fill(c(p.raised))
         .border(1.0, c(p.line_strong))
@@ -98,6 +157,26 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
                         .color(c(p.text))
                         .grow(1.0),
                 )
+                // The artboard's header carries a search field: a reference
+                // is scanned, and a scan with 40 rows wants a filter.
+                .child(
+                    row()
+                        .key("sc-search")
+                        .w(200.0)
+                        .h(28.0)
+                        .center_y()
+                        .gap(space::S3)
+                        .px(space::S4)
+                        .radius(radius::CONTROL)
+                        .fill(c(p.well))
+                        .border(1.0, c(p.line))
+                        .child(icon(&ui::icon::SEARCH, 12.0).color(c(p.text_faint)))
+                        .child(
+                            ui::control::input(&s.shortcuts_field, "Search shortcuts", p)
+                                .grow(1.0)
+                                .on_edit(|st: &mut State| &mut st.shortcuts_field),
+                        ),
+                )
                 .child(close(p)),
         )
         .child(el().key("sc-rule").w_full().h(1.0).fill(c(p.line)))
@@ -115,6 +194,20 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
                 .py(space::S6)
                 .scroll(rune::ScrollSpec::default())
                 .child(body),
+        )
+        .child(el().key("sc-foot-rule").w_full().h(1.0).fill(c(p.line)))
+        .child(
+            row()
+                .key("sc-foot")
+                .w_full()
+                .center_y()
+                .px(space::S7)
+                .py(space::S5)
+                .child(
+                    text("Shortcuts match Figma where they exist. Copy as JSX is ours.")
+                        .font(status_style())
+                        .color(c(p.text_faint)),
+                ),
         );
 
     Some(

@@ -10,9 +10,9 @@
 //! What is deliberately *not* here yet, and why — so the gaps read as choices
 //! rather than oversights:
 //!
-//! - `convert_to_auto_layout`, `add_breakpoint_variant` — auto layout does not
-//!   exist in the tree yet (track B owns it). A tool that pretends to apply it
-//!   would be a tool that lies.
+//! - `add_breakpoint_variant`: responsive breakpoint variants do not exist
+//!   in the tree yet. A tool that pretends to apply them would be a tool that
+//!   lies.
 //! - `generate_image`, `generate_svg` — **we never call a model** (D-036). If
 //!   these ever exist they are the agent's own generation being placed, not
 //!   ours being invoked.
@@ -23,13 +23,13 @@ use crate::Host;
 use crate::diff::{Change, Diff};
 use crate::tool::{Scope, Tool, ToolError, ToolResult};
 use crdt::{FracIndex, NodeId, Op, Stamp};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 /// The document tools, reads first — an agent that mutates before it looks
 /// is the one that wrecks a file.
 #[must_use]
 pub fn all() -> Vec<Tool> {
-    vec![
+    let mut out = vec![
         Tool {
             name: "get_document",
             mutates: false,
@@ -57,6 +57,31 @@ pub fn all() -> Vec<Tool> {
             description: "The design token set this document is built against — colours, \
                           spacing, type. Style with these names, never with raw values.",
             input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+        },
+        Tool {
+            name: "replace_colour",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Rebind every use of one colour across the given nodes and their \
+                          subtrees to a theme token: bg, text, border, gradient stops, \
+                          hover states included. The MCP half of the inspector's Selection \
+                          colours replace. Pass dryRun to preview.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "nodes": {
+                        "description": "A node id, or a list of root node ids.",
+                    },
+                    "from": {
+                        "type": "object",
+                        "description": "{\"token\": name} for a bound colour, {\"value\": \"#RRGGBB\"} for an arbitrary one.",
+                    },
+                    "to": { "type": "string", "description": "The colour token to bind to." },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["nodes", "from", "to"],
+                "additionalProperties": false,
+            }),
         },
         Tool {
             name: "set_properties",
@@ -97,16 +122,228 @@ pub fn all() -> Vec<Tool> {
             }),
         },
         Tool {
+            name: "create_text",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Create a text layer under a parent. Takes the words; the tag and \
+                          the class are this tool's job. Use it rather than create_frame \
+                          with a tag: a node tagged anything else is not a text node, and \
+                          one with no words lays out at zero height.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "parent": { "type": "integer" },
+                    "text": { "type": "string" },
+                    "properties": {
+                        "type": "object",
+                        "description": "Extra properties, such as a class string.",
+                        "additionalProperties": { "type": "string" },
+                    },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["parent", "text"],
+                "additionalProperties": false,
+            }),
+        },
+        super::svg::tool(),
+        Tool {
+            name: "resize_node",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Set a node's width or height in pixels. Writes the arbitrary \
+                          length the class string carries, which is what the canvas and \
+                          the exported JSX both read. Omit one to leave that axis alone.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "node": { "type": "integer" },
+                    "width": { "type": "number", "minimum": 1 },
+                    "height": { "type": "number", "minimum": 1 },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["node"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "duplicate_node",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Copy a node and everything inside it, placing the copy next to \
+                          the original. Deep: a copy without its children is an empty box \
+                          where the thing was.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "node": { "type": "integer" },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["node"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "group_nodes",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Wrap sibling nodes in a new frame, where the first of them was. \
+                          Refuses nodes from different parents: a group spanning parents \
+                          moves nodes out of frames they were deliberately put in.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "nodes": {
+                        "type": "array",
+                        "items": { "type": "integer" },
+                        "minItems": 2,
+                    },
+                    "name": { "type": "string", "default": "Group" },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["nodes"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "list_pages",
+            mutates: false,
+            scope: Scope::Document,
+            description: "The document's pages, in order. A page is the level a layer \
+                          tree is rooted at, and each one writes its own JSX file.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "create_page",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Add a page. Its layers are its children, and it serialises to \
+                          a file of its own.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "default": "Page" },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "create_component",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Make a component out of a node's subtree and leave an instance \
+                          of it in the node's place. The node keeps its id; its children \
+                          become the component's.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "node": { "type": "integer" },
+                    "name": {
+                        "type": "string",
+                        "description": "Capitalised, unique. Defaults to the layer's name.",
+                    },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["node"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "place_instance",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Place an instance of a declared component under a parent.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "parent": { "type": "integer" },
+                    "component": { "type": "string" },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["parent", "component"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "detach_node",
+            mutates: true,
+            scope: Scope::Document,
+            description: "Turn an instance back into the layers its component draws. The \
+                          node keeps its id and stops following the component.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "node": { "type": "integer" },
+                    "dryRun": { "type": "boolean", "default": false },
+                },
+                "required": ["node"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "search_nodes",
+            mutates: false,
+            scope: Scope::Document,
+            description: "Find nodes by name or text content, case-insensitive. Returns \
+                          ids and names, not subtrees: fetch the one you want with \
+                          get_node. Capped at 50 matches — `total` beside `count` says \
+                          when the cap bit, so a truncated result cannot look complete.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "limit": {
+                        "type": "integer",
+                        "default": 50,
+                        "maximum": 50,
+                        "description": "At most this many matches, hard-capped at 50.",
+                    },
+                },
+                "required": ["query"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
+            name: "get_jsx",
+            mutates: false,
+            scope: Scope::Document,
+            description: "One node's subtree as JSX source, byte-identical to \
+                          what the client's Copy as JSX copies and what a commit \
+                          would write. For structure, use get_node instead.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "node": { "type": "integer" },
+                },
+                "required": ["node"],
+                "additionalProperties": false,
+            }),
+        },
+        Tool {
             name: "move_node",
             mutates: true,
             scope: Scope::Document,
-            description: "Reparent a node. Identity survives the move, so references and \
-                          comments follow it.",
+            description: "Reparent a node, or reorder it among its siblings. Identity \
+                          survives the move, so references and comments follow it. \
+                          Every frame is auto layout, so a node's position among its \
+                          siblings is its position on the canvas: pass `before` to put \
+                          it ahead of a particular sibling, or omit it to append.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "node": { "type": "integer" },
                     "parent": { "type": "integer" },
+                    "before": {
+                        "type": "integer",
+                        "description": "A child of `parent` to land immediately before. \
+                                        A sibling rather than an index, because an index \
+                                        another edit has already shifted is a silent \
+                                        mistake and a missing sibling is a clear one.",
+                    },
                     "dryRun": { "type": "boolean", "default": false },
                 },
                 "required": ["node", "parent"],
@@ -129,7 +366,10 @@ pub fn all() -> Vec<Tool> {
                 "additionalProperties": false,
             }),
         },
-    ]
+    ];
+    out.extend(super::reads::tools());
+    out.extend(super::theme::tools());
+    out
 }
 
 /// Run a tool by name.
@@ -138,13 +378,35 @@ pub fn all() -> Vec<Tool> {
 /// [`ToolError`], structured so the caller can branch on it.
 pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResult, ToolError> {
     match name {
-        "get_document" => get_document(host),
-        "get_node" => get_node(host, args),
-        "get_tokens" => get_tokens(host),
+        "get_document" => super::reads::get_document(host),
+        "get_node" => super::reads::get_node(host, args),
+        "get_tokens" => super::theme::get_tokens(host),
+        "search_nodes" => super::reads::search_nodes(host, args),
+        "select_same" => super::reads::select_same(host, args),
+        "get_jsx" => super::reads::get_jsx(host, args),
+        "list_pages" => super::pages::list_pages(host),
+        "create_page" => super::pages::create_page(host, args),
+        "create_component" => super::components::create_component(host, args),
+        "place_instance" => super::components::place_instance(host, args),
+        "detach_node" => super::components::detach_node(host, args),
         "set_properties" => set_properties(host, args),
         "create_frame" => create_frame(host, args),
+        "create_text" => create_text(host, args),
+        "paste_svg" => super::svg::paste_svg(host, args),
+        "resize_node" => resize_node(host, args),
+        "duplicate_node" => super::structure::duplicate_node(host, args),
+        "group_nodes" => super::structure::group_nodes(host, args),
+        "set_token" => super::theme::set_token(host, args),
+        "remove_token" => super::theme::remove_token(host, args),
+        "rename_token" => super::theme::rename_token(host, args),
+        "replace_colour" => super::colour::replace_colour(host, args),
         "move_node" => move_node(host, args),
         "remove_node" => remove_node(host, args),
+        "place_image" => super::assets::place_image(host, args),
+        "convert_to_auto_layout" => super::autolayout::convert_to_auto_layout(host, args),
+        "import_paper" => super::import::import_paper(host, args),
+        "import_figma" => super::import::import_figma(host, args),
+        "import_report" => super::import::import_report(host),
         // Unknown here is not unknown everywhere — `super::call` tries the
         // workspace half next, and only it can say a name is nobody's.
         _ => Err(unknown(name)),
@@ -158,67 +420,6 @@ pub(crate) fn unknown(name: &str) -> ToolError {
         expected: "a known tool",
         got: format!("{name:?}"),
     }
-}
-
-// ---- reads -----------------------------------------------------------------
-
-fn get_document<H: Host>(host: &H) -> Result<ToolResult, ToolError> {
-    let doc = host.document();
-    let nodes: Vec<Value> = doc
-        .nodes()
-        .into_iter()
-        .filter(|n| !doc.is_removed(*n))
-        .map(|n| node_json(doc, n))
-        .collect();
-    Ok(ToolResult::read(json!({ "nodes": nodes })))
-}
-
-fn get_node<H: Host>(host: &H, args: &Value) -> Result<ToolResult, ToolError> {
-    let node = node_arg(args, "node")?;
-    let doc = host.document();
-    live(doc, node)?;
-    Ok(ToolResult::read(node_json(doc, node)))
-}
-
-fn get_tokens<H: Host>(host: &H) -> Result<ToolResult, ToolError> {
-    let theme = host.theme().ok_or(ToolError::NoTheme)?;
-    // Enumerated here rather than taken from `doc::Namespace::ALL`, which is
-    // private. Listing them is the smaller evil: the alternative is widening
-    // another track's crate to suit this one. If `crates/doc` gains an owner,
-    // making that constant public and deleting this list is the right fix.
-    const NAMESPACES: [doc::Namespace; 8] = [
-        doc::Namespace::Color,
-        doc::Namespace::Spacing,
-        doc::Namespace::Radius,
-        doc::Namespace::Text,
-        doc::Namespace::Font,
-        doc::Namespace::FontWeight,
-        doc::Namespace::Leading,
-        doc::Namespace::Tracking,
-    ];
-
-    let mut sets = Map::new();
-    for ns in NAMESPACES {
-        let names: Vec<&str> = theme.names(ns);
-        if !names.is_empty() {
-            sets.insert(ns.prefix().to_owned(), json!(names));
-        }
-    }
-    Ok(ToolResult::read(json!({ "tokens": sets })))
-}
-
-fn node_json(doc: &crdt::Document, node: NodeId) -> Value {
-    let properties: Map<String, Value> = doc
-        .properties(node)
-        .into_iter()
-        .map(|(k, v)| (k, Value::String(v)))
-        .collect();
-    json!({
-        "id": node,
-        "parent": doc.placement(node).map(|(parent, _)| parent),
-        "properties": properties,
-        "children": doc.children(node),
-    })
 }
 
 // ---- writes ----------------------------------------------------------------
@@ -262,6 +463,92 @@ fn set_properties<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, Too
     }
 
     finish(host, ops, diff, args, json!({ "node": node }))
+}
+
+/// Set a node's width or height.
+///
+/// **The class string, not a separate property.** A node's size *is* its
+/// class (0034): writing a width anywhere else would be a size the serialised
+/// JSX does not carry, so the design and the code it exports would disagree
+/// about how wide the thing is.
+fn resize_node<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolError> {
+    let node = node_arg(args, "node")?;
+    live(host.document(), node)?;
+
+    let axis = |name: &'static str| -> Option<f64> { args.get(name).and_then(Value::as_f64) };
+    let (width, height) = (axis("width"), axis("height"));
+    if width.is_none() && height.is_none() {
+        return Err(ToolError::BadParameter {
+            parameter: "width",
+            expected: "a width, a height, or both",
+            got: "neither".to_owned(),
+        });
+    }
+
+    let current = host.document().get(node, "class").unwrap_or_default();
+    let mut kept: Vec<String> = current
+        .split_whitespace()
+        .filter(|c| {
+            let sized = |p: &str| c.starts_with(p) && c.ends_with("px]");
+            !(width.is_some() && sized("w-[") || height.is_some() && sized("h-["))
+        })
+        .map(ToOwned::to_owned)
+        .collect();
+    if let Some(w) = width {
+        kept.push(format!("w-[{}px]", w.round() as i64));
+    }
+    if let Some(h) = height {
+        kept.push(format!("h-[{}px]", h.round() as i64));
+    }
+
+    let mut forwarded = args.clone();
+    if let Some(object) = forwarded.as_object_mut() {
+        object.remove("width");
+        object.remove("height");
+        object.insert("properties".to_owned(), json!({ "class": kept.join(" ") }));
+    }
+    set_properties(host, &forwarded)
+}
+
+/// Create a text layer.
+///
+/// **A thin wrapper over [`create_frame`], and worth existing.** A text node is
+/// a node tagged `#text` carrying a `text` property, and getting either wrong
+/// produces something that is in the layer tree and invisible on the canvas:
+/// the wrong tag draws a frame glyph on a layer calling itself text, and no
+/// content lays out at zero height. Both of those are mistakes I made by hand
+/// before this tool existed, which is the argument for encoding them once.
+fn create_text<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolError> {
+    let text = args
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or(ToolError::BadParameter {
+            parameter: "text",
+            expected: "the words the layer says",
+            got: "nothing".to_owned(),
+        })?;
+
+    let mut properties = args
+        .get("properties")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    properties.insert("tag".to_owned(), Value::String("#text".to_owned()));
+    properties.insert("text".to_owned(), Value::String(text.to_owned()));
+    properties
+        .entry("prop:name".to_owned())
+        .or_insert_with(|| Value::String("Text".to_owned()));
+    // A colour, so the words are not painted the shade of the box behind them.
+    properties
+        .entry("class".to_owned())
+        .or_insert_with(|| Value::String("text-ink".to_owned()));
+
+    let mut forwarded = args.clone();
+    if let Some(object) = forwarded.as_object_mut() {
+        object.insert("properties".to_owned(), Value::Object(properties));
+        object.remove("text");
+    }
+    create_frame(host, &forwarded)
 }
 
 fn create_frame<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolError> {
@@ -326,7 +613,10 @@ fn move_node<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolErro
     }
 
     let from_parent = host.document().placement(node).map_or(0, |(p, _)| p);
-    let index = append_index(host.document(), parent);
+    let index = match args.get("before").and_then(Value::as_u64) {
+        Some(before) => before_index(host.document(), parent, before, node)?,
+        None => append_index(host.document(), parent),
+    };
     let mut diff = Diff::new();
     diff.push(Change::MoveNode {
         node,
@@ -380,7 +670,7 @@ fn remove_node<H: Host>(host: &mut H, args: &Value) -> Result<ToolResult, ToolEr
 
 /// Apply, or preview. The single place `dryRun` is honoured, so a tool cannot
 /// forget to support it.
-fn finish<H: Host>(
+pub(crate) fn finish<H: Host>(
     host: &mut H,
     ops: Vec<Op>,
     diff: Diff,
@@ -395,11 +685,11 @@ fn finish<H: Host>(
     Ok(ToolResult::applied(applied, diff))
 }
 
-fn stamp<H: Host>(host: &mut H) -> Stamp {
+pub(crate) fn stamp<H: Host>(host: &mut H) -> Stamp {
     Stamp::new(host.next_lamport(), host.actor())
 }
 
-fn node_arg(args: &Value, name: &'static str) -> Result<NodeId, ToolError> {
+pub(super) fn node_arg(args: &Value, name: &'static str) -> Result<NodeId, ToolError> {
     let value = args
         .get(name)
         .ok_or(ToolError::MissingParameter { parameter: name })?;
@@ -411,7 +701,7 @@ fn node_arg(args: &Value, name: &'static str) -> Result<NodeId, ToolError> {
 }
 
 /// A node that exists and has not been removed.
-fn live(doc: &crdt::Document, node: NodeId) -> Result<(), ToolError> {
+pub(super) fn live(doc: &crdt::Document, node: NodeId) -> Result<(), ToolError> {
     if doc.is_removed(node) {
         return Err(ToolError::NodeRemoved { node });
     }
@@ -423,11 +713,45 @@ fn live(doc: &crdt::Document, node: NodeId) -> Result<(), ToolError> {
 
 /// Ids are allocated by the host's document rather than by the caller, so two
 /// agents cannot pick the same one.
-fn next_node_id(doc: &crdt::Document) -> NodeId {
+pub(super) fn next_node_id(doc: &crdt::Document) -> NodeId {
     doc.nodes().iter().copied().max().unwrap_or(0) + 1
 }
 
-fn append_index(doc: &crdt::Document, parent: NodeId) -> FracIndex {
+/// The index that lands a node immediately before `before`, among `parent`'s
+/// children.
+///
+/// **A sibling, not an ordinal.** An index that another edit has already
+/// shifted is a silent mistake; a sibling that is not there is a clear one,
+/// and this says so.
+fn before_index(
+    doc: &crdt::Document,
+    parent: NodeId,
+    before: u64,
+    moving: NodeId,
+) -> Result<FracIndex, ToolError> {
+    let siblings: Vec<NodeId> = doc
+        .children(parent)
+        .into_iter()
+        .filter(|child| *child != moving)
+        .collect();
+    let at = siblings
+        .iter()
+        .position(|child| *child == before)
+        .ok_or_else(|| ToolError::BadParameter {
+            parameter: "before",
+            expected: "a child of `parent`",
+            got: before.to_string(),
+        })?;
+    let low = at
+        .checked_sub(1)
+        .and_then(|previous| siblings.get(previous))
+        .and_then(|node| doc.placement(*node))
+        .map(|(_, index)| index);
+    let high = doc.placement(before).map(|(_, index)| index);
+    Ok(FracIndex::between(low.as_ref(), high.as_ref()))
+}
+
+pub(super) fn append_index(doc: &crdt::Document, parent: NodeId) -> FracIndex {
     let siblings = doc.children(parent);
     let last = siblings
         .last()
@@ -449,7 +773,7 @@ fn descends_from(doc: &crdt::Document, candidate: NodeId, ancestor: NodeId) -> b
     false
 }
 
-fn subtree(doc: &crdt::Document, root: NodeId) -> Vec<NodeId> {
+pub(super) fn subtree(doc: &crdt::Document, root: NodeId) -> Vec<NodeId> {
     let mut found = Vec::new();
     let mut stack = doc.children(root);
     while let Some(node) = stack.pop() {

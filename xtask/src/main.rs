@@ -417,10 +417,13 @@ fn walk(dir: &Path, f: &mut impl FnMut(&Path)) {
     // `build` is worker-build's output: it writes a shim and a package.json,
     // which would otherwise trip the single-JS-package guardrail the moment
     // anyone builds a Worker locally. Build output, exactly like `target`.
-    const SKIP: [&str; 6] = [
+    // `.claude` holds agent worktrees: whole checkouts of this repo, whose
+    // contents would double every guardrail hit while a session runs.
+    const SKIP: [&str; 7] = [
         "target",
         "node_modules",
         ".git",
+        ".claude",
         "docs",
         ".wrangler",
         "build",

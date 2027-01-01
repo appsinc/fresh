@@ -21,6 +21,7 @@
 //!
 //! Percentiles, never a mean: a mean hides exactly the stutter people feel.
 
+use crate::file::file_of;
 use crate::{Node, Placement, Scene, View};
 use std::time::{Duration, Instant};
 
@@ -99,16 +100,27 @@ pub fn scene_of(count: usize) -> Scene {
         let (x, y) = ((i % side) as f32, (i / side) as f32);
         scene.push(Node {
             rect: [x * 180.0, y * 120.0, 160.0, 100.0],
-            radius: 8.0,
+            radii: [8.0; 4],
+            angle: 0.0,
             fill: [0.09, 0.09, 0.11, 1.0],
-            border_width: 1.0,
+            gradient: None,
+            border_widths: [1.0; 4],
             border: [0.2, 0.2, 0.24, 1.0],
+            clip: None,
+            glyph: None,
+            blend: crate::scene::Blend::Normal,
+            shadow: crate::shadow::Shadow::None,
+            blur: None,
+            backdrop_blur: None,
+            stroke_style: crate::dash::StrokeStyle::Solid,
+            image: None,
+            flip: [false; 2],
         });
     }
     scene
 }
 
-fn placement() -> Placement {
+pub(crate) fn placement() -> Placement {
     Placement {
         origin: [240.0, 36.0],
         size: [936.0, 864.0],
@@ -196,6 +208,64 @@ pub fn drag(iterations: usize, nodes: usize) -> Measurement {
     }
 }
 
+/// [`scene_of`], with the first `blurred` nodes carrying a layer or
+/// backdrop blur, alternating: the shape of a file with frosted panels on
+/// it. The first nodes, because they sit at the grid's origin where the
+/// default view is looking; blurring culled nodes would measure nothing.
+#[must_use]
+pub fn scene_of_blurred(count: usize, blurred: usize) -> Scene {
+    let mut scene = scene_of(count);
+    #[allow(clippy::cast_precision_loss, clippy::cast_sign_loss)]
+    let side = (count as f64).sqrt().ceil() as usize;
+    #[allow(clippy::cast_precision_loss, clippy::cast_sign_loss)]
+    let block = (blurred as f64).sqrt().ceil() as usize;
+    let nodes = scene.nodes_mut();
+    let mut marked = 0;
+    // A square block at the grid's origin, where the default view looks:
+    // blurring culled nodes would measure nothing.
+    'rows: for row in 0..block {
+        for col in 0..block {
+            let Some(node) = nodes.get_mut(row * side + col) else {
+                break 'rows;
+            };
+            if marked % 2 == 0 {
+                node.blur = Some(8.0);
+            } else {
+                node.backdrop_blur = Some(8.0);
+            }
+            marked += 1;
+            if marked == blurred {
+                break 'rows;
+            }
+        }
+    }
+    scene
+}
+
+/// **Drag with frosted glass on screen** — the drag budget again, with the
+/// draw list carrying its [`crate::blur::MAX_JOBS`] blur jobs. What this
+/// measures is the CPU half of blur per edit: job emission and the culled
+/// re-emit. The GPU half (the offscreen passes) is measured where a device
+/// exists, in `crates/goldens`, and recorded in the todo as a measurement.
+#[must_use]
+pub fn drag_blurred(iterations: usize, nodes: usize) -> Measurement {
+    let at = placement();
+    let mut scene = scene_of_blurred(nodes, crate::blur::MAX_JOBS);
+    let view = View::default();
+    let mut samples = time(iterations, || {
+        if let Some(node) = scene.nodes_mut().first_mut() {
+            node.rect[0] += 1.0;
+        }
+        let list = scene.visible_draw_list(&view, at);
+        (list.instances.len(), list.blurs.len())
+    });
+    Measurement {
+        name: "drag, blurred",
+        budget: Duration::from_micros(4_000),
+        measured: Percentiles::of(&mut samples),
+    }
+}
+
 /// **Open a 10k-node file** — budget 400 ms, for the scene-building share of it.
 ///
 /// Only our part: no parse, no component resolution, no text shaping. Named
@@ -213,6 +283,60 @@ pub fn build_scene(iterations: usize, nodes: usize) -> Measurement {
     }
 }
 
+/// The budgeted interactions again, over the structured 10k file instead of
+/// the uniform grid: the scale proof in `0046`, as assertions.
+///
+/// Pan is not repeated here because it never touches a scene: the uniform
+/// write [`pan`] times is the same work over any file, which is the claim.
+/// What changes with the file is everything that walks nodes, so those are
+/// what run against [`file_of`].
+#[must_use]
+pub fn file_benches(iterations: usize, nodes: usize) -> Vec<Measurement> {
+    let at = placement();
+    // **Drag over the 10k file**: budget 4 ms (`0005-canvas-renderer.md`,
+    // "Drag a node"). One node moves, the whole file is re-culled and the
+    // visible frame re-emitted, blur jobs included.
+    let mut scene = file_of(nodes);
+    let view = View::default();
+    let mut drag_samples = time(iterations, || {
+        if let Some(node) = scene.nodes_mut().first_mut() {
+            node.rect[0] += 1.0;
+        }
+        let list = scene.visible_draw_list(&view, at);
+        (list.instances.len(), list.blurs.len())
+    });
+    // **Zoom over the 10k file**: budget 1.5 ms ("Zoom (in flight)"), a
+    // uniform write plus the culling query.
+    let mut zoom_view = View::default();
+    let mut zoom_samples = time(iterations, || {
+        zoom_view.zoom = (zoom_view.zoom * 1.001).min(4.0);
+        let uniform = zoom_view.uniform(at);
+        let visible = scene.visible_instances(&zoom_view, at);
+        (uniform, visible.len())
+    });
+    // **Build the 10k file's scene**: the scene-building share of "Open a
+    // 10k-node file", budget 400 ms. The parse and flatten shares live in
+    // the desktop's open bench, where a document exists.
+    let mut build_samples = time((iterations / 100).max(10), || file_of(nodes));
+    vec![
+        Measurement {
+            name: "drag, 10k file",
+            budget: Duration::from_micros(4_000),
+            measured: Percentiles::of(&mut drag_samples),
+        },
+        Measurement {
+            name: "zoom, 10k file",
+            budget: Duration::from_micros(1_500),
+            measured: Percentiles::of(&mut zoom_samples),
+        },
+        Measurement {
+            name: "build 10k file",
+            budget: Duration::from_micros(400_000),
+            measured: Percentiles::of(&mut build_samples),
+        },
+    ]
+}
+
 /// Every interaction the spec budgets, at `nodes` scale.
 #[must_use]
 pub fn all(iterations: usize, nodes: usize) -> Vec<Measurement> {
@@ -220,6 +344,7 @@ pub fn all(iterations: usize, nodes: usize) -> Vec<Measurement> {
         pan(iterations),
         zoom(iterations, nodes),
         drag(iterations, nodes),
+        drag_blurred(iterations, nodes),
         build_scene((iterations / 100).max(10), nodes),
     ]
 }
@@ -338,6 +463,37 @@ mod tests {
     fn the_scene_is_the_size_it_says() {
         assert_eq!(scene_of(10_000).len(), 10_000);
         assert_eq!(scene_of(1).len(), 1);
+    }
+
+    /// The apparatus check for the blurred drag: the draw list the bench
+    /// times must actually carry jobs, or it measures the sharp path under
+    /// a blurred name.
+    #[test]
+    fn the_blurred_bench_scene_really_emits_jobs() {
+        let scene = super::scene_of_blurred(10_000, crate::blur::MAX_JOBS);
+        let list = scene.visible_draw_list(&crate::View::default(), super::placement());
+        assert!(
+            list.blurs.len() >= crate::blur::MAX_JOBS / 2,
+            "most of the marked nodes sit in the default view: {} jobs",
+            list.blurs.len(),
+        );
+    }
+
+    /// The scale proof's budget assertion (0046): the structured 10k file
+    /// stays inside the same `0005-canvas-renderer.md` budgets the uniform
+    /// grid is held to. Small sample for `just ci`; `just bench` runs it
+    /// properly.
+    #[test]
+    fn the_10k_file_stays_inside_the_budgets() {
+        for m in super::file_benches(2_000, 10_000) {
+            assert!(
+                m.within_budget(),
+                "{} p95 {:?} is over its {:?} budget (0005-canvas-renderer.md)",
+                m.name,
+                m.measured.p95,
+                m.budget,
+            );
+        }
     }
 
     /// The assertion that makes the budgets real rather than decorative.

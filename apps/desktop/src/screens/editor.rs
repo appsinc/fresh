@@ -3,19 +3,19 @@
 
 use client::Editor;
 use client::tree::{self, Kind};
-use rune::{El, col, el, row, text};
+use rune::{El, col, row, text};
 use ui::c;
-use ui::chrome::{
-    artwork_frame, field_row, focusable_row, inspector, rail, section_header, tab, tab_bar, toolbar,
-};
-use ui::control::{Emphasis, LayerKind, body_style, button, layer_row, tree_row, ui_style};
-use ui::tokens::{Palette, space};
+use ui::chrome::{TabKind, artwork_frame, field_row, inspector, section_header, tab, tab_bar};
+use ui::control::{Emphasis, LayerKind, body_style, button, ui_style};
+use ui::tokens::{Palette, radius, space};
+
+use super::inspector_panel::NO_FOCUS;
 
 /// `client`'s kind, as the one `ui` draws.
 ///
 /// Two enums because `client` depends on `ui` and the arrow cannot point back.
 /// One `match` is a cheap price for an acyclic graph.
-const fn layer_kind(kind: Kind) -> LayerKind {
+pub(super) const fn layer_kind(kind: Kind) -> LayerKind {
     match kind {
         Kind::Frame => LayerKind::Frame,
         Kind::Text => LayerKind::Text,
@@ -23,280 +23,14 @@ const fn layer_kind(kind: Kind) -> LayerKind {
     }
 }
 
-pub(super) fn left_rail(p: Palette, editor: &Editor, file: &str) -> El {
-    let mut layers = col().key("layers").w_full().gap(1.0).px(space::S3);
-    for (i, row) in tree::rows(editor).into_iter().enumerate() {
-        layers = layers.child(layer_row(
-            &format!("l{i}"),
-            &row.label,
-            row.depth,
-            layer_kind(row.kind),
-            row.selected,
-            p,
-        ));
-    }
-
-    rail(
-        p,
-        vec![
-            row()
-                .key("file")
-                .w_full()
-                .h(32.0)
-                .center_y()
-                .px(space::S5)
-                // The file's own name, from the server. The tab above says it
-                // too, and a rail that disagreed with the tab would be the
-                // same defect this panel's doc comment below already records.
-                .child(text(file.to_owned()).font(ui_style()).color(c(p.text))),
-            section_header("pages-h", "PAGES", p),
-            col()
-                .key("pages")
-                .w_full()
-                .px(space::S3)
-                .child(tree_row("pg0", "Desktop", 0, true, p))
-                .child(tree_row("pg1", "Mobile", 0, false, p))
-                .child(tree_row("pg2", "Components", 0, false, p)),
-            el().key("rule").w_full().h(1.0).fill(c(p.line)),
-            section_header("layers-h", "LAYERS", p),
-            layers,
-        ],
-    )
-}
-
-/// The inspector, reading the editor's selection.
-///
-/// It takes the `Editor` rather than a name, because a panel handed a string
-/// cannot be wrong in an interesting way and this one was: the fixture printed
-/// `"Button · Primary"` while the tree beside it highlighted `Order summary`.
-/// Reading the selection makes that disagreement unrepresentable.
-pub(super) fn live_inspector(p: Palette, editor: &Editor, field: usize, active: doc::Active) -> El {
-    let Some(node) = editor.selection().key() else {
-        return right_inspector(p, None);
-    };
-    let name = editor
-        .document()
-        .get(node, tree::NAME)
-        .unwrap_or("Layer")
-        .to_string();
-
-    let node_kind = Kind::from_tag(
-        editor
-            .document()
-            .get(node, client::tree::TAG)
-            .unwrap_or_default(),
-    );
-
-    let mut fields = col().key("fields").w_full().gap(space::S2).px(space::S5);
-    for (key, label, value) in crate::document::inspector_fields(editor, node) {
-        fields = fields.child(field_row(key, label, &value, p));
-    }
-
-    // D-29's AUTO LAYOUT panel, read from the node's class string. The focused
-    // row is the one `[` and `]` move, and both come from `live::Field::ALL`,
-    // so the drawn row and the edited row cannot drift.
-    let mut layout = col().key("al").w_full().gap(space::S2).px(space::S5);
-    // The layout rows sit after the variant rows in one focus order, so their
-    // offset is however many variant rows this selection has. Both panels read
-    // `live::focus_rows`, which is what keeps the drawn row and the edited row
-    // the same row rather than two lists that agree by luck.
-    let offset = crate::inspector::focus_rows(editor)
-        .iter()
-        .filter(|f| matches!(f, crate::inspector::Focus::Variant(_)))
-        .count();
-    for (index, (label, value)) in crate::document::layout_fields(editor, node, active)
-        .into_iter()
-        .enumerate()
-    {
-        layout = layout.child(focusable_row(
-            LAYOUT_KEYS[index.min(LAYOUT_KEYS.len() - 1)],
-            label,
-            &value,
-            index + offset == field,
-            p,
-        ));
-    }
-
-    inspector(
-        p,
-        vec![
-            row()
-                .key("ins-top")
-                .w_full()
-                .h(40.0)
-                .center_y()
-                .gap(space::S4)
-                .px(space::S5)
-                .child(text("100%").font(body_style()).color(c(p.text_dim)))
-                .child(button("share", "Share", Emphasis::Primary, p)),
-            row()
-                .key("node")
-                .w_full()
-                .h(32.0)
-                .center_y()
-                .gap(space::S3)
-                .px(space::S5)
-                // The node's own kind, not a hardcoded diamond. The layer rail
-                // stopped guessing this in #26; an inspector header that still
-                // called every frame an instance is the same defect one panel
-                // along.
-                .child(rune::icon(kind_icon(node_kind), 14.0).color(c(
-                    if node_kind == Kind::Instance {
-                        p.accent
-                    } else {
-                        p.text_dim
-                    },
-                )))
-                .child(text(&name).font(ui_style()).color(c(p.text))),
-            row()
-                .key("align")
-                .w_full()
-                .h(32.0)
-                .center_y()
-                .gap(space::S4)
-                .px(space::S5)
-                .child(rune::icon(&ui::icon::ALIGN_LEFT, 16.0).color(c(p.text_dim)))
-                .child(rune::icon(&ui::icon::ALIGN_CENTER, 16.0).color(c(p.text_dim)))
-                .child(rune::icon(&ui::icon::ALIGN_RIGHT, 16.0).color(c(p.text_dim)))
-                .child(rune::icon(&ui::icon::DISTRIBUTE_H, 16.0).color(c(p.text_dim))),
-            variants_panel(p, editor, field),
-            section_header("al-h", "AUTO LAYOUT", p),
-            layout,
-            section_header("th-h", "THEME", p),
-            theme_swatches(p, editor, active),
-            section_header("pos-h", "POSITION", p),
-            fields,
-        ],
-    )
-}
-
 /// The glyph for a node kind, shared by the rail and the inspector header.
-const fn kind_icon(kind: Kind) -> &'static rune::Icon {
+pub(super) const fn kind_icon(kind: Kind) -> &'static rune::Icon {
     match kind {
         Kind::Frame => &ui::icon::FRAME,
         Kind::Text => &ui::icon::TYPE,
         Kind::Instance => &ui::icon::INSTANCE,
     }
 }
-
-/// D-19's variant panel, from the component the instance names.
-///
-/// `0013-v1-screens.md` D-19 is *"Editor — component instance selected"* with a
-/// *"Variant props panel (CVA-backed)"*. The axes, their values and their order
-/// all come from the component's own `export const props`, so a component with
-/// a third variant grows a third row here without anything being told about it.
-///
-/// Nothing at all for a node that is not an instance — an empty INSTANCE header
-/// over a frame would be a panel describing something that is not there.
-fn variants_panel(p: Palette, editor: &Editor, field: usize) -> El {
-    let library = client::component::library(editor);
-    let Some(node) = editor.selection().key() else {
-        return col().key("no-inst");
-    };
-    let Some(tree) = client::component::component_of(editor, node, &library) else {
-        return col().key("no-inst");
-    };
-    let axes = client::component::axes(editor, node, tree);
-
-    let mut list = col().key("vr").w_full().gap(space::S2).px(space::S5);
-    for (index, axis) in axes.iter().enumerate() {
-        list = list.child(focusable_row(
-            VARIANT_KEYS[index.min(VARIANT_KEYS.len() - 1)],
-            &axis.name,
-            &axis.selected,
-            // Variants come first in the one focus order `Tab` walks, so the
-            // index is the same number the key handler reads.
-            index == field,
-            p,
-        ));
-    }
-
-    col()
-        .key("inst")
-        .w_full()
-        .child(section_header("inst-h", "INSTANCE", p))
-        .child(
-            row()
-                .key("inst-name")
-                .w_full()
-                .h(28.0)
-                .center_y()
-                .gap(space::S3)
-                .px(space::S5)
-                .child(rune::icon(&ui::icon::INSTANCE, 14.0).color(c(p.accent)))
-                .child(text(&tree.name).font(ui_style()).color(c(p.text))),
-        )
-        .child(section_header("vr-h", "VARIANTS", p))
-        .child(list)
-}
-
-/// Element keys for the variant rows.
-const VARIANT_KEYS: &[&str] = &["vr0", "vr1", "vr2", "vr3"];
-
-/// D-27's swatch list, from the **document's** variables.
-///
-/// `0013-v1-screens.md` D-27 is *"Theme / tokens panel — the `@theme` editor"*.
-/// It drew `p.accent` and the rest of the editor's own palette, which is the
-/// same defect the layer rail had before #26 one panel along: a panel showing
-/// values nothing in the document holds.
-///
-/// Each swatch paints the value the **mode in force** resolves to, so the panel
-/// and the canvas cannot disagree about what a token currently means.
-fn theme_swatches(p: Palette, editor: &Editor, active: doc::Active) -> El {
-    let theme = crate::document::theme(editor);
-    let mut list = col().key("th").w_full().px(space::S5).gap(space::S1);
-    for (index, (name, value)) in crate::document::colour_tokens(&theme, active)
-        .into_iter()
-        .enumerate()
-    {
-        // `srgb_u8` rather than a float constructor, because it names the
-        // colour space — and the document's values are sRGB hex (D-065). The
-        // round-trip through f32 is exact for anything that came from a byte.
-        let swatch = client::paint::rgba(&value).unwrap_or(client::paint::NONE);
-        let byte = |v: f32| (v * 255.0).round() as u8;
-        list = list.child(
-            row()
-                .key(SWATCH_KEYS[index.min(SWATCH_KEYS.len() - 1)])
-                .w_full()
-                .center_y()
-                .gap(space::S4)
-                .h(24.0)
-                .child(
-                    el().key("s")
-                        .size(14.0, 14.0)
-                        .radius(4.0)
-                        .fill(rune::Color::srgb_u8(
-                            byte(swatch[0]),
-                            byte(swatch[1]),
-                            byte(swatch[2]),
-                        ))
-                        .border(1.0, c(p.line)),
-                )
-                .child(text(&name).font(body_style()).color(c(p.text_dim))),
-        );
-    }
-    list
-}
-
-/// Element keys for the swatch rows. Same reason as `LAYOUT_KEYS`: Rune wants a
-/// `&'static str` and the names come from the document.
-const SWATCH_KEYS: &[&str] = &[
-    "sw0", "sw1", "sw2", "sw3", "sw4", "sw5", "sw6", "sw7", "sw8", "sw9", "sw10", "sw11",
-];
-
-/// Element keys for the AUTO LAYOUT rows.
-///
-/// Rune wants a `&'static str` key per element and the labels come from the
-/// document, so this is a parallel table — short enough to read against
-/// `live::Field::ALL` at a glance, which is the only way two tables stay honest.
-const LAYOUT_KEYS: &[&str] = &["al-dir", "al-gap", "al-pad", "al-align", "al-w", "al-h"];
-
-/// What the 63 static screens pass for focus.
-///
-/// Out of range on purpose, so no row draws a ring: those screens are captured
-/// against artboards that have no focused field, and a focus they never had
-/// would read as a design change in every one of them.
-pub(super) const NO_FOCUS: usize = usize::MAX;
 
 pub(super) fn right_inspector(p: Palette, node: Option<&str>) -> El {
     let Some(name) = node else {
@@ -414,23 +148,33 @@ pub(super) fn canvas(p: Palette, selected: bool) -> El {
                 .w_full()
                 .grow(1.0)
                 .center()
-                .child(toolbar(p, 0)),
+                .child(crate::tools::dock(
+                    crate::tools::Tool::Select,
+                    crate::tools::ShapeKind::default(),
+                    p,
+                )),
         )
 }
 
-pub(super) fn status_bar(p: Palette, text_left: &str) -> El {
-    row()
-        .key("status")
-        .w_full()
-        .h(26.0)
-        .center_y()
-        .gap(space::S5)
-        .px(space::S5)
-        .fill(c(p.bg))
-        .child(el().key("dot").size(7.0, 7.0).radius(4.0).fill(c(p.accept)))
-        .child(text(text_left).font(body_style()).color(c(p.text_faint)))
-        .child(row().key("spacer").grow(1.0))
-        .child(text("MCP connected").font(body_style()).color(c(p.accent)))
+/// The gallery's status bar: D-16's strip with the artboard's own values.
+///
+/// **One argument, because only one of the six differs between screens.** The
+/// sync state, the breakpoint and the size are the same on every editor
+/// artboard; what changes is the note in the middle, which is why that is what
+/// the caller passes. The structured version is [`ui::chrome::status_bar`],
+/// and live mode fills every field from the document.
+pub(super) fn status_bar(p: Palette, note: &str) -> El {
+    ui::chrome::status_bar(
+        p,
+        &ui::chrome::Status {
+            tone: p.accept,
+            sync: "Synced",
+            saved: note,
+            breakpoint: 2,
+            size: "1440 × 900",
+            agent: true,
+        },
+    )
 }
 
 /// **D-16** — the screen the product is judged on.
@@ -443,8 +187,8 @@ pub(super) fn node_selected(p: Palette) -> El {
         .child(tab_bar(
             p,
             vec![
-                tab("t0", "Dashboard", false, p),
-                tab("t1", "Checkout flow", true, p),
+                tab("t0", "Dashboard", TabKind::Dashboard, false, p),
+                tab("t1", "Checkout flow", TabKind::File, true, p),
             ],
         ))
         .child(
@@ -452,13 +196,20 @@ pub(super) fn node_selected(p: Palette) -> El {
                 .key("body")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(p, &crate::document::seeded(), "Checkout flow"))
+                .child(super::rail::left_rail(
+                    p,
+                    &client::tree::rows(&crate::document::seeded()),
+                    &std::collections::HashSet::new(),
+                    &std::collections::HashSet::new(),
+                    "Checkout flow",
+                ))
                 .child(canvas(p, true))
-                .child(live_inspector(
+                .child(super::inspector_panel::live_inspector(
                     p,
                     &crate::document::seeded(),
                     NO_FOCUS,
                     doc::Active::light(),
+                    1.0,
                 )),
         )
         .child(status_bar(p, "Saved 3 min ago"))
@@ -471,15 +222,20 @@ pub(super) fn nothing_selected(p: Palette) -> El {
         .w_full()
         .h_full()
         .fill(c(p.bg))
-        .child(tab_bar(p, vec![tab("t1", "Checkout flow", true, p)]))
+        .child(tab_bar(
+            p,
+            vec![tab("t1", "Checkout flow", TabKind::File, true, p)],
+        ))
         .child(
             row()
                 .key("body")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(
+                .child(super::rail::left_rail(
                     p,
-                    &crate::document::seeded_unselected(),
+                    &client::tree::rows(&crate::document::seeded_unselected()),
+                    &std::collections::HashSet::new(),
+                    &std::collections::HashSet::new(),
                     "Checkout flow",
                 ))
                 .child(canvas(p, false))
@@ -495,7 +251,10 @@ pub(super) fn focus_mode(p: Palette) -> El {
         .w_full()
         .h_full()
         .fill(c(p.bg))
-        .child(tab_bar(p, vec![tab("t1", "Checkout flow", true, p)]))
+        .child(tab_bar(
+            p,
+            vec![tab("t1", "Checkout flow", TabKind::File, true, p)],
+        ))
         .child(row().key("body").w_full().grow(1.0).child(canvas(p, true)))
         .child(status_bar(p, "Focus mode · ⇧⌘\\ to exit"))
 }
@@ -515,17 +274,23 @@ pub(super) fn with_panels(
         .key("body")
         .w_full()
         .grow(1.0)
-        .child(
-            rail_override
-                .unwrap_or_else(|| left_rail(p, &crate::document::seeded(), "Checkout flow")),
-        )
+        .child(rail_override.unwrap_or_else(|| {
+            super::rail::left_rail(
+                p,
+                &client::tree::rows(&crate::document::seeded()),
+                &std::collections::HashSet::new(),
+                &std::collections::HashSet::new(),
+                "Checkout flow",
+            )
+        }))
         .child(canvas(p, true))
         .child(inspector_override.unwrap_or_else(|| {
-            live_inspector(
+            super::inspector_panel::live_inspector(
                 p,
                 &crate::document::seeded(),
                 NO_FOCUS,
                 doc::Active::light(),
+                1.0,
             )
         }));
 
@@ -534,7 +299,10 @@ pub(super) fn with_panels(
         .w_full()
         .h_full()
         .fill(c(p.bg))
-        .child(tab_bar(p, vec![tab("t1", "Checkout flow", true, p)]))
+        .child(tab_bar(
+            p,
+            vec![tab("t1", "Checkout flow", TabKind::File, true, p)],
+        ))
         .child(body)
         .child(status_bar(p, status));
 
@@ -556,7 +324,88 @@ pub(super) fn with_panels(
 /// real document, laid out by `rune-layout` and rasterised by `crates/canvas` —
 /// so when the inspector changes a gap, what moves on screen is the thing the
 /// file describes rather than a picture of it.
-pub(super) fn live_canvas(p: Palette) -> El {
+/// How far the toolbar dock floats above the canvas region's foot.
+const DOCK_FOOT: f32 = 28.0;
+
+/// **D-21** -- what the canvas says before anything is on it.
+///
+/// Three sizes rather than one button, because "add a frame" has no useful
+/// default: a designer opening a file already knows whether they are drawing a
+/// phone or a desktop, and asking costs one click less than drawing the wrong
+/// one and resizing it. The sizes are the breakpoints from `--breakpoint-*`,
+/// so the frame you get is the one the document's own variants are written
+/// against.
+pub(crate) const FIRST_FRAMES: &[(&str, f32, f32)] = &[
+    ("Desktop", 1440.0, 900.0),
+    ("Tablet", 768.0, 1024.0),
+    ("Mobile", 390.0, 844.0),
+];
+
+fn empty_canvas(p: Palette) -> El {
+    let mut sizes = row().key("sizes").center_y().gap(space::S4);
+    for (label, w, h) in FIRST_FRAMES {
+        let (w, h) = (*w, *h);
+        sizes = sizes.child(
+            col()
+                .key(*label)
+                .center()
+                .gap(space::S1)
+                .px(space::S6)
+                .py(space::S4)
+                .radius(radius::CARD)
+                .fill(c(p.well))
+                .border(1.0, c(p.line))
+                .child(text(*label).font(ui_style()).color(c(p.text)))
+                .child(
+                    text(format!("{} \u{00D7} {}", w as i64, h as i64))
+                        .font(ui::control::micro_mono_style())
+                        .color(c(p.text_faint)),
+                )
+                .on_press(move |st: &mut crate::State| st.insert_frame(w, h)),
+        );
+    }
+    col()
+        .key("empty")
+        .w_full()
+        .grow(1.0)
+        .center()
+        .gap(space::S5)
+        .child(rune::icon(&ui::icon::FRAME, 40.0).color(c(p.line_strong)))
+        .child(
+            text("Add your first frame")
+                .font(ui::control::title_style())
+                .color(c(p.text)),
+        )
+        .child(
+            text("Pick a size to get started.")
+                .font(body_style())
+                .color(c(p.text_faint)),
+        )
+        .child(sizes)
+}
+
+pub(super) fn live_canvas(p: Palette, dock: El, states: Option<El>, empty: bool) -> El {
+    if empty {
+        // The GPU slot is left out rather than drawn empty: there is nothing
+        // to put in it, and the compositor already draws the UI alone when the
+        // slot is absent.
+        return col()
+            .key("canvas")
+            .grow(1.0)
+            .h_full()
+            .fill(c(p.canvas))
+            .child(empty_canvas(p))
+            .child(
+                row()
+                    .key("dock")
+                    .w_full()
+                    .center_y()
+                    .pb(DOCK_FOOT)
+                    .child(row().key("dl").grow(1.0))
+                    .child(dock)
+                    .child(row().key("dr").grow(1.0)),
+            );
+    }
     col()
         .key("canvas")
         .grow(1.0)
@@ -566,7 +415,106 @@ pub(super) fn live_canvas(p: Palette) -> El {
             rune::effect(crate::canvas_host::SLOT)
                 .key(crate::canvas_host::KEY)
                 .w_full()
-                .grow(1.0),
+                .grow(1.0)
+                // **`live_only`, because this runs on every mouse move.**
+                // Committing here would rebuild the whole element tree sixty
+                // times a second to store two floats nothing draws.
+                // Where the canvas sits in the window, so a peer's
+                // document-space cursor can be put back into points (D-47).
+                .on_layout(|st: &mut crate::State, rect| st.doc.measured(rect))
+                .on_pointer_move_local(|st: &mut crate::State, e: rune::PointerEvent, tx| {
+                    st.pointer = Some((e.x, e.y));
+                    // The event carries the element's own size, which is the
+                    // only exact source for it: the view function never sees a
+                    // layout result.
+                    st.canvas_slot = (e.w, e.h);
+                    // Everyone else learns where this pointer is. The
+                    // announcer throttles; the per-move cost is arithmetic.
+                    st.announce_pointer(e.x, e.y);
+                    tx.live_only();
+                })
+                .on_press(|st: &mut crate::State, tx: &mut rune::Tx| st.press_canvas(tx))
+                // D-18: the second click of a double on a text node opens
+                // the in-place editor; anywhere else it stays two clicks.
+                .on_double_press(|st: &mut crate::State| st.edit_text_under_pointer())
+                // **Right-click: D-57 over nothing, D-58 over a node.**
+                .on_secondary_press_local(
+                    |st: &mut crate::State, e: rune::PointerEvent, tx: &mut rune::Tx| {
+                        crate::context_menu::canvas_secondary(st, &e, tx);
+                    },
+                )
+                // Shift adds to the selection rather than replacing it, which
+                // is the one chord every tool binds the same way.
+                .on_press_with(rune::Mods::SHIFT, |st: &mut crate::State| {
+                    st.toggle_at_pointer();
+                })
+                // **Drag with the hand pans.** Until this the hand was a tool
+                // you could pick that moved nothing, which is worse than one
+                // that is visibly unavailable.
+                // **What a drag means is decided at the press**, not per
+                // move: deciding each step lets a drag change its mind because
+                // the pointer wandered off the handle it started on, which is
+                // the classic way a resize turns into a pan.
+                .on_drag(
+                    |st: &mut crate::State, d: &mut rune::Drag, tx: &mut rune::Tx| {
+                        // Decided on the first event of the drag, from the
+                        // press point the event itself carries.
+                        if st.drag.is_none() {
+                            st.begin_drag(d.start_x, d.start_y);
+                        }
+                        // Shift snaps a rotation to 15-degree steps, read live
+                        // off the transaction so holding or releasing it
+                        // mid-turn takes effect on this very event.
+                        st.set_rotation_snap(tx.mods().shift);
+                        st.drag_by(d.dx, d.dy);
+                        // A pan is `Live` state the compositor reads, so it
+                        // does not rebuild the tree. A resize edits the
+                        // document, which the inspector and the rail both
+                        // read, so it must.
+                        if matches!(st.drag, Some(crate::edit::Drag::Pan { .. })) {
+                            tx.live_only();
+                        }
+                    },
+                )
+                .on_drag_end(
+                    |st: &mut crate::State, _out: rune::DragOutcome, _tx: &mut rune::Tx| {
+                        st.end_drag();
+                    },
+                ),
+        )
+        // **In the column, not floating over it.** D-16 draws the dock over
+        // the canvas; Rune's overlay anchors to a side of a keyed element,
+        // which would put it outside. In the column it lands at exactly the
+        // artboard's y, because the artboard leaves the same strip clear, and
+        // the only real difference is that the slot is 50 points shorter --
+        // which culling notices and a person does not. It moves to an overlay
+        // when panning can take artwork under it.
+        // D-36's pill sits at the canvas top, as the artboard hangs it, and
+        // only while the page gives it something to preview. Pinned, so it
+        // overlays artwork rather than pushing the slot shorter.
+        .children(states.map(|pill| {
+            row()
+                .key("states")
+                .w_full()
+                .center_y()
+                .child(row().key("sl").grow(1.0))
+                .child(pill)
+                .child(row().key("sr").grow(1.0))
+                .pin(Some(0.0), Some(14.0), Some(0.0), None)
+        }))
+        .child(
+            row()
+                .key("dock")
+                .w_full()
+                .center_y()
+                // 28 from the canvas region's foot, which is what the artboard
+                // gives the dock. It is a literal rather than a scale step
+                // because the artboard's is: 28 sits between `S8` and `S9`,
+                // and rounding to either moves the dock visibly.
+                .pb(DOCK_FOOT)
+                .child(row().key("dl").grow(1.0))
+                .child(dock)
+                .child(row().key("dr").grow(1.0)),
         )
 }
 
@@ -576,13 +524,125 @@ pub(super) fn live_canvas(p: Palette) -> El {
 /// fixture's: the tab is how a person knows which of their files they are
 /// looking at, and `Checkout flow` on every one of them is the version of this
 /// screen that cannot be used.
-pub(crate) fn live(
-    p: Palette,
-    editor: &Editor,
-    field: usize,
-    active: doc::Active,
-    file: &str,
-) -> El {
+/// Everything the live editor draws from, in one place.
+///
+/// **A struct because twelve positional arguments is not a signature.** Six of
+/// these are references and three are booleans; a call site that transposed
+/// two would compile and render something plausible.
+pub(crate) struct Live<'a> {
+    pub p: Palette,
+    pub editor: &'a Editor,
+    pub field: usize,
+    pub active: doc::Active,
+    pub file: &'a str,
+    pub status: &'a ui::chrome::Status<'a>,
+    pub dock: El,
+    pub rail: bool,
+    pub zoom: f32,
+    pub rows: Vec<client::tree::Row>,
+    pub collapsed: &'a std::collections::HashSet<crdt::NodeId>,
+    pub folded: &'a std::collections::HashSet<crate::Section>,
+    /// The layer being renamed in place, and the field holding the new name.
+    pub renaming: Option<(crdt::NodeId, &'a rune::TextEdit)>,
+    /// The document's pages, and which one is being shown.
+    pub pages: Vec<super::rail::PageRow>,
+    /// Which of the rail's panels is showing.
+    pub rail_tab: crate::RailTab,
+    /// The document's components, for the library cards.
+    pub components: Vec<super::rail::Component>,
+    /// What the library's search field holds.
+    pub search: &'a rune::TextEdit,
+    /// The document's theme, which the thumbnails resolve colours against.
+    pub document_theme: doc::theme::Theme,
+    /// The Theme panel's rows, prebuilt (D-27). Empty on the other tabs.
+    pub theme_body: Vec<El>,
+    /// The search results' rows, prebuilt (D-28). Empty unless searching.
+    pub search_body: Vec<El>,
+    /// The in-file search field, when it is open.
+    pub find: Option<rune::TextEdit>,
+    /// D-30's Typography section, prebuilt. Empty unless a text node is
+    /// selected.
+    pub typography: Vec<El>,
+    /// D-37's Code tab body, prebuilt for the reason Typography is. Empty
+    /// while the Inspect tab is showing.
+    pub jsx: Vec<El>,
+    /// Whether the inspector's Code tab is the one lit.
+    pub inspector_code: bool,
+    /// A number mid-entry in the focused inspector field.
+    pub field_entry: Option<String>,
+    /// Whether D-29's padding diamond is held open by hand.
+    pub padding_unlinked: bool,
+    /// Whether D-29b's corner popover is held open by hand.
+    pub corners_unlinked: bool,
+    /// D-32: the chosen Selection colours row.
+    pub colour_row: Option<usize>,
+    /// D-29b: whether the stroke's per-side popover is held open.
+    pub stroke_unlinked: bool,
+    /// D-31: which shadow family's part editor is open.
+    pub effect_open: Option<crate::effects::Effect>,
+    /// D-31: whether the gradient editor is open.
+    pub gradient_open: bool,
+    /// 0045: whether the image fill's editor is open.
+    pub image_open: bool,
+    /// Which Layout grid row's part editor is open.
+    pub grid_open: Option<usize>,
+    /// 0045: the Alt text field, mounted when the selection is an image.
+    pub alt: Option<&'a rune::TextEdit>,
+    /// D-50: the comments sidebar, which takes the inspector's slot while
+    /// it is up. Prebuilt by the caller for the reason Typography is.
+    pub comments_panel: Option<El>,
+    /// D-47's avatar stack, prebuilt: who else is in the file, or `None`
+    /// while alone.
+    pub presence: Option<El>,
+    /// D-36's state switcher, prebuilt by the caller. `None` while the page
+    /// has no interaction variant to preview: a switcher over a document
+    /// with no states is five chips that all draw the same picture.
+    pub states: Option<El>,
+    /// The export scale the inspector shows (D-34).
+    pub export_scale: u8,
+}
+
+pub(crate) fn live(v: Live<'_>) -> El {
+    let Live {
+        p,
+        editor,
+        field,
+        active,
+        file,
+        status,
+        dock,
+        rail,
+        zoom,
+        rows,
+        collapsed,
+        folded,
+        renaming,
+        pages,
+        rail_tab,
+        components,
+        search,
+        document_theme,
+        theme_body,
+        search_body,
+        find,
+        typography,
+        export_scale,
+        states,
+        jsx,
+        inspector_code,
+        comments_panel,
+        field_entry,
+        padding_unlinked,
+        corners_unlinked,
+        colour_row,
+        stroke_unlinked,
+        effect_open,
+        gradient_open,
+        image_open,
+        grid_open,
+        alt,
+        presence,
+    } = v;
     col()
         .key("live")
         .w_full()
@@ -597,9 +657,24 @@ pub(crate) fn live(
             vec![
                 // The way back, and a real one: the dashboard is a destination
                 // reached from the editor, not a gate in front of it (D-086).
-                tab("t0", "Dashboard", false, p)
+                tab("t0", "Dashboard", TabKind::Dashboard, false, p)
                     .on_press(|st: &mut crate::State| st.place = crate::Place::Dashboard),
-                tab("t1", file, true, p),
+                ui::chrome::tab_with(
+                    "t1",
+                    file,
+                    TabKind::File,
+                    true,
+                    Some(
+                        ui::chrome::tab_close("t1-x", p)
+                            .on_press(|st: &mut crate::State| st.close_file()),
+                    ),
+                    p,
+                ),
+                // D-16 ends its bar with this, and it does the one thing the
+                // glyph promises: makes a file and opens it. A `+` that opened
+                // nothing would be the dead control this shell exists to stop
+                // shipping.
+                ui::chrome::tab_add("t-add", p).on_press(|st: &mut crate::State| st.new_file()),
             ],
         ))
         .child(
@@ -607,23 +682,72 @@ pub(crate) fn live(
                 .key("body")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(p, editor, file))
-                .child(live_canvas(p))
-                .child(live_inspector(p, editor, field, active)),
+                .children(if rail {
+                    vec![super::rail::left_rail_with(
+                        &super::rail::Rail {
+                            p,
+                            rows: &rows,
+                            collapsed,
+                            folded,
+                            file,
+                            renaming,
+                            pages: &pages,
+                            tab: rail_tab,
+                            components: &components,
+                            search,
+                            document_theme: &document_theme,
+                            find: find.as_ref(),
+                        },
+                        theme_body,
+                        search_body,
+                    )]
+                } else {
+                    vec![]
+                })
+                .child(live_canvas(p, dock, states, tree::rows(editor).is_empty()))
+                .child(match comments_panel {
+                    // D-50: comments take the inspector's slot, not a new
+                    // column: the artboard draws them where the inspector
+                    // was, and the canvas does not resize.
+                    Some(panel) => panel,
+                    None => super::inspector_panel::live_inspector_full(
+                        p,
+                        editor,
+                        field,
+                        active,
+                        zoom,
+                        renaming,
+                        typography,
+                        jsx,
+                        inspector_code,
+                        export_scale,
+                        presence,
+                        field_entry.as_deref(),
+                        padding_unlinked,
+                        corners_unlinked,
+                        colour_row,
+                        stroke_unlinked,
+                        effect_open,
+                        gradient_open,
+                        image_open,
+                        alt,
+                        grid_open,
+                    ),
+                }),
         )
-        .child(status_bar(p, &live_status(editor)))
-}
-
-/// What the status bar says in live mode.
-///
-/// Names the undo depth, because the one thing a reader cannot see from a
-/// screenshot of an editing loop is whether the edit is undoable.
-fn live_status(editor: &Editor) -> String {
-    let undo = editor.history().undo_depth();
-    let selected = editor
-        .selection()
-        .key()
-        .and_then(|node| editor.document().get(node, tree::NAME))
-        .unwrap_or("nothing");
-    format!("live · {selected} selected · {undo} to undo")
+        .child(ui::chrome::status_bar_with(p, status, {
+            // **The chips are a control here (D-35).** Each one resizes the
+            // frame being previewed to its device width, and the lit chip is
+            // still the readout of the width that frame actually has — so a
+            // click whose resize failed (no frame) lights nothing new.
+            let chips = ["sm", "md", "lg"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, label)| {
+                    ui::chrome::breakpoint_chip(label, i == status.breakpoint, p)
+                        .on_press(move |st: &mut crate::State| st.choose_breakpoint(i))
+                })
+                .collect();
+            ui::chrome::breakpoint_pill(chips, p)
+        }))
 }

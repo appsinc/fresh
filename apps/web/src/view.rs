@@ -204,10 +204,14 @@ fn layers(s: &State, p: Palette) -> El {
     for (i, r) in tree::rows(&s.live.editor).iter().enumerate() {
         rail = rail.child(layer_row(
             &format!("layer-{i}"),
-            &r.label,
-            r.depth,
-            kind(r.kind),
-            r.selected,
+            &ui::control::Layer {
+                label: &r.label,
+                depth: r.depth,
+                kind: kind(r.kind),
+                selected: r.selected,
+                open: r.expandable.then_some(true),
+                count: None,
+            },
             p,
         ));
     }

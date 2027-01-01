@@ -16,6 +16,12 @@
 
 use std::time::Duration;
 
+#[path = "api_assets.rs"]
+mod assets_client;
+#[path = "api_comments.rs"]
+mod comments;
+pub(crate) use comments::CommentRow;
+
 /// The API this build talks to. Production unless told otherwise (D-080).
 const PRODUCTION: &str = "https://api.freshdesign.ai";
 
@@ -47,6 +53,15 @@ impl core::fmt::Display for ApiError {
             Self::Unreadable(m) => write!(f, "Fresh answered with something unexpected: {m}"),
         }
     }
+}
+
+/// A minted public link (D-51), and the settings D-52 can change.
+#[derive(Debug, Clone)]
+pub(crate) struct ShareLink {
+    pub(crate) id: String,
+    pub(crate) url: String,
+    pub(crate) allow_copy: bool,
+    pub(crate) show_comments: bool,
 }
 
 /// One file, as the dashboard and the editor need it.
@@ -112,6 +127,12 @@ pub(crate) struct Api {
 /// An override exists for the test harness and for `just dev-up`; reaching
 /// production takes nothing, and leaving it takes a deliberate variable
 /// (D-080).
+/// Where public share links live. Production unless overridden, the same
+/// rule the API base follows (D-080).
+pub(crate) fn view_base_url() -> String {
+    std::env::var("FRESH_VIEW_URL").unwrap_or_else(|_| "https://view.freshdesign.ai".to_owned())
+}
+
 pub(crate) fn base_url() -> String {
     std::env::var("FRESH_API_URL").unwrap_or_else(|_| PRODUCTION.to_owned())
 }
@@ -305,6 +326,86 @@ impl Api {
         file_row(&self.request("PATCH", &format!("/files/{id}"), Some(&body))?)
     }
 
+    /// `POST /files/:id/share` — mint a public link (D-51).
+    ///
+    /// The token comes back exactly once; the server never returns it again
+    /// (D-058). The URL built here is the one thing a person needs, so the
+    /// token never travels anywhere else.
+    pub(crate) fn share_file(&self, id: &str) -> Result<ShareLink, ApiError> {
+        let reply = self.request("POST", &format!("/files/{id}/share"), None)?;
+        let token = reply
+            .get("token")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| ApiError::Unreadable("a share reply without a token".to_owned()))?;
+        let link_id = reply
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| ApiError::Unreadable("a share reply without an id".to_owned()))?;
+        Ok(ShareLink {
+            id: link_id.to_owned(),
+            url: format!("{}/{token}", view_base_url()),
+            allow_copy: reply
+                .get("allowCopy")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            show_comments: reply
+                .get("showComments")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true),
+        })
+    }
+
+    /// `PATCH /share-links/:id` — change a link's settings (D-52).
+    ///
+    /// `expires_hours`: absent leaves the expiry alone, `Some(None)` clears
+    /// it, `Some(Some(h))` sets it `h` hours out — the wire's three states.
+    pub(crate) fn update_share_link(
+        &self,
+        id: &str,
+        allow_copy: Option<bool>,
+        show_comments: Option<bool>,
+        expires_hours: Option<Option<i64>>,
+    ) -> Result<(bool, bool), ApiError> {
+        let mut body = serde_json::Map::new();
+        if let Some(allow) = allow_copy {
+            body.insert("allowCopy".to_owned(), serde_json::json!(allow));
+        }
+        if let Some(show) = show_comments {
+            body.insert("showComments".to_owned(), serde_json::json!(show));
+        }
+        match expires_hours {
+            None => {}
+            Some(None) => {
+                body.insert("expiresInHours".to_owned(), serde_json::Value::Null);
+            }
+            Some(Some(hours)) => {
+                body.insert("expiresInHours".to_owned(), serde_json::json!(hours));
+            }
+        }
+        let reply = self.request(
+            "PATCH",
+            &format!("/share-links/{id}"),
+            Some(&serde_json::Value::Object(body)),
+        )?;
+        Ok((
+            reply
+                .get("allowCopy")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            reply
+                .get("showComments")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true),
+        ))
+    }
+
+    /// `DELETE /share-links/:id`: turn the public link off (D-52's "Only
+    /// invited people"). A later re-share mints a fresh token.
+    pub(crate) fn revoke_share_link(&self, id: &str) -> Result<(), ApiError> {
+        self.request("DELETE", &format!("/share-links/{id}"), None)?;
+        Ok(())
+    }
+
     /// `DELETE /files/:id` — to the trash, never destroyed.
     pub(crate) fn delete_file(&self, id: &str) -> Result<(), ApiError> {
         self.request("DELETE", &format!("/files/{id}"), None)?;
@@ -482,7 +583,7 @@ pub(crate) fn file_row(value: &serde_json::Value) -> Result<FileRow, ApiError> {
     })
 }
 
-fn string(value: &serde_json::Value, key: &str) -> Option<String> {
+pub(crate) fn string(value: &serde_json::Value, key: &str) -> Option<String> {
     value
         .get(key)
         .and_then(serde_json::Value::as_str)

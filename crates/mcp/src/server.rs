@@ -46,6 +46,10 @@ pub struct Server<H: Host, W: Workspace = NoWorkspace> {
 pub struct NoWorkspace;
 
 impl Workspace for NoWorkspace {
+    fn comments(&self) -> &[crate::workspace::CommentRow] {
+        &[]
+    }
+
     fn workspaces(&self) -> &[WorkspaceRow] {
         &[]
     }

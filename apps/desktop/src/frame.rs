@@ -11,13 +11,16 @@
 
 use rune::Tx;
 
-use crate::{State, auth, manage, mcp_workspace, session, signin, spawn, splash};
+use crate::{State, auth, manage, mcp_workspace, session, signin, splash};
 
 /// Keep the waker, and try to resume a session without showing a browser.
 ///
 /// Somebody who signed in yesterday should find the app already signed in.
 pub(crate) fn setup(s: &mut State, waker: rune::Waker) {
     s.waker = Some(waker.clone());
+    // The MCP mount wakes the loop when an agent writes, or the edit would
+    // sit in the inbox until the next keystroke.
+    s.agent.set_waker(waker.clone());
     if !s.auth_auto {
         return;
     }
@@ -66,25 +69,172 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(key) = s.focus_field.take() {
         tx.focus(key, false);
     }
+    s.flush_import(tx);
 
     // The search box, every frame. Rune owns the field now and gives no
     // change hook, so this is where a new term is noticed (`manage::keys`).
-    let searched = s.live_search();
+    let searched = s.live_search() || s.find_changed();
 
     // The document, every frame: a message that arrived on the socket thread
     // is only in the document once this runs, and a reconnect only happens
     // because a tick noticed the socket had gone.
-    let mut changed = searched || s.doc.tick(now) > 0;
+    // **An agent's edit lands now, not on the next keystroke.** The drain
+    // lived in the key handler with a comment saying this shell had no frame
+    // hook; this is the frame hook. The key handler keeps its own drain for
+    // the op that arrives in the same instant as a key.
+    // D-18: the in-place editor's content lands as an op on the frame the
+    // keystroke happened, which is what makes it visible to the agent mount
+    // and a peer in the same breath.
+    let mut synced = s.sync_text_edit();
+    // The Alt text field (0045), the same bargain: reload on a new
+    // selection, write the moment the field moves.
+    synced |= s.sync_alt_edit();
+    // The overlay can only be placed once the canvas has been measured,
+    // which happens after the first view build: flip once so the frame
+    // that learns the rect also draws the editor there.
+    let placeable = s.text_edit_rect().is_some();
+    if placeable != s.text_overlay_placed {
+        s.text_overlay_placed = placeable;
+        synced = true;
+    }
+    let agent_ops = s.agent.drain();
+    if !agent_ops.is_empty() {
+        s.doc.incorporate(&agent_ops);
+        s.edits += 1;
+        s.migrate_pages();
+    }
+    let mut changed = synced || !agent_ops.is_empty() || searched || s.doc.tick(now) > 0;
     if changed {
         // A collaborator's op is an edit to the same document an agent reads
         // over local MCP, so the mount hears about it too (D-020).
         let arrived = s.doc.drain_arrived();
         s.agent.record(&arrived);
         s.edits += 1;
+        // **A document that arrived without a page gets one** (D-100). Here
+        // rather than at open, because a document arrives over the socket
+        // some frames after the file does, and running it at open would
+        // migrate an empty editor and then do nothing to the real one.
+        changed |= s.live && s.migrate_pages();
     }
+    // **The falling edge of "syncing" is what "saved" means.** Watching for
+    // the word alone would restamp the time on every idle frame, so the strip
+    // would say "Saved just now" forever on a document nobody had touched.
+    let syncing = s.doc.status_label() == "syncing";
+    if s.was_syncing && !syncing && s.doc.status_label() == "synced" {
+        s.saved_at = Some(now);
+        changed = true;
+    }
+    s.was_syncing = syncing;
+
+    // **The edges the status strip cannot shout (D-59).** The strip reports
+    // state; these transitions are events, and a failed save that only dims
+    // a dot is a failed save nobody saw.
+    let sync_now = s.doc.status_label();
+    if sync_now != s.last_sync {
+        if sync_now == "conflict" {
+            s.toast(
+                crate::toast::Tone::Reject,
+                "Couldn't sync changes",
+                "Another editor saved first. Reload, then try again.",
+            );
+        }
+        // Only the offline edge that has work in flight: going quiet while
+        // idle is the strip's business, not a shout.
+        if sync_now == "offline" && s.last_sync == "syncing" {
+            s.toast(
+                crate::toast::Tone::Caution,
+                "Offline",
+                "Edits are kept here and sync when the connection returns.",
+            );
+        }
+        s.last_sync = sync_now;
+        changed = true;
+    }
+    // D-47: a peer arrived, moved, left or expired — the repaint edge ops
+    // already have and presence did not, which left cursors frozen until
+    // something else caused a frame.
+    changed |= s.doc.take_presence_dirty();
+    // **An idle editor must keep announcing.** Rune stops polling an app at
+    // rest, which starved the heartbeat and expired this editor from every
+    // other screen within ten seconds of its person stopping. One timed
+    // wake per heartbeat while the room is live; the same cure the toasts
+    // needed, for the same reason.
+    if s.doc.status_label() != "offline" && s.place == crate::Place::Editor {
+        tx.wake_after(std::time::Duration::from_secs_f64(
+            sync::presence::HEARTBEAT,
+        ));
+    }
+
+    // D-48: a followed editor's pointer pulls the viewport, one eased step
+    // a frame. Live-state only — the tree does not change — but the canvas
+    // must redraw, which `changed` buys.
+    changed |= s.follow_viewport();
+
+    changed |= s.poll_share();
+    changed |= s.poll_share_patch();
+    changed |= s.poll_comments();
+    changed |= s.poll_comment_write();
+    changed |= s.poll_figma();
+
+    // Typing in the palette re-arms the first match: the lit row is an
+    // answer to the query, and a stale index would light a survivor of the
+    // previous one.
+    if (s.palette_open || s.insert_open) && s.palette_field.text != s.palette_last_query {
+        s.palette_last_query = s.palette_field.text.clone();
+        s.palette_index = 0;
+        changed = true;
+    }
+    let (expired, _) = s.tick_toasts(now);
+    changed |= expired;
+    // **A toast's countdown needs a wake the frame loop will not give it.**
+    // Rune stops polling an app at rest, so an expiry that waits for the
+    // next frame waits for the next mouse move — the first cut stayed on
+    // screen until the pointer happened to pass. One timed wake per toast
+    // window, not a 60fps spin: `wake_after` uses no timer thread.
+    if let Some(oldest) = s.toasts.first() {
+        let remaining = (crate::toast::SHOWN_FOR - (now - oldest.at)).max(0.0);
+        // A short cadence rather than one wake at expiry: the artboard's
+        // countdown bar drains while the toast is up, and a bar that only
+        // repaints at the end is a static decoration.
+        tx.wake_after(std::time::Duration::from_secs_f64(
+            remaining.min(0.2) + 0.05,
+        ));
+        changed = true;
+    }
+
     changed |= session::landing(s);
     changed |= session::workspace(s);
     changed |= manage::poll(s);
+    // The asset store (0045), both directions. New references in the
+    // document want bytes the cache does not hold: scanned when an edit
+    // landed, never per frame. Then the queue: requeue what the last drain
+    // could not land, start a new one when there is work and a token to do
+    // it with. Offline costs nothing: with no api the store keeps what it
+    // holds and the canvas draws from the cache.
+    if s.live && s.edits != s.assets_scanned {
+        s.assets_scanned = s.edits;
+        if let Some(file) = s.file.as_ref().map(|f| f.id.clone()) {
+            let doc = s.doc.editor.document();
+            let mut names: Vec<String> = Vec::new();
+            for node in doc.nodes() {
+                if let Some(class) = doc.get(node, "class") {
+                    names.extend(doc::assets::names_in(class).iter().map(|n| (*n).to_owned()));
+                }
+            }
+            s.assets.request(&file, names.clone());
+            // New texels feed the compositor through image_revision alone:
+            // it re-uploads the atlas and the scene when that moves.
+            let _ = s.assets.decode_pass(&names);
+        }
+        // The svg nodes' rasters, in the same scan and on the same terms:
+        // outside the file guard, because a raster needs no server: the
+        // source and the paint are both in the document.
+        let jobs = crate::svg_raster::jobs(&s.doc.editor, s.active());
+        let _ = s.assets.raster_pass(&jobs);
+    }
+    let waker = s.waker.clone();
+    let api = s.api.clone();
+    changed |= s.assets.poll(api.as_ref(), waker);
 
     // **The agent's half of the dashboard** (D-094). Commands it staged are
     // carried out through the same actions the buttons call, so an agent's
@@ -125,4 +275,24 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             true
         }
     }
+}
+
+/// Run `job` off the UI thread and wake the shell when it answers.
+pub(crate) fn spawn<T: Send + 'static>(
+    waker: Option<rune::Waker>,
+    // `FnOnce`, not a bare `fn` pointer: the caller chooses a provider before
+    // the thread starts, and that choice has to travel with the job.
+    job: impl FnOnce() -> T + Send + 'static,
+) -> std::sync::mpsc::Receiver<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let answer = job();
+        // Send before waking: the wake is what makes `poll` look, so a wake
+        // that arrives first just finds an empty channel and tries again.
+        let _ = tx.send(answer);
+        if let Some(wake) = waker {
+            wake();
+        }
+    });
+    rx
 }

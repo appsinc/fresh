@@ -17,13 +17,16 @@ use ::authz::Capability;
 use worker::*;
 
 mod access;
+mod asset_routes;
 mod auth;
+mod comment_routes;
 mod db;
 mod limit;
 mod live;
 mod manage;
 mod mcp_workspace;
 mod routes;
+mod share_routes;
 
 mod doc_room;
 mod workspace_room;
@@ -99,10 +102,22 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .post_async("/files", routes::create)
         .get_async("/files/:id", routes::get)
         .delete_async("/files/:id", routes::delete)
-        .post_async("/files/:id/share", routes::share)
+        .post_async("/files/:id/share", share_routes::share)
         // The public read path. No session, no bearer token — the share token
         // in the URL is the whole credential (D-058).
-        .get_async("/view/:token", routes::view)
+        .get_async("/view/:token", share_routes::view)
+        .get_async("/view/:token/source", share_routes::view_source)
+        .post_async("/view/:token/unlock", share_routes::view_unlock)
+        .patch_async("/share-links/:id", share_routes::update_share)
+        .delete_async("/share-links/:id", share_routes::revoke_share)
+        // The asset pipeline (0045): raw image bytes in, content-addressed
+        // name out, and the same bytes back on the way the canvas fetches
+        // them. Both behind the extractor like every file route.
+        .post_async("/files/:id/assets", asset_routes::upload)
+        .get_async("/files/:id/assets/:name", asset_routes::serve)
+        .get_async("/files/:id/comments", comment_routes::list_comments)
+        .post_async("/files/:id/comments", comment_routes::create_comment)
+        .post_async("/comments/:id/resolve", comment_routes::resolve_comment)
         .get_async("/files/:id/move", routes::move_file)
         .post_async("/files/:id/move", routes::move_file)
         .patch_async("/files/:id", manage::rename_file)

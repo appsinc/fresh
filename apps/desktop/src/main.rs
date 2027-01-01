@@ -4,66 +4,97 @@
 //! that renders what is designed in the Paper file. Everything it draws comes
 //! from `crates/ui`; everything it will eventually *do* belongs in `client`.
 //!
-//! The screens are static renders. Making them work is `0013-screen-gallery`'s
-//! successor — right now the point is to see them, in both themes, natively.
+//! The screens are static renders; the point is to see them, in both themes.
 
 #![forbid(unsafe_code)]
 
+mod align;
 mod api;
+mod assets;
 mod auth;
+mod batch;
 mod brand;
+mod breakpoint;
 mod canvas_host;
+#[path = "canvas_view.rs"]
+mod canvas_view;
+mod chrome_scene;
+mod comments;
+mod context_menu;
+mod convert;
+mod copy_props;
 mod document;
+mod document_scene;
+mod edit;
+mod effects;
+mod export;
+mod field_edit;
+mod figma;
 mod frame;
+mod glyph_scene;
+mod gradient;
+mod guides;
+mod hit;
 mod home;
+mod image_decode;
+mod images;
+mod import_scenes;
+mod importer;
 mod input;
 mod inspector;
 mod keys;
+mod layers;
+mod layout_grid;
 mod listing;
 mod live;
+mod live_scenes;
 mod manage;
 mod mcp;
 mod mcp_workspace;
+mod menu_bar;
 mod menus;
 mod optimistic;
+mod pages;
+mod palette;
+mod picker;
+mod picker_custom;
+mod position;
+mod presence;
 mod rail;
+mod rotate;
+mod scale;
 mod scenes;
 mod screens;
+mod search;
+mod select;
 mod session;
 mod settings;
+mod shadow_scene;
+mod share;
+mod shell_view;
 mod signin;
+mod snap;
 mod splash;
+mod stacking;
+mod state_default;
+mod svg_paste;
+mod svg_raster;
 mod team;
+mod text_editing;
 mod theme;
+mod theme_panel;
+mod toast;
+mod tokens;
+mod tools;
+mod typography;
 
+pub(crate) use frame::spawn;
 pub(crate) use input::{navigate, on_key};
+pub(crate) use rail::{RailTab, Section};
+pub(crate) use session::Place;
 
-use rune::{App, AppSpec, Cx, El, col, row, text};
+use rune::{App, AppSpec};
 use sync::NativeSocket;
-use ui::c;
-use ui::control::{body_style, label_style};
-use ui::tokens::{Palette, space};
-
-/// One headless capture: a scene name and the state it puts the app in.
-type Scene = (&'static str, fn(&mut State));
-
-/// Where the person is, once they are signed in (D-086).
-///
-/// **Sign-in lands in `Editor`, not in `Dashboard`.** A design tool whose first
-/// screen is file management has asked for admin before showing anything; the
-/// dashboard is a destination, reachable from the editor, rather than the gate
-/// every launch passes through.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Place {
-    /// The canvas, on the file that was opened.
-    Editor,
-    /// D-06: the workspace, its projects and its files.
-    Dashboard,
-    /// D-61: the account, reached from the rail.
-    Settings,
-    /// D-14: members and seats, reached from the rail's invite card.
-    Invite,
-}
 
 /// The shell's state.
 ///
@@ -120,6 +151,13 @@ struct State {
     doc: client::Live<NativeSocket>,
     /// Who we are talking to, once there is a token to talk with.
     api: Option<api::Api>,
+    /// The local asset cache and its upload queue (0045). `default` gets a
+    /// store with no directory, so no test writes into the real cache;
+    /// `serving` points it at the machine's own.
+    assets: assets::Assets,
+    /// The edit count the asset scan last ran at. `u64::MAX` forces the
+    /// first frame of a live editor to scan.
+    assets_scanned: u64,
     /// The file that is open, when one is.
     file: Option<api::FileRow>,
     /// What the dashboard draws. Empty until it has been fetched.
@@ -140,11 +178,111 @@ struct State {
     /// A list, not the single slot the old `task_rx` was: an optimistic UI
     /// invites a burst — rename, move, delete, one after another — and a
     /// single slot would drop every answer but the last.
-    flights: Vec<Flight>,
+    flights: Vec<optimistic::Flight>,
     /// The project the dashboard is filtered to, if any.
     project: Option<String>,
     /// Which of the product's two surfaces is showing (D-086).
     place: Place,
+    /// D-36: the interaction state the canvas previews.
+    preview: doc::resolve::Preview,
+    /// What is being typed into the focused inspector field, when a number
+    /// is mid-entry. `None` is the resting state the nudge keys live in.
+    /// Beside it, whether D-29's padding diamond is open by hand: it also
+    /// opens itself whenever the four sides differ.
+    field_entry: Option<String>,
+    padding_unlinked: bool,
+    corners_unlinked: bool,
+    /// D-32: which Selection colours row is chosen, with its replace row up.
+    colour_row: Option<usize>,
+    /// The picker's Custom tab state: hue, saturation, value, alpha in
+    /// 0..=1, which tab is up, and whether the eyedropper is armed.
+    picker_hsva: [f32; 4],
+    picker_tab: u8,
+    eyedropper: bool,
+    /// D-29b: whether the stroke's per-side popover is held open by hand.
+    stroke_unlinked: bool,
+    /// D-31: which shadow family's part editor is open (false outer,
+    /// true inner).
+    effect_open: Option<crate::effects::Effect>,
+    /// D-31: whether the gradient editor is open under its fill entry.
+    gradient_open: bool,
+    /// 0045: whether the image fill's editor is open under its entry,
+    /// `gradient_open`'s shape exactly.
+    image_open: bool,
+    /// 0045: the node whose `prop:alt` the Alt text field holds, and the
+    /// field itself. The field is the truth while it is mounted; the sync
+    /// writes it into the document every frame it moves, like D-18's text.
+    alt_node: Option<crdt::NodeId>,
+    alt_field: rune::TextEdit,
+    /// D-18: whether the Typography section's "Case, decoration, OpenType"
+    /// drill-in is open.
+    type_details: bool,
+    /// D-18: the text node being edited in place, and the field that edits
+    /// it. The field is the truth while editing; the sync writes it into
+    /// the document every frame it moves.
+    text_editing: Option<crdt::NodeId>,
+    text_field: rune::TextEdit,
+    /// Whether the overlay had a rect last frame: the canvas measurement
+    /// lands after the first view build, and the poll flips this to force
+    /// the rebuild that places the editor.
+    text_overlay_placed: bool,
+    /// D-54: whether the command palette is up, and what is typed in it.
+    palette_open: bool,
+    palette_field: rune::TextEdit,
+    /// The lit row's flattened index, and the query it was lit under:
+    /// typing re-arms the first match.
+    palette_index: usize,
+    palette_last_query: String,
+    /// D-55: whether quick insert is up. Shares the palette's field.
+    insert_open: bool,
+    /// D-56: whether the export dialog is up.
+    export_open: bool,
+    /// 0047: the Import dialog (Paper and Figma) and its report modal.
+    import_open: bool,
+    import_tab: importer::Tab,
+    import_status: Option<String>,
+    import_paste_wanted: bool,
+    import_pick_wanted: bool,
+    pending_import: Option<importer::Pending>,
+    import_report: Option<import::report::Report>,
+    import_report_open: bool,
+    import_detail: bool,
+    /// 0047: Figma REST import controls and background fetch channel.
+    figma_url: rune::TextEdit,
+    figma_token_input: rune::TextEdit,
+    figma_has_token: bool,
+    figma_convert_auto_layout: bool,
+    figma_busy: bool,
+    figma_rx: Option<std::sync::mpsc::Receiver<Result<import::figma::Outcome, String>>>,
+    /// D-49/D-50: the sidebar, the file's comments, the fetch and the write
+    /// in flight, the open thread's root, the composer's target and text,
+    /// and the sidebar's filter.
+    comments_open: bool,
+    comments: Vec<api::CommentRow>,
+    comments_rx: Option<std::sync::mpsc::Receiver<Result<Vec<api::CommentRow>, api::ApiError>>>,
+    comment_writes: Vec<std::sync::mpsc::Receiver<Result<api::CommentRow, api::ApiError>>>,
+    open_thread: Option<String>,
+    /// `Some(node)` while a new thread is being written: the node's id as a
+    /// string, or `None` inside for a file-level comment.
+    composing: Option<Option<String>>,
+    comment_field: rune::TextEdit,
+    comment_filter: comments::Filter,
+    /// D-59: the toasts currently up, oldest first.
+    toasts: Vec<toast::Toast>,
+    /// 0047: a planned Add auto layout, waiting on Apply or Cancel. The
+    /// canvas draws its ghosts; the strip over the canvas settles it.
+    convert: Option<convert::Pending>,
+    /// The sync label last frame, for the edges that raise a toast.
+    last_sync: &'static str,
+    /// D-51: the share modal, the mint in flight, and the minted link.
+    share_open: bool,
+    share_rx: Option<std::sync::mpsc::Receiver<Result<api::ShareLink, api::ApiError>>>,
+    share_link: Option<api::ShareLink>,
+    /// D-52: a settings change in flight, and the expiry the person chose
+    /// (a label, because the server stores an instant and the person chose
+    /// a duration).
+    share_patch_rx: Option<std::sync::mpsc::Receiver<Result<share::Patch, api::ApiError>>>,
+    share_expiry: Option<&'static str>,
     /// The landing, and the dashboard fetch, in flight.
     landing_rx: Option<std::sync::mpsc::Receiver<Result<api::Landing, api::ApiError>>>,
     workspace_rx: Option<std::sync::mpsc::Receiver<Result<api::Workspace, api::ApiError>>>,
@@ -174,6 +312,8 @@ struct State {
     settings_tab: settings::Tab,
     /// The keyboard reference, which floats over whatever is behind it.
     shortcuts_open: bool,
+    /// D-60: what is typed in the sheet's search field.
+    shortcuts_field: rune::TextEdit,
     /// The address being typed into the invite field.
     invite_draft: rune::TextEdit,
     /// The role the next invitation carries.
@@ -204,6 +344,16 @@ struct State {
     clock: f64,
     /// Which copy button was last pressed, and when — see `ui::COPIED_FOR`.
     copied: Option<(String, f64)>,
+    /// When the document last went from having work in flight to having none.
+    ///
+    /// **The acknowledgement, not the edit.** Stamping this when a command is
+    /// applied would date the moment the change existed locally, which is the
+    /// moment it was least safe; the status bar is there to say when the work
+    /// became somebody else's problem to lose.
+    saved_at: Option<f64>,
+    /// Whether the document had work in flight on the previous frame, which is
+    /// the only way to notice the edge where it stops having any.
+    was_syncing: bool,
     /// Whether the Agent page is describing a remote agent rather than one
     /// on this Mac. The two need different addresses and different words.
     agent_remote: bool,
@@ -260,6 +410,10 @@ struct State {
     /// Show the GPU canvas instead of the gallery. Not a product mode — it is
     /// the spike surface for `0005-canvas-gpu-seam`.
     canvas: bool,
+    /// On the canvas surface, draw the structured 10k file instead of the
+    /// demo grid: the scale proof's photon scene (0046). Set by the `scale`
+    /// scene, never at runtime.
+    scale_file: bool,
     /// Which AUTO LAYOUT row the inspector has focused, as an index into
     /// [`live::Field::ALL`]. One index rather than a `Field` so the drawn row
     /// and the edited row cannot drift: both read the same table.
@@ -294,111 +448,137 @@ struct State {
     /// through `f.rt.state`. That is also what makes a pan a `Tx::live_only`
     /// change — it moves state the *canvas* reads, not state the view reads.
     view: canvas::View,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        // The agent sees the document the designer opened, so both sides of the
-        // same file start from one history rather than two.
-        //
-        // **Seeded, not served.** `default` opens no socket and reads no stdin:
-        // it is what every test constructs, and a constructor that bound a port
-        // and took over stdin as a side effect would have 45 tests fighting over
-        // one port while a reader thread ate the harness's input. `serving`
-        // below is the one that starts the transports.
-        let (editor, seed) = document::seeded_with_ops();
-        let agent = mcp::LocalDoc::default();
-        agent.seed(&seed);
-        Self {
-            theme: theme::Theme::System,
-            screen: 0,
-            live: false,
-            auth: signin::SignIn::default(),
-            auth_rx: None,
-            waker: None,
-            auth_auto: true,
-            // D-01 is what somebody who downloaded the app sees first. The
-            // gallery is still a keypress away for us (D-079).
-            signin: true,
-            splash_on: false,
-            splash: splash::Splash::default(),
-            // Seeded rather than empty: an editor opening on a blank document
-            // would make the live screen prove nothing, and the seed is the
-            // artboard's own layer tree.
-            // Offline until a file is opened: the same state as a dropped
-            // network, handled by the same queue.
-            doc: client::Live::new(editor, NativeSocket::offline(), "offline"),
-            api: None,
-            file: None,
-            workspace: api::Workspace::default(),
-            server: api::Workspace::default(),
-            pending: Vec::new(),
-            seq: 0,
-            snapshots: 0,
-            flights: Vec::new(),
-            project: None,
-            place: Place::Editor,
-            landing_rx: None,
-            workspace_rx: None,
-            trouble: None,
-            task_rx: None,
-            busy: false,
-            archive: Vec::new(),
-            found: None,
-            memberships: Vec::new(),
-            menu: None,
-            invite_card: true,
-            members: Vec::new(),
-            settings_tab: settings::Tab::default(),
-            shortcuts_open: false,
-            invite_draft: rune::TextEdit::default(),
-            invite_role: "member".to_owned(),
-            invitations: Vec::new(),
-            team_permission: None,
-            billing: None,
-            feed: sync::WorkspaceFeed::idle(),
-            clock: 0.0,
-            copied: None,
-            agent_remote: false,
-            mcp_http: false,
-            now: 0,
-            shelf: manage::Shelf::Files,
-            sort: manage::Sort::Edited,
-            sort_desc: true,
-            list: false,
-            selection: None,
-            prompt: None,
-            prompt_field: rune::TextEdit::default(),
-            focus_field: None,
-            workspace_filter: rune::TextEdit::default(),
-            searched: String::new(),
-            agent,
-            field: 0,
-            mode_dark: false,
-            edits: 0,
-            canvas: false,
-            view: canvas::View::default(),
-        }
-    }
+    /// What the colour picker is choosing for, when it is open.
+    picker: Option<picker::Target>,
+    /// The picker's hex field.
+    picker_hex: rune::TextEdit,
+    /// The colours this session has chosen, newest first.
+    ///
+    /// **The session's, not the document's.** A recents list is a property of
+    /// the person working, the way it is in every tool that has one: writing
+    /// it into the file would put one designer's last eight choices into
+    /// everybody else's picker and into the commit.
+    recent_colours: Vec<String>,
+    /// What was last copied, as values rather than ids.
+    clipboard: Vec<layers::Clipped>,
+    /// The property clipboard (0046): the copyable classes of the last
+    /// ⌥⌘C, pasted onto a selection by ⌥⌘V. See `copy_props.rs` for the
+    /// family split.
+    copied_props: Option<Vec<String>>,
+    /// A paste is owed a system-clipboard read. Set where no `Tx` exists
+    /// (the chord table, the context menu's pick) and taken by
+    /// `svg_paste::flush_paste` on the next seam that has one.
+    /// What the pointer is doing, between press and release.
+    drag: Option<edit::Drag>,
+    /// Which of the rail's three panels is showing.
+    rail_tab: RailTab,
+    /// D-37: the inspector's Code tab is showing instead of Inspect.
+    inspector_code: bool,
+    /// What the components library's search field holds.
+    component_filter: rune::TextEdit,
+    /// The export scale the inspector's Export section has chosen (D-34).
+    export_scale: u8,
+    /// D-56: frames unticked in the dialog, the suffix choice, and where
+    /// exports land once a folder has been chosen.
+    export_excluded: std::collections::HashSet<crdt::NodeId>,
+    export_suffix: bool,
+    export_dest: Option<std::path::PathBuf>,
+    /// What the last export did, shown in the status strip.
+    export_status: Option<String>,
+    /// Whether the in-file search field is shown (D-28). `⌘F` opens it.
+    find_open: bool,
+    /// What it holds. Text present = results replace the Design panel.
+    find_field: rune::TextEdit,
+    /// The term the results were last built for, so the frame poll can
+    /// notice the field changed: Rune owns the field and has no change hook,
+    /// the same shape as the dashboard's `searched`.
+    find_searched: String,
+    /// Whether the search spans every page or only the one being shown.
+    find_all_pages: bool,
+    /// Which theme variable's editor is open (D-27).
+    token_open: Option<(doc::theme::Namespace, String)>,
+    /// The open variable's name and value fields.
+    token_name: rune::TextEdit,
+    token_value: rune::TextEdit,
+    /// Which page the rail and the canvas are showing (D-100).
+    ///
+    /// An id rather than an index: a collaborator reordering the pages must
+    /// not move which one this shell is looking at.
+    page: Option<crdt::NodeId>,
+    /// The layer being renamed in place, if one is.
+    ///
+    /// **In place, not in a dialog.** The row is the only place a layer's name
+    /// is written, so a rename that opened a dialog happened somewhere other
+    /// than where the name is, and left the person checking afterwards that it
+    /// had landed on the right layer.
+    renaming: Option<crdt::NodeId>,
+    /// What the inline rename field holds.
+    rename_field: rune::TextEdit,
+    /// The edges the resize in progress has snapped to, in document space.
+    ///
+    /// A gesture's state, cleared when the drag ends: a guide left on screen
+    /// after the mouse came up is a line the person cannot get rid of.
+    guides: (Option<f32>, Option<f32>),
+    /// Where the press that started the drag was, in slot points.
+    ///
+    /// Rune's drag deltas are totals from the press, so a move needs the point
+    /// they are totals from. Read from the drag event rather than from the
+    /// last pointer move, which can be stale: see [`State::begin_drag`].
+    drag_start: (f32, f32),
+    /// Which canvas tool is in force.
+    tool: crate::tools::Tool,
+    /// Which primitive the Shape tool draws, from the caret menu (0045).
+    shape: crate::tools::ShapeKind,
+    /// The glyph atlas the canvas draws text from.
+    ///
+    /// **A `RefCell`, because it is a cache.** `build_scene` takes `&self` by
+    /// the trait's shape and is the only thing that knows which glyphs a
+    /// document needs; the compositor is the only thing that can upload them.
+    /// Interior mutability is what lets one cache serve both without the
+    /// renderer owning the document's typography.
+    atlas: core::cell::RefCell<typeset::atlas::Atlas>,
+    /// Layers folded in the tree, by node.
+    collapsed: std::collections::HashSet<crdt::NodeId>,
+    /// Rail sections folded by their chevron.
+    folded: std::collections::HashSet<Section>,
+    /// Whether the left rail is showing. The header's control hides it, which
+    /// is what that control has always promised and until now did not do.
+    rail_open: bool,
+    /// The canvas slot's size in points, for fitting a frame to the view.
+    ///
+    /// Seeded with the slot a 1440 x 900 window gives, and corrected by the
+    /// pointer handler, which carries the element's real size. A stale value
+    /// only ever makes a fit slightly off, never wrong.
+    canvas_slot: (f32, f32),
+    /// Where the pointer is inside the canvas slot, in layout points.
+    ///
+    /// Written by a handler that marks itself `live_only`, so tracking the
+    /// mouse does not rebuild the element tree sixty times a second.
+    pointer: Option<(f32, f32)>,
+    /// A paste the chord table resolved and could not carry out itself:
+    /// `chords` has no `Tx`, and reading the OS clipboard needs one (0045).
+    /// `on_key` settles it in the same keystroke.
+    paste_wanted: bool,
+    /// Whether frames' layout grid overlays draw (`⌃G`). A viewport flag,
+    /// never document state: the grids themselves are `prop:layout-grid`.
+    grids_shown: bool,
+    /// Whether the pixel grid draws at high zoom (`⌘'`).
+    pixel_grid: bool,
+    /// Which Layout grid row's part editor is open in the inspector.
+    grid_open: Option<usize>,
 }
 
 impl State {
-    /// The variants in force for the document.
     pub(crate) const fn active(&self) -> doc::Active {
         doc::Active {
             dark: self.mode_dark,
+            // Base here, always: each top-level frame is its own viewport,
+            // so the breakpoint in force is derived per frame from its width
+            // during the solve (D-35), never set globally.
+            breakpoint: doc::resolve::Breakpoint::Base,
+            // The interaction preview is canvas-wide, like the mode (D-36).
+            state: self.preview,
         }
-    }
-
-    /// Open the browser and start listening. Returns immediately: the flow
-    /// blocks on a person, and blocking the UI thread on a person is how an
-    /// app earns a spinning beachball.
-    fn begin_sign_in(&mut self, provider: signin::Provider) {
-        if matches!(self.auth, signin::SignIn::Waiting) {
-            return;
-        }
-        self.auth = signin::SignIn::Waiting;
-        self.auth_rx = Some(spawn(self.waker.clone(), move || auth::sign_in(provider)));
     }
 
     /// The editor with its local MCP transports running.
@@ -410,214 +590,12 @@ impl State {
     fn serving() -> Self {
         let mut state = Self::default();
         state.mcp_http = mcp::serve(&state.agent);
+        state.assets = assets::Assets::new();
         // The one process that is a person launching the app is the one process
         // that plays the launch animation.
         state.splash_on = true;
         state
     }
-}
-
-impl canvas_host::HasView for State {
-    fn canvas_view(&self) -> canvas::View {
-        self.view
-    }
-
-    /// Zero is the GPU spike's demo scene, which never changes. Live mode
-    /// counts from one and moves with every edit, so switching between the two
-    /// screens is itself a change and the compositor rebuilds.
-    fn scene_generation(&self) -> u64 {
-        if self.live {
-            // The mode is part of what is drawn, so it has to move the counter
-            // or a mode switch would present the previous mode's instances.
-            1 + self.edits * 2 + u64::from(self.mode_dark)
-        } else {
-            0
-        }
-    }
-
-    fn build_scene(&self, dark: bool) -> canvas::Scene {
-        if self.live {
-            // The palette is the *editor's*, which is why it is read here and
-            // not inside `document`: the artwork's colours come from the
-            // document and only its edge comes from the chrome.
-            let line = ui::tokens::Palette::new(dark).line_strong;
-            document::scene(
-                &self.doc.editor,
-                self.active(),
-                [
-                    f32::from(line.r) / 255.0,
-                    f32::from(line.g) / 255.0,
-                    f32::from(line.b) / 255.0,
-                    1.0,
-                ],
-            )
-        } else {
-            canvas_host::demo_scene()
-        }
-    }
-}
-
-/// The smallest window we let a person make.
-///
-/// **Derived, not chosen.** The height is the tab bar plus the rail's docked
-/// foot (`container::RAIL_DOCK` — the invite card, the account row and the
-/// footer link) plus room for the search field and a nav row or two above it.
-/// Below this the account block — the only way to reach Settings or sign out
-/// — would have to be clipped, and `chrome::rail_docked` exists precisely so
-/// that cannot happen quietly. The width is the rail plus enough content
-/// column to show a file row with its date.
-const FLOOR: (f32, f32) = (
-    ui::tokens::container::RAIL + 360.0,
-    36.0 + ui::tokens::container::RAIL_DOCK + 140.0,
-);
-
-/// The size every screen was drawn at, from `docs/specs/0013-design-conventions.md`.
-///
-/// A capture at any other size cannot be compared to its artboard: the rail and
-/// the inspector are fixed pixel widths, so a narrower window does not scale the
-/// layout down, it takes the difference out of the canvas.
-const STAGE_W: f32 = 1440.0;
-const STAGE_H: f32 = 900.0;
-
-/// The gallery's caption strip.
-///
-/// It is stacked above the stage rather than drawn over it, so the window has
-/// to carry it on top of the stage. Fold it into the screen's height instead
-/// and every capture is 22px short — invisible until you put one beside its
-/// artboard, and wrong in all 128 at once.
-const CAPTION_H: f32 = 22.0;
-
-fn view(s: &State, cx: &mut Cx<State>) -> El {
-    // **The OS preference is read here, every frame, rather than cached.**
-    // macOS can change appearance while the window is open; a value copied
-    // into state at launch is right once and then quietly wrong.
-    let dark = s.theme.is_dark(cx.system_dark());
-    let p = Palette::new(dark);
-
-    // In front of everything, including the gate: the splash is what covers the
-    // launch work that decides whether the gate is even needed.
-    if s.splash_on && !s.splash.done() {
-        return splash::view(&s.splash, &s.auth, p, dark);
-    }
-    if s.signin {
-        return signin::view(s, p);
-    }
-    if s.canvas {
-        return canvas_view(&p);
-    }
-    // Settings and the invite sheet are destinations *inside* the dashboard,
-    // reached from its rail and keeping its chrome, so the dashboard draws
-    // them. Leaving this as `Dashboard` alone sent both scenes to the gallery,
-    // which rendered D-01 and produced two byte-identical captures of a screen
-    // nobody had asked for.
-    if matches!(s.place, Place::Dashboard | Place::Settings | Place::Invite) {
-        return home::view(s, p);
-    }
-    if s.live {
-        return live::live_view(s, p, dark);
-    }
-
-    // A thin strip naming what you are looking at, so a screenshot is
-    // self-describing in a pull request.
-    let caption = row()
-        .key("caption")
-        .w_full()
-        .h(CAPTION_H)
-        .center_y()
-        .gap(space::S4)
-        .px(space::S5)
-        .fill(c(p.canvas))
-        .child(
-            text(format!("{} / {}", s.screen + 1, screens::SCREENS.len()))
-                .font(label_style())
-                .color(c(p.text_faint)),
-        )
-        .child(
-            text(screens::title(s.screen))
-                .font(label_style())
-                .color(c(p.text)),
-        )
-        .child(row().key("sp").grow(1.0))
-        .child(
-            text("←/→ screen · T theme · C canvas")
-                .font(label_style())
-                .color(c(p.text_faint)),
-        )
-        .child(
-            text(s.theme.caption(dark))
-                .font(body_style())
-                .color(c(p.text_faint)),
-        );
-
-    col()
-        .key("gallery")
-        .w_full()
-        .h_full()
-        .fill(c(p.canvas))
-        .child(caption)
-        .child(
-            row()
-                .key("stage")
-                .w_full()
-                .grow(1.0)
-                .child(screens::nth(s.screen, p)),
-        )
-}
-
-/// The canvas surface. Editor chrome is a normal Rune app; the canvas itself is
-/// **one Rune element owning a custom GPU draw** (D-005), which is the effect
-/// slot below. Nothing inside it is a Rune element.
-fn canvas_view(p: &Palette) -> El {
-    let caption = row()
-        .key("caption")
-        .w_full()
-        .h(CAPTION_H)
-        .center_y()
-        .gap(space::S4)
-        .px(space::S5)
-        .fill(c(p.canvas))
-        .child(
-            text("canvas / gpu seam")
-                .font(label_style())
-                .color(c(p.text)),
-        )
-        .child(
-            text("19,200 nodes · ~4,300 drawn after culling · rune-paint Instance ABI")
-                .font(label_style())
-                .color(c(p.text_faint)),
-        )
-        .child(row().key("sp").grow(1.0))
-        .child(
-            text("←/→/↑/↓ pan · +/− zoom · C gallery · T theme")
-                .font(label_style())
-                .color(c(p.text_faint)),
-        );
-
-    col()
-        .key("canvas-screen")
-        .w_full()
-        .h_full()
-        .fill(c(p.canvas))
-        .child(caption)
-        .child(
-            row()
-                .key("stage")
-                .w_full()
-                .grow(1.0)
-                .px(space::S6)
-                .py(space::S6)
-                .child(
-                    rune::effect(canvas_host::SLOT)
-                        .key(canvas_host::KEY)
-                        .w_full()
-                        .h_full(),
-                ),
-        )
-}
-
-/// Scene setup for the GPU canvas spike.
-pub(crate) fn show_canvas(s: &mut State) {
-    s.canvas = true;
 }
 
 /// Gallery navigation. Nothing here is product behaviour — it exists so the
@@ -640,53 +618,35 @@ pub(crate) enum Handled {
     LiveOnly,
 }
 
-/// A request in flight, and the optimistic change waiting on it.
-pub(crate) struct Flight {
-    pub(crate) seq: u64,
-    pub(crate) change: optimistic::Change,
-    pub(crate) rx: std::sync::mpsc::Receiver<Result<(), api::ApiError>>,
-}
-
-/// Run `job` off the UI thread and wake the shell when it answers.
-pub(crate) fn spawn<T: Send + 'static>(
-    waker: Option<rune::Waker>,
-    // `FnOnce`, not a bare `fn` pointer: the caller chooses a provider before
-    // the thread starts, and that choice has to travel with the job.
-    job: impl FnOnce() -> T + Send + 'static,
-) -> std::sync::mpsc::Receiver<T> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let answer = job();
-        // Send before waking: the wake is what makes `poll` look, so a wake
-        // that arrives first just finds an empty channel and tries again.
-        let _ = tx.send(answer);
-        if let Some(wake) = waker {
-            wake();
-        }
-    });
-    rx
-}
-
 fn main() {
     // `App::new(..).compositor(..)` rather than `rune::run(..)`: the compositor is
     // how our own GPU draw gets into Rune's pass, and `rune::run` has no seam for
     // one. Everything else about the spec is unchanged.
-    App::new(AppSpec::<State> {
-        min_size: Some(FLOOR),
+    let app = App::new(AppSpec::<State> {
+        min_size: Some(shell_view::FLOOR),
         scenes: scenes::SCENES,
         on_key: Some(on_key),
         setup: Some(frame::setup),
         poll: Some(frame::poll),
-        // The stage at its designed size, plus the caption stacked above it.
+        // Exactly the size every artboard is drawn at, so a capture of any
+        // screen can be laid straight over the artboard it came from.
         ..AppSpec::new(
             "Fresh",
-            (STAGE_W, STAGE_H + CAPTION_H),
+            (shell_view::STAGE_W, shell_view::STAGE_H),
             State::serving,
-            view,
+            shell_view::view,
         )
     })
-    .compositor(canvas_host::CanvasCompositor::new())
-    .run();
+    .compositor(canvas_host::CanvasCompositor::new());
+    // **The menu bar, on the builder.** `AppHandle::set_menu` is for a running
+    // app and quietly left the stock macOS menus in place when called before
+    // `run`; `menu_item` is the path that installs, which is only visible by
+    // opening the Edit menu and finding Cut, Copy and Paste where Duplicate
+    // and Group should have been.
+    let app = menu_bar::items()
+        .into_iter()
+        .fold(app, rune::App::menu_item);
+    app.run();
 }
 
 #[cfg(test)]
@@ -698,5 +658,17 @@ mod tests;
 mod manage_tests;
 
 #[cfg(test)]
+#[path = "scene_tests.rs"]
+mod scene_tests;
+
+#[cfg(test)]
 #[path = "optimistic_tests.rs"]
 mod optimistic_tests;
+
+#[cfg(test)]
+#[path = "scale_tests.rs"]
+mod scale_tests;
+
+#[cfg(test)]
+#[path = "import_tests.rs"]
+mod import_tests;

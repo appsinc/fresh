@@ -78,6 +78,26 @@ pub struct FileRow {
     pub archived: bool,
 }
 
+/// A comment, as the tools return one. Flat, with `parentId` carrying the
+/// threading: the fold is one pass for any caller, and a pre-nested answer
+/// would spend tokens repeating every root under its own replies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentRow {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    /// The author's display name. `viaAgent` says when it was an agent.
+    pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    pub body: String,
+    pub via_agent: bool,
+    pub resolved: bool,
+    /// Seconds since the epoch.
+    pub created_at: u64,
+}
+
 /// One page of files, with enough to know it is a page.
 ///
 /// `total` beside the rows is not decoration. A truncated answer that looks
@@ -131,13 +151,18 @@ pub struct Load {
     pub projects: Option<Option<String>>,
     /// A page of files.
     pub files: Option<FileQuery>,
+    /// Every live comment on this file (D-49, D-50).
+    pub comments: Option<String>,
 }
 
 impl Load {
     /// Whether this call needs nothing loaded.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        !self.workspaces && self.projects.is_none() && self.files.is_none()
+        !self.workspaces
+            && self.projects.is_none()
+            && self.files.is_none()
+            && self.comments.is_none()
     }
 }
 
@@ -154,6 +179,9 @@ pub trait Workspace {
 
     /// The page of files loaded for this call.
     fn files(&self) -> &Page;
+
+    /// The comments loaded for this call (empty unless the plan asked).
+    fn comments(&self) -> &[CommentRow];
 
     /// Which workspace a call with no explicit one means.
     ///
@@ -183,6 +211,7 @@ pub trait Workspace {
 pub enum Kind {
     File,
     Project,
+    Comment,
 }
 
 /// A write a tool decided on, for the transport to carry out.
@@ -214,6 +243,30 @@ pub enum Command {
     },
     #[serde(rename_all = "camelCase")]
     RenameProject { id: String, name: String },
+    /// A comment or a reply (D-49). `via_agent` is stamped by the transport,
+    /// not carried here: both transports *are* the agent path, so every
+    /// staged comment is an agent's.
+    #[serde(rename_all = "camelCase")]
+    AddComment {
+        id: String,
+        file: String,
+        body: String,
+        node: Option<String>,
+        parent: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    ResolveComment { id: String, file: String },
+    /// Image bytes for the asset store (0045). The name is already the
+    /// content hash (`doc::assets`), computed by the tool, so the transport
+    /// carries bytes it never has to interpret: the Worker puts them in R2
+    /// and records the row, the desktop caches them and queues the upload.
+    #[serde(rename_all = "camelCase")]
+    UploadAsset {
+        file: String,
+        name: String,
+        content_type: String,
+        bytes: Vec<u8>,
+    },
 }
 
 /// What one call will touch, decided from its name and arguments alone.
@@ -251,6 +304,7 @@ pub fn plan(name: &str, args: &serde_json::Value) -> Load {
             workspaces: true,
             projects: Some(workspace.clone()),
             files: Some(file_query(name, args, workspace)),
+            comments: None,
         },
         // Every write to a file needs the file itself in hand, which is a
         // one-row page keyed by its id.
@@ -263,10 +317,36 @@ pub fn plan(name: &str, args: &serde_json::Value) -> Load {
                 limit: MAX_PAGE,
                 ..FileQuery::default()
             }),
+            comments: None,
         },
         "rename_project" => Load {
             workspaces: true,
             projects: Some(workspace),
+            ..Load::default()
+        },
+        // An upload needs the file in hand: the file id is what authorizes
+        // it, and validating against the loaded page is what keeps a foreign
+        // id the same NoSuchFile answer everywhere.
+        "upload_asset" => Load {
+            workspaces: true,
+            files: Some(FileQuery {
+                workspace,
+                limit: MAX_PAGE,
+                ..FileQuery::default()
+            }),
+            ..Load::default()
+        },
+        // The comment tools need the file in hand (the id is validated
+        // against the page) and the file's comments.
+        "list_comments" | "add_comment" | "resolve_comment" => Load {
+            workspaces: true,
+            files: Some(FileQuery {
+                workspace,
+                archived: true,
+                limit: MAX_PAGE,
+                ..FileQuery::default()
+            }),
+            comments: text("file"),
             ..Load::default()
         },
         _ => Load::default(),

@@ -9,11 +9,16 @@ publish.workspace = true
 
 [dependencies]
 canvas.workspace = true
+typeset.workspace = true
 client.workspace = true
 doc.workspace = true
 crdt.workspace = true
+import.workspace = true
 mcp.workspace = true
 rune.workspace = true
+rune-codecs.workspace = true
+rune-jpeg.workspace = true
+rune-svg.workspace = true
 platform.workspace = true
 # The document's socket to its Durable Object (D-086). The state machine over
 # it is `client::Live`, shared with `apps/web`: neither shell may fork the
@@ -33,6 +38,7 @@ ureq.workspace = true
 [dev-dependencies]
 # The photon harness is an example, so it needs the analysis crate at dev time.
 canvas.workspace = true
+typeset.workspace = true
 
 [lints]
 workspace = true

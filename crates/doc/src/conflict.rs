@@ -27,6 +27,7 @@ use alloc::vec::Vec;
 
 use crate::class::Class;
 use crate::family::{self, Match};
+use crate::theme::{Namespace, Theme};
 
 /// Bare utilities that write the same property, so the last one wins.
 ///
@@ -38,6 +39,9 @@ const BARE_GROUPS: &[(&str, &[&str])] = &[
         "position",
         &["static", "relative", "absolute", "fixed", "sticky"],
     ),
+    // One background-image per node: the bare radial and conic forms share
+    // the group the gradient stems resolve to in `group_of_with`.
+    ("bg:image", &["bg-radial", "bg-conic"]),
     (
         "display",
         &[
@@ -64,6 +68,19 @@ const BARE_GROUPS: &[(&str, &[&str])] = &[
     (
         "flex-wrap",
         &["flex-wrap", "flex-wrap-reverse", "flex-nowrap"],
+    ),
+    // One border-style per node: the four keywords all write the same
+    // property, so a later one replaces an earlier one instead of the two
+    // surviving side by side in canonical order (0043's dash control
+    // depends on the last write winning).
+    (
+        "border:style",
+        &[
+            "border-solid",
+            "border-dashed",
+            "border-dotted",
+            "border-none",
+        ],
     ),
     (
         "justify-content",
@@ -110,6 +127,11 @@ const BARE_GROUPS: &[(&str, &[&str])] = &[
         "text-transform",
         &["uppercase", "lowercase", "capitalize", "normal-case"],
     ),
+    // font-variant-numeric: spacing and figure style are two independent
+    // axes, so tabular/proportional replace each other while lining and
+    // oldstyle do the same beside them, exactly as the CSS keywords compose.
+    ("figure-spacing", &["tabular-nums", "proportional-nums"]),
+    ("figure-style", &["lining-nums", "oldstyle-nums"]),
     (
         "white-space",
         &[
@@ -151,6 +173,8 @@ const BARE_GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     ("visibility", &["visible", "invisible", "collapse"]),
+    ("list-style", &["list-none", "list-disc", "list-decimal"]),
+    ("list-position", &["list-inside", "list-outside"]),
     (
         "object-fit",
         &[
@@ -161,6 +185,10 @@ const BARE_GROUPS: &[(&str, &[&str])] = &[
             "object-scale-down",
         ],
     ),
+    // The image fill's tile switch (0045): one of the two per node, so the
+    // Tile control's write replaces the standing keyword instead of
+    // accumulating a contradiction.
+    ("bg-repeat", &["bg-repeat", "bg-no-repeat"]),
 ];
 
 /// How many shorthands override this stem — its depth in the cascade.
@@ -292,13 +320,98 @@ impl Group {
 /// guess.
 #[must_use]
 pub fn group_of(class: &Class) -> Option<Group> {
+    group_of_with(class, None)
+}
+
+/// [`group_of`], with the theme that splits the overloaded stems.
+///
+/// Whether an arbitrary value is a length: `[48px]`, `[1.5rem]`, `[2em]`.
+/// What separates an arbitrary size from an arbitrary colour on the stems
+/// that carry both.
+fn arbitrary_length(value: &str) -> bool {
+    let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) else {
+        return false;
+    };
+    ["px", "rem", "em"].iter().any(|unit| {
+        inner
+            .strip_suffix(unit)
+            .is_some_and(|n| n.parse::<f32>().is_ok())
+    })
+}
+
+/// **`text-` and `font-` are several properties wearing one stem**, and which
+/// property a class writes depends on what its value resolves to: `text-xl`
+/// is a size, `text-ink` a colour, `text-center` an alignment, and only the
+/// theme can say which is which. Without it the group is the stem, and the
+/// Typography panel's first write deleted the node's size and colour.
+#[must_use]
+pub fn group_of_with(class: &Class, theme: Option<&Theme>) -> Option<Group> {
     let variants = {
         let mut v: Vec<String> = class.variants.iter().map(|x| x.text.clone()).collect();
         v.sort();
         v
     };
     let name = match family::lookup(&class.utility)? {
-        Match::Stem { stem, .. } => stem.name.to_string(),
+        Match::Stem { stem, value, .. } => match (stem.name, theme) {
+            ("text", Some(theme)) => {
+                if matches!(value.as_str(), "left" | "center" | "right" | "justify") {
+                    "text:align".to_string()
+                } else if theme.get(Namespace::Text, &value).is_some() || arbitrary_length(&value) {
+                    // A token the theme sizes, or an arbitrary length:
+                    // `text-[48px]` is a size (the Scale tool writes it),
+                    // and grouping it with colour deleted the ink beside
+                    // it while leaving the old size standing.
+                    "text:size".to_string()
+                } else {
+                    "text:color".to_string()
+                }
+            }
+            ("font", Some(theme)) => {
+                if theme.get(Namespace::Font, &value).is_some() {
+                    "font:family".to_string()
+                } else {
+                    "font:weight".to_string()
+                }
+            }
+            // `border-` splits the same way (0043): a width write must not
+            // delete the colour beside it, or the W field would strip the
+            // swatch on every nudge.
+            ("border", theme) => {
+                let colourish = value.starts_with("[#")
+                    || value.starts_with("[rgb")
+                    || matches!(value.as_str(), "transparent" | "current")
+                    || theme.is_some_and(|t| t.get(Namespace::Color, &value).is_some());
+                if colourish {
+                    "border:color".to_string()
+                } else {
+                    "border:width".to_string()
+                }
+            }
+            // `from-accent` and `from-10%` are two properties wearing one
+            // stem (a stop's colour and its position), split by syntax alone:
+            // a position is the only value that ends in `%`. Without the
+            // split, writing a position deleted the colour beside it.
+            ("from" | "via" | "to", _) => {
+                let inner = value
+                    .strip_prefix('[')
+                    .and_then(|v| v.strip_suffix(']'))
+                    .unwrap_or(&value);
+                if inner
+                    .strip_suffix('%')
+                    .is_some_and(|n| n.parse::<f32>().is_ok())
+                {
+                    format!("{}:position", stem.name)
+                } else {
+                    format!("{}:color", stem.name)
+                }
+            }
+            // One background-image per node, whatever its shape: a radial
+            // replaces a linear the way Tailwind's own `bg-image` merge
+            // group does. The bare `bg-radial`/`bg-conic` join through
+            // `BARE_GROUPS` below.
+            ("bg-linear-to" | "bg-linear" | "bg-conic", _) => "bg:image".to_string(),
+            _ => stem.name.to_string(),
+        },
         Match::Bare { name, .. } => BARE_GROUPS
             .iter()
             .find(|(_, members)| members.contains(&name))
@@ -322,11 +435,24 @@ pub fn group_of(class: &Class) -> Option<Group> {
 /// (D-055).
 #[must_use]
 pub fn merge(base: &[Class], over: &[Class]) -> Vec<Class> {
-    let over_groups: Vec<Option<Group>> = over.iter().map(group_of).collect();
+    merge_inner(base, over, None)
+}
+
+/// [`merge`], splitting the overloaded stems against `theme`.
+#[must_use]
+pub fn merge_with(base: &[Class], over: &[Class], theme: &Theme) -> Vec<Class> {
+    merge_inner(base, over, Some(theme))
+}
+
+fn merge_inner(base: &[Class], over: &[Class], theme: Option<&Theme>) -> Vec<Class> {
+    let over_groups: Vec<Option<Group>> = over
+        .iter()
+        .map(|class| group_of_with(class, theme))
+        .collect();
 
     let mut out: Vec<Class> = Vec::with_capacity(base.len() + over.len());
     for class in base {
-        let replaced = group_of(class).is_some_and(|mine| {
+        let replaced = group_of_with(class, theme).is_some_and(|mine| {
             over_groups
                 .iter()
                 .flatten()
@@ -382,6 +508,23 @@ mod tests {
 
     fn text(classes: &[Class]) -> Vec<String> {
         classes.iter().map(Class::text).collect()
+    }
+
+    /// An arbitrary text length is a size, not a colour: `text-[13px]`
+    /// must replace the token size and leave the ink standing, or the
+    /// Scale tool's write strips the colour on every drag (0046).
+    #[test]
+    fn an_arbitrary_text_length_replaces_the_size_and_keeps_the_colour() {
+        let merged = merge_with(&classes("text-accent"), &classes("text-[13px]"), &theme());
+        assert_eq!(text(&merged), ["text-accent", "text-[13px]"]);
+        // And two sizes are one group: the later write replaces.
+        let merged = merge_with(&classes("text-[13px]"), &classes("text-[20px]"), &theme());
+        assert_eq!(text(&merged), ["text-[20px]"]);
+
+        assert!(arbitrary_length("[48px]"));
+        assert!(arbitrary_length("[1.5rem]"));
+        assert!(!arbitrary_length("[#FFAA00]"));
+        assert!(!arbitrary_length("accent"));
     }
 
     /// The sentence from `0004-document-format.md`, as a test.
@@ -470,5 +613,71 @@ mod tests {
         };
         assert!(!a.overrides(&b));
         assert!(!b.overrides(&a));
+    }
+}
+
+#[cfg(test)]
+mod typography_groups {
+    use super::*;
+    use crate::class::parse;
+
+    fn theme() -> crate::Theme {
+        crate::Theme::parse(
+            r#"@theme {
+                --color-ink: #111;
+                --text-xl: 20px;
+                --text-sm: 14px;
+                --font-sans: "Inter";
+                --font-mono: "Mono";
+                --font-weight-medium: 500;
+            }"#,
+        )
+    }
+
+    fn classes(s: &str) -> Vec<Class> {
+        parse(s, &theme()).0.accepted().to_vec()
+    }
+
+    fn text(merged: &[Class]) -> Vec<String> {
+        merged.iter().map(Class::text).collect()
+    }
+
+    /// A size, a colour and an alignment share the `text-` stem and three
+    /// different properties, so none of them may clobber another.
+    ///
+    /// **The Typography panel trips this immediately**: writing `text-center`
+    /// deleted the node's size and colour, because the group was the stem.
+    #[test]
+    fn text_size_colour_and_alignment_coexist() {
+        let merged = merge_with(
+            &classes("text-xl text-ink"),
+            &classes("text-center"),
+            &theme(),
+        );
+        let mut got = text(&merged);
+        got.sort();
+        assert_eq!(got, ["text-center", "text-ink", "text-xl"]);
+
+        // And like replaces like.
+        let merged = merge_with(&classes("text-center"), &classes("text-right"), &theme());
+        assert_eq!(text(&merged), ["text-right"]);
+        let merged = merge_with(&classes("text-xl text-ink"), &classes("text-sm"), &theme());
+        let mut got = text(&merged);
+        got.sort();
+        assert_eq!(got, ["text-ink", "text-sm"]);
+    }
+
+    /// A family and a weight share the `font-` stem and two properties.
+    #[test]
+    fn font_family_and_weight_coexist() {
+        let merged = merge_with(&classes("font-mono"), &classes("font-medium"), &theme());
+        let mut got = text(&merged);
+        got.sort();
+        assert_eq!(got, ["font-medium", "font-mono"]);
+
+        let merged = merge_with(&classes("font-mono"), &classes("font-sans"), &theme());
+        assert_eq!(text(&merged), ["font-sans"]);
+        let merged = merge_with(&classes("font-medium"), &classes("font-700"), &theme());
+        assert_eq!(text(&merged), ["font-700"]);
     }
 }

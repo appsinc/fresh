@@ -34,13 +34,26 @@ fn attribute() -> impl Strategy<Value = String> {
         Just("title=\"CANVAS\"".to_string()),
         Just("label={label}".to_string()),
         Just("onClick={save}".to_string()),
+        // Editor chrome (D-103): guides on a page, layout grids on a frame.
+        // Both are data attributes in source and `prop:` keys in the tree,
+        // so the generator has to prove the mapping survives the round trip.
+        Just("data-guides=\"v204 h128 v396\"".to_string()),
+        Just("data-layout-grid=\"cols:12 gutter:24 margin:32 color:#FF00001A\"".to_string()),
         Just(String::new()),
     ]
 }
 
-/// A leaf: either a self-closing element or one with a text child.
+/// Verbatim svg bodies: stored under the node's `svg` key, never walked.
+const SVGS: &[&str] = &[
+    r#"<path d="M5 12h14"/>"#,
+    r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#,
+    r##"<circle cx="12" cy="12" r="9" fill="#17C964"/>"##,
+];
+
+/// A leaf: a self-closing element, one with a text child, or an svg whose
+/// markup rides verbatim.
 fn leaf() -> impl Strategy<Value = String> {
-    (
+    let plain = (
         prop_oneof![
             proptest::sample::select(ELEMENTS),
             proptest::sample::select(COMPONENTS)
@@ -58,7 +71,16 @@ fn leaf() -> impl Strategy<Value = String> {
                 Some(t) => format!("{head}>{t}</{tag}>"),
                 None => format!("{head} />"),
             }
-        })
+        });
+    let svg = (attribute(), proptest::sample::select(SVGS)).prop_map(|(attr, body)| {
+        let head = if attr.is_empty() {
+            "<svg".to_string()
+        } else {
+            format!("<svg {attr}")
+        };
+        format!("{head} viewBox=\"0 0 24 24\">{body}</svg>")
+    });
+    prop_oneof![3 => plain, 1 => svg]
 }
 
 /// A tree: a root element wrapping up to four leaves.

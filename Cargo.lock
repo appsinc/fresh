@@ -28,6 +28,7 @@ dependencies = [
  "authz",
  "client",
  "crdt",
+ "doc",
  "docwire",
  "futures-util",
  "getrandom 0.4.4",
@@ -228,6 +229,7 @@ dependencies = [
  "bytemuck",
  "rune-gpu",
  "rune-paint",
+ "typeset",
 ]
 
 [[package]]
@@ -298,9 +300,12 @@ dependencies = [
  "crdt",
  "doc",
  "docwire",
+ "import",
  "proptest",
  "rune-layout",
+ "serde_json",
  "sync",
+ "typeset",
  "wasm-bindgen-test",
 ]
 
@@ -538,12 +543,17 @@ dependencies = [
  "doc",
  "getrandom 0.4.4",
  "ids",
+ "import",
  "mcp",
  "platform",
  "rune",
+ "rune-codecs",
+ "rune-jpeg",
+ "rune-svg",
  "serde_json",
  "sha2 0.10.9",
  "sync",
+ "typeset",
  "ui",
  "ureq",
 ]
@@ -591,6 +601,7 @@ dependencies = [
  "oxc_parser",
  "oxc_span",
  "proptest",
+ "sha2 0.10.9",
  "wasm-bindgen-test",
 ]
 
@@ -808,6 +819,8 @@ dependencies = [
  "canvas",
  "rune",
  "rune-gpu",
+ "rune-svg",
+ "typeset",
 ]
 
 [[package]]
@@ -1033,6 +1046,22 @@ name = "ids"
 version = "0.1.9-pre.1"
 
 [[package]]
+name = "import"
+version = "0.1.8-pre.1"
+dependencies = [
+ "doc",
+ "libm",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_parser",
+ "oxc_span",
+ "serde",
+ "serde_json",
+ "ureq",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1177,8 +1206,10 @@ checksum = "0e7465ac9959cc2b1404e8e2367b43684a6d13790fe23056cc8c6c5a6b7bcb94"
 name = "mcp"
 version = "0.1.9-pre.1"
 dependencies = [
+ "base64ct",
  "crdt",
  "doc",
+ "import",
  "serde",
  "serde_json",
  "wasm-bindgen-test",
@@ -3264,6 +3295,13 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "typeset"
+version = "0.1.8-pre.1"
+dependencies = [
+ "rune-font",
+]
 
 [[package]]
 name = "ui"

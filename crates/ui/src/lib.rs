@@ -19,6 +19,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod artwork;
 pub mod brand_marks;
 pub mod chrome;
 pub mod control;

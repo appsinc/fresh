@@ -43,6 +43,16 @@ pub enum Command {
         key: String,
         value: String,
     },
+    /// Set a property on several nodes at once: the inspector writing through
+    /// a multi-selection. One command, so the whole write is **one undo step**
+    /// that restores every node together; N separate `Set`s would take N
+    /// presses to unwind a single gesture.
+    ///
+    /// Each entry carries its own value because a class rewrite merges into
+    /// each node's *own* class list: two nodes given `gap-6` keep their
+    /// different paddings. Lowers to one `SetProperty` per entry, so the op
+    /// set stays at four (D-035) and merge semantics are unchanged.
+    SetMany { sets: Vec<(NodeId, String, String)> },
     /// Create a node under a parent, with its initial properties.
     Insert {
         parent: NodeId,
@@ -61,6 +71,36 @@ pub enum Command {
         parent: NodeId,
         place: Place,
     },
+    /// One structural rewrite as **one history step**: new wrapper frames,
+    /// reparents and reorders, and property writes, together. Convert to
+    /// auto layout is this (0047): the wrappers, the child moves and the
+    /// class writes must undo as a whole, because no person performed them
+    /// separately.
+    ///
+    /// Everything lands *appended*: each insert becomes the last child of
+    /// its parent, each move appends under its target, in the order listed.
+    /// A caller wanting a specific final order lists the moves in it.
+    /// Lowers to the same four ops as everything else (D-035).
+    Restructure {
+        /// New frames: `(parent, props)`, each appended under an existing
+        /// parent. [`NodeRef::Inserted`] names them by position here.
+        inserts: Vec<(NodeId, Vec<(String, String)>)>,
+        /// `(node, new parent)`, applied in order, each appended last. A
+        /// node may move at most once: the inverse returns it to where the
+        /// command found it, and a second move would make that a lie.
+        moves: Vec<(NodeRef, NodeRef)>,
+        /// Property writes on existing nodes; a new frame's properties
+        /// travel in its insert instead.
+        sets: Vec<(NodeId, String, String)>,
+    },
+}
+
+/// A node a [`Command::Restructure`] refers to: one the document already
+/// holds, or one the command itself inserts, by position in its `inserts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeRef {
+    Existing(NodeId),
+    Inserted(usize),
 }
 
 /// Why a command could not run.
@@ -77,6 +117,10 @@ pub enum Refusal {
     /// Moving a node under itself or its own descendant. The result would be a
     /// cycle with no root, which is not a tree and cannot be drawn.
     WouldCycle(NodeId),
+    /// A [`Command::Restructure`] that moves one node twice. The inverse
+    /// returns each node to where the command found it, and a second move
+    /// would make that inverse a lie.
+    MovedTwice(NodeId),
     /// A command that would do nothing.
     Empty,
 }
@@ -87,6 +131,7 @@ impl core::fmt::Display for Refusal {
             Self::NoSuchNode(id) => write!(f, "node {id} does not exist"),
             Self::NotASibling(id) => write!(f, "node {id} is not a child of that parent"),
             Self::WouldCycle(id) => write!(f, "node {id} cannot contain itself"),
+            Self::MovedTwice(id) => write!(f, "node {id} is moved twice in one command"),
             Self::Empty => write!(f, "this command would do nothing"),
         }
     }
@@ -161,6 +206,16 @@ pub fn coalesces(previous: &Command, next: &Command) -> bool {
                 node: b, key: bk, ..
             },
         ) => a == b && ak == bk,
+        // A multi-select scrub is the same gesture as a single-field scrub:
+        // it coalesces while it keeps touching the same nodes and keys, in
+        // the same order. A selection change breaks the run, exactly like
+        // focusing a different field does.
+        (Command::SetMany { sets: a }, Command::SetMany { sets: b }) => {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b.iter())
+                    .all(|((an, ak, _), (bn, bk, _))| an == bn && ak == bk)
+        }
         _ => false,
     }
 }
@@ -174,10 +229,15 @@ pub fn describe(command: &Command) -> String {
             out.push_str(key);
             out
         }
+        Command::SetMany { sets } => match sets.first() {
+            Some((_, key, _)) => alloc::format!("Set {key} on {} nodes", sets.len()),
+            None => String::from("Set nothing"),
+        },
         Command::Insert { .. } => "Insert".to_string(),
         Command::Remove { nodes } if nodes.len() == 1 => "Delete".to_string(),
         Command::Remove { .. } => "Delete nodes".to_string(),
         Command::Move { .. } => "Move".to_string(),
+        Command::Restructure { .. } => "Add auto layout".to_string(),
     }
 }
 

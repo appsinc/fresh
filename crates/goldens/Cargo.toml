@@ -18,10 +18,14 @@ publish.workspace = true
 # building any pipeline." This crate is that adapter, for tests.
 [dependencies]
 canvas.workspace = true
+typeset.workspace = true
 # The reason this crate exists: `register_wgsl_compiler` and `block_on` are
 # `rune`'s, and `crates/canvas` may not depend on `rune` (D-006).
 rune.workspace = true
 rune-gpu.workspace = true
+# The svg pin rasterises through the same crate the desktop's svg nodes do,
+# so the pinned pixels are evidence about the editor's own raster path.
+rune-svg.workspace = true
 
 [lints]
 workspace = true

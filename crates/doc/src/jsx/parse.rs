@@ -362,6 +362,26 @@ impl<'s> Cx<'s> {
             self.attribute(attribute, &mut node)?;
         }
 
+        // An `svg` element's content is artwork, not layout: the subset
+        // stores the markup between its tags **verbatim** under [`key::SVG`]
+        // and never walks it as children. The printer emits the same bytes
+        // back between the tags, which is what keeps the round-trip property
+        // true for paths, gradients and whatever else a vector carries. Root
+        // attributes still parse normally, so `className` keeps steering
+        // layout and recolour.
+        if tag == "svg" {
+            if let Some(closing) = &element.closing_element {
+                let open_end = element.opening_element.span.end as usize;
+                let close_start = closing.span.start as usize;
+                if let Some(inner) = self.source.get(open_end..close_start)
+                    && !inner.is_empty()
+                {
+                    node.set(key::SVG, inner);
+                }
+            }
+            return Ok(node);
+        }
+
         self.children(&element.children, &mut node)?;
         Ok(node)
     }
@@ -373,6 +393,10 @@ impl<'s> Cx<'s> {
                 return Err(self.reject(Rule::MemberAccess, n.span));
             }
         };
+        // Editor chrome arrives as its `data-*` spelling (D-103) and is
+        // stored under its prop name: `data-guides` is `prop:guides`. The
+        // inverse of `print_prop`, which is what keeps the round trip exact.
+        let name = crate::chrome::prop_of_attribute(&name).map_or(name, ToString::to_string);
 
         if name == "dangerouslySetInnerHTML" {
             return Err(self.reject(Rule::RawHtml, attribute.span));

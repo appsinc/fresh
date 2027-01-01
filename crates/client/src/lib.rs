@@ -36,18 +36,29 @@
 
 extern crate alloc;
 
+pub mod autolayout;
+pub mod blur;
 pub mod command;
 pub mod component;
 pub mod editor;
+pub mod gradient;
 pub mod history;
+pub mod image;
+pub mod importing;
 pub mod layout;
 pub mod live;
+pub mod page;
 pub mod paint;
+pub mod radius;
+pub mod select_same;
 pub mod selection;
+pub mod selection_colours;
+pub mod shadow;
+pub mod svg;
 pub mod theme;
 pub mod tree;
 
-pub use command::{Command, Place, Refusal};
+pub use command::{Command, NodeRef, Place, Refusal};
 pub use editor::{Applied, Editor, ROOT};
 pub use history::{Entry, History};
 pub use layout::{Rect, Space};

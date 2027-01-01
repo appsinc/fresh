@@ -3,9 +3,8 @@
 //! Split from `main.rs` when that file reached the 800-line cap, which is the
 //! same reason `scenes.rs` exists. Nothing here changed in the move.
 
-use super::{
-    CAPTION_H, Handled, STAGE_H, STAGE_W, State, navigate, scenes::SCENES, screens::SCREENS, theme,
-};
+use super::{Handled, State, navigate, scenes::SCENES, screens::SCREENS, theme};
+use crate::shell_view::{STAGE_H, STAGE_W};
 use rune::Key;
 use ui::tokens::container;
 
@@ -22,7 +21,7 @@ use ui::tokens::container;
 /// from pushing it off, the second stops a drag of the window corner.
 #[test]
 fn the_window_floor_leaves_room_for_the_rails_foot() {
-    let (w, h) = super::FLOOR;
+    let (w, h) = crate::shell_view::FLOOR;
     assert!(
         h >= TAB_BAR_H + container::RAIL_DOCK,
         "a {h}pt window cannot show a {}pt rail foot under a {TAB_BAR_H}pt tab bar",
@@ -157,24 +156,18 @@ fn panning_the_canvas_is_live_only_and_changing_screen_is_not() {
     assert_eq!(navigate(&mut s, &Key::Right), Handled::Commit);
 }
 
-/// The stage has to be exactly the size every screen was drawn at.
+/// The window has to be exactly the size every screen was drawn at.
 ///
-/// The caption is stacked above it rather than drawn over it, so the window
-/// carries both. Fold the caption into the screen's height instead and
-/// every capture is 22px short — which is invisible until you put one
-/// beside its artboard, and wrong in all 128 of them at once.
+/// **This is what makes a capture comparable to an artboard at all.** It used
+/// to be 22px taller, to carry a caption strip above a 1440 x 900 stage, which
+/// was right for the gallery and wrong for the live editor: the editor fills
+/// its window, so its captures came out 1440 x 922 and could only be laid over
+/// an artboard by someone subtracting the difference in their head.
 #[test]
-fn stage_is_the_artboard_size() {
+fn the_window_is_the_artboard_size() {
     // The numbers the artboards are drawn at. If a screen ever needs a
     // different size, the artboard moves first and this follows it.
     assert_eq!((STAGE_W, STAGE_H), (1440.0, 900.0));
-    // The window carries the caption on top, so the stage keeps its size.
-    let window_h = STAGE_H + CAPTION_H;
-    assert_eq!(
-        window_h - CAPTION_H,
-        STAGE_H,
-        "the caption must be added to the window, never taken out of the stage",
-    );
 }
 
 /// The non-gallery scenes must reach the mode they are named for.
@@ -220,6 +213,10 @@ fn the_extra_scenes_select_their_mode() {
             }
             k if k.starts_with("live") => assert!(s.live && !s.canvas, "{key}"),
             "canvas-dark" | "canvas-light" => assert!(s.canvas && !s.live, "{key}"),
+            "scale-dark" | "scale-light" => {
+                assert!(s.canvas && !s.live, "{key} is the canvas surface");
+                assert!(s.scale_file, "{key} draws the 10k file, not the demo grid");
+            }
             _ => {
                 assert!(!s.live && !s.canvas, "{key} is a gallery screen");
                 // **What the frame contains, not just which screen was

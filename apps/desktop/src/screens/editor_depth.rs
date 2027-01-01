@@ -2,14 +2,15 @@
 //! state swapped, which is how `0013-v1-screens.md` describes them.
 
 use rune::{El, col, el, row, text};
-use ui::chrome::{field_row, inspector, rail, section_header};
+use ui::chrome::{TabKind, field_row, inspector, rail, section_header};
 use ui::control::{
     Emphasis, body_style, button, chip, field_static, label_style, toggle, tree_row, ui_style,
 };
 use ui::tokens::{Palette, radius, space};
 use ui::{c, clear};
 
-use super::editor::{left_rail, with_panels};
+use super::editor::with_panels;
+use super::rail::left_rail;
 
 fn rows(items: &[(&'static str, &'static str)], p: Palette) -> Vec<El> {
     items
@@ -226,14 +227,26 @@ pub(super) fn zoomed_out(p: Palette) -> El {
         .fill(c(p.bg))
         .child(ui::chrome::tab_bar(
             p,
-            vec![ui::chrome::tab("t", "Checkout flow", true, p)],
+            vec![ui::chrome::tab(
+                "t",
+                "Checkout flow",
+                TabKind::File,
+                true,
+                p,
+            )],
         ))
         .child(
             row()
                 .key("b")
                 .w_full()
                 .grow(1.0)
-                .child(left_rail(p, &crate::document::seeded(), "Checkout flow"))
+                .child(left_rail(
+                    p,
+                    &client::tree::rows(&crate::document::seeded()),
+                    &std::collections::HashSet::new(),
+                    &std::collections::HashSet::new(),
+                    "Checkout flow",
+                ))
                 .child(canvas)
                 .child(inspector(p, vec![section_header("h", "DESIGN", p)])),
         )

@@ -276,3 +276,79 @@ proptest! {
         }
     }
 }
+
+/// A text node measures to the size of its text.
+///
+/// **This is what made the text tool look broken.** `measure_leaf` returned
+/// zero for every leaf, so a `#text` node laid out at zero height and drew as
+/// nothing: the tool put a row in the rail and nothing on the canvas.
+#[test]
+fn a_text_node_measures_to_its_text() {
+    use client::layout::{CLASS, Space};
+    use client::tree::{NAME, TAG};
+    use client::{Command, Editor, Place, ROOT};
+
+    let mut editor = Editor::new(1);
+    let page = editor
+        .run(Command::Insert {
+            parent: ROOT,
+            place: Place::Last,
+            props: vec![
+                (NAME.to_string(), "Page".to_owned()),
+                (TAG.to_string(), "div".to_owned()),
+                // **A row, so width is intrinsic.** In a column every child
+                // stretches across the cross axis, so both texts would come
+                // back the container's width and the measurement would be
+                // invisible to the assertion rather than absent.
+                (CLASS.to_string(), "flex flex-row items-start".to_owned()),
+            ],
+        })
+        .expect("a page")
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            crdt::Op::InsertNode { node, .. } => Some(*node),
+            _ => None,
+        })
+        .expect("an insert makes a node");
+
+    let mut add = |text: &str| {
+        editor
+            .run(Command::Insert {
+                parent: page,
+                place: Place::Last,
+                props: vec![
+                    (NAME.to_string(), "Text".to_owned()),
+                    (TAG.to_string(), doc::jsx::node::TEXT_TAG.to_owned()),
+                    (CLASS.to_string(), "text-base".to_owned()),
+                    (doc::jsx::node::key::TEXT.to_string(), text.to_owned()),
+                ],
+            })
+            .expect("a text node");
+    };
+    add("i");
+    add("Order summary");
+
+    let library = client::component::library(&editor);
+    let theme = client::theme::of(&editor);
+    let rects = client::layout::solve_with(
+        &editor,
+        page,
+        Space::Fixed(800.0, 600.0),
+        doc::resolve::Active::light(),
+        &library,
+        &theme,
+    );
+    let texts: Vec<&client::layout::Rect> = rects.iter().filter(|r| r.node != page).collect();
+    assert_eq!(texts.len(), 2, "both text nodes are in the solve");
+    assert!(
+        texts.iter().all(|r| r.h > 1.0),
+        "a line of text has a height: {texts:?}",
+    );
+    assert!(
+        texts[1].w > texts[0].w * 5.0,
+        "a sentence is wider than a letter: {} vs {}",
+        texts[1].w,
+        texts[0].w,
+    );
+}

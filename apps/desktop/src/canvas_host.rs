@@ -55,10 +55,17 @@ pub(crate) fn demo_scene() -> Scene {
                     CELL - 3.0,
                     CELL - 3.0,
                 ],
-                radius: 3.0,
+                radii: [3.0; 4],
+                angle: 0.0,
                 fill: [0.12 + 0.5 * u, 0.22 + 0.4 * v, 0.85 - 0.4 * u, 1.0],
-                border_width: 1.0,
+                gradient: None,
+                border_widths: [1.0; 4],
                 border: [1.0, 1.0, 1.0, 0.25],
+                clip: None,
+                glyph: None,
+                blend: canvas::Blend::Normal,
+                shadow: canvas::Shadow::None,
+                ..Node::default()
             });
         }
     }
@@ -80,6 +87,10 @@ pub(crate) struct CanvasCompositor {
     uploaded: bool,
     /// The generation `scene` was built at. `None` until the first frame.
     generation: Option<u64>,
+    /// The [`HasView::image_revision`] the atlas was last fed at. `None`
+    /// until the first frame, and again after a device change, because a new
+    /// device means a new renderer whose atlas starts empty.
+    image_revision: Option<u64>,
 }
 
 impl CanvasCompositor {
@@ -95,6 +106,7 @@ impl CanvasCompositor {
             renderer: None,
             uploaded: false,
             generation: None,
+            image_revision: None,
         }
     }
 
@@ -112,12 +124,49 @@ impl CanvasCompositor {
     }
 }
 
+/// One decoded image asset, ready for the renderer's atlas.
+///
+/// The upload seam between the flatten and the asset pipeline: the flatten
+/// puts only the asset's *name* on a node (hashed to a `canvas::ImageKey`),
+/// and whoever holds the bytes hands them over here, decoded to straight
+/// RGBA8. The two meet because `Renderer::upload_image` hashes the same name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ImageAsset {
+    /// The file name under the document's `assets/` directory, exactly as
+    /// `bg-[url(assets/<name>)]` spells it.
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    /// Straight RGBA8, row-major, `width * height * 4` bytes.
+    pub pixels: Vec<u8>,
+}
+
 /// How the compositor reads the viewport out of whatever state the app keeps.
 ///
 /// A trait rather than a concrete type because `crates/canvas` must not know
 /// about `apps/desktop`'s `State`, and the `Compositor` impl is generic over it.
 pub(crate) trait HasView {
     fn canvas_view(&self) -> View;
+
+    /// The decoded image assets the document references.
+    ///
+    /// **The asset pipeline's half of the image seam** (0045): it decodes
+    /// what the cache or R2 delivers and returns it here; the compositor
+    /// uploads each into the renderer's atlas and re-uploads the scene so
+    /// the standing paint records resolve their keys. Until that slice
+    /// lands, the default is none and every image fill draws its plain
+    /// fill, which is the renderer's documented loading state.
+    fn image_assets(&self) -> Vec<ImageAsset> {
+        Vec::new()
+    }
+
+    /// A number that moves exactly when [`HasView::image_assets`] would
+    /// return something new: the same revision-guard shape the glyph atlas
+    /// rides, so an unchanged asset set costs a compare per frame, not a
+    /// decode or an upload.
+    fn image_revision(&self) -> u64 {
+        0
+    }
 
     /// A number that changes exactly when the drawn scene would.
     ///
@@ -131,6 +180,14 @@ pub(crate) trait HasView {
     /// Called only when [`HasView::scene_generation`] has moved, so it may be
     /// as expensive as laying the document out — which is exactly what it is.
     fn build_scene(&self, dark: bool) -> Scene;
+
+    /// The glyph atlas the last [`HasView::build_scene`] filled.
+    ///
+    /// **Shared, not owned by the compositor.** The scene builder is what
+    /// discovers which glyphs a document needs, and the compositor is what can
+    /// reach a queue to upload them; the atlas is the one thing both touch, so
+    /// it lives with the state and is lent to each.
+    fn glyph_atlas(&self) -> core::cell::Ref<'_, typeset::atlas::Atlas>;
 }
 
 impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
@@ -145,8 +202,10 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
             // Idempotent, so calling it per device change is safe.
             rune::gpu::register_wgsl_compiler();
             self.renderer = Some((key, Renderer::new(f.device)));
-            // A new device means a new buffer, so the instances go again.
+            // A new device means a new buffer, so the instances go again,
+            // and a new image atlas, so the decoded assets go again too.
             self.uploaded = false;
+            self.image_revision = None;
         }
         // The document changed, so the instances must be re-emitted. A pan
         // never reaches here, which is the whole point of the counter.
@@ -162,6 +221,28 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
         let Some((_, renderer)) = self.renderer.as_mut() else {
             return f.draw_ui();
         };
+
+        // The decoded image assets, into the renderer's atlas, guarded by
+        // the revision the way the glyph atlas is by its own. A key that
+        // actually landed invalidates the standing upload: its paint rows
+        // were written before the key resolved, and only a re-upload makes
+        // them point at the atlas.
+        let image_revision = f.rt.state.image_revision();
+        if self.image_revision != Some(image_revision) {
+            for asset in f.rt.state.image_assets() {
+                if renderer.upload_image(
+                    f.device,
+                    f.queue,
+                    &asset.name,
+                    asset.width,
+                    asset.height,
+                    &asset.pixels,
+                ) {
+                    self.uploaded = false;
+                }
+            }
+            self.image_revision = Some(image_revision);
+        }
 
         // Where Rune laid the slot out. Most scenes are gallery screens with no
         // canvas in them at all, so this is the common path, not the error path.
@@ -204,10 +285,24 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
 
         // Stages one to four, once. An edit re-runs this; a pan must not.
         if !self.uploaded {
-            let instances = self.scene.visible_instances(&view, at);
-            renderer.upload(f.device, f.queue, &instances);
+            // The scene may have asked the atlas for glyphs it had never seen,
+            // so the texture goes up before anything samples it. Guarded by
+            // the atlas's own revision, so an unchanged one costs a compare.
+            renderer.upload_glyphs(f.queue, &f.rt.state.glyph_atlas());
+            // Instances and their blend runs together: runs index into
+            // exactly this upload, and the renderer switches pipelines at
+            // each run boundary without ever reordering the paint.
+            let list = self.scene.visible_draw_list(&view, at);
+            renderer.upload(f.device, f.queue, &list);
             self.uploaded = true;
         }
+
+        // The blur jobs' offscreen passes, encoded before Rune's main pass
+        // opens on this same encoder. A scene without blurs returns at the
+        // first branch, and a pan re-encodes nothing: the textures are keyed
+        // on the upload and the zoom, and the composite follows the view
+        // uniform on its own.
+        renderer.prepare(f.device, f.queue, f.encoder, &view, at);
 
         // Stage five, every frame. This is the whole of a pan.
         renderer.set_view(f.queue, &view, at);
@@ -228,13 +323,42 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
     }
 }
 
+/// The canvas surface. Editor chrome is a normal Rune app; the canvas itself is
+/// **one Rune element owning a custom GPU draw** (D-005), which is the effect
+/// slot below. Nothing inside it is a Rune element.
+pub(crate) fn canvas_view(p: &ui::tokens::Palette) -> rune::El {
+    use rune::{col, row};
+    use ui::c;
+    use ui::tokens::space;
+    col()
+        .key("canvas-screen")
+        .w_full()
+        .h_full()
+        .fill(c(p.canvas))
+        .child(
+            row()
+                .key("stage")
+                .w_full()
+                .grow(1.0)
+                .px(space::S6)
+                .py(space::S6)
+                .child(rune::effect(SLOT).key(KEY).w_full().h_full()),
+        )
+}
+
+/// Scene setup for the GPU canvas spike.
+pub(crate) fn show_canvas(s: &mut crate::State) {
+    s.canvas = true;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer as UiRenderer};
     use rune::{Env, Runtime};
 
-    use crate::{State, view};
+    use crate::State;
+    use crate::shell_view::view;
 
     /// Draws one frame through the compositor and returns the window's pixels.
     ///

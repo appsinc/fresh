@@ -13,11 +13,10 @@
 //! (`0013-design-conventions.md`), so these are literal and the light pass
 //! leaves them alone.
 
-use rune::{El, col, icon, row, text};
+use rune::{El, row, text};
 use sync::Present;
 use ui::c;
-use ui::control::{label_style, ui_style};
-use ui::presence::INK;
+use ui::control::ui_style;
 #[cfg(test)]
 use ui::presence::PALETTE;
 use ui::tokens::{Color, Palette, space};
@@ -33,58 +32,12 @@ pub(crate) fn colour(peer: &Present) -> Color {
     ui::presence::hue(peer.colour(ui::presence::PALETTE.len()))
 }
 
-/// The initials on an avatar.
-///
-/// First letters of the first two words, so "Mira Okonkwo" is `MO` and a
-/// single-word name is its first letter. Upper-cased, because an avatar is
-/// 24px and a lowercase glyph reads as a different person's.
-#[must_use]
-pub(crate) fn initials(name: &str) -> String {
-    let mut out: String = name
-        .split_whitespace()
-        .filter_map(|word| word.chars().next())
-        .take(2)
-        .collect();
-    out.make_ascii_uppercase();
-    if out.is_empty() {
-        // Rather than an empty circle, which reads as a rendering bug.
-        out.push('?');
-    }
-    out
-}
-
-/// One cursor: the pointer glyph, with the name under it.
-///
-/// Matching D-47 exactly — `SELECT` at 16 in the peer's colour, then a 16-high
-/// tag with `radius 4`, `space::S3` of padding and `INK` label text.
+/// One cursor, drawn by the shared builder (`ui::presence::cursor`): the
+/// glyph lives in `crates/ui` now so the desktop and this shell cannot
+/// drift into two cursors.
 #[must_use]
 pub(crate) fn cursor(key: &str, name: &str, tint: Color) -> El {
-    col()
-        .key(key)
-        .gap(1.0)
-        .child(icon(&ui::icon::SELECT, 16.0).color(c(tint)))
-        .child(
-            row()
-                .key("tag")
-                .center()
-                .h(16.0)
-                .px(space::S3)
-                .radius(4.0)
-                .fill(c(tint))
-                .child(text(name).font(label_style()).color(c(INK))),
-        )
-}
-
-/// One avatar in the stack.
-#[must_use]
-pub(crate) fn avatar(key: &str, name: &str, tint: Color) -> El {
-    row()
-        .key(key)
-        .center()
-        .size(24.0, 24.0)
-        .radius(12.0)
-        .fill(c(tint))
-        .child(text(initials(name)).font(label_style()).color(c(INK)))
+    ui::presence::cursor(key, name, tint)
 }
 
 /// The avatar stack, in join order.
@@ -94,28 +47,13 @@ pub(crate) fn avatar(key: &str, name: &str, tint: Color) -> El {
 /// happened.
 #[must_use]
 pub(crate) fn stack<'a>(peers: impl Iterator<Item = &'a Present>) -> El {
-    let mut strip = row().key("avatars").gap(space::S2).center_y();
-    for peer in peers {
-        strip = strip.child(avatar(
-            &format!("av-{}", peer.actor),
-            &peer.name,
-            colour(peer),
-        ));
-    }
-    strip
+    ui::presence::stack(peers.map(|peer| (peer.actor, peer.name.as_str(), colour(peer))))
 }
 
 /// How many people are in the file, counting this one.
-///
-/// "1 editing" when you are alone is correct and worth saying: it is the
-/// difference between a tool that knows nobody else is here and one whose
-/// presence is broken.
 #[must_use]
 pub(crate) fn editing_label(peers: usize) -> String {
-    match peers + 1 {
-        1 => "1 editing".to_owned(),
-        n => format!("{n} editing"),
-    }
+    ui::presence::editing_label(peers)
 }
 
 /// The caption's own label for the local editor, so a screenshot says which
@@ -129,7 +67,7 @@ pub(crate) fn you(name: &str, p: Palette) -> El {
         // Your own colour is always the accent, never a presence hue
         // (`0013-design-collaboration.md`), so you are findable in your own
         // window regardless of who else is here.
-        .child(avatar("you-av", name, p.accent))
+        .child(ui::presence::avatar("you-av", name, p.accent))
         .child(text(name).font(ui_style()).color(c(p.text)))
 }
 
@@ -139,15 +77,15 @@ mod tests {
 
     #[test]
     fn initials_take_the_first_two_words() {
-        assert_eq!(initials("Mira Okonkwo"), "MO");
-        assert_eq!(initials("Theo"), "T");
-        assert_eq!(initials("ada b c"), "AB");
+        assert_eq!(ui::presence::initials("Mira Okonkwo"), "MO");
+        assert_eq!(ui::presence::initials("Theo"), "T");
+        assert_eq!(ui::presence::initials("ada b c"), "AB");
     }
 
     #[test]
     fn initials_are_upper_cased() {
         assert_eq!(
-            initials("mira"),
+            ui::presence::initials("mira"),
             "M",
             "a lowercase glyph reads as someone else"
         );
@@ -155,8 +93,12 @@ mod tests {
 
     #[test]
     fn a_nameless_peer_still_gets_a_glyph() {
-        assert_eq!(initials(""), "?", "an empty circle reads as a bug");
-        assert_eq!(initials("   "), "?");
+        assert_eq!(
+            ui::presence::initials(""),
+            "?",
+            "an empty circle reads as a bug"
+        );
+        assert_eq!(ui::presence::initials("   "), "?");
     }
 
     /// Two editors must agree about who is orange without negotiating it.

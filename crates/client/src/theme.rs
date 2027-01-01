@@ -99,3 +99,73 @@ pub fn set(editor: &Editor, ns: Namespace, token: &str, value: &str) -> Option<C
 pub fn to_css(editor: &Editor) -> String {
     of(editor).to_css()
 }
+
+/// The command that removes one variable.
+///
+/// **A `Set` to the empty string.** The CRDT's four ops carry no property
+/// removal (D-035), and `doc::Theme::declare` already skips an empty value,
+/// so "set to nothing" and "absent" are one state. That also makes removal
+/// merge like any other write: two designers deleting and recolouring the
+/// same token resolve by stamp rather than by op type.
+#[must_use]
+pub fn remove(editor: &Editor, ns: Namespace, token: &str) -> Option<Command> {
+    Some(Command::Set {
+        node: node(editor)?,
+        key: Theme::property(ns, token),
+        value: String::new(),
+    })
+}
+
+/// The commands that rename a variable, keeping its value **and its users**.
+///
+/// Every class and component source that referenced the old name follows it.
+/// An earlier version moved only the theme entry, reasoning that rewriting
+/// layers was a mass edit nobody asked for; one hand-driven rename showed
+/// what that means in practice: the renamed token's fill vanished from the
+/// canvas, because in this format the *name is the reference*. Figma never
+/// detaches a usage on rename (references there are ids), and that is the
+/// parity bar: a rename is one logical change, however many properties
+/// carry it.
+#[must_use]
+pub fn rename(editor: &Editor, ns: Namespace, from: &str, to: &str) -> Option<Vec<Command>> {
+    let theme_node = node(editor)?;
+    let value = of(editor).get(ns, from)?.to_string();
+    if to.is_empty() || to == from {
+        return None;
+    }
+    let mut commands = vec![
+        Command::Set {
+            node: theme_node,
+            key: Theme::property(ns, to),
+            value,
+        },
+        Command::Set {
+            node: theme_node,
+            key: Theme::property(ns, from),
+            value: String::new(),
+        },
+    ];
+    for node in editor.document().nodes() {
+        if let Some(class) = editor.document().get(node, crate::layout::CLASS) {
+            let moved = doc::theme::follow_class(class, ns, from, to);
+            if moved != class {
+                commands.push(Command::Set {
+                    node,
+                    key: crate::layout::CLASS.to_string(),
+                    value: moved,
+                });
+            }
+        }
+        if let Some(source) = editor.document().get(node, crate::component::SOURCE) {
+            let moved = doc::theme::follow_words(source, ns, from, to);
+            if moved != source {
+                commands.push(Command::Set {
+                    node,
+                    key: crate::component::SOURCE.to_string(),
+                    value: moved,
+                });
+            }
+        }
+    }
+    Some(commands)
+}

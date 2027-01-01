@@ -121,6 +121,14 @@ impl Host for Box<dyn Host> {
     fn theme(&self) -> Option<&doc::Theme> {
         (**self).theme()
     }
+
+    fn fetch_figma(
+        &mut self,
+        file_key: &str,
+        convert_auto_layout: bool,
+    ) -> Result<import::figma::Prepared, crate::ToolError> {
+        (**self).fetch_figma(file_key, convert_auto_layout)
+    }
 }
 
 #[cfg(test)]

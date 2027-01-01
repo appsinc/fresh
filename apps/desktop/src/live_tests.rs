@@ -63,6 +63,18 @@ fn live() -> State {
     }
 }
 
+/// Cycle the document's brand colour the way the theme swatch does.
+///
+/// **The swatch, not a key.** `v` used to cycle the focused variable; it is
+/// paste now, like everywhere else, and the capability moved to the control
+/// that was always meant to carry it.
+fn cycle_brand(s: &mut State) {
+    let theme = crate::document::theme(&s.doc.editor);
+    if let Some((_, token, _)) = crate::document::brand_token(&theme, s.active()) {
+        s.cycle_token(&token);
+    }
+}
+
 #[test]
 fn the_live_screen_opens_on_the_artboards_selection() {
     let s = live();
@@ -114,7 +126,7 @@ fn a_bracket_changes_the_focused_field_and_z_puts_it_back() {
     assert_ne!(layout(&s).gap, before, "the gap must change");
     assert!(s.doc.editor.history().can_undo(), "and it must be undoable");
 
-    assert_eq!(navigate(&mut s, &Key::Text("z".into())), Handled::Commit);
+    s.undo();
     assert_eq!(layout(&s).gap, before, "undo must restore it");
 }
 
@@ -163,14 +175,14 @@ fn stepping_back_is_the_inverse_of_stepping_forward() {
 }
 
 #[test]
-fn y_redoes_what_z_undid() {
+fn redo_puts_back_what_undo_took() {
     let mut s = live();
     focus(&mut s, Field::Gap);
     navigate(&mut s, &Key::Text("]".into()));
     let edited = layout(&s).gap;
 
-    navigate(&mut s, &Key::Text("z".into()));
-    navigate(&mut s, &Key::Text("y".into()));
+    s.undo();
+    s.redo();
     assert_eq!(layout(&s).gap, edited);
 }
 
@@ -185,7 +197,7 @@ fn padding_does_not_go_negative() {
 }
 
 #[test]
-fn a_converts_a_plain_frame_to_auto_layout() {
+fn the_auto_layout_plus_converts_a_plain_frame() {
     let mut s = live();
     // A plain frame, not the instance the seed opens on: an instance
     // inherits its component's layout, so there would be nothing to
@@ -206,19 +218,27 @@ fn a_converts_a_plain_frame_to_auto_layout() {
         .expect("set");
     assert!(!layout(&s).flex);
 
-    assert_eq!(navigate(&mut s, &Key::Text("a".into())), Handled::Commit);
-    assert!(layout(&s).flex, "A must convert it");
+    s.add_auto_layout();
+    assert!(
+        layout(&s).flex,
+        "the Auto layout section's plus must convert it",
+    );
 }
 
 #[test]
-fn a_on_a_frame_that_is_already_auto_layout_passes_through() {
+fn auto_layout_on_a_frame_that_already_has_it_does_nothing() {
     // Rather than pushing a no-op onto the undo stack. The seed opens on
     // an instance, whose flex comes from its component — which is exactly
     // the case that would have been missed if `to_auto_layout` read the
     // instance's own class alone.
     let mut s = live();
     assert!(layout(&s).flex, "the seed is auto layout");
-    assert_eq!(navigate(&mut s, &Key::Text("a".into())), Handled::No);
+    let before = s.edits;
+    s.add_auto_layout();
+    assert_eq!(
+        s.edits, before,
+        "no op was pushed, so there is nothing spurious to undo",
+    );
 }
 
 #[test]
@@ -237,11 +257,17 @@ fn a_run_of_nudges_is_one_undo_step() {
     );
 }
 
+/// Undo with nothing to undo changes nothing.
+///
+/// **`z` is not bound here any more**: undo is `⌘Z`, resolved in `on_key`
+/// where the modifier is still visible. What this guards is that the action
+/// itself is safe to call on an empty history.
 #[test]
-fn undo_with_nothing_to_undo_passes_the_key_through() {
-    // Otherwise `z` would silently swallow a key the gallery might want.
+fn undo_with_nothing_to_undo_changes_nothing() {
     let mut s = live();
-    assert_eq!(navigate(&mut s, &Key::Text("z".into())), Handled::No);
+    let before = s.edits;
+    s.undo();
+    assert_eq!(s.edits, before, "nothing happened, and nothing was counted");
 }
 
 #[test]
@@ -337,7 +363,12 @@ fn m_flips_the_documents_mode_and_leaves_the_chrome_alone() {
 #[test]
 fn the_mode_repaints_without_touching_the_document() {
     let mut s = live();
-    let page = crate::document::page(&s.doc.editor).expect("a page");
+    // The first *layer*, not the page: a `#page` carries no fill of its own
+    // (D-100), so a mode switch would change nothing about it.
+    let page = s
+        .doc
+        .editor
+        .children(crate::document::page(&s.doc.editor).expect("a page"))[0];
     let before = s
         .doc
         .editor
@@ -368,18 +399,18 @@ fn the_mode_repaints_without_touching_the_document() {
 }
 
 #[test]
-fn v_edits_a_variable_and_z_puts_it_back() {
+fn a_swatch_edits_a_variable_and_z_puts_it_back() {
     let mut s = live();
     let theme = crate::document::theme(&s.doc.editor);
     let before = crate::document::brand_token(&theme, s.active()).expect("a brand");
 
-    assert_eq!(navigate(&mut s, &Key::Text("v".into())), Handled::Commit);
+    cycle_brand(&mut s);
     let after = crate::document::brand_token(&crate::document::theme(&s.doc.editor), s.active())
         .expect("a brand");
     assert_ne!(after.2, before.2, "the variable changed");
     assert!(s.doc.editor.history().can_undo(), "and it is an edit");
 
-    navigate(&mut s, &Key::Text("z".into()));
+    s.undo();
     let undone = crate::document::brand_token(&crate::document::theme(&s.doc.editor), s.active())
         .expect("a brand");
     assert_eq!(undone.2, before.2);
@@ -407,7 +438,7 @@ fn a_variable_edit_repaints_every_node_that_uses_it() {
     };
     let before = fills(&s, &theme);
 
-    navigate(&mut s, &Key::Text("v".into()));
+    cycle_brand(&mut s);
     let after = fills(&s, &crate::document::theme(&s.doc.editor));
 
     let changed = before.iter().zip(&after).filter(|(a, b)| a != b).count();
@@ -423,7 +454,11 @@ fn the_mode_scene_differs_from_the_plain_one_in_paint_and_not_in_chrome() {
 
     assert_eq!(plain.theme, moded.theme, "the chrome is identical");
     assert_ne!(plain.mode_dark, moded.mode_dark);
-    let page = crate::document::page(&plain.doc.editor).expect("a page");
+    // The first *layer*, not the page: a `#page` carries no fill (D-100).
+    let page = plain
+        .doc
+        .editor
+        .children(crate::document::page(&plain.doc.editor).expect("a page"))[0];
     let theme = crate::document::theme(&plain.doc.editor);
     assert_ne!(
         client::paint::fill(&plain.doc.editor, page, plain.active(), &theme),
@@ -470,7 +505,7 @@ fn a_bracket_on_a_variant_row_changes_the_variant_and_z_puts_it_back() {
     assert_eq!(navigate(&mut s, &Key::Text("]".into())), Handled::Commit);
     assert_ne!(selected_variant(&s, node, "variant"), before);
 
-    navigate(&mut s, &Key::Text("z".into()));
+    s.undo();
     assert_eq!(selected_variant(&s, node, "variant"), before);
 }
 
@@ -601,4 +636,61 @@ fn the_variant_scene_changes_the_variant_and_keeps_the_override() {
         Some("LineItem"),
         "and the swap actually swapped"
     );
+}
+
+/// `⌘/` opens the shortcuts sheet in the editor, not only on the dashboard.
+///
+/// **The key for "I do not know the keys" has to work where the keys are.**
+/// It was resolved inside the dashboard's own table, which `on_key` consults
+/// only on the dashboard, so in the editor the one binding a lost person
+/// reaches for did nothing at all.
+#[test]
+fn the_shortcuts_sheet_opens_from_the_editor() {
+    let mut s = crate::State::default();
+    crate::scenes::scene_live(&mut s);
+    // Signed in, because the chord table is only consulted for a session
+    // that has one. Pointed at nothing: no request is made here.
+    s.api = Some(crate::api::Api::at("http://127.0.0.1:0", "token"));
+    s.signin = false;
+
+    let slash = rune::KeyEvent {
+        key: rune::Key::Command('/'),
+        mods: rune::Mods {
+            cmd: true,
+            ..rune::Mods::default()
+        },
+    };
+    assert!(crate::input::chords(&mut s, &slash) == Some(true));
+    assert!(s.shortcuts_open, "the sheet opened from the editor");
+
+    // And Escape closes it, wherever it was opened from.
+    let escape = rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    };
+    assert!(crate::input::chords(&mut s, &escape) == Some(true));
+    assert!(!s.shortcuts_open, "and Escape puts it away");
+}
+
+/// The sheet lists every editor chord, because it renders the table rather
+/// than a copy of it.
+#[test]
+fn the_sheet_lists_what_is_really_bound() {
+    for edit in crate::keys::Edit::ALL {
+        assert!(!edit.chord().is_empty(), "{edit:?} prints no key");
+        assert!(!edit.label().is_empty(), "{edit:?} has no label");
+    }
+    // Every tool key the sheet advertises is one `keys::tool` answers.
+    for tool in crate::tools::Tool::LETTERED {
+        let Some(key) = tool.shortcut() else { continue };
+        let press = rune::KeyEvent {
+            key: rune::Key::Text(key.to_lowercase()),
+            mods: rune::Mods::default(),
+        };
+        assert_eq!(
+            crate::keys::tool(&press),
+            Some(*tool),
+            "the sheet prints `{key}` for {tool:?} and the handler must answer it",
+        );
+    }
 }

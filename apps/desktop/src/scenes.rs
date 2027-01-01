@@ -12,6 +12,9 @@
 use rune::Key;
 
 use crate::State;
+
+/// One headless capture: a scene name and the state it puts the app in.
+pub(crate) type Scene = (&'static str, fn(&mut State));
 use crate::inspector::{Field, Focus, focus_rows};
 
 /// Scene setup: the live editor as it opens.
@@ -19,23 +22,20 @@ pub(crate) fn scene_live(s: &mut State) {
     s.live = true;
 }
 
-/// Scene setup: the live editor after an edit that reflows the page.
+/// Scene setup: the canvas surface drawing the deterministic 10k file, the
+/// scale proof's photon scene (0046). `just bench-photon` pans and zooms it
+/// under a real window; everything else about the capture is `canvas`'s.
+pub(crate) fn scene_scale(s: &mut State) {
+    crate::canvas_host::show_canvas(s);
+    s.scale_file = true;
+}
+
+/// Scene setup: the selected instance, with an override on it.
 ///
-/// Drives [`crate::navigate`] with the same keys a person would press rather
-/// than writing the result into the state directly — a scene that set the class
-/// itself would capture a picture of the document and prove nothing about the
-/// command path it exists to show.
-///
-/// It selects the **page** and widens its gap, because that is an edit whose
-/// effect is a reflow: every child below moves. Padding on the button the seed
-/// opens with is a real edit and a boring screenshot — the button has no
-/// children to push around.
-/// Tab until the focus is on the row `want` picks out.
-///
-/// Counting keypresses was wrong twice before this existed: the focus order
-/// depends on how many variant axes the selected component declares, so a
-/// scene that pressed Tab five times silently moved to a different control the
-/// moment a component gained an axis. Naming the row is the only version that
+/// The override is applied **first** so the captures that follow show it
+/// surviving rather than merely existing. Driven through `navigate` with the
+/// keys a person would press — a scene that wrote the props itself would be a
+/// picture of a document and no evidence about the path that produces it.
 /// stays true.
 fn tab_to(s: &mut State, want: &Focus) -> bool {
     let rows = focus_rows(&s.doc.editor);
@@ -51,12 +51,6 @@ fn tab_to(s: &mut State, want: &Focus) -> bool {
     false
 }
 
-/// Scene setup: the selected instance, with an override on it.
-///
-/// The override is applied **first** so the captures that follow show it
-/// surviving rather than merely existing. Driven through `navigate` with the
-/// keys a person would press — a scene that wrote the props itself would be a
-/// picture of a document and no evidence about the path that produces it.
 pub(crate) fn scene_overridden(s: &mut State) {
     scene_live(s);
     // **Height, not padding.** Padding on a button with no children is a real,
@@ -97,9 +91,26 @@ pub(crate) fn scene_mode(s: &mut State) {
 /// Scene setup: a variable edited, repainting every node that uses it.
 pub(crate) fn scene_variable(s: &mut State) {
     scene_live(s);
-    crate::navigate(s, &Key::Text("v".into()));
+    // **The swatch, not a key.** `v` cycled the brand variable until it became
+    // paste, like everywhere else; the capability moved to the control in the
+    // inspector that was always meant to carry it.
+    let theme = crate::document::theme(&s.doc.editor);
+    if let Some((_, token, _)) = crate::document::brand_token(&theme, s.active()) {
+        s.cycle_token(&token);
+    }
 }
 
+/// Scene setup: the live editor after an edit that reflows the page.
+///
+/// Drives [`crate::navigate`] with the same keys a person would press rather
+/// than writing the result into the state directly: a scene that set the class
+/// itself would capture a picture of the document and prove nothing about the
+/// command path it exists to show.
+///
+/// It selects the **page** and widens its gap, because that is an edit whose
+/// effect is a reflow: every child below moves. Padding on the button the seed
+/// opens with is a real edit and a boring screenshot, since the button has no
+/// children to push around.
 pub(crate) fn scene_edited(s: &mut State) {
     scene_live(s);
     // Up to the top of the tree. It clamps, so overshooting is safe and the
@@ -427,7 +438,7 @@ pub(crate) fn scene_file(s: &mut State) {
 // the index of them.
 // ---------------------------------------------------------------------------
 
-use crate::{Scene, show_canvas};
+use crate::canvas_host::show_canvas;
 
 /// Expands `(index, key)` into a dark and a light scene per screen.
 ///
@@ -606,6 +617,37 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "signin-failed" => scene_signin_failed,
     "live" => scene_live,
     "live-edited" => scene_edited,
+    "live-dragging" => crate::live_scenes::scene_dragging,
+    "live-snapping" => crate::live_scenes::scene_snapping,
+    "live-renaming" => crate::live_scenes::scene_renaming,
+    "live-shortcuts" => crate::live_scenes::scene_shortcuts,
+    "live-pages" => crate::live_scenes::scene_pages,
+    "live-components" => crate::live_scenes::scene_components,
+    "live-theme" => crate::live_scenes::scene_theme,
+    "live-search" => crate::live_scenes::scene_search,
+    "live-typography" => crate::live_scenes::scene_typography,
+    "live-hidden" => crate::live_scenes::scene_hidden,
+    "live-stroke" => crate::live_scenes::scene_stroke,
+    "live-breakpoint" => crate::live_scenes::scene_breakpoint,
+    "live-state" => crate::live_scenes::scene_state,
+    "live-jsx" => crate::live_scenes::scene_jsx,
+    "live-palette" => crate::live_scenes::scene_palette,
+    "live-insert" => crate::live_scenes::scene_insert,
+    "live-export" => crate::live_scenes::scene_export,
+    "live-toasts" => crate::live_scenes::scene_toasts,
+    "live-share" => crate::live_scenes::scene_share,
+    "live-share-invite" => crate::live_scenes::scene_share_invite,
+    "live-comments" => crate::live_scenes::scene_comments,
+    "live-absolute" => crate::live_scenes::scene_absolute,
+    "live-padding" => crate::live_scenes::scene_padding,
+    "live-corners" => crate::live_scenes::scene_corners,
+    "live-blend" => crate::live_scenes::scene_blend,
+    "live-colours" => crate::live_scenes::scene_colours,
+    "live-picker" => crate::live_scenes::scene_picker,
+    "live-paint" => crate::live_scenes::scene_paint,
+    "live-typing" => crate::live_scenes::scene_typing,
+    "live-grid" => crate::live_scenes::scene_grid,
+    "live-batch" => crate::live_scenes::scene_batch,
     "live-mode" => scene_mode,
     "live-variable" => scene_variable,
     "live-overridden" => scene_overridden,
@@ -628,6 +670,14 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "home-menu-project" => scene_menu_project,
     "home-menu-bg" => scene_menu_background,
     "home-menu-archived" => scene_menu_archived,
+    // Appended, never inserted: see the note at the head of this block.
+    "live-image" => crate::live_scenes::scene_image,
+    "live-import-paper" => crate::import_scenes::scene_import_paper,
+    "live-import-figma" => crate::import_scenes::scene_import_figma,
+    "live-import-report" => crate::import_scenes::scene_import_report,
+    "live-import-code" => crate::import_scenes::scene_import_code,
+    "live-autolayout-preview" => crate::import_scenes::scene_autolayout_preview,
+    "scale" => scene_scale,
 ];
 
 /// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
@@ -637,4 +687,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 68;
+pub(crate) const EXTRA_SCENES: usize = 144;

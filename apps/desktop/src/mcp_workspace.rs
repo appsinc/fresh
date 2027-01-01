@@ -46,6 +46,10 @@ struct Shared {
     projects: Vec<ProjectRow>,
     files: Page,
     current: Option<String>,
+    /// The caller the comment reads go through. Comments are not published
+    /// rows: the server owns them, and a stale copy here would let the
+    /// local and remote transports answer differently (D-020).
+    api: Option<api::Api>,
     /// Commands waiting for the UI thread to carry out.
     outbox: Vec<Command>,
 }
@@ -169,6 +173,7 @@ pub(crate) struct View {
     workspaces: Vec<WorkspaceRow>,
     projects: Vec<ProjectRow>,
     files: Page,
+    comments: Vec<mcp::workspace::CommentRow>,
     current: Option<String>,
     staged: Vec<Command>,
 }
@@ -187,17 +192,38 @@ impl LocalWorkspace {
     /// So the same `plan` the Worker runs against Postgres runs here against
     /// the published rows. Same filters, same page, same `total`.
     pub(crate) fn view(&self, want: &Load) -> View {
-        let shared = self.lock();
-        View {
-            workspaces: shared.workspaces.clone(),
-            projects: shared.projects.clone(),
-            files: want
-                .files
-                .as_ref()
-                .map_or_else(Page::default, |q| select(&shared.files.rows, q)),
-            current: shared.current.clone(),
-            staged: Vec::new(),
+        let (mut view, api) = {
+            let shared = self.lock();
+            (
+                View {
+                    workspaces: shared.workspaces.clone(),
+                    projects: shared.projects.clone(),
+                    files: want
+                        .files
+                        .as_ref()
+                        .map_or_else(Page::default, |q| select(&shared.files.rows, q)),
+                    comments: Vec::new(),
+                    current: shared.current.clone(),
+                    staged: Vec::new(),
+                },
+                shared.api.clone(),
+            )
+        };
+        // **Comments are read from the server, not from a published copy.**
+        // This runs on the transport thread, where a blocking call is what
+        // the thread is for: and it is outside the lock, so a slow network
+        // cannot stall the UI thread's next publish.
+        if let (Some(file), Some(api)) = (want.comments.as_ref(), api)
+            && let Ok(rows) = api.list_comments(file)
+        {
+            view.comments = rows.iter().map(comment_row).collect();
         }
+        view
+    }
+
+    /// Give the transport the caller its comment reads go through.
+    pub(crate) fn set_api(&self, api: Option<api::Api>) {
+        self.lock().api = api;
     }
 
     /// Hand back what the request staged, for the UI thread to carry out.
@@ -220,6 +246,10 @@ impl Workspace for View {
 
     fn files(&self) -> &Page {
         &self.files
+    }
+
+    fn comments(&self) -> &[mcp::workspace::CommentRow] {
+        &self.comments
     }
 
     fn current(&self) -> Option<&str> {
@@ -284,6 +314,20 @@ fn select(rows: &[FileRow], q: &FileQuery) -> Page {
     }
 }
 
+/// A desktop comment row as the tools return one.
+fn comment_row(comment: &api::CommentRow) -> mcp::workspace::CommentRow {
+    mcp::workspace::CommentRow {
+        id: comment.id.clone(),
+        parent_id: comment.parent_id.clone(),
+        author: comment.author.clone(),
+        node_id: comment.node_id.clone(),
+        body: comment.body.clone(),
+        via_agent: comment.via_agent,
+        resolved: comment.resolved,
+        created_at: comment.created_at,
+    }
+}
+
 /// A fresh id, from the same generator the UI uses (D-093).
 ///
 /// The clock is read here rather than taken from `State`, because this runs
@@ -300,6 +344,7 @@ pub(crate) fn mint(kind: Kind) -> String {
         match kind {
             Kind::File => ids::Kind::File,
             Kind::Project => ids::Kind::Folder,
+            Kind::Comment => ids::Kind::Comment,
         },
         now_ms,
         random,
@@ -358,6 +403,25 @@ pub(crate) fn agent_commands(s: &mut crate::State) -> bool {
                 workspace: _,
             } => s.create_project_with(id, name),
             Command::RenameProject { id, name } => s.rename_project(id, name),
+            Command::AddComment {
+                id,
+                file,
+                body,
+                node,
+                parent,
+            } => s.agent_comment(&id, &file, &body, node.as_deref(), parent.as_deref()),
+            Command::ResolveComment { id, .. } => s.agent_resolve(&id),
+            // The same store the Image tool will use (0045): cache now, so
+            // the canvas draws it this frame; the upload queue drains through
+            // the frame loop the moment there is a token to drain with.
+            Command::UploadAsset {
+                file,
+                content_type,
+                bytes,
+                ..
+            } => {
+                let _ = s.assets.place(&file, bytes, &content_type);
+            }
         }
     }
 

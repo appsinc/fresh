@@ -43,6 +43,14 @@ pub enum ValueSpec {
         ns: Namespace,
         keywords: &'static [&'static str],
     },
+    /// A gradient stop: a `--ns-*` colour, an arbitrary colour, a keyword,
+    /// **or an integer percentage position** (`from-10%`), which is Tailwind
+    /// v4's `from-<percentage>` form. One stem, two properties, exactly like
+    /// `text-`; `conflict` tells them apart by the trailing `%`.
+    GradientStop {
+        ns: Namespace,
+        keywords: &'static [&'static str],
+    },
     /// A bounded integer, or a keyword.
     Int {
         max: u16,
@@ -50,10 +58,29 @@ pub enum ValueSpec {
     },
     /// One of a closed keyword set.
     Enum(&'static [&'static str]),
+    /// `max-w-` is two namespaces wearing one stem: a `--container-*` name
+    /// (`max-w-md`) or a spacing value (`max-w-4`), exactly as the subset
+    /// spec's sizing table says. The container names win the lookup because
+    /// they are the reason the stem differs from `min-w-` at all.
+    MaxWidthStem {
+        keywords: &'static [&'static str],
+    },
+    /// `border-` is two families wearing one stem: a `--color-*` name
+    /// (`border-subtle`) or a width (`border-2`, Tailwind's bare-integer
+    /// pixels). Arbitrary values resolve by their shape: `[#...]`/`[rgb...]`
+    /// is a colour, a bracketed length is a width.
+    BorderStem {
+        keywords: &'static [&'static str],
+    },
     /// `text-` is genuinely three families wearing one stem: a `--text-*` size, a
     /// `--color-*` colour, or an alignment keyword. Tailwind resolves it by what
     /// the theme defines, and so do we.
     TextStem,
+    /// `font-` is two: a `--font-*` family, or a `--font-weight-*` weight
+    /// (plus the bare hundreds). The subset spec's §3 table has always said
+    /// so; the code checked only the weight half, which rejected `font-mono`
+    /// in every document.
+    FontStem,
     Angle,
     Duration,
 }

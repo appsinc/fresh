@@ -60,15 +60,12 @@ pub(crate) fn side(s: &State, person: &str, workspace: &str, p: Palette) -> El {
                     "n-recents",
                     "Recents",
                     &ui::icon::RECENT,
-                    s.place == Place::Dashboard
-                        && s.shelf == Shelf::Files
-                        && s.project.is_none()
-                        && s.found.is_none(),
+                    s.place == Place::Dashboard && s.shelf == Shelf::Recents && s.found.is_none(),
                     p,
                 )
                 .on_press(|st: &mut State| {
                     st.place = Place::Dashboard;
-                    st.shelf = Shelf::Files;
+                    st.shelf = Shelf::Recents;
                     st.project = None;
                     st.found = None;
                     st.selection = None;
@@ -102,6 +99,22 @@ pub(crate) fn side(s: &State, person: &str, workspace: &str, p: Palette) -> El {
             // Read on arrival: the trash is the one list a person opens
             // expecting it to be current.
             st.load_archive();
+        }),
+    );
+    // D-06's team section closes with Settings: the row that reaches the
+    // account and workspace pages without a trip through the menu.
+    sections.push(
+        nav_row(
+            "n-settings",
+            "Settings",
+            &ui::icon::SETTINGS,
+            s.place == Place::Settings,
+            p,
+        )
+        .on_press(|st: &mut State| {
+            st.place = Place::Settings;
+            st.menu = None;
+            st.selection = None;
         }),
     );
     // **The foot is a second list, not the tail of this one.** Everything
@@ -448,4 +461,24 @@ pub(crate) fn role_word(role: &str) -> String {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
         None => String::new(),
     }
+}
+
+/// Which of the rail's three panels is showing.
+///
+/// D-16 draws three tabs. Design and Components are real; Theme is D-27 and
+/// is still dimmed, because a tab that opens an empty panel is worse than one
+/// that says it is not built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum RailTab {
+    #[default]
+    Design,
+    Components,
+    Theme,
+}
+
+/// A foldable section of the rail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Section {
+    Pages,
+    Layers,
 }

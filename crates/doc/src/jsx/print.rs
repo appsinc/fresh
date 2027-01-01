@@ -40,6 +40,18 @@ pub fn print_frame(tree: &Tree) -> String {
     out
 }
 
+/// Serialise one element subtree, bare: no component wrapper, no imports.
+///
+/// The JSX panel (D-37) shows the selection as source, and a selection is an
+/// element, not a file. Same printer underneath, so what the panel shows is
+/// byte-for-byte what the file would carry.
+#[must_use]
+pub fn print_element(node: &Node) -> String {
+    let mut out = String::new();
+    print_node(node, 0, &mut out);
+    out
+}
+
 /// The destructured props parameter, rebuilt from the declarations.
 ///
 /// Omitting it was not cosmetic. The body refers to props by bare name —
@@ -196,6 +208,15 @@ fn print_node(node: &Node, depth: usize, out: &mut String) {
         format!("{pad}<{tag} {inline}")
     };
 
+    // An svg node's markup is stored verbatim (`key::SVG`), so it prints
+    // verbatim between the tags: the parser captured exactly these bytes,
+    // and emitting them unchanged is what makes the round-trip byte-stable
+    // for content the subset does not model.
+    if let Some(inner) = node.get(key::SVG) {
+        out.push_str(&format!("{head}>{inner}</{tag}>\n"));
+        return;
+    }
+
     if children.is_empty() {
         out.push_str(&format!("{head} />\n"));
         return;
@@ -241,6 +262,9 @@ fn attributes_of(node: &Node) -> Vec<String> {
 }
 
 fn print_prop(name: &str, value: &str) -> String {
+    // Editor chrome prints as its `data-*` spelling (D-103): `prop:guides`
+    // becomes `data-guides="..."`, which is valid JSX a browser ignores.
+    let name = crate::chrome::data_attribute(name).unwrap_or(name);
     // A JSON string prints as a quoted attribute; everything else keeps its
     // literal form inside braces, which is what preserves `3` vs `"3"` vs `true`.
     json_unstring(value).map_or_else(

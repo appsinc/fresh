@@ -156,6 +156,51 @@ Quality is not what is traded away for this. A terse result that makes the agent
 more calls has saved nothing. The target is the smallest response that lets a competent
 agent take the next step without guessing.
 
+## The handoff: write it before the limit writes it for you
+
+**Sessions die mid-work**: usage limits, token exhaustion, sleep, a crash.
+Every one of those has happened here, more than once, and the cost is always
+the same: the next session burns an hour reconstructing what the last one
+knew. The cure is a standing rule:
+
+**When a limit is near, or before starting anything long, update
+`docs/handoff.md` so a brand-new session with zero context can continue.**
+Do not wait for the limit message; by then the context to write a good
+handoff may already be gone. Update it at every phase boundary, after every
+merge that changes what "current" means, and before kicking off any batch of
+background agents.
+
+A fool-proof handoff answers, concretely and without this-session shorthand:
+
+1. **Where the tree is.** The branch, the tip commit (hash and subject), and
+   whether the working tree is clean. Same for the docs repo.
+2. **What is done.** Which todos shipped, which deploys are live (Worker
+   version ids, migrations applied), which gates passed on which tree.
+3. **What is in flight.** Every unmerged branch with its base commit, what
+   it contains, and its last known state. Every running background agent or
+   task with: what it was told to build, where it works, its last reported
+   step, and the exact message to resume it with. A new session cannot
+   SendMessage another session's agents, so also say what to do when they
+   cannot be reached: the branches are the durable record; an agent that
+   never reports is re-briefed from its brief, not re-invented.
+4. **What is next, in order.** The next three concrete actions with the
+   exact commands, not "finish the phase". If a step has a trap (a stale
+   wrangler on 8787/8788, a worktree cut from the wrong repo, a budget test
+   that flakes under load), the trap is written next to the step.
+5. **What only this session knew.** Decisions made but not yet recorded,
+   defects seen but not yet fixed, numbers measured but not yet written
+   down. If it lives only in the conversation, it does not exist; put it in
+   the handoff or the proper doc now.
+
+The handoff is append-aware, not append-only: the "current state" section is
+**replaced** each time so there is exactly one truth, and anything worth
+keeping moves into todos, specs or decisions where it belongs. A handoff
+that contradicts the todos is a bug, same as a spec that contradicts code.
+
+This rule binds subagents too: a subagent that cannot finish reports its
+exact stopping point and its worktree/branch state in its final message, in
+enough detail that a different agent could resume from the report alone.
+
 ## Docs and product workflow
 
 `docs/` is the project's planning record. It is **its own git repository, excluded from
@@ -382,6 +427,20 @@ The same trap, one layer out: `2>/dev/null >&2` sends *both* streams to
 `/dev/null`, because redirections apply left to right. `just dev-up` hid its own
 log that way for three CI runs. `cargo xtask check` guards that one.
 
+**And the trap that actually lands bad commits: `gates; echo $?; git commit`.**
+A shell block that runs the gates, echoes their status, then commits
+*unconditionally* does not read that status, so a red gate commits anyway.
+This happened twice in one session: once the 800-line cap, once a failing
+scene-count test, each costing a follow-up "fix what the last commit broke"
+commit. **Run the gates and read the result, then commit in a separate
+step**, or chain on the real exit codes:
+
+```sh
+cargo test --workspace && cargo xtask check && git commit -m "..."
+```
+
+Never `;` between a gate and a commit.
+
 ### Rules
 
 - **Do not mark a todo complete, claim a feature works, or make a completion commit** while
@@ -521,6 +580,8 @@ all were caught by looking at the render.
 | **`tooling` is not a default feature of `rune`.** Without it `--snap`, `--scene`, `--trace`, `--script` and `--window-script` are all accepted and silently do nothing: the app just opens a window, so the screenshot rule and the latency harness both had no floor under them | The workspace enables `features = ["tooling"]`. If a tooling flag seems ignored, check that first |
 | A presented rect is in **points**; `Frame::size` is in **device pixels**. Mixing them draws the canvas into a fraction of its slot and reads as a layout bug | Convert with the scale before building a `Placement`: everything in it is pixels |
 | `App::compositor()` takes the compositor **by value and returns no handle**, so no handler can reach it | Keep the state the compositor needs in app state and read it through `f.rt.state`; that is also what makes a viewport change a `Tx::live_only()` change |
+| **Two shown `text_input`s bound to one `TextEdit` focus neither.** Both claim the model's focus through the `focused` flag, and Rune resolves the tie by giving the keyboard to no one: each field draws, one even shows a caret, and every keystroke falls through to `on_key`. The rename header did this and typing went nowhere | One live input per model. A second surface showing the same edit draws `edit.text` as a label; `check_inputs_are_bound` cannot catch this one, but `renaming_mounts_exactly_one_field` shows the test shape: walk the view and count elements keyed `input` |
+| **A native menu key equivalent eats the chord app-wide.** macOS dispatches a menu key before the window's key handler, so a chord that is also a `MenuItem` never reaches `on_key` on *any* screen, including the screens whose own binding for it lives there. `⌘F` opened nothing on the dashboard for exactly this reason, while headless tests, which drive `on_key` directly, stayed green | The menu action is the only handler that sees the chord everywhere, so it must route by screen itself (see `Edit::Find` in `run_edit`). Never give a menu item a key equivalent whose behaviour differs by place and handle the difference in `chords()` |
 
 
 ## Writing: never an em-dash
@@ -549,6 +610,18 @@ leaves the reader to infer it.
 - **The design file is the source of truth for screens**, not a screenshot in a doc. It is
   the Paper file **Fresh** (`01MAF9NR5FA5ZFV80RWX55VNGR`). Confirm with `get_basic_info`
   that it is the active file before writing anything.
+- **Copy the Paper design. Never invent one.** Before building or changing anything a
+  person sees, find its artboard in the Paper file and copy it: `find_nodes` or the page
+  list to locate it, `get_jsx` and `get_computed_styles` for the exact structure, spacing,
+  type and colour, `get_screenshot` only to verify the result. Every editor surface is
+  already designed there, dark and light, named by its screen id (`D-51 · Share modal`).
+  If you cannot find an artboard for what you are about to build, **stop and ask**: the
+  answer is a pointer to the artboard or a request to design one first, never "make
+  something up". A surface built from memory of the design, from the in-repo static
+  renders, or from taste, is a defect even when it looks plausible: the static screens in
+  `apps/desktop/src/screens/` are ports *of* the Paper artboards, not sources, and they
+  drift. This rule exists because a session shipped a share dialog it composed from
+  scratch while `D-51 · Share modal` sat fully designed on the Collaboration page.
 - **All icons come from IconMCP.** Never hand-draw an SVG, use another icon library, or
   use emoji or text glyphs. One icon per meaning, registered in the foundations record.
   If nothing fits, ask the user.

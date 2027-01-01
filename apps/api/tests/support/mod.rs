@@ -38,6 +38,10 @@ pub(crate) struct Reply {
     pub(crate) status: u16,
     pub(crate) headers: Vec<(String, String)>,
     pub(crate) body: String,
+    /// The body as it arrived. `body` is a lossy string view of the same
+    /// bytes, which every JSON route tolerates and an image route does not:
+    /// the asset round-trip compares these, byte for byte.
+    pub(crate) bytes: Vec<u8>,
 }
 
 impl Reply {
@@ -71,7 +75,7 @@ pub(crate) struct Call {
     method: &'static str,
     path: String,
     headers: Vec<(String, String)>,
-    body: Option<String>,
+    body: Option<Vec<u8>>,
 }
 
 impl Call {
@@ -116,7 +120,15 @@ impl Call {
     pub(crate) fn json(mut self, value: &serde_json::Value) -> Self {
         self.headers
             .push(("content-type".to_owned(), "application/json".to_owned()));
-        self.body = Some(value.to_string());
+        self.body = Some(value.to_string().into_bytes());
+        self
+    }
+
+    /// A raw body with its content type: what an image upload sends.
+    pub(crate) fn raw(mut self, content_type: &str, bytes: Vec<u8>) -> Self {
+        self.headers
+            .push(("content-type".to_owned(), content_type.to_owned()));
+        self.body = Some(bytes);
         self
     }
 
@@ -142,15 +154,20 @@ impl Call {
         for (name, value) in &self.headers {
             request.push_str(&format!("{name}: {value}\r\n"));
         }
-        match &self.body {
-            Some(body) => {
-                request.push_str(&format!("content-length: {}\r\n\r\n", body.len()));
-                request.push_str(body);
+        // The head is text; the body is bytes. Joining them as a `String`
+        // would mangle an image body, and the asset round-trip compares bytes.
+        let mut wire = {
+            match &self.body {
+                Some(body) => request.push_str(&format!("content-length: {}\r\n\r\n", body.len())),
+                None => request.push_str("content-length: 0\r\n\r\n"),
             }
-            None => request.push_str("content-length: 0\r\n\r\n"),
+            request.into_bytes()
+        };
+        if let Some(body) = self.body {
+            wire.extend_from_slice(&body);
         }
 
-        stream.write_all(request.as_bytes()).expect("write request");
+        stream.write_all(&wire).expect("write request");
         stream.flush().expect("flush");
 
         let mut raw = Vec::new();
@@ -160,10 +177,15 @@ impl Call {
 }
 
 fn parse(raw: &[u8]) -> Reply {
-    let text = String::from_utf8_lossy(raw);
-    let (head, body) = text
-        .split_once("\r\n\r\n")
-        .unwrap_or_else(|| panic!("no header/body split in: {text}"));
+    // Split on bytes, not on a lossy string: the offset of `\r\n\r\n` in a
+    // lossy view drifts whenever the body starts with invalid UTF-8, and an
+    // image body usually does.
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or_else(|| panic!("no header/body split in: {}", String::from_utf8_lossy(raw)));
+    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+    let bytes = raw[split + 4..].to_vec();
 
     let mut lines = head.split("\r\n");
     let status_line = lines.next().unwrap_or_default();
@@ -184,7 +206,8 @@ fn parse(raw: &[u8]) -> Reply {
         // `connection: close` means no chunking from either Worker, so the
         // body is whatever is left. If that ever stops being true this will
         // fail loudly rather than silently truncate.
-        body: body.to_owned(),
+        body: String::from_utf8_lossy(&bytes).into_owned(),
+        bytes,
     }
 }
 
@@ -260,7 +283,7 @@ pub(crate) fn fresh_id(prefix: &str) -> String {
     let n = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock")
-        .as_nanos() as u128
+        .as_nanos()
         + u128::from(COUNTER.fetch_add(1, Ordering::Relaxed));
     let body: String = (0..26)
         .map(|i| ALPHABET[((n >> (i * 5)) & 0x1f) as usize] as char)

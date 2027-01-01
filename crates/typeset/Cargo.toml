@@ -1,0 +1,16 @@
+[package]
+name = "typeset"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+# **`rune-font`, never `rune`.** It is a pure-Rust SFNT reader whose only
+# dependencies are `rune-alloc`, `rune-unicode` and `rune-deflate`, verified by
+# reading its Cargo.toml at the pinned rev. That is what lets this crate
+# compile to native, browser wasm and Workers wasm like the rest of the
+# portable set (D-006, D-027).
+rune-font.workspace = true
+
+[lints]
+workspace = true

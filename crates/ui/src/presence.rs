@@ -71,6 +71,103 @@ pub fn seat(name: &str) -> usize {
     (hash % PALETTE.len() as u64) as usize
 }
 
+/// The initials on an avatar.
+///
+/// First letters of the first two words, so "Mira Okonkwo" is `MO` and a
+/// single-word name is its first letter. Upper-cased, because an avatar is
+/// 24px and a lowercase glyph reads as a different person's.
+#[must_use]
+pub fn initials(name: &str) -> String {
+    let mut out: String = name
+        .split_whitespace()
+        .filter_map(|word| word.chars().next())
+        .take(2)
+        .collect();
+    out.make_ascii_uppercase();
+    if out.is_empty() {
+        // Rather than an empty circle, which reads as a rendering bug.
+        out.push('?');
+    }
+    out
+}
+
+/// One cursor: the pointer glyph, with the name tag below-right: **D-47**.
+///
+/// `SELECT` at 16 in the peer's colour, then the artboard's tag: 19 high,
+/// `radius 4`, 7px of padding, nudged 12px right of the pointer's tip, with
+/// the name in micro semibold `INK`. Here rather than in either shell, so
+/// the desktop and the browser cannot drift into two cursors.
+#[must_use]
+pub fn cursor(key: &str, name: &str, tint: Color) -> rune::El {
+    use rune::{col, icon, row, text};
+    col()
+        .key(key)
+        .gap(1.0)
+        .child(icon(&crate::icon::SELECT, 16.0).color(crate::c(tint)))
+        .child(
+            row()
+                .key("tag")
+                .center()
+                .h(19.0)
+                .px(7.0)
+                .ml(crate::tokens::space::S5)
+                .radius(4.0)
+                .fill(crate::c(tint))
+                .child(
+                    text(name)
+                        .font(crate::control::micro_style())
+                        .color(crate::c(INK)),
+                ),
+        )
+}
+
+/// One avatar in a stack.
+#[must_use]
+pub fn avatar(key: &str, name: &str, tint: Color) -> rune::El {
+    use rune::{row, text};
+    row()
+        .key(key)
+        .center()
+        .size(24.0, 24.0)
+        .radius(12.0)
+        .fill(crate::c(tint))
+        .child(
+            text(initials(name))
+                .font(crate::control::label_style())
+                .color(crate::c(INK)),
+        )
+}
+
+/// The avatar stack, in the order given.
+///
+/// Callers order by actor so the strip does not reshuffle itself every time
+/// somebody moves a pointer — motion a person reads as something happening.
+#[must_use]
+pub fn stack<'a>(people: impl Iterator<Item = (u32, &'a str, Color)>) -> rune::El {
+    use rune::row;
+    let mut strip = row()
+        .key("avatars")
+        .gap(crate::tokens::space::S2)
+        .center_y();
+    for (actor, name, tint) in people {
+        strip = strip.child(avatar(&format!("av-{actor}"), name, tint));
+    }
+    strip
+}
+
+/// How many people are in the file, counting this one.
+///
+/// "1 editing" when you are alone is correct and worth saying: it is the
+/// difference between a tool that knows nobody else is here and one whose
+/// presence is broken.
+#[must_use]
+pub fn editing_label(peers: usize) -> String {
+    match peers + 1 {
+        1 => "1 editing".to_owned(),
+        n => format!("{n} editing"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{PALETTE, hue, seat};

@@ -15,6 +15,8 @@ call() {
 
 # meaning:const:name:set — straight from the F-3 registry table.
 REGISTRY='
+DASHBOARD:layout-dashboard:interface
+AGENT:ai-agent:ai
 SELECT:select-pointer:editor
 PAN:cursor-pan:interface
 FRAME:frame:editor
@@ -29,6 +31,16 @@ INSTANCE:component-instance:editor
 TEXT_LAYER:text-layer:editor
 PAGE:page-portrait:editor
 GROUP:group:editor
+GAP:spacing-gap:interface
+PADDING:padding:interface
+RADIUS:corner-radius:editor
+ANGLE:rotation-angle:arrows
+OPACITY:opacity:editor
+FLIP_H:flip-horizontal:editor
+FLIP_V:flip-vertical:editor
+HAND:hand-open:people
+AUTO_LAYOUT:auto-layout:interface
+LAYERS:layers:files
 MASK:boolean-subtract:editor
 COMMENT:message-circle:communication
 GRIP:grip-vertical:interface
@@ -76,9 +88,22 @@ GRID:grid:generic
 LIST:list:generic
 CHEVRON:chevron-down:generic
 CHEVRON_UP:chevron-up:arrows
+CHEVRON_RIGHT:chevron-right:arrows
 SWITCH:chevrons-up-down:arrows
 LOGOUT:log-out:generic
 LEARN:book-open:files
+JUSTIFY:align-justify:editor
+TEXT_TOP:text-align-top:editor
+TEXT_MIDDLE:text-align-middle:editor
+TEXT_BOTTOM:text-align-bottom:editor
+UNDERLINE:underline:editor
+STRIKETHROUGH:strikethrough:editor
+UPPERCASE:uppercase:editor
+LOWERCASE:lowercase:editor
+TITLE_CASE:title-case:editor
+LINE:line-segment:symbols
+LIST_BULLET:list-bullet:editor
+LIST_ORDERED:list-ordered:editor
 '
 
 tmp=$(mktemp); failed=$(mktemp)

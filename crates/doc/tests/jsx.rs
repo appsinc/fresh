@@ -88,6 +88,47 @@ fn the_absolute_escape_hatch_is_just_a_class_string() {
     assert!(child.get("class").unwrap().starts_with("absolute left-"));
 }
 
+/// An `svg` element's markup is stored verbatim, not walked as children:
+/// the paths are artwork the subset does not model, and byte identity is
+/// what keeps the round-trip true for them.
+#[test]
+fn an_svg_subtree_is_stored_verbatim_and_round_trips() {
+    let source = frame(
+        "    <div className=\"flex\">\n      <svg className=\"w-[24px] h-[24px]\" viewBox=\"0 0 24 24\" fill=\"none\" stroke-width=\"2\"><path d=\"M5 12h14\"/><path d=\"M12 5v14\"/></svg>\n    </div>",
+    );
+    let tree = parse_frame(&source, "Home").expect("in the subset");
+    let svg = &tree.root.children()[0];
+    assert_eq!(svg.tag(), "svg");
+    assert_eq!(svg.children().len(), 0, "the paths are not nodes");
+    assert_eq!(
+        svg.get("svg"),
+        Some(r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#),
+        "the markup between the tags, byte for byte",
+    );
+    assert_eq!(svg.get("class"), Some("w-[24px] h-[24px]"));
+    assert_eq!(svg.get("prop:stroke-width"), Some("\"2\""));
+
+    // Parse -> serialise -> parse is identical, and the print is idempotent.
+    let printed = print_frame(&tree);
+    let again = parse_frame(&printed, "Home").expect("our output parses");
+    assert_eq!(tree, again);
+    assert_eq!(printed, print_frame(&again));
+}
+
+/// A childless `<svg />` stays a plain node: nothing to capture, nothing
+/// stored, and the slot tests elsewhere keep passing.
+#[test]
+fn a_childless_svg_stays_a_plain_node() {
+    let source = frame(r#"    <svg className="w-[16px]" />"#);
+    let tree = parse_frame(&source, "Home").expect("in the subset");
+    assert_eq!(tree.root.get("svg"), None);
+    let printed = print_frame(&tree);
+    assert!(
+        printed.contains("<svg className=\"w-[16px]\" />"),
+        "{printed}"
+    );
+}
+
 // --- the 14 rejections ----------------------------------------------------
 
 #[test]
@@ -330,4 +371,27 @@ fn a_parsed_frame_prints_back() {
     let printed = print_frame(&tree);
     assert!(printed.contains("export default function Home()"));
     assert!(printed.contains(r#"<div className="flex gap-4" />"#));
+}
+
+// --- editor chrome (D-103) --------------------------------------------------
+
+#[test]
+fn chrome_data_attributes_store_as_props_and_print_back() {
+    let source = frame(concat!(
+        r#"    <div className="flex" data-guides="v204 h128 v396" "#,
+        r#"data-layout-grid="cols:12 gutter:24 margin:32 color:#FF00001A" />"#
+    ));
+    let tree = parse_frame(&source, "Home").expect("in the subset");
+    // Stored under the prop names D-103 fixes, not the data spelling.
+    assert_eq!(tree.root.get("prop:guides"), Some("\"v204 h128 v396\""));
+    assert_eq!(
+        tree.root.get("prop:layout-grid"),
+        Some("\"cols:12 gutter:24 margin:32 color:#FF00001A\"")
+    );
+    // And printed back as the data spelling, byte-stably.
+    let printed = print_frame(&tree);
+    assert!(printed.contains(r#"data-guides="v204 h128 v396""#));
+    assert!(printed.contains(r#"data-layout-grid="cols:12 gutter:24 margin:32 color:#FF00001A""#));
+    let again = parse_frame(&printed, "Home").expect("round trips");
+    assert_eq!(again.root, tree.root);
 }

@@ -59,6 +59,8 @@
   --color-select: #0D99FF;
   --color-on-accent: #141416;
   --color-on-accent-lt: #FFFFFF;
+  /* D-49's pin amber: a marker on the artwork, fixed like the presence palette. */
+  --color-comment: #FFC53D;
   --color-knob: #FFFFFF;
   --font-ui: "Inter";
   --font-mono: "JetBrains Mono";

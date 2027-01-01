@@ -554,3 +554,112 @@ fn an_edit_from_the_desktops_own_transport_survives_a_reconnect() {
         "the Durable Object did not keep the edit"
     );
 }
+
+/// Presence relays through the real Durable Object: one editor's pointer
+/// reaches the other, a late joiner is told who is here, and a leaver
+/// disappears — while the op log stays byte-identical to a session where
+/// nobody moved a pointer at all (D-071).
+#[test]
+fn presence_relays_through_the_real_document_room() {
+    use client::{Editor, Live};
+    use std::time::{Duration, Instant};
+    use sync::{NativeSocket, Transport};
+
+    fn until(
+        live: &mut Live<NativeSocket>,
+        what: &str,
+        mut done: impl FnMut(&mut Live<NativeSocket>) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut now = 0.0;
+        while Instant::now() < deadline {
+            now += 0.033;
+            live.tick(now);
+            if done(live) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    fn open(url: &str, token: &str, name: &str) -> Live<NativeSocket> {
+        let mut live = Live::new(
+            Editor::new(sync::LOCAL_ACTOR),
+            NativeSocket::connect(url, Some(token)),
+            url,
+        );
+        live.set_name(name);
+        until(&mut live, "the socket to open", |l| {
+            l.transport_mut().is_open()
+        });
+        live
+    }
+
+    let person = account("presence");
+    let started = Call::post(API, "/start").bearer(&person.token).send();
+    assert_eq!(started.status, 201, "{}", started.body);
+    let file = started.json()["file"]["id"]
+        .as_str()
+        .expect("a file id")
+        .to_owned();
+    let url = format!("ws://localhost:8788/files/{file}/document");
+
+    let mut ada = open(&url, &person.token, "Ada");
+    ada.point(Some(docwire::Cursor::new(640, 360)));
+    // Two editors, one account: presence identity is per connection, which
+    // is also how one person with two windows appears as two cursors.
+    let mut grace = open(&url, &person.token, "Grace");
+    grace.point(Some(docwire::Cursor::new(100, 100)));
+
+    // Both keep ticking: the first announcement goes out while the socket
+    // opens, before `point` lands, so the cursor rides a later heartbeat —
+    // and only a ticking editor sends one.
+    {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let mut now = 0.0;
+        loop {
+            now += 0.033;
+            ada.tick(now);
+            grace.tick(now);
+            let ada_cursor = grace
+                .peers()
+                .peers()
+                .find(|p| p.name == "Ada")
+                .and_then(|p| p.cursor);
+            let grace_seen = ada.peers().peers().any(|p| p.name == "Grace");
+            if ada_cursor == Some(docwire::Cursor::new(640, 360)) && grace_seen {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out: Ada's cursor as Grace sees it is {ada_cursor:?}",
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    // A late joiner is told who is already here without anyone moving.
+    let mut late = open(&url, &person.token, "Late");
+    until(&mut late, "the room to introduce both peers", |l| {
+        l.peers().peers().any(|p| p.name == "Ada") && l.peers().peers().any(|p| p.name == "Grace")
+    });
+
+    // A leaver disappears at once rather than waiting out the expiry.
+    drop(grace);
+    until(&mut ada, "Grace to leave", |l| {
+        l.peers().peers().all(|p| p.name != "Grace")
+    });
+
+    // And none of it reached the log: a fresh connection's snapshot is the
+    // document, not a transcript of pointers.
+    let fresh = open(&url, &person.token, "Auditor");
+    let mut fresh = fresh;
+    until(&mut fresh, "the snapshot to arrive", |l| {
+        l.status() == sync::Status::Synced
+    });
+    assert!(
+        client::tree::rows(&fresh.editor).is_empty(),
+        "presence leaked into the op log",
+    );
+}

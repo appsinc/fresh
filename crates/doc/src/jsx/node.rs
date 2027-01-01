@@ -25,6 +25,11 @@ pub mod key {
     pub const CLASS: &str = "class";
     /// Text content, for a `#text` node.
     pub const TEXT: &str = "text";
+    /// An `svg` element's inner markup, verbatim. The sibling of [`TEXT`]:
+    /// content the subset stores without modelling. Parsing captures the
+    /// bytes between the tags and printing emits them back unchanged, so
+    /// the round-trip property holds for artwork no class describes.
+    pub const SVG: &str = "svg";
     /// The `cva` binding call on `className`.
     pub const CVA: &str = "cva";
     /// A preserved leading comment.
