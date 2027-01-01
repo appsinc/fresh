@@ -8,6 +8,27 @@ publish.workspace = true
 
 [dependencies]
 doc = { workspace = true }
+# The REST file document is JSON. serde_json is already in the Workers-wasm
+# dependency tree through crates/mcp; alloc-only here because this crate is
+# no_std (it compiles to the same three targets `doc` does).
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+# Float math core does not carry (atan2 for gradient angles, round). Already
+# in the workspace tree transitively; named so the version is ours.
+libm = "0.2"
+
+[dev-dependencies]
+# The fixture suites assert against the wire format and the parsed theme.
+doc = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# The opt-in live smoke behind FIGMA_TOKEN. Native only: the fixtures carry
+# every other test, on every target.
+ureq = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test.workspace = true
 
 [lints]
 workspace = true

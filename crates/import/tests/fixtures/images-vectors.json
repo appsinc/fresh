@@ -1,0 +1,119 @@
+{
+  "name": "Assets",
+  "lastModified": "2026-12-30T12:00:00Z",
+  "version": "2206622553",
+  "role": "owner",
+  "editorType": "figma",
+  "document": {
+    "id": "0:0",
+    "name": "Document",
+    "type": "DOCUMENT",
+    "children": [
+      {
+        "id": "0:1",
+        "name": "Assets",
+        "type": "CANVAS",
+        "backgroundColor": { "r": 0.96, "g": 0.96, "b": 0.96, "a": 1 },
+        "children": [
+          {
+            "id": "4:1",
+            "name": "Shots",
+            "type": "FRAME",
+            "absoluteBoundingBox": { "x": 0, "y": 0, "width": 800, "height": 600 },
+            "fills": [{ "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 1, "g": 1, "b": 1, "a": 1 } }],
+            "strokes": [],
+            "effects": [],
+            "children": [
+              {
+                "id": "4:2",
+                "name": "Photo",
+                "type": "RECTANGLE",
+                "absoluteBoundingBox": { "x": 40, "y": 40, "width": 320, "height": 200 },
+                "cornerRadius": 12,
+                "fills": [{ "type": "IMAGE", "blendMode": "NORMAL", "scaleMode": "FILL", "imageRef": "imgref-hero" }],
+                "strokes": [],
+                "effects": []
+              },
+              {
+                "id": "4:3",
+                "name": "Pattern",
+                "type": "RECTANGLE",
+                "absoluteBoundingBox": { "x": 400, "y": 40, "width": 200, "height": 200 },
+                "fills": [{ "type": "IMAGE", "blendMode": "NORMAL", "scaleMode": "TILE", "imageRef": "imgref-tile" }],
+                "strokes": [],
+                "effects": []
+              },
+              {
+                "id": "4:4",
+                "name": "Missing",
+                "type": "RECTANGLE",
+                "absoluteBoundingBox": { "x": 640, "y": 40, "width": 120, "height": 120 },
+                "fills": [{ "type": "IMAGE", "blendMode": "NORMAL", "scaleMode": "FIT", "imageRef": "imgref-gone" }],
+                "strokes": [],
+                "effects": []
+              },
+              {
+                "id": "4:5",
+                "name": "Logo",
+                "type": "VECTOR",
+                "absoluteBoundingBox": { "x": 40, "y": 300, "width": 24, "height": 24 },
+                "fills": [{ "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 0.06666667, "g": 0.09411765, "b": 0.10980392, "a": 1 } }],
+                "strokes": [],
+                "effects": []
+              },
+              {
+                "id": "4:6",
+                "name": "Badge shape",
+                "type": "BOOLEAN_OPERATION",
+                "booleanOperation": "UNION",
+                "absoluteBoundingBox": { "x": 120, "y": 300, "width": 48, "height": 48 },
+                "fills": [{ "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 0.9, "g": 0.2, "b": 0.3, "a": 1 } }],
+                "strokes": [],
+                "effects": [],
+                "children": []
+              },
+              {
+                "id": "4:7",
+                "name": "Divider",
+                "type": "LINE",
+                "absoluteBoundingBox": { "x": 40, "y": 400, "width": 720, "height": 1 },
+                "fills": [],
+                "strokes": [{ "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 0.8, "g": 0.8, "b": 0.8, "a": 1 } }],
+                "strokeWeight": 1,
+                "effects": []
+              },
+              {
+                "id": "4:8",
+                "name": "Caption",
+                "type": "TEXT",
+                "absoluteBoundingBox": { "x": 40, "y": 440, "width": 200, "height": 20 },
+                "characters": "Morning light",
+                "textAutoResize": "WIDTH_AND_HEIGHT",
+                "styles": { "fill": "S:1" },
+                "style": { "fontFamily": "Inter", "fontWeight": 400, "fontSize": 14, "lineHeightPx": 20, "lineHeightUnit": "PIXELS" },
+                "fills": [{ "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 0.06666667, "g": 0.09411765, "b": 0.10980392, "a": 1 } }],
+                "effects": []
+              },
+              {
+                "id": "4:9",
+                "name": "Plate",
+                "type": "RECTANGLE",
+                "absoluteBoundingBox": { "x": 40, "y": 480, "width": 200, "height": 80 },
+                "styles": { "fill": "S:2" },
+                "fills": [{ "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 0.95686275, "g": 0.95686275, "b": 0.96078431, "a": 1 } }],
+                "strokes": [],
+                "effects": []
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "components": {},
+  "componentSets": {},
+  "styles": {
+    "S:1": { "key": "s1", "name": "Text/Primary", "styleType": "FILL", "description": "" },
+    "S:2": { "key": "s2", "name": "Brand/Surface", "styleType": "FILL", "description": "" }
+  }
+}

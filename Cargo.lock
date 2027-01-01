@@ -1047,6 +1047,11 @@ name = "import"
 version = "0.1.8-pre.1"
 dependencies = [
  "doc",
+ "libm",
+ "serde",
+ "serde_json",
+ "ureq",
+ "wasm-bindgen-test",
 ]
 
 [[package]]

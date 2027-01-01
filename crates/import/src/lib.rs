@@ -13,6 +13,7 @@
 #![no_std]
 extern crate alloc;
 
+pub mod figma;
 pub mod report;
 
 pub use report::{Disposition, Entry, Report};
