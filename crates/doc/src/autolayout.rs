@@ -151,13 +151,15 @@ pub fn plan(frame: &Item, theme: &Theme) -> Result<Plan, Refuse> {
     };
     convert(frame, theme, &mut out)?;
     descend(frame, theme, &mut out);
-    if out.drift > MAX_DRIFT {
-        return Err(Refuse::Drift(out.drift));
-    }
     Ok(out)
 }
 
 /// Try every nested frame under `frame` whose children are all absolute.
+///
+/// When a nested frame refuses (`Overlap` or `Drift`), [`convert`] leaves
+/// `out` untouched and this function records `child.id` in `out.skipped`
+/// rather than failing the root plan. It still descends into `child`'s own
+/// children so a convertible grandchild inside a skipped frame is not lost.
 fn descend(frame: &Item, theme: &Theme, out: &mut Plan) {
     for child in &frame.children {
         if !child.children.is_empty() && child.children.iter().all(|c| c.absolute) {
@@ -493,7 +495,9 @@ fn convert(frame: &Item, theme: &Theme, out: &mut Plan) -> Result<(), Refuse> {
     let mut drift = outer.drift;
 
     let mut order = Vec::with_capacity(groups.len());
+    let mut bands = Vec::new();
     let mut ghosts = Vec::new();
+    let base_band = out.bands.len();
     for (group, slot) in groups.iter().zip(&outer.predicted) {
         if let [only] = group.as_slice() {
             order.push(Member::Node(boxes[*only].id));
@@ -527,7 +531,8 @@ fn convert(frame: &Item, theme: &Theme, out: &mut Plan) -> Result<(), Refuse> {
             ]);
         }
         let class = utilities(cross, &inner, theme).join(" ");
-        out.bands.push(Band {
+        order.push(Member::Band(base_band + bands.len()));
+        bands.push(Band {
             name: if cross.is_horizontal() {
                 "Row"
             } else {
@@ -536,9 +541,13 @@ fn convert(frame: &Item, theme: &Theme, out: &mut Plan) -> Result<(), Refuse> {
             class,
             members: rel.iter().map(|m| m.id).collect(),
         });
-        order.push(Member::Band(out.bands.len() - 1));
     }
 
+    if drift > MAX_DRIFT {
+        return Err(Refuse::Drift(drift));
+    }
+
+    out.bands.extend(bands);
     out.frames.push(FramePlan {
         frame: frame.id,
         utilities: utilities(axis, &outer, theme),

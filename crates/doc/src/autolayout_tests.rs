@@ -368,3 +368,35 @@ fn a_nested_frame_that_refuses_is_skipped_not_fatal() {
     assert_eq!(plan.frames.len(), 1, "only the root converted");
     assert_eq!(plan.skipped, vec![2]);
 }
+
+#[test]
+fn a_nested_frame_exceeding_max_drift_is_skipped_and_rolled_back() {
+    // Nested card has two banded rows whose inner gaps are 10 and 20 (median
+    // 15, drift 5.0px > MAX_DRIFT). The root row is exact and must succeed,
+    // with the nested card listed in `skipped` and no leaked bands or ghosts.
+    let drifted = Item {
+        children: vec![
+            child(21, 20.0, 20.0, 40.0, 20.0),
+            child(22, 70.0, 20.0, 40.0, 20.0),
+            child(23, 130.0, 20.0, 40.0, 20.0),
+            child(24, 20.0, 60.0, 40.0, 20.0),
+            child(25, 70.0, 60.0, 40.0, 20.0),
+            child(26, 130.0, 60.0, 40.0, 20.0),
+        ],
+        ..child(2, 10.0, 10.0, 180.0, 100.0)
+    };
+    let root = frame(
+        1,
+        0.0,
+        0.0,
+        320.0,
+        120.0,
+        vec![drifted, child(3, 200.0, 10.0, 110.0, 100.0)],
+    );
+    let plan = planned(&root);
+    assert_eq!(plan.frames.len(), 1, "only the root converted");
+    assert_eq!(plan.skipped, vec![2], "drifted nested frame skipped");
+    assert!(plan.bands.is_empty(), "rolled back nested bands");
+    assert_eq!(plan.ghosts.len(), 2, "only the root children have ghosts");
+    assert_eq!(plan.drift, 0.0, "root drift unaffected by skipped child");
+}
