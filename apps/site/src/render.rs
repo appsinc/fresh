@@ -159,6 +159,32 @@ pub struct Rendered {
     /// rather than silent: a page missing content should say so somewhere a
     /// developer can see.
     pub dropped: BTreeSet<String>,
+    /// True when at least one valid, safe `data-interactions` attribute reached
+    /// the rendered HTML.
+    pub has_interactions: bool,
+}
+
+/// Whether a host element tag is permitted in rendered share-page HTML.
+#[must_use]
+pub(crate) fn is_allowed_tag(tag: &str) -> bool {
+    ALLOWED.contains(&tag)
+}
+
+/// Whether a tag's entire subtree is dropped as non-content source.
+#[must_use]
+pub(crate) fn is_opaque_tag(tag: &str) -> bool {
+    OPAQUE.contains(&tag)
+}
+
+/// Validate a raw `prop:interactions` value through `doc::proto::parse` and
+/// return its canonical string form, or `None` if no valid safe entries remain.
+#[must_use]
+pub(crate) fn validate_interactions(value: &str) -> Option<String> {
+    let parsed = doc::proto::parse(value);
+    if parsed.is_empty() {
+        return None;
+    }
+    Some(doc::proto::print(&parsed))
 }
 
 /// Render a frame's tree to HTML.
@@ -223,6 +249,9 @@ fn node(n: &Node, out: &mut Rendered) {
 
     for (name, value) in n.props() {
         if let Some(attr) = attribute(name, value) {
+            if attr.0 == "data-interactions" {
+                out.has_interactions = true;
+            }
             let _ = write!(out.html, " {}=\"", attr.0);
             escape_into(&attr.1, &mut out.html);
             out.html.push('"');
@@ -260,6 +289,13 @@ fn attribute(name: &str, value: &str) -> Option<(String, String)> {
     if name == "href" || name == "src" {
         return safe_url(&text).map(|url| (name.to_string(), url));
     }
+    if name == doc::proto::INTERACTIONS_PROP {
+        return validate_interactions(&text)
+            .map(|canonical| ("data-interactions".to_string(), canonical));
+    }
+    if name == doc::proto::FIXED_PROP {
+        return (text.trim() == "true").then(|| ("data-fixed".to_string(), "true".to_string()));
+    }
     if !ATTRS.contains(&name) {
         return None;
     }
@@ -280,11 +316,8 @@ fn safe_url(value: &str) -> Option<String> {
 }
 
 /// Strip the JSON quoting `crates/doc` stores literals under.
-fn unquote(value: &str) -> String {
-    value
-        .strip_prefix('"')
-        .and_then(|v| v.strip_suffix('"'))
-        .map_or_else(|| value.to_string(), |inner| inner.replace("\\\"", "\""))
+pub(crate) fn unquote(value: &str) -> String {
+    doc::jsx::parse::json_unstring(value).unwrap_or_else(|| value.to_string())
 }
 
 /// Escape for both text content and a double-quoted attribute value.

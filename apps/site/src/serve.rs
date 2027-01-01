@@ -60,6 +60,9 @@ pub struct Reply {
     /// Reported upward rather than dropped: a styling or element gap on a
     /// public page is a real defect and must be visible to a developer.
     pub gaps: Vec<String>,
+    /// True when the page ships the fixed prototype player script and requires
+    /// its SHA-256 hash in the Content-Security-Policy header.
+    pub has_proto: bool,
 }
 
 impl Reply {
@@ -68,6 +71,7 @@ impl Reply {
             status,
             html,
             gaps: Vec::new(),
+            has_proto: false,
         }
     }
 }
@@ -137,6 +141,7 @@ fn render(name: &str, source: &str, theme: &Theme) -> Reply {
                 status: 200,
                 html: rendered.html,
                 gaps,
+                has_proto: rendered.has_proto,
             }
         }
         // **Never a blank page.** A share link that renders nothing is

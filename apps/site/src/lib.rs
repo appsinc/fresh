@@ -24,6 +24,7 @@ pub mod css;
 pub mod documents;
 pub mod form;
 pub mod page;
+pub mod proto;
 pub mod render;
 pub mod serve;
 
@@ -97,6 +98,7 @@ async fn view(
             status: 404,
             html: page::not_found(),
             gaps: Vec::new(),
+            has_proto: false,
         });
     }
 
@@ -131,11 +133,7 @@ fn respond(reply: &Reply) -> worker::Result<worker::Response> {
     )?;
     // Defence in depth behind the renderer's escaping: even if something got
     // through, nothing on this page may execute or be framed.
-    headers.set(
-        "content-security-policy",
-        "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; \
-         form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-    )?;
+    headers.set("content-security-policy", &proto::csp(reply.has_proto))?;
     headers.set("x-content-type-options", "nosniff")?;
     headers.set("referrer-policy", "no-referrer")?;
     Ok(worker::Response::from_html(reply.html.clone())?

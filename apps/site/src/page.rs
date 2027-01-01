@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use doc::Theme;
 
 use crate::css;
+use crate::proto;
 use crate::render::{self, escape};
 
 /// The chrome every public page shares.
@@ -61,6 +62,9 @@ pub struct SharePage {
     pub inert: BTreeSet<String>,
     /// Tags dropped by the renderer's allow-list.
     pub dropped: BTreeSet<String>,
+    /// True when the page contains valid prototype interactions and ships the
+    /// Play mode toggle and fixed player script.
+    pub has_proto: bool,
 }
 
 /// Render a parsed document as a public page.
@@ -68,15 +72,22 @@ pub struct SharePage {
 pub fn share(name: &str, tree: &doc::jsx::Tree, theme: &Theme) -> SharePage {
     let rendered = render::render(tree);
     let sheet = css::stylesheet(&rendered.classes, theme);
+    let has_proto = rendered.has_interactions;
+
+    let (proto_css, proto_bar, proto_script) = if has_proto {
+        (proto::styles(), proto::chrome_bar(), proto::script_tag())
+    } else {
+        ("", "", String::new())
+    };
 
     let head = format!(
-        "<style>#page{{all:initial}}#page *{{box-sizing:border-box}}{}</style>",
+        "<style>#page{{all:initial}}#page *{{box-sizing:border-box}}{}{proto_css}</style>",
         sheet.css
     );
     let body = format!(
-        "<div id=\"chrome\"><strong>{}</strong><span>read-only</span></div>\
+        "<div id=\"chrome\"><strong>{}</strong><span>read-only</span>{proto_bar}</div>\
 <div id=\"page\">{}</div>\
-<div id=\"footer\">Rendered from JSX</div>",
+<div id=\"footer\">Rendered from JSX</div>{proto_script}",
         escape(name),
         rendered.html
     );
@@ -86,6 +97,7 @@ pub fn share(name: &str, tree: &doc::jsx::Tree, theme: &Theme) -> SharePage {
         unsupported: sheet.unsupported,
         inert: sheet.inert,
         dropped: rendered.dropped,
+        has_proto,
     }
 }
 
