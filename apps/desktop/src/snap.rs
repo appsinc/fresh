@@ -61,6 +61,19 @@ pub(crate) fn snap_size(
             horizontal.extend([rect.y, rect.y + rect.h]);
         }
     }
+    // The page's ruler guides (D-103), which exist to be snapped to: a
+    // guide is in page coordinates, which is exactly this solve's space.
+    for guide in doc::chrome::parse_guides(&doc::jsx::unquote(
+        editor
+            .document()
+            .get(page, crate::guides::GUIDES_KEY)
+            .unwrap_or_default(),
+    )) {
+        match guide.axis {
+            doc::chrome::Axis::Vertical => vertical.push(guide.at as f32),
+            doc::chrome::Axis::Horizontal => horizontal.push(guide.at as f32),
+        }
+    }
 
     // The edge a resize moves is the trailing one: this shell writes `w` and
     // `h`, and auto layout decides where the node starts.

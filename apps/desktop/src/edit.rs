@@ -329,6 +329,11 @@ impl State {
             Some(Drag::Pan {
                 from: self.view.pan,
             })
+        } else if self.in_ruler(start_x, start_y) {
+            // A press in a ruler drags a guide out of it, and must win over
+            // everything else: the artwork under the strip is not pressable
+            // through it.
+            self.guide_drag_at(start_x, start_y)
         } else {
             let (cx, cy) = self.to_canvas(start_x, start_y);
             // **The reach is a screen distance, so divide by the zoom.** In
@@ -362,6 +367,24 @@ impl State {
             // starts where the grip's reach ends.
             let page = self.active_page();
             grip.or_else(|| self.rotation_drag_at(cx, cy, reach))
+                // An existing guide is grabbable between the handles and the
+                // artwork: chrome over content, like the ring it draws with.
+                .or_else(|| self.guide_drag_at(start_x, start_y))
+                // A frame's label is the frame, for a press: dragging it
+                // moves the frame, exactly as clicking it selects it.
+                .or_else(|| {
+                    let page = page?;
+                    let rects = crate::document_scene::rects(&self.doc.editor, page, self.active());
+                    crate::chrome_scene::label_at(
+                        &self.doc.editor,
+                        page,
+                        &rects,
+                        self.view.zoom,
+                        cx,
+                        cy,
+                    )
+                    .map(|node| Drag::Move { node, at: (cx, cy) })
+                })
                 .or_else(|| {
                     page.and_then(|page| {
                         crate::document_scene::hit(&self.doc.editor, page, self.active(), cx, cy)
@@ -452,6 +475,9 @@ impl State {
             // Like a move, a rotation only turns the preview the canvas
             // draws; the class is written once, when the drag ends.
             Some(Drag::Rotate { .. }) => self.rotate_drag_to(dx, dy),
+            // And a guide: the line follows the pointer, the property is
+            // written once, when the drag ends.
+            Some(Drag::Guide { .. }) => self.guide_drag_to(dx, dy),
             None => {}
         }
     }
@@ -476,6 +502,9 @@ impl State {
         }
         if let Some(Drag::Rotate { node, to, .. }) = self.drag {
             self.apply_rotation(node, to);
+        }
+        if let Some(Drag::Guide { .. }) = self.drag {
+            self.end_guide_drag();
         }
         self.drag = None;
     }
@@ -560,6 +589,19 @@ pub(crate) enum Drag {
         /// The selection's composed rotation at the press, so the deltas can
         /// be read along the node's own axes.
         angle: f32,
+    },
+    /// A ruler guide being dragged: out of a ruler, along the page, or back
+    /// to the ruler to delete. Like `Move`, it applies nothing until the
+    /// drag ends: the canvas draws the line from here, and `prop:guides` is
+    /// one write and one undo step (D-103).
+    Guide {
+        axis: doc::chrome::Axis,
+        /// Which stored guide is being moved; `None` is fresh from a ruler.
+        index: Option<usize>,
+        /// Where it is now, page coordinates, unrounded until the write.
+        at: f32,
+        /// Whether releasing here deletes (the pointer is over the ruler).
+        delete: bool,
     },
     /// Turning the selection about its centre, from the band just outside a
     /// corner handle. Like `Move`, it applies nothing until the drag ends:

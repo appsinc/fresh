@@ -176,6 +176,11 @@ pub(crate) fn run_edit(s: &mut State, edit: keys::Edit) {
         Edit::ZoomActual => s.zoom_reset(),
         Edit::ZoomFit => s.zoom_to_fit(),
         Edit::ToggleRail => s.toggle_rail(),
+        // Viewport affordances, not document edits: the flags live on the
+        // state and the scene generation hashes them, so the commit this
+        // chord causes is what rebuilds the canvas.
+        Edit::ToggleLayoutGrids => s.grids_shown = !s.grids_shown,
+        Edit::TogglePixelGrid => s.pixel_grid = !s.pixel_grid,
     }
 }
 

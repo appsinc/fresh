@@ -37,6 +37,23 @@ impl State {
         let Some(page) = self.active_page() else {
             return;
         };
+        // A frame's label is the frame: clicking the name above the box
+        // selects it, which is how a full-bleed frame stays selectable at
+        // all. Before the hit test, because the label floats over whatever
+        // artwork is behind it.
+        let rects = crate::document_scene::rects(&self.doc.editor, page, self.active());
+        if let Some(frame) = crate::chrome_scene::label_at(
+            &self.doc.editor,
+            page,
+            &rects,
+            self.view.zoom,
+            canvas_x,
+            canvas_y,
+        ) {
+            self.doc.editor.selection_mut().select(frame);
+            self.field = 0;
+            return;
+        }
         match crate::document_scene::hit(&self.doc.editor, page, self.active(), canvas_x, canvas_y)
         {
             Some(node) => {
@@ -121,11 +138,19 @@ impl State {
     pub(crate) fn press_canvas(&mut self, tx: &mut rune::Tx) {
         // A press that reaches the canvas is a press outside the editor
         // overlay, so an in-place edit commits here, the way every editor
-        // treats a click-away.
+        // treats a click-away — a press on a ruler included.
         self.end_text_edit();
         // An armed eyedropper owns the next canvas press outright: sampling
         // must not also change the selection under the open picker.
         if self.sample_under_pointer() {
+            return;
+        }
+        // Past those, a press in a ruler belongs to the rulers: it drags a
+        // guide out (`begin_drag`), and must not select or insert through
+        // the strip.
+        if let Some((x, y)) = self.pointer
+            && self.in_ruler(x, y)
+        {
             return;
         }
         if self.tool.inserts() {
