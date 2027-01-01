@@ -12,6 +12,7 @@ mod align;
 mod api;
 mod assets;
 mod auth;
+mod batch;
 mod brand;
 mod breakpoint;
 mod canvas_host;

@@ -618,6 +618,8 @@ fn appearance_group(
                 &NumField {
                     lead: Lead::Glyph(&ui::icon::OPACITY),
                     value: &opacity,
+                    mixed: crate::batch::mixed(editor, Field::Opacity)
+                        && !(entry.is_some() && focused_now(6)),
                     focused: focused_now(6),
                     ..NumField::default()
                 },
@@ -634,6 +636,8 @@ fn appearance_group(
                 &NumField {
                     lead: Lead::Glyph(&ui::icon::RADIUS),
                     value: &radius,
+                    mixed: crate::batch::mixed(editor, Field::Radius)
+                        && !(entry.is_some() && focused_now(7)),
                     focused: focused_now(7),
                     ..NumField::default()
                 },

@@ -194,6 +194,11 @@ pub(crate) fn auto_layout_group(
         return ui::chrome::prop_group("al", body);
     }
     let focused = |index: usize| index + offset == field;
+    // A field mid-entry shows the keys landing, never the word Mixed: the
+    // person typing is in the act of replacing the disagreement.
+    let mixed_now = |f: Field, index: usize| {
+        crate::batch::mixed(editor, f) && !(entry.is_some() && focused(index))
+    };
     ui::chrome::prop_group(
         "al",
         vec![
@@ -217,6 +222,7 @@ pub(crate) fn auto_layout_group(
                             &NumField {
                                 lead: Lead::Glyph(&ui::icon::GAP),
                                 value: &get("Gap"),
+                                mixed: mixed_now(Field::Gap, 1),
                                 focused: focused(1),
                                 ..NumField::default()
                             },
@@ -225,7 +231,15 @@ pub(crate) fn auto_layout_group(
                         ))),
                 )
                 .child(anchor_pad(&layout, focused(3), p)),
-            padding_section(&layout, field, offset, entry, padding_unlinked, p),
+            padding_section(
+                &layout,
+                field,
+                offset,
+                entry,
+                padding_unlinked,
+                crate::batch::mixed(editor, Field::Padding),
+                p,
+            ),
             row()
                 .key("al-size")
                 .w_full()
@@ -240,6 +254,9 @@ pub(crate) fn auto_layout_group(
                     &NumField {
                         lead: Lead::Letter("W"),
                         value: &get("Width"),
+                        mixed: (crate::batch::mixed(editor, Field::Width)
+                            || crate::batch::mixed_sizing(editor, doc::layout::Dim::Width))
+                            && !(entry.is_some() && focused(4)),
                         dropdown: true,
                         focused: focused(4),
                         ..NumField::default()
@@ -252,6 +269,9 @@ pub(crate) fn auto_layout_group(
                     &NumField {
                         lead: Lead::Letter("H"),
                         value: &get("Height"),
+                        mixed: (crate::batch::mixed(editor, Field::Height)
+                            || crate::batch::mixed_sizing(editor, doc::layout::Dim::Height))
+                            && !(entry.is_some() && focused(5)),
                         dropdown: true,
                         focused: focused(5),
                         ..NumField::default()
@@ -379,12 +399,14 @@ fn bounds_block(
 /// D-29's PADDING block: the caps header with the link toggle, then one
 /// field when the four sides agree, or the diamond of four when they do
 /// not (or when the designer holds it open).
+#[allow(clippy::too_many_arguments)]
 fn padding_section(
     layout: &doc::layout::Layout,
     field: usize,
     offset: usize,
     entry: Option<&str>,
     padding_unlinked: bool,
+    mixed_uniform: bool,
     p: Palette,
 ) -> El {
     use ui::control::{Lead, NumField};
@@ -467,6 +489,7 @@ fn padding_section(
             &NumField {
                 lead: Lead::Glyph(&ui::icon::PADDING),
                 value: &value(2, top),
+                mixed: mixed_uniform && !(entry.is_some() && 2 + offset == field),
                 focused: 2 + offset == field,
                 ..NumField::default()
             },

@@ -179,41 +179,33 @@ impl State {
 
     /// The Fill header's +: a gradient from the current fill out to
     /// transparent, which paints as exactly what was there fading away,
-    /// so the press is visible but never jarring.
+    /// so the press is visible but never jarring. Per node: each one fades
+    /// from its *own* fill, and a node already carrying a gradient sits the
+    /// press out (one image layer per node; the parity table owns stacking).
     pub(crate) fn add_gradient(&mut self) {
-        let Some(node) = self.doc.editor.selection().key() else {
-            return;
-        };
-        let theme = crate::document::theme(&self.doc.editor);
         let library = client::component::library(&self.doc.editor);
-        if client::gradient::gradient_with(
-            &self.doc.editor,
-            node,
-            doc::Active::light(),
-            &library,
-            &theme,
-        )
-        .is_some()
-        {
-            // One image layer per node (the parity table owns stacking);
-            // a second press must not scramble the first gradient.
-            return;
-        }
-        let fill = client::paint::fill_with(
-            &self.doc.editor,
-            node,
-            doc::Active::light(),
-            &library,
-            &theme,
-        );
-        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        let from = format!(
-            "from-[#{:02X}{:02X}{:02X}]",
-            byte(fill[0]),
-            byte(fill[1]),
-            byte(fill[2]),
-        );
-        self.rewrite_selection(&["bg-linear-to-b", from.as_str(), "to-transparent"]);
+        self.set_class_on_selection(|editor, node, theme| {
+            if client::gradient::gradient_with(editor, node, doc::Active::light(), &library, theme)
+                .is_some()
+            {
+                return None;
+            }
+            let fill =
+                client::paint::fill_with(editor, node, doc::Active::light(), &library, theme);
+            let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+            let from = format!(
+                "from-[#{:02X}{:02X}{:02X}]",
+                byte(fill[0]),
+                byte(fill[1]),
+                byte(fill[2]),
+            );
+            Some(client::layout::rewrite(
+                editor,
+                node,
+                &["bg-linear-to-b", from.as_str(), "to-transparent"],
+                theme,
+            ))
+        });
     }
 
     /// The gradient row's minus: every gradient family, every variant,
@@ -392,65 +384,5 @@ impl State {
             "bg-no-repeat",
         ]);
         self.image_open = false;
-    }
-
-    /// Strip families in every variant, then merge utilities in: the kind
-    /// and angle writes replace across the whole shape family, which the
-    /// single-group merge cannot do alone.
-    fn restrip_then(&mut self, families: &[&str], utilities: &[&str]) {
-        let Some(node) = self.doc.editor.selection().key() else {
-            return;
-        };
-        let current = self
-            .doc
-            .editor
-            .document()
-            .get(node, client::layout::CLASS)
-            .unwrap_or_default();
-        let stripped = crate::picker::drop_family_everywhere(current, families);
-        let theme = crate::document::theme(&self.doc.editor);
-        let (classes, _) = doc::class::parse(&stripped, &theme);
-        let value = doc::layout::apply(&classes, utilities, &theme).text();
-        self.set_selection_class(node, value);
-    }
-
-    /// One merge-respecting write on the selection.
-    fn rewrite_selection(&mut self, utilities: &[&str]) {
-        let Some(node) = self.doc.editor.selection().key() else {
-            return;
-        };
-        let theme = crate::document::theme(&self.doc.editor);
-        let value = client::layout::rewrite(&self.doc.editor, node, utilities, &theme);
-        self.set_selection_class(node, value);
-    }
-
-    /// Family removal across variants, like every remove.
-    fn strip_selection_everywhere(&mut self, families: &[&str]) {
-        let Some(node) = self.doc.editor.selection().key() else {
-            return;
-        };
-        let current = self
-            .doc
-            .editor
-            .document()
-            .get(node, client::layout::CLASS)
-            .unwrap_or_default();
-        let value = crate::picker::drop_family_everywhere(current, families);
-        if value == current {
-            return;
-        }
-        self.set_selection_class(node, value);
-    }
-
-    fn set_selection_class(&mut self, node: crdt::NodeId, value: String) {
-        let command = client::Command::Set {
-            node,
-            key: client::layout::CLASS.into(),
-            value,
-        };
-        if let Ok(applied) = self.doc.run(command) {
-            self.agent.record(&applied.ops);
-            self.edits += 1;
-        }
     }
 }

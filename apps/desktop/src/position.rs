@@ -347,6 +347,9 @@ impl State {
         };
         let theme = crate::document::theme(&self.doc.editor);
         let library = client::component::library(&self.doc.editor);
+        // The key object decides which way the toggle goes; the write is a
+        // write-through, so a mixed selection comes out agreeing with it
+        // rather than each node flipping its own way.
         let (x, y) = client::layout::flips_with(
             &self.doc.editor,
             node,
@@ -355,28 +358,21 @@ impl State {
             &theme,
         );
         let on = if horizontal { x } else { y };
-        let value = if on {
+        if on {
             let family: &[&str] = if horizontal {
                 &["-scale-x-"]
             } else {
                 &["-scale-y-"]
             };
-            let current = self
-                .doc
-                .editor
-                .document()
-                .get(node, client::layout::CLASS)
-                .unwrap_or_default();
-            crate::picker::drop_family_everywhere(current, family)
+            self.strip_selection_everywhere(family);
         } else {
             let utility = if horizontal {
                 "-scale-x-100"
             } else {
                 "-scale-y-100"
             };
-            client::layout::rewrite(&self.doc.editor, node, &[utility], &theme)
-        };
-        self.set_class(node, value);
+            self.rewrite_selection(&[utility]);
+        }
     }
 
     /// D-29's Clip content toggle: `overflow-hidden`, or its clean absence.

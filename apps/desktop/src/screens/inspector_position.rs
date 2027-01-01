@@ -57,6 +57,8 @@ pub(crate) fn position_group(
                     &NumField {
                         lead: Lead::Letter("X"),
                         value: &x,
+                        mixed: crate::batch::mixed(editor, Field::X)
+                            && !(entry.is_some() && focused_now(8)),
                         // The artboard's greyed pair: a flow child's place
                         // belongs to its parent until Absolute is on.
                         disabled: !info.editable,
@@ -78,6 +80,8 @@ pub(crate) fn position_group(
                     &NumField {
                         lead: Lead::Letter("Y"),
                         value: &y,
+                        mixed: crate::batch::mixed(editor, Field::Y)
+                            && !(entry.is_some() && focused_now(9)),
                         disabled: !info.editable,
                         focused: focused_now(9),
                         ..NumField::default()
@@ -101,6 +105,8 @@ pub(crate) fn position_group(
                 &NumField {
                     lead: Lead::Glyph(&ui::icon::ANGLE),
                     value: &rotation,
+                    mixed: crate::batch::mixed(editor, Field::Rotation)
+                        && !(entry.is_some() && focused_now(14)),
                     focused: focused_now(14),
                     ..NumField::default()
                 },

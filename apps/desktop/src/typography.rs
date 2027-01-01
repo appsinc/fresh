@@ -62,23 +62,13 @@ impl State {
         self.set_type_many(&[], &[utility]);
     }
 
-    /// Strip whole families, then merge utilities in: one undo step, one op
-    /// for the agent log, however many classes the control moves.
+    /// Strip whole families, then merge utilities in: one undo step however
+    /// many classes the control moves, and across the whole selection: a
+    /// weight picked over three text layers lands on all three together.
     pub(crate) fn set_type_many(&mut self, drop: &[&str], add: &[&str]) {
-        let Some(node) = self.doc.editor.selection().key() else {
-            return;
-        };
-        let theme = crate::document::theme(&self.doc.editor);
-        let value = client::layout::reshape(&self.doc.editor, node, drop, add, &theme);
-        let command = client::Command::Set {
-            node,
-            key: client::layout::CLASS.to_string(),
-            value,
-        };
-        if let Ok(applied) = self.doc.run(command) {
-            self.agent.record(&applied.ops);
-            self.edits += 1;
-        }
+        self.set_class_on_selection(|editor, node, theme| {
+            Some(client::layout::reshape(editor, node, drop, add, theme))
+        });
     }
 
     /// Apply a named text style: the `--text-*` token, plus its same-named

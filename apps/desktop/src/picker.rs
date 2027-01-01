@@ -474,29 +474,19 @@ impl State {
     /// theme change, and the canvas resolves `bg-*` through the document's own
     /// `@theme` or not at all.
     pub(crate) fn set_fill_token(&mut self, token: &str) {
-        let Some(node) = self.doc.editor.selection().key() else {
-            return;
-        };
-        let theme = crate::document::theme(&self.doc.editor);
+        let active = self.active();
         let library = client::component::library(&self.doc.editor);
-        let classes =
-            client::layout::classes_with(&self.doc.editor, node, self.active(), &library, &theme);
-        let mut kept: Vec<String> = classes
-            .accepted()
-            .iter()
-            .map(|class| class.utility.clone())
-            .filter(|c| !c.starts_with("bg-"))
-            .collect();
-        kept.push(format!("bg-{token}"));
-        let command = client::Command::Set {
-            node,
-            key: client::layout::CLASS.to_string(),
-            value: kept.join(" "),
-        };
-        if let Ok(applied) = self.doc.run(command) {
-            self.agent.record(&applied.ops);
-            self.edits += 1;
-        }
+        self.set_class_on_selection(|editor, node, theme| {
+            let classes = client::layout::classes_with(editor, node, active, &library, theme);
+            let mut kept: Vec<String> = classes
+                .accepted()
+                .iter()
+                .map(|class| class.utility.clone())
+                .filter(|c| !c.starts_with("bg-"))
+                .collect();
+            kept.push(format!("bg-{token}"));
+            Some(kept.join(" "))
+        });
     }
 
     /// Commit whatever the hex field holds.
@@ -574,23 +564,10 @@ impl State {
     }
 
     /// One arbitrary-colour class write, through the same merge every other
-    /// edit takes.
+    /// edit takes, on every selected node.
     fn set_custom_class(&mut self, stem: &str, hex: &str) {
-        let Some(node) = self.doc.editor.selection().key() else {
-            return;
-        };
-        let theme = crate::document::theme(&self.doc.editor);
         let utility = format!("{stem}-[#{hex}]");
-        let value = client::layout::rewrite(&self.doc.editor, node, &[utility.as_str()], &theme);
-        let command = client::Command::Set {
-            node,
-            key: client::layout::CLASS.into(),
-            value,
-        };
-        if let Ok(applied) = self.doc.run(command) {
-            self.agent.record(&applied.ops);
-            self.edits += 1;
-        }
+        self.rewrite_selection(&[utility.as_str()]);
     }
 
     /// The eyedropper's sample: the fill under the canvas pointer becomes
@@ -631,21 +608,8 @@ impl State {
 
     /// Point the selection's stroke at a variable: `border` plus the colour.
     pub(crate) fn set_stroke_token(&mut self, token: &str) {
-        let Some(node) = self.doc.editor.selection().key() else {
-            return;
-        };
-        let theme = crate::document::theme(&self.doc.editor);
         let utility = format!("border-{token}");
-        let value = client::layout::rewrite(&self.doc.editor, node, &["border", &utility], &theme);
-        let command = client::Command::Set {
-            node,
-            key: client::layout::CLASS.to_string(),
-            value,
-        };
-        if let Ok(applied) = self.doc.run(command) {
-            self.agent.record(&applied.ops);
-            self.edits += 1;
-        }
+        self.rewrite_selection(&["border", utility.as_str()]);
     }
 
     /// Which variable the selection's stroke names, if any.
@@ -667,57 +631,15 @@ impl State {
     /// included, and the node paints nothing. The command path, so undo
     /// brings the fill back whole.
     pub(crate) fn remove_fill(&mut self) {
-        let Some(node) = self.doc.editor.selection().key() else {
-            return;
-        };
-        let current = self
-            .doc
-            .editor
-            .document()
-            .get(node, client::layout::CLASS)
-            .unwrap_or_default();
         // Variants included, unlike an edit: an edit authors the base and
         // leaves dark: overrides to the matrix (D-33), but a REMOVE that
         // left dark:bg- behind would show an empty fill row over a node
         // that still paints at night.
-        let value = drop_family_everywhere(current, &["bg-", "from-", "via-", "to-"]);
-        if value == current {
-            return;
-        }
-        let command = client::Command::Set {
-            node,
-            key: client::layout::CLASS.into(),
-            value,
-        };
-        if let Ok(applied) = self.doc.run(command) {
-            self.agent.record(&applied.ops);
-            self.edits += 1;
-        }
+        self.strip_selection_everywhere(&["bg-", "from-", "via-", "to-"]);
     }
 
     pub(crate) fn remove_stroke(&mut self) {
-        let Some(node) = self.doc.editor.selection().key() else {
-            return;
-        };
-        let current = self
-            .doc
-            .editor
-            .document()
-            .get(node, client::layout::CLASS)
-            .unwrap_or_default();
-        let value = drop_family_everywhere(current, &["border", "border-"]);
-        if value == current {
-            return;
-        }
-        let command = client::Command::Set {
-            node,
-            key: client::layout::CLASS.to_string(),
-            value,
-        };
-        if let Ok(applied) = self.doc.run(command) {
-            self.agent.record(&applied.ops);
-            self.edits += 1;
-        }
+        self.strip_selection_everywhere(&["border", "border-"]);
     }
 
     /// Which variable the selection's fill names, if any.
