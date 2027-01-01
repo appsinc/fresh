@@ -213,6 +213,10 @@ fn the_extra_scenes_select_their_mode() {
             }
             k if k.starts_with("live") => assert!(s.live && !s.canvas, "{key}"),
             "canvas-dark" | "canvas-light" => assert!(s.canvas && !s.live, "{key}"),
+            "scale-dark" | "scale-light" => {
+                assert!(s.canvas && !s.live, "{key} is the canvas surface");
+                assert!(s.scale_file, "{key} draws the 10k file, not the demo grid");
+            }
             _ => {
                 assert!(!s.live && !s.canvas, "{key} is a gallery screen");
                 // **What the frame contains, not just which screen was

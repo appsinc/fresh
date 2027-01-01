@@ -22,6 +22,14 @@ pub(crate) fn scene_live(s: &mut State) {
     s.live = true;
 }
 
+/// Scene setup: the canvas surface drawing the deterministic 10k file, the
+/// scale proof's photon scene (0046). `just bench-photon` pans and zooms it
+/// under a real window; everything else about the capture is `canvas`'s.
+pub(crate) fn scene_scale(s: &mut State) {
+    crate::canvas_host::show_canvas(s);
+    s.scale_file = true;
+}
+
 /// Scene setup: the selected instance, with an override on it.
 ///
 /// The override is applied **first** so the captures that follow show it
@@ -662,6 +670,7 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "home-menu-archived" => scene_menu_archived,
     // Appended, never inserted: see the note at the head of this block.
     "live-image" => crate::live_scenes::scene_image,
+    "scale" => scene_scale,
 ];
 
 /// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
@@ -671,4 +680,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 128;
+pub(crate) const EXTRA_SCENES: usize = 130;

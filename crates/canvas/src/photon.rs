@@ -42,6 +42,11 @@ pub struct Frame {
     pub input_ns: u64,
     /// How many input events this frame carried.
     pub inputs: u64,
+    /// Whether the line carried an `"inputs"` key at all. A trace whose
+    /// frames never account for input is a different failure from a script
+    /// that never reached the app, and the reader's next move differs: see
+    /// [`Missing::NoInputAccounting`].
+    pub accounted: bool,
     /// Milliseconds from the trace clock's zero at which the drawable reached
     /// the screen. `None` is Metal reporting `presentedTime == 0.0` — the
     /// drawable never made it, which is what an occluded or background window
@@ -64,6 +69,16 @@ pub enum Missing {
     NoFrames,
     /// Frames, but not one carried an input: the script never reached the app.
     NoInputs { frames: usize },
+    /// Frames, but not one *accounts* for input at all: no line carries an
+    /// `"inputs"` key, so this trace format cannot say which frame an input
+    /// landed in, whatever the script did. **Verified against rev `6069225`
+    /// on 2026-12-31**: `--trace` there writes the devtools motion trace,
+    /// which carries `present_ms` but no input fields; the per-frame input
+    /// accounting moved to the `RUNE_FRAME_LOG` frame log, which is behind
+    /// Rune's `frame-profile` feature and that feature is not in our budget
+    /// (`0035-rune-feature-budget`). A harness that blamed the script here
+    /// would send the reader to debug a script that is working.
+    NoInputAccounting { frames: usize },
     /// **The important one.** Frames and inputs, but every `present_ms` is null,
     /// so Metal never put a drawable on screen. The window was not visible, or
     /// was occluded, or the platform has no present source.
@@ -77,6 +92,13 @@ impl core::fmt::Display for Missing {
             Self::NoInputs { frames } => write!(
                 f,
                 "{frames} frames, but none carried an input — the script never reached the app"
+            ),
+            Self::NoInputAccounting { frames } => write!(
+                f,
+                "{frames} frames, and not one accounts for input: this trace format has no \
+                 \"inputs\" field, so no script can mark a frame. At the pinned Rune rev the \
+                 input accounting lives in RUNE_FRAME_LOG (the frame-profile feature), not in \
+                 --trace. Refusing to guess which frame an input landed in."
             ),
             Self::NoPresentTimes { frames } => write!(
                 f,
@@ -126,6 +148,14 @@ impl Report {
         }
         let with_input: Vec<&Frame> = frames.iter().filter(|f| f.carried_input()).collect();
         if with_input.is_empty() {
+            // Two different failures, and the reader's next move differs: a
+            // trace that never accounts for input is a format problem, not a
+            // script problem.
+            if frames.iter().all(|f| !f.accounted) {
+                return Err(Missing::NoInputAccounting {
+                    frames: frames.len(),
+                });
+            }
             return Err(Missing::NoInputs {
                 frames: frames.len(),
             });
@@ -182,10 +212,12 @@ pub fn parse_trace(text: &str) -> Vec<Frame> {
 
 fn parse_line(line: &str) -> Option<Frame> {
     let submit_s = number(line, "\"t\":")?;
+    let inputs = number(line, "\"inputs\":");
     Some(Frame {
         submit_s,
         input_ns: number(line, "\"input\":").unwrap_or(0.0) as u64,
-        inputs: number(line, "\"inputs\":").unwrap_or(0.0) as u64,
+        inputs: inputs.unwrap_or(0.0) as u64,
+        accounted: inputs.is_some(),
         present_ms: number(line, "\"present_ms\":"),
     })
 }
@@ -306,6 +338,49 @@ mod tests {
         assert!(message.contains("presentedTime == 0.0"), "{message}");
         assert!(message.contains("visible, frontmost window"), "{message}");
         assert!(message.contains("Refusing"), "{message}");
+    }
+
+    /// A line in the shape the pinned rev's `--trace` actually writes (the
+    /// devtools motion trace): `t` and `present_ms`, no input fields at all.
+    /// Verified against a real trace from `--trace --native` at rev
+    /// `6069225` on 2026-12-31.
+    fn devtools_line(t: f64, present: &str) -> String {
+        format!(
+            r#"{{"t":{t},"n":1,"quality":{{"cpu_ms":0.12,"animating":false,"why":[]}},"present_ms":{present}}}"#
+        )
+    }
+
+    /// **The refusal this rev actually produces.** A trace whose frames never
+    /// account for input must be named as a format gap, not reported as "the
+    /// script never reached the app": that message sends the reader to debug
+    /// a script that is working.
+    #[test]
+    fn a_trace_without_input_accounting_names_the_format_not_the_script() {
+        let text = (0..5)
+            .map(|i| devtools_line(f64::from(i) * 8.3, "1010.5"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let frames = parse_trace(&text);
+        assert_eq!(frames.len(), 5, "the frames parsed");
+        assert!(frames.iter().all(|f| !f.accounted));
+        match Report::of(&frames) {
+            Err(Missing::NoInputAccounting { frames }) => assert_eq!(frames, 5),
+            other => panic!("must refuse as a format gap, got {other:?}"),
+        }
+        let message = Missing::NoInputAccounting { frames: 5 }.to_string();
+        assert!(message.contains("RUNE_FRAME_LOG"), "{message}");
+        assert!(message.contains("Refusing"), "{message}");
+    }
+
+    /// A mixed trace (some frames account, none carried an input) is still
+    /// the script's problem, and must keep saying so.
+    #[test]
+    fn an_accounted_trace_with_zero_inputs_still_blames_the_script() {
+        let text = [line(1.0, 0, 0, "1010.0"), devtools_line(2.0, "2010.0")].join("\n");
+        assert!(matches!(
+            Report::of(&parse_trace(&text)),
+            Err(Missing::NoInputs { frames: 2 })
+        ));
     }
 
     #[test]

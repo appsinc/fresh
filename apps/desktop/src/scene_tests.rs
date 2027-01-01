@@ -31,7 +31,7 @@ fn every_scene_renders_something_different() {
         set(&mut s);
 
         let signature = format!(
-            "signin={} auth={:?} canvas={} live={} place={:?} screen={} dark={:?} shelf={:?} \
+            "signin={} auth={:?} canvas={}/{} live={} place={:?} screen={} dark={:?} shelf={:?} \
              list={} menu={:?} prompt={:?} typed={} selection={:?} \
              found={:?} archive={} members={} file={:?} splash={}/{:?} mode={} \
              projects={} files={} edits={} field={} selected={:?} class={:?} sort={:?}/{} scene={} sheet={} renaming={:?} rail={:?}/{} token={:?} find={}/{} palette={} insert={} export={} toasts={} peers={} share={}/{} code={} comments={}/{} preview={:?}",
@@ -40,6 +40,10 @@ fn every_scene_renders_something_different() {
             // otherwise identical still differ on screen.
             s.auth,
             s.canvas,
+            // The scale scene differs from `canvas` only in which scene the
+            // compositor builds, which is exactly the kind of difference a
+            // signature that ignored it would call a duplicate.
+            s.scale_file,
             s.live,
             s.place,
             s.screen,

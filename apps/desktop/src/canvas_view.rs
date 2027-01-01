@@ -116,7 +116,10 @@ impl canvas_host::HasView for State {
             }
             generation
         } else {
-            0
+            // The demo grid is zero and never changes; the scale file is its
+            // own constant generation so the two canvas scenes cannot present
+            // each other's instances.
+            u64::from(self.scale_file)
         }
     }
 
@@ -154,6 +157,11 @@ impl canvas_host::HasView for State {
                     editing: self.text_editing,
                 },
             )
+        } else if self.scale_file {
+            // The scale proof's photon scene (0046): the same deterministic
+            // 10k file the benches and the goldens measure, under a real
+            // window, so `just bench-photon` can put latency numbers on it.
+            canvas::file::file_of(10_000)
         } else {
             canvas_host::demo_scene()
         }

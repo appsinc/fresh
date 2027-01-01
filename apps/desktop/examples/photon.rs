@@ -78,29 +78,36 @@ fn main() {
     let mut measured = 0usize;
     let mut refused: Option<Missing> = None;
 
-    for interaction in INTERACTIONS {
-        let script = dir.join(format!("{}.json", interaction.name));
-        let trace = dir.join(format!("{}.jsonl", interaction.name));
-        fs::write(&script, format!("[\n  {}\n]\n", interaction.steps)).expect("the script");
+    // Two scenes: the 19k-node demo grid the seam spike ships, and the
+    // structured 10k file the scale proof measures everywhere else (0046),
+    // so the photon number lands on the same fixture as the CPU and GPU
+    // halves.
+    for (label, scene) in [("demo grid", "canvas-dark"), ("10k file", "scale-dark")] {
+        println!("-- {label} (--scene {scene})");
+        for interaction in INTERACTIONS {
+            let script = dir.join(format!("{scene}-{}.json", interaction.name));
+            let trace = dir.join(format!("{scene}-{}.jsonl", interaction.name));
+            fs::write(&script, format!("[\n  {}\n]\n", interaction.steps)).expect("the script");
 
-        run(&binary, &script, &trace);
+            run(&binary, scene, &script, &trace);
 
-        let Ok(text) = fs::read_to_string(&trace) else {
-            eprintln!(
-                "{:<6} no trace written — is the `tooling` feature on?",
-                interaction.name
-            );
-            continue;
-        };
-        let frames = photon::parse_trace(&text);
-        match Report::of(&frames) {
-            Ok(report) => {
-                print!("{}", photon::render(interaction.name, &report));
-                measured += 1;
-            }
-            Err(why) => {
-                eprintln!("{:<6} not measured: {why}", interaction.name);
-                refused = Some(why);
+            let Ok(text) = fs::read_to_string(&trace) else {
+                eprintln!(
+                    "{:<6} no trace written — is the `tooling` feature on?",
+                    interaction.name
+                );
+                continue;
+            };
+            let frames = photon::parse_trace(&text);
+            match Report::of(&frames) {
+                Ok(report) => {
+                    print!("{}", photon::render(interaction.name, &report));
+                    measured += 1;
+                }
+                Err(why) => {
+                    eprintln!("{:<6} not measured: {why}", interaction.name);
+                    refused = Some(why);
+                }
             }
         }
     }
@@ -123,9 +130,9 @@ fn main() {
     }
 }
 
-fn run(binary: &Path, script: &Path, trace: &Path) {
+fn run(binary: &Path, scene: &str, script: &Path, trace: &Path) {
     let status = Command::new(binary)
-        .args(["--scene", "canvas-dark"])
+        .args(["--scene", scene])
         .arg("--window-script")
         .arg(script)
         .arg("--trace")

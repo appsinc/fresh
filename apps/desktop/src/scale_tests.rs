@@ -359,3 +359,28 @@ fn opening_the_10k_document_is_measured_not_assumed() {
         flatten.p95
     );
 }
+
+/// The photon scene really is the 10k file. `just bench-photon` drives
+/// `--scene scale-dark` on a visible window; headless, this is the proof that
+/// what that window draws is the same deterministic file every other half of
+/// the scale proof measures, and that it cannot present the demo grid's
+/// instances (the generations differ).
+#[test]
+fn the_scale_scene_draws_the_10k_file() {
+    use crate::canvas_host::HasView;
+    let (_, set) = crate::scenes::SCENES
+        .iter()
+        .find(|(key, _)| *key == "scale-dark")
+        .expect("the scale scene is registered");
+    let mut s = crate::State::default();
+    set(&mut s);
+    assert!(s.canvas, "the scale scene is the canvas surface");
+    assert!(s.scale_file, "the scale scene draws the file");
+    let scene = s.build_scene(true);
+    assert_eq!(scene.len(), 10_000, "the window draws the 10k file");
+    assert_ne!(
+        s.scene_generation(),
+        crate::State::default().scene_generation(),
+        "the scale scene and the demo grid must not share a generation"
+    );
+}
