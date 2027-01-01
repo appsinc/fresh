@@ -73,6 +73,10 @@ pub(super) fn hex(colour: &Value) -> Option<String> {
     ))
 }
 
+/// Alpha at or above this threshold is treated as opaque across both tokens
+/// and paints, avoiding float noise from the REST API.
+pub(super) const OPAQUE_ALPHA: f64 = 0.999;
+
 /// The alpha of a colour object, 1 when absent.
 pub(super) fn alpha(colour: &Value) -> f64 {
     value::number(colour, "a").unwrap_or(1.0).clamp(0.0, 1.0)

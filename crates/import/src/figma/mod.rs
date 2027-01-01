@@ -16,6 +16,7 @@
 //! [`import_file`] drives all three over a [`FigmaApi`] for embedders that
 //! can block; an async embedder calls the stages itself.
 
+mod autolayout;
 mod classes;
 mod components;
 mod map;
@@ -61,7 +62,11 @@ pub trait FigmaApi {
     /// # Errors
     /// As [`FigmaApi::image_fills`]; a node the API would not render should
     /// be omitted, and arrives as a labelled placeholder.
-    fn rendered_svgs(&mut self, key: &str, ids: &[String]) -> Result<Vec<(String, String)>, ApiError> {
+    fn rendered_svgs(
+        &mut self,
+        key: &str,
+        ids: &[String],
+    ) -> Result<Vec<(String, String)>, ApiError> {
         let _ = (key, ids);
         Ok(Vec::new())
     }
@@ -116,6 +121,15 @@ pub struct Wants {
     pub image_refs: Vec<String>,
     /// Every vector node worth rendering as SVG, in tree order.
     pub vector_ids: Vec<String>,
+}
+
+/// Optional post-processing during mapping.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Options {
+    /// Run pure-absolute frames with known bounding boxes through
+    /// `doc::autolayout::plan()`. Frames that pass gain inferred flex/band
+    /// classes; frames that refuse stay absolute with a report entry.
+    pub convert_auto_layout: bool,
 }
 
 /// What the embedder resolved: image references to stored asset names, and
@@ -232,11 +246,14 @@ pub fn file_key(input: &str) -> Option<String> {
 /// # Errors
 /// When the payload is not JSON at all.
 pub fn wants(file_json: &str) -> Result<Wants, ApiError> {
-    let file: Value =
-        serde_json::from_str(file_json).map_err(|_| ApiError::new("the file response was not JSON"))?;
+    let file: Value = serde_json::from_str(file_json)
+        .map_err(|_| ApiError::new("the file response was not JSON"))?;
     let mut out = Wants::default();
     let mut stack: Vec<&Value> = alloc::vec![file.get("document").unwrap_or(&Value::Null)];
     while let Some(node) = stack.pop() {
+        if value::flag(node, "isMask", false) {
+            continue;
+        }
         for fill in value::items(node, "fills") {
             if value::text(fill, "type") == Some("IMAGE")
                 && let Some(reference) = value::text(fill, "imageRef")
@@ -248,8 +265,7 @@ pub fn wants(file_json: &str) -> Result<Wants, ApiError> {
         if matches!(
             value::text(node, "type"),
             Some("VECTOR" | "LINE" | "STAR" | "REGULAR_POLYGON" | "POLYGON" | "BOOLEAN_OPERATION")
-        ) && !value::flag(node, "isMask", false)
-        {
+        ) {
             out.vector_ids.push(value::id(node).to_string());
         }
         for child in value::items(node, "children") {
@@ -269,15 +285,31 @@ pub fn map_file(
     resources: &Resources,
     variables_json: Option<&str>,
 ) -> Result<Prepared, ApiError> {
-    let file: Value =
-        serde_json::from_str(file_json).map_err(|_| ApiError::new("the file response was not JSON"))?;
+    map_file_with(file_json, resources, variables_json, Options::default())
+}
+
+/// The pure mapping with explicit [`Options`].
+///
+/// # Errors
+/// Only when the payload is not JSON at all; everything narrower degrades
+/// to a report entry, which is the fuzz test's promise.
+pub fn map_file_with(
+    file_json: &str,
+    resources: &Resources,
+    variables_json: Option<&str>,
+    options: Options,
+) -> Result<Prepared, ApiError> {
+    let file: Value = serde_json::from_str(file_json)
+        .map_err(|_| ApiError::new("the file response was not JSON"))?;
     let mut ctx = map::Ctx {
         resources,
         tokens: tokens::Tokens::new(),
         report: Report::new(),
         styles: tokens::styles(&file),
+        style_tokens: BTreeMap::new(),
         variables: BTreeMap::new(),
         components: components::Registry::default(),
+        convert_auto_layout: options.convert_auto_layout,
     };
     if let Some(json) = variables_json {
         ctx.variables = tokens::variables(json, &mut ctx.tokens, &mut ctx.report);
@@ -288,7 +320,9 @@ pub fn map_file(
     let pages = map::pages(document, &mut ctx);
 
     Ok(Prepared {
-        name: value::text(&file, "name").unwrap_or("Figma import").to_string(),
+        name: value::text(&file, "name")
+            .unwrap_or("Figma import")
+            .to_string(),
         pages: pages
             .into_iter()
             .map(|(name, frames)| Page {
@@ -306,8 +340,23 @@ pub fn map_file(
 ///
 /// # Errors
 /// When the file itself cannot be fetched or read. Narrower failures (one
-/// image, one render) degrade to report entries.
+/// image, one render, or variables returning 403/unsupported) degrade to
+/// report entries.
 pub fn import_file(api: &mut impl FigmaApi, key: &str) -> Result<Outcome, ApiError> {
+    import_file_with(api, key, Options::default())
+}
+
+/// The whole import over a [`FigmaApi`] with explicit [`Options`].
+///
+/// # Errors
+/// When the file itself cannot be fetched or read. Narrower failures (one
+/// image, one render, or variables returning 403/unsupported) degrade to
+/// report entries.
+pub fn import_file_with(
+    api: &mut impl FigmaApi,
+    key: &str,
+    options: Options,
+) -> Result<Outcome, ApiError> {
     let file_json = api.file(key)?;
     let wanted = wants(&file_json)?;
 
@@ -335,9 +384,23 @@ pub fn import_file(api: &mut impl FigmaApi, key: &str) -> Result<Outcome, ApiErr
             resources.svgs.insert(id, source);
         }
     }
-    let variables = api.variables(key)?;
+    let (variables, variables_error) = match api.variables(key) {
+        Ok(json) => (json, None),
+        Err(err) => (None, Some(err.message)),
+    };
 
-    let prepared = map_file(&file_json, &resources, variables.as_deref())?;
+    let mut prepared = map_file_with(&file_json, &resources, variables.as_deref(), options)?;
+    if let Some(reason) = variables_error {
+        prepared.report.push(
+            "variables",
+            "variables/local",
+            crate::report::Disposition::Dropped {
+                reason: alloc::format!(
+                    "variables could not be fetched ({reason}); fills keep their literal colours"
+                ),
+            },
+        );
+    }
     Ok(Outcome { prepared, assets })
 }
 
@@ -386,5 +449,238 @@ mod tests {
         assert_eq!(wanted.image_refs, ["abc"]);
         assert_eq!(wanted.vector_ids, ["1:3"]);
         assert!(wants("not json").is_err());
+    }
+
+    #[test]
+    fn wants_skips_mask_nodes_and_their_children() {
+        let json = serde_json::json!({
+            "document": { "children": [ { "type": "CANVAS", "id": "0:1", "children": [
+                {
+                    "type": "GROUP",
+                    "id": "1:1",
+                    "isMask": true,
+                    "fills": [{ "type": "IMAGE", "imageRef": "masked-ref" }],
+                    "children": [
+                        {
+                            "type": "RECTANGLE",
+                            "id": "1:2",
+                            "fills": [{ "type": "IMAGE", "imageRef": "child-ref" }]
+                        },
+                        { "type": "VECTOR", "id": "1:3" }
+                    ]
+                },
+                {
+                    "type": "RECTANGLE",
+                    "id": "1:4",
+                    "fills": [{ "type": "IMAGE", "imageRef": "visible-ref" }]
+                }
+            ]}]}
+        })
+        .to_string();
+        let wanted = wants(&json).expect("json");
+        assert_eq!(wanted.image_refs, ["visible-ref"]);
+        assert!(wanted.vector_ids.is_empty());
+    }
+
+    #[test]
+    fn import_file_degrades_variables_errors_and_propagates_file_errors() {
+        struct Stub {
+            file: Result<String, ApiError>,
+            vars: Result<Option<String>, ApiError>,
+        }
+        impl FigmaApi for Stub {
+            fn file(&mut self, _key: &str) -> Result<String, ApiError> {
+                self.file.clone()
+            }
+            fn variables(&mut self, _key: &str) -> Result<Option<String>, ApiError> {
+                self.vars.clone()
+            }
+        }
+
+        let mut failing_file = Stub {
+            file: Err(ApiError::new("404 not found")),
+            vars: Ok(None),
+        };
+        assert!(import_file(&mut failing_file, "abc").is_err());
+
+        let doc = serde_json::json!({
+            "name": "Test",
+            "document": { "children": [ { "type": "CANVAS", "id": "0:1", "name": "P", "children": [
+                {
+                    "type": "RECTANGLE",
+                    "id": "1:1",
+                    "name": "Box",
+                    "absoluteBoundingBox": { "x": 0, "y": 0, "width": 100, "height": 50 },
+                    "fills": [{ "type": "SOLID", "color": { "r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0 } }]
+                }
+            ]}]}
+        })
+        .to_string();
+        let mut forbidden_vars = Stub {
+            file: Ok(doc),
+            vars: Err(ApiError::new("403 forbidden")),
+        };
+        let outcome = import_file(&mut forbidden_vars, "abc").expect("degrades cleanly");
+        assert_eq!(outcome.prepared.pages.len(), 1);
+        assert!(outcome.prepared.report.entries.iter().any(|entry| {
+            entry.node == "variables"
+                && matches!(
+                    &entry.disposition,
+                    crate::report::Disposition::Dropped { reason } if reason.contains("403 forbidden")
+                )
+        }));
+    }
+
+    #[test]
+    fn audited_paint_and_component_fixes_hold() {
+        let json = serde_json::json!({
+            "name": "Audit",
+            "document": { "children": [ { "type": "CANVAS", "id": "0:1", "name": "P", "children": [
+                {
+                    "type": "RECTANGLE",
+                    "id": "1:1",
+                    "name": "ZeroStroke",
+                    "absoluteBoundingBox": { "x": 0, "y": 0, "width": 40, "height": 40 },
+                    "strokes": [{ "type": "SOLID", "color": { "r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0 } }],
+                    "individualStrokeWeights": { "top": 0, "right": 0, "bottom": 0, "left": 0 },
+                    "strokeAlign": "OUTSIDE",
+                    "strokeDashes": [4, 4]
+                },
+                {
+                    "type": "RECTANGLE",
+                    "id": "1:2",
+                    "name": "Cropped",
+                    "absoluteBoundingBox": { "x": 50, "y": 0, "width": 40, "height": 40 },
+                    "fills": [{ "type": "IMAGE", "scaleMode": "CROP", "imageRef": "img-crop" }]
+                },
+                {
+                    "type": "RECTANGLE",
+                    "id": "1:3",
+                    "name": "StyleA",
+                    "styles": { "fill": "S:1" },
+                    "absoluteBoundingBox": { "x": 100, "y": 0, "width": 40, "height": 40 },
+                    "fills": [{ "type": "SOLID", "color": { "r": 0.1, "g": 0.2, "b": 0.3, "a": 1.0 } }]
+                },
+                {
+                    "type": "RECTANGLE",
+                    "id": "1:4",
+                    "name": "StyleB",
+                    "styles": { "fill": "S:1" },
+                    "absoluteBoundingBox": { "x": 150, "y": 0, "width": 40, "height": 40 },
+                    "fills": [{ "type": "SOLID", "color": { "r": 0.11, "g": 0.2, "b": 0.3, "a": 1.0 } }]
+                },
+                {
+                    "type": "ELLIPSE",
+                    "id": "1:5",
+                    "name": "BareEllipse"
+                },
+                {
+                    "type": "COMPONENT",
+                    "id": "2:1",
+                    "name": "Pill",
+                    "absoluteBoundingBox": { "x": 0, "y": 60, "width": 60, "height": 24 },
+                    "children": []
+                },
+                {
+                    "type": "INSTANCE",
+                    "id": "2:2",
+                    "name": "PillInstance",
+                    "componentId": "2:1",
+                    "absoluteBoundingBox": { "x": 70, "y": 60, "width": 60, "height": 24 },
+                    "overrides": [{ "id": "2:2;9:9", "overriddenFields": [] }]
+                }
+            ]}]},
+            "styles": {
+                "S:1": { "name": "Brand/Ink", "styleType": "FILL" }
+            }
+        })
+        .to_string();
+
+        let mut resources = Resources::default();
+        resources.images.insert(
+            "img-crop".to_string(),
+            "assets/0123456789abcdef0123456789abcdef.png".to_string(),
+        );
+        let prepared = map_file(&json, &resources, None).expect("maps");
+        let frames = &prepared.pages[0].frames;
+        let class_of = |name: &str| {
+            frames
+                .iter()
+                .find(|f| f.props.iter().any(|(k, v)| k == "prop:name" && v == name))
+                .and_then(|f| {
+                    f.props
+                        .iter()
+                        .find(|(k, _)| k == "class")
+                        .map(|(_, v)| v.as_str())
+                })
+                .unwrap_or_default()
+        };
+
+        let zero_class = class_of("ZeroStroke");
+        assert!(!zero_class.contains("border"), "{zero_class}");
+        assert!(
+            !prepared
+                .report
+                .entries
+                .iter()
+                .any(|e| e.node == "1:1" && e.item.contains("strokeAlign")),
+            "{:#?}",
+            prepared.report.entries
+        );
+        assert!(
+            prepared
+                .report
+                .entries
+                .iter()
+                .any(|e| e.node == "1:2" && e.item == "scaleMode=CROP"),
+            "{:#?}",
+            prepared.report.entries
+        );
+        assert_eq!(
+            prepared
+                .tokens
+                .iter()
+                .filter(|(k, _)| k.starts_with("--color-brand-ink"))
+                .count(),
+            1,
+            "{:?}",
+            prepared.tokens
+        );
+        assert!(class_of("StyleA").contains("bg-brand-ink"));
+        assert!(class_of("StyleB").contains("bg-brand-ink"));
+        assert_eq!(class_of("BareEllipse"), "rounded-full");
+        let inst = frames
+            .iter()
+            .find(|f| {
+                f.props
+                    .iter()
+                    .any(|(k, v)| k == "prop:name" && v == "PillInstance")
+            })
+            .expect("instance");
+        assert!(inst.props.iter().any(|(k, v)| k == "tag" && v == "Pill"));
+    }
+
+    #[test]
+    fn variable_alpha_threshold_matches_paint_threshold() {
+        let vars = serde_json::json!({
+            "meta": {
+                "variableCollections": {
+                    "VC:1": { "name": "C", "defaultModeId": "m1", "modes": [{ "modeId": "m1" }] }
+                },
+                "variables": {
+                    "V:1": {
+                        "name": "AlmostOpaque",
+                        "resolvedType": "COLOR",
+                        "variableCollectionId": "VC:1",
+                        "valuesByMode": { "m1": { "r": 1.0, "g": 0.0, "b": 0.0, "a": 0.9995 } }
+                    }
+                }
+            }
+        })
+        .to_string();
+        let mut tokens = tokens::Tokens::new();
+        let mut report = Report::new();
+        tokens::variables(&vars, &mut tokens, &mut report);
+        assert_eq!(report.dropped(), 0, "{:#?}", report.entries);
     }
 }

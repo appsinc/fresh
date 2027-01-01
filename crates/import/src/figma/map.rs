@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use crate::report::{Disposition, Report};
 
+use super::autolayout;
 use super::classes::{self, num, px};
 use super::components::Registry;
 use super::tokens::Tokens;
@@ -31,16 +32,28 @@ pub(super) struct Ctx<'a> {
     pub report: Report,
     /// Style id to `(name, styleType)`, from the file's `styles` dict.
     pub styles: BTreeMap<String, (String, String)>,
+    /// Style id to the minted colour token name, preventing spurious `-2`
+    /// suffixes when two nodes share one style id.
+    pub style_tokens: BTreeMap<String, String>,
     /// Variable id to its theme token, from the variables payload.
     pub variables: BTreeMap<String, (Namespace, String)>,
     pub components: Registry,
+    /// Run pure-absolute frames through `doc::autolayout::plan()`.
+    pub convert_auto_layout: bool,
 }
+
+/// One node's `absoluteBoundingBox`: `(x, y, width, height)`.
+pub(super) type Bbox = (f64, f64, f64, f64);
+
+/// A mapped child paired with its source bounding box for optional auto-layout
+/// conversion.
+pub(super) type MappedChild = (Option<Bbox>, Node);
 
 /// Where a node is being placed: what its parent is like.
 #[derive(Clone, Copy)]
 pub(super) struct Slot {
     /// The parent's absolute box, for an absolute child's insets.
-    pub bbox: Option<(f64, f64, f64, f64)>,
+    pub bbox: Option<Bbox>,
     /// Whether the parent lays its children out (auto layout).
     pub flow: bool,
     /// The parent's main axis, deciding what a fill spells.
@@ -112,11 +125,27 @@ pub(super) fn map_node(node: &Value, slot: Slot, ctx: &mut Ctx) -> Option<Node> 
     }
     let kind = value::text(node, "type").unwrap_or("?");
     match kind {
-        "FRAME" | "GROUP" | "RECTANGLE" | "SECTION" | "COMPONENT" | "COMPONENT_SET" => {
+        "COMPONENT" | "COMPONENT_SET" => {
+            if ctx.components.placing() {
+                // Definitions were already mapped and reported during
+                // `components::collect`; placing a leaf here avoids both a
+                // double visit and a spurious `Mapped` on a dropped set.
+                return placed_component(node, ctx).map(|name| {
+                    let mut leaf = shell(node, slot, ctx);
+                    leaf.set(key::TAG, &name);
+                    leaf
+                });
+            }
             let mapped = frame(node, slot, ctx);
             if mapped.is_some() {
-                ctx.report
-                    .push(value::id(node), kind, Disposition::Mapped);
+                ctx.report.push(value::id(node), kind, Disposition::Mapped);
+            }
+            mapped
+        }
+        "FRAME" | "GROUP" | "RECTANGLE" | "SECTION" => {
+            let mapped = frame(node, slot, ctx);
+            if mapped.is_some() {
+                ctx.report.push(value::id(node), kind, Disposition::Mapped);
             }
             mapped
         }
@@ -127,8 +156,12 @@ pub(super) fn map_node(node: &Value, slot: Slot, ctx: &mut Ctx) -> Option<Node> 
         }
         "ELLIPSE" => {
             let mut mapped = frame(node, slot, ctx)?;
-            let class = mapped.get(key::CLASS).unwrap_or_default();
-            mapped.set(key::CLASS, &alloc::format!("{class} rounded-full"));
+            merge_classes(
+                &mut mapped,
+                &["rounded-full".to_string()],
+                ctx,
+                value::id(node),
+            );
             ctx.report.push(value::id(node), kind, Disposition::Mapped);
             Some(mapped)
         }
@@ -150,17 +183,7 @@ pub(super) fn map_node(node: &Value, slot: Slot, ctx: &mut Ctx) -> Option<Node> 
 }
 
 /// A container or plain box, with its children.
-///
-/// `COMPONENT` and `COMPONENT_SET` pass through here twice by design: once
-/// under `components::collect` (the definition) and once in the page walk,
-/// where a registered component lands as an instance of itself instead.
 pub(super) fn frame(node: &Value, slot: Slot, ctx: &mut Ctx) -> Option<Node> {
-    if let Some(name) = placed_component(node, ctx) {
-        let mut leaf = shell(node, slot, ctx);
-        leaf.set(key::TAG, &name);
-        return Some(leaf);
-    }
-
     let mut out = shell(node, slot, ctx);
     let mut classes: Vec<String> = Vec::new();
     layout(node, ctx, &mut classes);
@@ -172,8 +195,17 @@ pub(super) fn frame(node: &Value, slot: Slot, ctx: &mut Ctx) -> Option<Node> {
     merge_classes(&mut out, &classes, ctx, value::id(node));
 
     let inner = Slot::inside(node, slot.horizontal);
+    let mut children: Vec<MappedChild> = Vec::new();
     for child in value::items(node, "children") {
         if let Some(mapped) = map_node(child, inner, ctx) {
+            children.push((value::bbox(child), mapped));
+        }
+    }
+    if ctx.convert_auto_layout && !inner.flow && value::text(node, "type") != Some("COMPONENT_SET")
+    {
+        autolayout::apply_or_push(node, &mut out, children, ctx);
+    } else {
+        for (_, mapped) in children {
             out.push(mapped);
         }
     }
@@ -212,7 +244,7 @@ pub(super) fn shell(node: &Value, slot: Slot, ctx: &mut Ctx) -> Node {
 
 /// Parse-gate `extra` against the import's theme and merge it onto the
 /// node's class property.
-fn merge_classes(node: &mut Node, extra: &[String], ctx: &mut Ctx, id: &str) {
+pub(super) fn merge_classes(node: &mut Node, extra: &[String], ctx: &mut Ctx, id: &str) {
     if extra.is_empty() {
         return;
     }
@@ -231,8 +263,8 @@ fn merge_classes(node: &mut Node, extra: &[String], ctx: &mut Ctx, id: &str) {
 /// insets from the parent's box.
 fn geometry(node: &Value, slot: Slot, ctx: &mut Ctx, out: &mut Vec<String>) {
     let bbox = value::bbox(node);
-    let absolute = !slot.top
-        && (!slot.flow || value::text(node, "layoutPositioning") == Some("ABSOLUTE"));
+    let absolute =
+        !slot.top && (!slot.flow || value::text(node, "layoutPositioning") == Some("ABSOLUTE"));
 
     if absolute {
         out.push("absolute".to_string());

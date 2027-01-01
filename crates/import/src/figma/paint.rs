@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::report::Disposition;
 
-use super::classes::{alpha, hex, num};
+use super::classes::{OPAQUE_ALPHA, alpha, hex, num};
 use super::map::Ctx;
 use super::value;
 
@@ -42,8 +42,7 @@ pub(super) fn background(node: &Value, ctx: &mut Ctx, out: &mut Vec<String>) {
                 value::id(node),
                 &alloc::format!("fills[{at}]"),
                 Disposition::Dropped {
-                    reason: "the subset carries one background; the topmost fill wins"
-                        .to_string(),
+                    reason: "the subset carries one background; the topmost fill wins".to_string(),
                 },
             );
         }
@@ -85,7 +84,7 @@ pub(super) fn solid(
     let hex = hex(colour)?;
     let opacity = value::number(paint, "opacity").unwrap_or(1.0);
     let effective = alpha(colour) * opacity;
-    if effective < 0.999 {
+    if effective < OPAQUE_ALPHA {
         ctx.report.push(
             value::id(node),
             &alloc::format!("{}[{at}] alpha", source_key(stem)),
@@ -134,11 +133,16 @@ fn bound_colour(node: &Value, paint: &Value, stem: &str, ctx: &Ctx) -> Option<St
 fn styled_colour(node: &Value, stem: &str, hex: &str, ctx: &mut Ctx) -> Option<String> {
     let key = if stem == "border" { "stroke" } else { "fill" };
     let style_id = value::text(node.get("styles")?, key)?;
+    if let Some(existing) = ctx.style_tokens.get(style_id) {
+        return Some(existing.clone());
+    }
     let (name, kind) = ctx.styles.get(style_id)?.clone();
     if kind != "FILL" {
         return None;
     }
-    Some(ctx.tokens.add(Namespace::Color, &name, hex))
+    let token = ctx.tokens.add(Namespace::Color, &name, hex);
+    ctx.style_tokens.insert(style_id.to_string(), token.clone());
+    Some(token)
 }
 
 enum Shape {
@@ -196,7 +200,7 @@ fn gradient(node: &Value, paint: &Value, shape: Shape, ctx: &mut Ctx, out: &mut 
                 },
             );
         }
-        if stop.get("color").is_some_and(|c| alpha(c) < 0.999) {
+        if stop.get("color").is_some_and(|c| alpha(c) < OPAQUE_ALPHA) {
             faded = true;
         }
     }
@@ -205,8 +209,7 @@ fn gradient(node: &Value, paint: &Value, shape: Shape, ctx: &mut Ctx, out: &mut 
             value::id(node),
             "gradient stop alpha",
             Disposition::Dropped {
-                reason: "gradient stop alpha does not survive: stops are opaque hex"
-                    .to_string(),
+                reason: "gradient stop alpha does not survive: stops are opaque hex".to_string(),
             },
         );
     }
@@ -295,6 +298,15 @@ fn image(node: &Value, paint: &Value, ctx: &mut Ctx, out: &mut Vec<String>) {
         Some("FILL") => out.push("bg-cover".to_string()),
         Some("FIT") => out.push("bg-contain".to_string()),
         Some("TILE") => out.push("bg-repeat".to_string()),
+        Some("CROP") => ctx.report.push(
+            value::id(node),
+            "scaleMode=CROP",
+            Disposition::Dropped {
+                reason: "cropped image fills have no transform in the subset; the image \
+                         arrives uncropped"
+                    .to_string(),
+            },
+        ),
         // STRETCH is CSS background's own default: no class.
         _ => {}
     }
@@ -327,6 +339,7 @@ pub(super) fn stroke(node: &Value, ctx: &mut Ctx, out: &mut Vec<String>) {
     let uniform = value::number(node, "strokeWeight").unwrap_or(1.0);
     match weights {
         Some(sides) => {
+            let mut any = false;
             for (key, stem) in [
                 ("top", "border-t"),
                 ("right", "border-r"),
@@ -336,7 +349,11 @@ pub(super) fn stroke(node: &Value, ctx: &mut Ctx, out: &mut Vec<String>) {
                 let weight = value::number(sides, key).unwrap_or(0.0);
                 if weight > 0.0 {
                     out.push(width_class(stem, weight));
+                    any = true;
                 }
+            }
+            if !any {
+                return;
             }
         }
         None if uniform > 0.0 => {
@@ -406,8 +423,7 @@ pub(super) fn effects(node: &Value, ctx: &mut Ctx, out: &mut Vec<String>) {
                         value::id(node),
                         &alloc::format!("effects[{at}]"),
                         Disposition::Dropped {
-                            reason: "the subset keeps two shadow layers per family"
-                                .to_string(),
+                            reason: "the subset keeps two shadow layers per family".to_string(),
                         },
                     );
                     continue;

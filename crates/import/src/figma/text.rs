@@ -105,7 +105,8 @@ pub(super) fn classes(node: &Value, ctx: &mut Ctx, out: &mut Vec<String>) {
     let fills = value::items(node, "fills");
     let solid = fills
         .iter()
-        .enumerate().rfind(|(_, fill)| value::flag(fill, "visible", true));
+        .enumerate()
+        .rfind(|(_, fill)| value::flag(fill, "visible", true));
     if let Some((at, fill)) = solid {
         if value::text(fill, "type") == Some("SOLID") {
             if let Some(class) = paint::solid(node, fill, at, "text", ctx) {
@@ -136,5 +137,33 @@ pub(super) fn fixed_axes(node: &Value) -> (bool, bool) {
 
 /// The node's characters, as the document stores them.
 pub(super) fn content(node: &Value) -> String {
-    value::text(node, "characters").unwrap_or_default().to_string()
+    value::text(node, "characters")
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use doc::theme::Theme;
+
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    #[test]
+    fn vertical_alignment_classes_are_in_the_doc_subset() {
+        let theme = Theme::default();
+        for class in [
+            "align-top",
+            "align-middle",
+            "align-bottom",
+            "align-baseline",
+        ] {
+            let (_, parsed) = doc::class::parse(class, &theme);
+            assert!(
+                parsed.rejects().is_empty(),
+                "{class} should be accepted: {:?}",
+                parsed.rejects()
+            );
+        }
+    }
 }

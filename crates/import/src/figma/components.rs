@@ -149,11 +149,22 @@ fn set(node: &Value, ctx: &mut Ctx) {
     };
 
     let single_axis = axes.len() == 1 && selections.iter().all(|s| s.len() == 1);
-    let class_only = mapped.iter().flatten().all(|root| same_but_class(root, &first_root));
+    let class_only = mapped
+        .iter()
+        .flatten()
+        .all(|root| same_but_class(root, &first_root));
 
     let name = ctx.components.mint(value::name(node));
     if single_axis && class_only && mapped.iter().all(Option::is_some) {
-        matrix(node, &name, &variants, &selections, &mapped, first_root, ctx);
+        matrix(
+            node,
+            &name,
+            &variants,
+            &selections,
+            &mapped,
+            first_root,
+            ctx,
+        );
         return;
     }
 
@@ -198,7 +209,12 @@ fn matrix(
     // order; each value's classes are its own remainder.
     let lists: Vec<Vec<&str>> = roots
         .iter()
-        .map(|root| root.get(key::CLASS).unwrap_or_default().split_whitespace().collect())
+        .map(|root| {
+            root.get(key::CLASS)
+                .unwrap_or_default()
+                .split_whitespace()
+                .collect()
+        })
         .collect();
     let base: Vec<&str> = lists[0]
         .iter()
@@ -251,11 +267,8 @@ fn matrix(
                 .variants_by_id
                 .insert(value::id(variant).to_string(), selections[at].clone());
         }
-        ctx.report.push(
-            value::id(node),
-            value::name(node),
-            Disposition::Mapped,
-        );
+        ctx.report
+            .push(value::id(node), value::name(node), Disposition::Mapped);
     }
 }
 
@@ -293,10 +306,7 @@ fn selection_of(name: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for pair in name.split(',') {
         if let Some((axis, value)) = pair.split_once('=') {
-            out.insert(
-                super::classes::slug(axis.trim()),
-                value.trim().to_string(),
-            );
+            out.insert(super::classes::slug(axis.trim()), value.trim().to_string());
         }
     }
     out
@@ -350,14 +360,22 @@ fn sanitise_text(node: &mut Node, component: &str, ctx: &mut Ctx) {
 /// An instance in the page walk: a leaf when its component registered and
 /// nothing is overridden, the resolved subtree otherwise.
 pub(super) fn instance(node: &Value, slot: Slot, ctx: &mut Ctx) -> Option<Node> {
-    let component_id = value::text(node, "componentId").unwrap_or_default().to_string();
+    let component_id = value::text(node, "componentId")
+        .unwrap_or_default()
+        .to_string();
     let id = value::id(node).to_string();
 
     let overridden = value::items(node, "overrides")
         .iter()
-        .filter(|entry| value::text(entry, "id") != Some(&id))
+        .filter(|entry| {
+            value::text(entry, "id") != Some(&id)
+                && !value::items(entry, "overriddenFields").is_empty()
+        })
         .count();
-    let registered = ctx.components.resolve(&component_id).map(ToString::to_string);
+    let registered = ctx
+        .components
+        .resolve(&component_id)
+        .map(ToString::to_string);
 
     match registered {
         Some(name) if overridden == 0 => {
@@ -366,8 +384,7 @@ pub(super) fn instance(node: &Value, slot: Slot, ctx: &mut Ctx) -> Option<Node> 
             if let Some(selection) = ctx.components.variants_of(&component_id).cloned() {
                 // The instance's own choices override the variant component's.
                 let mut chosen = selection;
-                if let Some(properties) =
-                    node.get("componentProperties").and_then(Value::as_object)
+                if let Some(properties) = node.get("componentProperties").and_then(Value::as_object)
                 {
                     for (prop, property) in properties {
                         if value::text(property, "type") == Some("VARIANT")

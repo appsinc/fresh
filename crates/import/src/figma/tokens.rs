@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use crate::report::{Disposition, Report};
 
-use super::classes::{alpha, hex, num, slug};
+use super::classes::{OPAQUE_ALPHA, alpha, hex, num, slug};
 use super::value;
 
 /// The theme the import is building, and the names already taken.
@@ -137,7 +137,7 @@ pub(super) fn variables(
         match value::text(var, "resolvedType") {
             Some("COLOR") => {
                 if let Some(hex) = hex(val) {
-                    if alpha(val) < 1.0 {
+                    if alpha(val) < OPAQUE_ALPHA {
                         report.push(
                             id,
                             name,
@@ -262,7 +262,10 @@ mod tests {
             Some(&(Namespace::Spacing, "gap-large".to_string()))
         );
         assert_eq!(bound.get("V:3"), None);
-        assert_eq!(tokens.theme.get(Namespace::Color, "accent"), Some("#006FEE"));
+        assert_eq!(
+            tokens.theme.get(Namespace::Color, "accent"),
+            Some("#006FEE")
+        );
         assert_eq!(
             tokens.theme.get(Namespace::Spacing, "gap-large"),
             Some("24px")

@@ -51,7 +51,10 @@ fn a_single_axis_set_becomes_the_variant_matrix() {
     assert_eq!(prop.default.as_deref(), Some("\"Primary\""));
     let table = tree.cva.get("styles").expect("the cva table");
     let axis = table.variants.get("variant").expect("the axis");
-    assert_eq!(axis.get("Primary").map(String::as_str), Some("bg-[#006FEE]"));
+    assert_eq!(
+        axis.get("Primary").map(String::as_str),
+        Some("bg-[#006FEE]")
+    );
     assert_eq!(
         axis.get("Ghost").map(String::as_str),
         Some("border border-[#006FEE]"),
@@ -171,4 +174,40 @@ fn variables_land_as_tokens_and_bound_fields_reference_them() {
 #[test]
 fn a_second_import_is_byte_identical() {
     assert_eq!(prepared(), prepared());
+}
+
+#[test]
+fn auto_layout_conversion_turns_home_into_a_column() {
+    let prepared = import::figma::map_file_with(
+        COMPONENTS,
+        &Resources::default(),
+        Some(VARIABLES),
+        import::figma::Options {
+            convert_auto_layout: true,
+        },
+    )
+    .expect("the fixture maps");
+    let home = by_name(&prepared, "Home");
+    let home_classes = support::classes(home);
+    assert!(
+        home_classes.contains(&"flex".to_owned()),
+        "{home_classes:?}"
+    );
+    assert!(
+        home_classes.contains(&"flex-col".to_owned()),
+        "{home_classes:?}"
+    );
+    assert!(
+        home_classes.contains(&"gap-[20px]".to_owned()),
+        "{home_classes:?}"
+    );
+    for child in &home.children {
+        assert!(
+            !support::classes(child).contains(&"absolute".to_owned()),
+            "{:?}",
+            support::classes(child)
+        );
+    }
+    assert!(prepared.report.normalised() >= 1);
+    assert_all_classes_parse(&prepared);
 }

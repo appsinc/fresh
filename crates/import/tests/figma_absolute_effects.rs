@@ -178,10 +178,42 @@ fn visibility_and_opacity_arrive_and_the_mask_does_not() {
     // The mask and the sticky never arrive as nodes.
     let stage = by_name(&prepared, "Stage");
     assert_eq!(stage.children.len(), 12);
-    assert!(prop(stage, "class").unwrap_or_default().contains("overflow-hidden"));
+    assert!(
+        prop(stage, "class")
+            .unwrap_or_default()
+            .contains("overflow-hidden")
+    );
 }
 
 #[test]
 fn a_second_import_is_byte_identical() {
     assert_eq!(prepared(), prepared());
+}
+
+#[test]
+fn auto_layout_conversion_refuses_stage_and_keeps_insets() {
+    let prepared = import::figma::map_file_with(
+        ABSOLUTE_EFFECTS,
+        &Resources::default(),
+        None,
+        import::figma::Options {
+            convert_auto_layout: true,
+        },
+    )
+    .expect("the fixture maps");
+    let card = by_name(&prepared, "Card");
+    assert!(
+        support::classes(card).contains(&"absolute".to_owned()),
+        "{:?}",
+        support::classes(card)
+    );
+    assert!(prepared.report.entries.iter().any(|entry| {
+        entry.node == "2:1"
+            && entry.item == "auto-layout conversion"
+            && matches!(
+                entry.disposition,
+                import::report::Disposition::Dropped { .. }
+            )
+    }));
+    assert_all_classes_parse(&prepared);
 }

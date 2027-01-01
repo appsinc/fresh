@@ -1,23 +1,26 @@
 //! Shared helpers for the Figma fixture suites.
-#![allow(dead_code, reason = "each suite uses its own slice of the shared helpers")]
+#![allow(
+    dead_code,
+    reason = "each suite uses its own slice of the shared helpers"
+)]
 
 use import::figma::{ApiError, FigmaApi, Image, Prepared, WireNode};
 
-/// The four recorded REST documents.
-pub const AUTO_LAYOUT: &str = include_str!("../fixtures/auto-layout.json");
-pub const ABSOLUTE_EFFECTS: &str = include_str!("../fixtures/absolute-effects.json");
-pub const COMPONENTS: &str = include_str!("../fixtures/components.json");
-pub const IMAGES_VECTORS: &str = include_str!("../fixtures/images-vectors.json");
-pub const VARIABLES: &str = include_str!("../fixtures/variables-local.json");
+/// The four recorded REST documents, plus local variables.
+pub(crate) const AUTO_LAYOUT: &str = include_str!("../fixtures/auto-layout.json");
+pub(crate) const ABSOLUTE_EFFECTS: &str = include_str!("../fixtures/absolute-effects.json");
+pub(crate) const COMPONENTS: &str = include_str!("../fixtures/components.json");
+pub(crate) const IMAGES_VECTORS: &str = include_str!("../fixtures/images-vectors.json");
+pub(crate) const VARIABLES: &str = include_str!("../fixtures/variables-local.json");
 
 /// A recorded API: the file JSON plus whatever the test supplies for the
 /// other endpoints.
 #[derive(Default)]
-pub struct FixtureApi {
-    pub file_json: String,
-    pub images: Vec<Image>,
-    pub svgs: Vec<(String, String)>,
-    pub variables: Option<String>,
+pub(crate) struct FixtureApi {
+    pub(crate) file_json: String,
+    pub(crate) images: Vec<Image>,
+    pub(crate) svgs: Vec<(String, String)>,
+    pub(crate) variables: Option<String>,
 }
 
 impl FigmaApi for FixtureApi {
@@ -53,7 +56,7 @@ impl FigmaApi for FixtureApi {
 }
 
 /// The node wearing this layer name, anywhere in the prepared pages.
-pub fn by_name<'a>(prepared: &'a Prepared, name: &str) -> &'a WireNode {
+pub(crate) fn by_name<'a>(prepared: &'a Prepared, name: &str) -> &'a WireNode {
     fn find<'a>(node: &'a WireNode, name: &str) -> Option<&'a WireNode> {
         if node
             .props
@@ -73,7 +76,7 @@ pub fn by_name<'a>(prepared: &'a Prepared, name: &str) -> &'a WireNode {
 }
 
 /// One node property.
-pub fn prop<'a>(node: &'a WireNode, key: &str) -> Option<&'a str> {
+pub(crate) fn prop<'a>(node: &'a WireNode, key: &str) -> Option<&'a str> {
     node.props
         .iter()
         .find(|(k, _)| k == key)
@@ -82,7 +85,7 @@ pub fn prop<'a>(node: &'a WireNode, key: &str) -> Option<&'a str> {
 
 /// The node's class tokens, sorted, so a test asserts the set rather than
 /// the canonical order (which is `doc::class`'s concern, not the mapper's).
-pub fn classes(node: &WireNode) -> Vec<String> {
+pub(crate) fn classes(node: &WireNode) -> Vec<String> {
     let mut out: Vec<String> = prop(node, "class")
         .unwrap_or_default()
         .split_whitespace()
@@ -93,7 +96,7 @@ pub fn classes(node: &WireNode) -> Vec<String> {
 }
 
 /// Assert a node's exact class set.
-pub fn assert_classes(node: &WireNode, expected: &[&str]) {
+pub(crate) fn assert_classes(node: &WireNode, expected: &[&str]) {
     let mut wanted: Vec<String> = expected.iter().map(|s| (*s).to_owned()).collect();
     wanted.sort();
     assert_eq!(classes(node), wanted, "for {:?}", prop(node, "prop:name"));
@@ -102,7 +105,7 @@ pub fn assert_classes(node: &WireNode, expected: &[&str]) {
 /// Every class across the prepared pages parses clean against the theme the
 /// import built: the gate means a reject can never land on a node, and this
 /// asserts the fixtures never even needed it.
-pub fn assert_all_classes_parse(prepared: &Prepared) {
+pub(crate) fn assert_all_classes_parse(prepared: &Prepared) {
     let mut css = String::from("@theme {\n");
     for (name, value) in &prepared.tokens {
         css.push_str(&format!("  {name}: {value};\n"));
@@ -110,7 +113,12 @@ pub fn assert_all_classes_parse(prepared: &Prepared) {
     css.push_str("}\n");
     let theme = doc::theme::Theme::parse(&css);
     fn walk(node: &WireNode, theme: &doc::theme::Theme) {
-        if let Some(class) = node.props.iter().find(|(k, _)| k == "class").map(|(_, v)| v) {
+        if let Some(class) = node
+            .props
+            .iter()
+            .find(|(k, _)| k == "class")
+            .map(|(_, v)| v)
+        {
             let (_, report) = doc::class::parse(class, theme);
             assert!(
                 report.rejects().is_empty(),
