@@ -205,6 +205,33 @@ fn the_gap_field_draws_mixed_over_a_disagreeing_selection() {
     );
 }
 
+/// Select same, from the canvas: the menu entry replaces the selection with
+/// every node on the page sharing the key object's trait, and a criterion
+/// nothing matches leaves the selection alone.
+#[test]
+fn select_same_replaces_the_selection_with_every_match() {
+    let (mut s, a, b) = two_selected();
+    // Give both the same fill, and only a a name of its own.
+    s.set_fill_token("accent");
+    s.doc.editor.selection_mut().select(a);
+
+    s.select_same(client::select_same::Criterion::Fill);
+    assert_eq!(
+        s.doc.editor.selection().nodes(),
+        [a, b],
+        "both frames carry bg-accent",
+    );
+
+    // A frame has no font, and an empty answer must not eat the selection.
+    s.doc.editor.selection_mut().select(a);
+    s.select_same(client::select_same::Criterion::Font);
+    assert_eq!(s.doc.editor.selection().nodes(), [a], "selection survives");
+
+    // Same name matches only the exemplar: both are called Frame, so both.
+    s.select_same(client::select_same::Criterion::Name);
+    assert_eq!(s.doc.editor.selection().nodes(), [a, b], "both named Frame");
+}
+
 /// A multi-select scrub coalesces: a typed gap and three notches on two
 /// nodes fold into one step, exactly as a single selection's run does, and
 /// undoing it lands before the whole run started.

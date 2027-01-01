@@ -114,6 +114,31 @@ impl State {
         self.field = 0;
     }
 
+    /// Replace the selection with every node on the page sharing one trait
+    /// with the key object: the context menu's Select same entries (0046).
+    ///
+    /// The scan is `client::select_same::matching`, the same definition the
+    /// MCP tool answers with (D-020). An empty answer leaves the selection
+    /// alone: losing what you had because nothing matched would turn a
+    /// no-op into a surprise.
+    pub(crate) fn select_same(&mut self, criterion: client::select_same::Criterion) {
+        let Some(exemplar) = self.doc.editor.selection().key() else {
+            return;
+        };
+        let Some(page) = self.active_page() else {
+            return;
+        };
+        let theme = crate::document::theme(&self.doc.editor);
+        let hits =
+            client::select_same::matching(&self.doc.editor, page, exemplar, criterion, &theme);
+        if hits.is_empty() {
+            return;
+        }
+        self.doc.editor.selection_mut().set(hits);
+        self.field = 0;
+        self.edits += 1;
+    }
+
     /// What a press on the canvas does, which is whatever the tool says.
     ///
     /// Takes the `Tx` because the Image tool's press opens a file dialog,
