@@ -7,11 +7,14 @@
 //! (0047, D-102, D-055).
 //!
 //! Platform rules: this crate compiles to native, browser wasm and Workers
-//! wasm like `doc` does, so it owns no I/O. The Figma API client is a trait
-//! the embedder implements; fixtures implement it from recorded JSON.
+//! wasm like `doc` does, with no I/O (not `#![no_std]`, because Paper's
+//! module slicer shares `doc`'s `oxc_parser` dependency). The Figma API
+//! client is a trait the embedder implements; fixtures implement it from
+//! recorded JSON.
 
 extern crate alloc;
 
+pub mod figma;
 pub mod paper;
 pub mod report;
 pub mod serial;

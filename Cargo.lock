@@ -1049,11 +1049,14 @@ name = "import"
 version = "0.1.8-pre.1"
 dependencies = [
  "doc",
+ "libm",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",
  "oxc_span",
+ "serde",
  "serde_json",
+ "ureq",
  "wasm-bindgen-test",
 ]
 

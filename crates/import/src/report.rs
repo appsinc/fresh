@@ -3,8 +3,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use serde::{Deserialize, Serialize};
+
 /// What happened to one incoming class, property, or node.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Disposition {
     /// Arrived as-is: the subset carries it.
     Mapped,
@@ -20,7 +22,7 @@ pub enum Disposition {
 }
 
 /// One accounted-for item: where it was, what it said, what happened.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     /// The importing tool's own name for the node (a Figma node id, a JSX
     /// element path), so a person can find it back in the source.
@@ -32,7 +34,7 @@ pub struct Entry {
 
 /// Every importer ends here. Counts are derived, never stored, so they
 /// cannot disagree with the entries.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
     pub entries: Vec<Entry>,
     /// Token conflicts: same name, different value. Theirs arrived
@@ -106,6 +108,9 @@ impl Report {
 mod tests {
     use super::*;
     use alloc::string::ToString;
+
+    #[cfg(target_arch = "wasm32")]
+    use wasm_bindgen_test::wasm_bindgen_test as test;
 
     #[test]
     fn counts_derive_from_entries() {
