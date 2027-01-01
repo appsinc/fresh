@@ -288,6 +288,9 @@ fn a_dry_run_changes_nothing_and_says_what_it_would_have_done() {
     );
 }
 
+/// A minimal Paper export the sweep can import.
+const IMPORTABLE: &str = "export default function P() { return (<div className=\"flex\" />); }";
+
 #[test]
 fn every_mutating_tool_supports_a_dry_run() {
     // Mandatory, not per-tool discretion (0009-mcp-surface.md). Iterating the
@@ -313,6 +316,7 @@ fn every_mutating_tool_supports_a_dry_run() {
             "place_image",
             json!({ "node": 1, "asset": "0123456789abcdef0123456789abcdef.png" }),
         ),
+        ("import_paper", json!({ "source": IMPORTABLE })),
     ];
 
     for (name, args) in cases {
@@ -548,10 +552,14 @@ fn reads_and_writes_are_labelled_so_a_transport_can_gate_them() {
         // `select_same` is the one read outside the prefixes: it carries the
         // context menu entry's own name (0046) because the two are one
         // definition, and it answers ids without staging an op.
+        // `import_report` reads the stored report back (0047): it is named
+        // for the thing it returns, the way `select_same` is named for the
+        // menu entry it mirrors, and it stages nothing.
         let reads = tool.name.starts_with("get_")
             || tool.name.starts_with("list_")
             || tool.name.starts_with("search_")
-            || tool.name == "select_same";
+            || tool.name == "select_same"
+            || tool.name == "import_report";
         assert_eq!(
             tool.mutates, !reads,
             "{} is labelled wrongly — a `get_`/`list_`/`search_` tool reads and \

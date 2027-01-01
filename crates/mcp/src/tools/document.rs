@@ -403,6 +403,8 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         "move_node" => move_node(host, args),
         "remove_node" => remove_node(host, args),
         "place_image" => super::assets::place_image(host, args),
+        "import_paper" => super::import::import_paper(host, args),
+        "import_report" => super::import::import_report(host),
         // Unknown here is not unknown everywhere — `super::call` tries the
         // workspace half next, and only it can say a name is nobody's.
         _ => Err(unknown(name)),

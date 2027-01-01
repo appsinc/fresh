@@ -196,11 +196,7 @@ pub(crate) fn split(source: &str, report: &mut Report) -> Result<Module, String>
 ///
 /// `None` only for an anonymous function, which cannot be a component: our
 /// format names the component for the file.
-fn read_function(
-    source: &str,
-    function: &ast::Function<'_>,
-    nameless_ok: bool,
-) -> Option<Cut> {
+fn read_function(source: &str, function: &ast::Function<'_>, nameless_ok: bool) -> Option<Cut> {
     let name = match &function.id {
         Some(id) => id.name.to_string(),
         None if nameless_ok => "Imported".to_string(),
