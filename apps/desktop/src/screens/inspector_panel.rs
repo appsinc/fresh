@@ -71,6 +71,7 @@ pub(super) fn live_inspector_renaming(
         false,
         false,
         None,
+        None,
     )
 }
 
@@ -100,6 +101,7 @@ pub(super) fn live_inspector_full(
     gradient_open: bool,
     image_open: bool,
     alt: Option<&rune::TextEdit>,
+    grid_open: Option<usize>,
 ) -> El {
     let Some(node) = editor.selection().key() else {
         return page_inspector(p, editor, active, zoom, presence);
@@ -180,6 +182,23 @@ pub(super) fn live_inspector_full(
             padding_unlinked,
         ),
         inspector_rule("r-al", p),
+    ]);
+    // The Layout grid section, frames only: a grid describes the frame it
+    // decorates (`prop:layout-grid`, D-103's shape), and a grid on a text
+    // node would be a control that draws nothing.
+    if node_kind == Kind::Frame {
+        sections.push(prop_header(
+            "lg-h",
+            "Layout grid",
+            Some(super::layout_grid_panel::grid_add(p)),
+            p,
+        ));
+        if let Some(body) = super::layout_grid_panel::grid_group(p, editor, node, grid_open) {
+            sections.push(body);
+        }
+        sections.push(inspector_rule("r-lg", p));
+    }
+    sections.extend(vec![
         prop_header("ap-h", "Appearance", None, p),
         appearance_group(p, editor, node, field, offset, entry, corners_unlinked),
         inspector_rule("r-ap", p),

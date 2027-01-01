@@ -317,6 +317,61 @@ fn the_toggle_chords_resolve_from_the_table() {
     );
 }
 
+/// The inspector's writes, driven as the panel drives them: each one reads
+/// the list, edits it, and writes the canonical value back whole.
+#[test]
+fn the_layout_grid_controls_write_the_canonical_property() {
+    let mut s = editor();
+    let frame = s.doc.editor.selection().key().expect("the frame");
+    let value = |s: &State| {
+        s.doc
+            .editor
+            .document()
+            .get(frame, LAYOUT_GRID_KEY)
+            .map(ToOwned::to_owned)
+    };
+
+    s.add_layout_grid(doc::chrome::GridKind::Columns(12));
+    assert_eq!(
+        value(&s).as_deref(),
+        Some("\"cols:12 gutter:20 margin:0 color:#FF00001A\""),
+        "a fresh grid lands with the documented defaults"
+    );
+    assert_eq!(s.grid_open, Some(0), "and its row opens");
+
+    s.set_grid_part(0, crate::layout_grid::GridPart::Gutter, 24.0);
+    s.set_grid_part(0, crate::layout_grid::GridPart::Count, 6.0);
+    assert_eq!(
+        value(&s).as_deref(),
+        Some("\"cols:6 gutter:24 margin:0 color:#FF00001A\"")
+    );
+    // A scrub past the clamp writes the clamp, not an error.
+    s.set_grid_part(0, crate::layout_grid::GridPart::Count, 9999.0);
+    assert!(value(&s).expect("set").contains("cols:100"));
+
+    s.cycle_grid_colour(0);
+    assert!(
+        value(&s).expect("set").contains("color:#2563EB1A"),
+        "the swatch steps the preset ring: {:?}",
+        value(&s)
+    );
+
+    s.remove_layout_grid(0);
+    assert_eq!(
+        value(&s).as_deref(),
+        Some("\"\""),
+        "removing the last grid leaves the empty value"
+    );
+    // Consecutive writes to one property coalesce like typing does
+    // (`History::coalesce_into_last`), so one undo returns to before the
+    // whole run of tuning rather than stepping through every scrub.
+    s.undo();
+    assert!(
+        s.node_grids(frame).is_empty(),
+        "undo lifts the coalesced run of grid writes"
+    );
+}
+
 #[test]
 fn every_top_level_frame_gets_a_label_with_its_breakpoint() {
     let s = editor();

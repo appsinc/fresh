@@ -38,6 +38,7 @@ mod input;
 mod inspector;
 mod keys;
 mod layers;
+mod layout_grid;
 mod listing;
 mod live;
 mod live_scenes;
@@ -527,6 +528,8 @@ struct State {
     grids_shown: bool,
     /// Whether the pixel grid draws at high zoom (`⌘'`).
     pixel_grid: bool,
+    /// Which Layout grid row's part editor is open in the inspector.
+    grid_open: Option<usize>,
 }
 
 impl Default for State {
@@ -692,6 +695,7 @@ impl Default for State {
             // the pixel grid appears the moment the zoom can resolve it.
             grids_shown: true,
             pixel_grid: true,
+            grid_open: None,
             paste_wanted: false,
         }
     }
