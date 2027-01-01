@@ -300,8 +300,10 @@ dependencies = [
  "crdt",
  "doc",
  "docwire",
+ "import",
  "proptest",
  "rune-layout",
+ "serde_json",
  "sync",
  "typeset",
  "wasm-bindgen-test",
@@ -1047,6 +1049,12 @@ name = "import"
 version = "0.1.8-pre.1"
 dependencies = [
  "doc",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_parser",
+ "oxc_span",
+ "serde_json",
+ "wasm-bindgen-test",
 ]
 
 [[package]]
@@ -1197,6 +1205,7 @@ dependencies = [
  "base64ct",
  "crdt",
  "doc",
+ "import",
  "serde",
  "serde_json",
  "wasm-bindgen-test",
