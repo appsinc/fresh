@@ -3,7 +3,7 @@
 //! Split out of `surface.rs` when that file crossed the 800-line cap; the
 //! seam was already there. One test is host-specific on purpose and says why.
 
-use mcp::{Host, LogHost, MemoryHost, Request, Server};
+use mcp::{Host, HostError, LogHost, MemoryHost, Request, Server, ToolError};
 use serde_json::{Value, json};
 
 #[cfg(target_arch = "wasm32")]
@@ -151,4 +151,131 @@ fn every_mutating_tool_supports_a_dry_run() {
             );
         }
     }
+}
+
+struct FigmaStub<H: Host> {
+    inner: H,
+    prepared: import::figma::Prepared,
+}
+
+impl<H: Host> Host for FigmaStub<H> {
+    fn document(&self) -> &crdt::Document {
+        self.inner.document()
+    }
+
+    fn apply(&mut self, ops: &[crdt::Op]) -> Result<(), HostError> {
+        self.inner.apply(ops)
+    }
+
+    fn actor(&self) -> crdt::Actor {
+        self.inner.actor()
+    }
+
+    fn next_lamport(&mut self) -> crdt::Lamport {
+        self.inner.next_lamport()
+    }
+
+    fn theme(&self) -> Option<&doc::Theme> {
+        self.inner.theme()
+    }
+
+    fn fetch_figma(
+        &mut self,
+        _file_key: &str,
+        _convert_auto_layout: bool,
+    ) -> Result<import::figma::Prepared, ToolError> {
+        Ok(self.prepared.clone())
+    }
+}
+
+#[test]
+fn convert_to_auto_layout_and_import_figma_support_a_dry_run() {
+    // convert_to_auto_layout needs an absolute frame with fixed-size children.
+    for (label, host) in hosts() {
+        let mut server = Server::new(host);
+        let frame = call(
+            &mut server,
+            "create_frame",
+            json!({ "parent": 0, "properties": { "class": "relative w-[300px] h-[100px]" } }),
+        )["node"]
+            .as_u64()
+            .expect("frame id");
+        call(
+            &mut server,
+            "create_frame",
+            json!({ "parent": frame, "properties": { "class": "absolute left-[10px] top-[10px] w-[100px] h-[60px]" } }),
+        );
+        call(
+            &mut server,
+            "create_frame",
+            json!({ "parent": frame, "properties": { "class": "absolute left-[130px] top-[10px] w-[100px] h-[60px]" } }),
+        );
+        let before = call(&mut server, "get_document", json!({}));
+        let preview = call(
+            &mut server,
+            "convert_to_auto_layout",
+            json!({ "node": frame, "dryRun": true }),
+        );
+        assert_eq!(preview["dryRun"], json!(true), "{label}");
+        assert!(
+            preview["changes"].as_array().is_some_and(|c| !c.is_empty()),
+            "{label}: convert_to_auto_layout previewed nothing"
+        );
+        assert_eq!(
+            before,
+            call(&mut server, "get_document", json!({})),
+            "{label}: convert_to_auto_layout applied anyway"
+        );
+    }
+
+    // import_figma needs a host implementing fetch_figma.
+    let prepared = import::figma::Prepared {
+        name: "Preview".to_owned(),
+        pages: vec![import::figma::Page {
+            name: "Page 1".to_owned(),
+            frames: vec![import::figma::WireNode {
+                props: vec![
+                    ("tag".to_owned(), "div".to_owned()),
+                    ("class".to_owned(), "flex".to_owned()),
+                ],
+                children: Vec::new(),
+            }],
+        }],
+        components: Vec::new(),
+        tokens: Vec::new(),
+        report: import::report::Report::new(),
+    };
+    fn check_figma<H: Host>(label: &str, mut server: Server<FigmaStub<H>>) {
+        let before = call(&mut server, "get_document", json!({}));
+        let preview = call(
+            &mut server,
+            "import_figma",
+            json!({ "fileKey": "AbC123xyz", "dryRun": true }),
+        );
+        assert_eq!(preview["dryRun"], json!(true), "{label}");
+        assert!(
+            preview["changes"].as_array().is_some_and(|c| !c.is_empty()),
+            "{label}: import_figma previewed nothing"
+        );
+        assert_eq!(
+            before,
+            call(&mut server, "get_document", json!({})),
+            "{label}: import_figma applied anyway"
+        );
+    }
+
+    check_figma(
+        "memory",
+        Server::new(FigmaStub {
+            inner: MemoryHost::new(1),
+            prepared: prepared.clone(),
+        }),
+    );
+    check_figma(
+        "log",
+        Server::new(FigmaStub {
+            inner: LogHost::replay(&[], 1),
+            prepared,
+        }),
+    );
 }

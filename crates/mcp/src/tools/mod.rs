@@ -13,6 +13,7 @@
 //! and in the direction of allowing writes.
 
 pub(crate) mod assets;
+mod autolayout;
 pub(crate) mod colour;
 mod comments;
 pub(crate) mod components;
@@ -35,6 +36,7 @@ use crate::tool::{Scope, Tool};
 #[must_use]
 pub fn all() -> Vec<Tool> {
     let mut tools = document::all();
+    tools.extend(autolayout::tools());
     tools.extend(import::tools());
     tools.extend(workspace::all());
     tools.extend(comments::all());
@@ -166,7 +168,7 @@ mod tests {
     /// is the plan rather than only the score.
     #[test]
     fn every_editor_action_has_a_tool() {
-        const ACTIONS: [(&str, &str); 26] = [
+        const ACTIONS: [(&str, &str); 30] = [
             // Phase E (0046): the context menu's Select same, answered as
             // ids because an agent has no selection to replace.
             ("select nodes sharing a trait", "select_same"),
@@ -203,6 +205,11 @@ mod tests {
             // Phase D (0045): the Image tool's two halves.
             ("upload an image", "upload_asset"),
             ("place an image", "place_image"),
+            // Phase F (0047): import and auto-layout conversion.
+            ("convert to auto layout", "convert_to_auto_layout"),
+            ("import a Paper export", "import_paper"),
+            ("import a Figma file", "import_figma"),
+            ("read the last import report", "import_report"),
         ];
         // Not yet, and each is a line in `0013-editor-production.md`:
         //   export a node        -> export_node       (2)

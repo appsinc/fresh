@@ -13,13 +13,43 @@
 
 use crdt::{FracIndex, NodeId, Op};
 use doc::autolayout::{Item, Member, POSITION_FAMILIES, Plan};
+use doc::class::ClassList;
 use doc::layout::{Axis, Layout, Sizing};
 use doc::theme::Theme;
 use serde_json::{Value, json};
 
 use super::document::{finish, live, next_node_id, node_arg, stamp};
 use crate::diff::{Change, Diff};
+use crate::tool::{Scope, Tool};
 use crate::{Host, ToolError, ToolResult};
+
+pub(crate) fn tools() -> Vec<Tool> {
+    vec![Tool {
+        name: "convert_to_auto_layout",
+        mutates: true,
+        scope: Scope::Document,
+        description: "Convert a frame whose children are absolutely positioned into flex \
+                      auto layout (row, column, or banded grid). Reads geometry from the \
+                      children's inset and size classes and refuses if boxes overlap or \
+                      predicted drift exceeds the threshold. Pass apply: false to inspect \
+                      the plan and drift without touching the document, or dryRun: true to \
+                      preview the full diff.",
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "node": { "type": "integer", "description": "Frame node id." },
+                "apply": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "When false, return the plan summary and drift without applying.",
+                },
+                "dryRun": { "type": "boolean", "default": false },
+            },
+            "required": ["node"],
+            "additionalProperties": false,
+        }),
+    }]
+}
 
 pub(super) fn convert_to_auto_layout<H: Host>(
     host: &mut H,
@@ -29,7 +59,7 @@ pub(super) fn convert_to_auto_layout<H: Host>(
     live(host.document(), node)?;
     let theme = super::theme::document_theme(host.document()).unwrap_or_default();
 
-    let root = item_of(host.document(), &theme, node, 0.0, 0.0, true)?;
+    let root = item_of(host.document(), &theme, node)?;
     let plan = doc::autolayout::plan(&root, &theme).map_err(|refusal| ToolError::BadParameter {
         parameter: "node",
         expected: "an absolutely positioned frame a row, column or banded grid explains",
@@ -59,18 +89,14 @@ fn summary(node: NodeId, plan: &Plan) -> Value {
 
 /// Read the engine's input tree out of the document's own classes.
 ///
-/// `root` is the frame being converted and must have a definite size; a
-/// child must also carry definite insets. A deeper descendant that cannot be
-/// read leaves its parent a leaf: the nested conversion is skipped rather
-/// than the whole call refused.
-fn item_of(
-    doc: &crdt::Document,
-    theme: &Theme,
-    node: NodeId,
-    x: f32,
-    y: f32,
-    strict: bool,
-) -> Result<Item, ToolError> {
+/// The root frame must have a definite width and height. Each absolute child
+/// must determine its box unambiguously against its parent's padding box
+/// (shifted and shrunk by border widths; CSS anchors `position: absolute`
+/// inside the border and ignores padding when explicit insets are set). A
+/// nested descendant whose classes cannot be resolved (such as a hugging text
+/// label inside a card) leaves its parent a leaf so the nested conversion is
+/// skipped rather than refusing the whole call.
+fn item_of(doc: &crdt::Document, theme: &Theme, node: NodeId) -> Result<Item, ToolError> {
     let class = doc.get(node, "class").unwrap_or_default();
     let (classes, _) = doc::class::parse(class, theme);
     let layout = Layout::read(&classes, Axis::Row, theme);
@@ -81,8 +107,39 @@ fn item_of(
             got: alloc_id(node),
         });
     };
+    let children = children_of(doc, theme, node, 0.0, 0.0, w, h, &classes)?;
+    Ok(Item {
+        id: node,
+        x: 0.0,
+        y: 0.0,
+        w,
+        h,
+        absolute: layout.absolute,
+        children,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn children_of(
+    doc: &crdt::Document,
+    theme: &Theme,
+    parent: NodeId,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    parent_classes: &ClassList,
+) -> Result<Vec<Item>, ToolError> {
+    let [bt, br, bb, bl] = border_widths(parent_classes);
+    // CSS anchors `position: absolute` against the padding box: inside the
+    // border, ignoring padding when explicit insets are given.
+    let cb_x = x + bl;
+    let cb_y = y + bt;
+    let cb_w = (w - bl - br).max(0.0);
+    let cb_h = (h - bt - bb).max(0.0);
+
     let mut children = Vec::new();
-    for child in doc.children(node) {
+    for child in doc.children(parent) {
         let child_class = doc.get(child, "class").unwrap_or_default();
         let (child_classes, _) = doc::class::parse(child_class, theme);
         let child_layout = Layout::read(&child_classes, Axis::Row, theme);
@@ -100,50 +157,132 @@ fn item_of(
             });
             continue;
         }
-        let (Some(top), Some(left)) = (child_layout.inset[0], child_layout.inset[3]) else {
+        let (Some((cx, cw)), Some((cy, ch))) = (
+            resolve_axis(
+                cb_x,
+                cb_w,
+                child_layout.inset[3],
+                child_layout.inset[1],
+                child_layout.width,
+            ),
+            resolve_axis(
+                cb_y,
+                cb_h,
+                child_layout.inset[0],
+                child_layout.inset[2],
+                child_layout.height,
+            ),
+        ) else {
             return Err(ToolError::BadParameter {
                 parameter: "node",
-                expected: "absolute children placed by left and top",
+                expected: "absolute children with unambiguous insets and dimensions",
                 got: alloc_id(child),
             });
         };
-        match item_of(doc, theme, child, x + left, y + top, false) {
-            Ok(item) => children.push(item),
-            Err(error) if strict => return Err(error),
-            // A grandchild the classes cannot size: this child stays a
-            // leaf and its own conversion is skipped, not the call.
-            Err(_) => {
-                let (w, h) = match (child_layout.width, child_layout.height) {
-                    (Sizing::Fixed(w), Sizing::Fixed(h)) => (w, h),
-                    _ => {
-                        return Err(ToolError::BadParameter {
-                            parameter: "node",
-                            expected: "a frame and children with definite widths and heights",
-                            got: alloc_id(child),
-                        });
-                    }
-                };
-                children.push(Item {
-                    id: child,
-                    x: x + left,
-                    y: y + top,
-                    w,
-                    h,
-                    absolute: true,
-                    children: Vec::new(),
-                });
-            }
+        // A grandchild whose classes cannot size it (such as a hugging text
+        // label inside a card) leaves this child a leaf; its own nested
+        // conversion is skipped rather than refusing the root call.
+        let grandchildren =
+            children_of(doc, theme, child, cx, cy, cw, ch, &child_classes).unwrap_or_default();
+        children.push(Item {
+            id: child,
+            x: cx,
+            y: cy,
+            w: cw,
+            h: ch,
+            absolute: true,
+            children: grandchildren,
+        });
+    }
+    Ok(children)
+}
+
+/// Resolve one axis of an absolute child against its parent's padding box
+/// `(origin, cb_size)`. Returns `(abs_start, size)` when the classes determine
+/// both unambiguously, and `None` otherwise.
+fn resolve_axis(
+    origin: f32,
+    cb_size: f32,
+    lead: Option<f32>,
+    tail: Option<f32>,
+    sizing: Sizing,
+) -> Option<(f32, f32)> {
+    match (lead, tail, sizing) {
+        (Some(l), _, Sizing::Fixed(size)) => Some((origin + l, size)),
+        (Some(l), _, Sizing::Fill) => Some((origin + l, cb_size)),
+        (Some(l), Some(r), Sizing::Hug) => Some((origin + l, (cb_size - l - r).max(0.0))),
+        (None, Some(r), Sizing::Fixed(size)) => Some((origin + cb_size - r - size, size)),
+        (None, Some(r), Sizing::Fill) => Some((origin - r, cb_size)),
+        _ => None,
+    }
+}
+
+/// Border widths in CSS order `[top, right, bottom, left]`, ignoring variants.
+/// Base shorthand, axis shorthands, and side overrides are tracked separately
+/// so class ordering cannot clobber a more specific side width.
+fn border_widths(classes: &ClassList) -> [f32; 4] {
+    let mut base = 0.0_f32;
+    let mut axes: [Option<f32>; 2] = [None; 2];
+    let mut sides: [Option<f32>; 4] = [None; 4];
+    for class in classes.accepted() {
+        if !class.variants.is_empty() {
+            continue;
+        }
+        let u = class.utility.as_str();
+        if u == "border" {
+            base = 1.0;
+        } else if let Some(v) = u.strip_prefix("border-x-")
+            && let Some(px) = border_px(v)
+        {
+            axes[1] = Some(px);
+        } else if let Some(v) = u.strip_prefix("border-y-")
+            && let Some(px) = border_px(v)
+        {
+            axes[0] = Some(px);
+        } else if let Some(v) = u.strip_prefix("border-t-")
+            && let Some(px) = border_px(v)
+        {
+            sides[0] = Some(px);
+        } else if let Some(v) = u.strip_prefix("border-r-")
+            && let Some(px) = border_px(v)
+        {
+            sides[1] = Some(px);
+        } else if let Some(v) = u.strip_prefix("border-b-")
+            && let Some(px) = border_px(v)
+        {
+            sides[2] = Some(px);
+        } else if let Some(v) = u.strip_prefix("border-l-")
+            && let Some(px) = border_px(v)
+        {
+            sides[3] = Some(px);
+        } else if let Some(v) = u.strip_prefix("border-")
+            && let Some(px) = border_px(v)
+        {
+            base = px;
         }
     }
-    Ok(Item {
-        id: node,
-        x,
-        y,
-        w,
-        h,
-        absolute: layout.absolute,
-        children,
-    })
+    [
+        sides[0].or(axes[0]).unwrap_or(base),
+        sides[1].or(axes[1]).unwrap_or(base),
+        sides[2].or(axes[0]).unwrap_or(base),
+        sides[3].or(axes[1]).unwrap_or(base),
+    ]
+}
+
+fn border_px(value: &str) -> Option<f32> {
+    if let Ok(px) = value.parse::<u32>() {
+        return Some(px as f32);
+    }
+    value
+        .strip_prefix('[')
+        .and_then(|v| v.strip_suffix(']'))
+        .and_then(|inner| {
+            if inner.starts_with('#') || inner.starts_with("rgb") {
+                None
+            } else {
+                doc::layout::px(inner)
+            }
+        })
 }
 
 fn alloc_id(node: NodeId) -> String {

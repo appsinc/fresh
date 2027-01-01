@@ -113,6 +113,27 @@ pub trait Host {
     fn theme(&self) -> Option<&doc::Theme> {
         None
     }
+
+    /// Fetch and map a Figma file for `import_figma` (0047).
+    ///
+    /// A host that holds a Figma token (the desktop app's keychain, or a
+    /// future API binding) overrides this. The default refuses honestly so
+    /// the tool never accepts a personal access token as an argument.
+    ///
+    /// # Errors
+    /// [`ToolError::HostRefused`] when the host has no Figma credentials or
+    /// the fetch fails.
+    fn fetch_figma(
+        &mut self,
+        _file_key: &str,
+        _convert_auto_layout: bool,
+    ) -> Result<import::figma::Prepared, ToolError> {
+        Err(ToolError::HostRefused {
+            message:
+                "Figma import is not configured on this host: connect a Figma token in Fresh first"
+                    .to_owned(),
+        })
+    }
 }
 
 /// Why a host refused a write.

@@ -10,9 +10,9 @@
 //! What is deliberately *not* here yet, and why — so the gaps read as choices
 //! rather than oversights:
 //!
-//! - `convert_to_auto_layout`, `add_breakpoint_variant` — auto layout does not
-//!   exist in the tree yet (track B owns it). A tool that pretends to apply it
-//!   would be a tool that lies.
+//! - `add_breakpoint_variant`: responsive breakpoint variants do not exist
+//!   in the tree yet. A tool that pretends to apply them would be a tool that
+//!   lies.
 //! - `generate_image`, `generate_svg` — **we never call a model** (D-036). If
 //!   these ever exist they are the agent's own generation being placed, not
 //!   ours being invoked.
@@ -403,7 +403,9 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         "move_node" => move_node(host, args),
         "remove_node" => remove_node(host, args),
         "place_image" => super::assets::place_image(host, args),
+        "convert_to_auto_layout" => super::autolayout::convert_to_auto_layout(host, args),
         "import_paper" => super::import::import_paper(host, args),
+        "import_figma" => super::import::import_figma(host, args),
         "import_report" => super::import::import_report(host),
         // Unknown here is not unknown everywhere — `super::call` tries the
         // workspace half next, and only it can say a name is nobody's.
