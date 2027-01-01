@@ -156,6 +156,51 @@ Quality is not what is traded away for this. A terse result that makes the agent
 more calls has saved nothing. The target is the smallest response that lets a competent
 agent take the next step without guessing.
 
+## The handoff: write it before the limit writes it for you
+
+**Sessions die mid-work**: usage limits, token exhaustion, sleep, a crash.
+Every one of those has happened here, more than once, and the cost is always
+the same: the next session burns an hour reconstructing what the last one
+knew. The cure is a standing rule:
+
+**When a limit is near, or before starting anything long, update
+`docs/handoff.md` so a brand-new session with zero context can continue.**
+Do not wait for the limit message; by then the context to write a good
+handoff may already be gone. Update it at every phase boundary, after every
+merge that changes what "current" means, and before kicking off any batch of
+background agents.
+
+A fool-proof handoff answers, concretely and without this-session shorthand:
+
+1. **Where the tree is.** The branch, the tip commit (hash and subject), and
+   whether the working tree is clean. Same for the docs repo.
+2. **What is done.** Which todos shipped, which deploys are live (Worker
+   version ids, migrations applied), which gates passed on which tree.
+3. **What is in flight.** Every unmerged branch with its base commit, what
+   it contains, and its last known state. Every running background agent or
+   task with: what it was told to build, where it works, its last reported
+   step, and the exact message to resume it with. A new session cannot
+   SendMessage another session's agents, so also say what to do when they
+   cannot be reached: the branches are the durable record; an agent that
+   never reports is re-briefed from its brief, not re-invented.
+4. **What is next, in order.** The next three concrete actions with the
+   exact commands, not "finish the phase". If a step has a trap (a stale
+   wrangler on 8787/8788, a worktree cut from the wrong repo, a budget test
+   that flakes under load), the trap is written next to the step.
+5. **What only this session knew.** Decisions made but not yet recorded,
+   defects seen but not yet fixed, numbers measured but not yet written
+   down. If it lives only in the conversation, it does not exist; put it in
+   the handoff or the proper doc now.
+
+The handoff is append-aware, not append-only: the "current state" section is
+**replaced** each time so there is exactly one truth, and anything worth
+keeping moves into todos, specs or decisions where it belongs. A handoff
+that contradicts the todos is a bug, same as a spec that contradicts code.
+
+This rule binds subagents too: a subagent that cannot finish reports its
+exact stopping point and its worktree/branch state in its final message, in
+enough detail that a different agent could resume from the report alone.
+
 ## Docs and product workflow
 
 `docs/` is the project's planning record. It is **its own git repository, excluded from
