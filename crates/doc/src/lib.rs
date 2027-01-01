@@ -24,6 +24,7 @@
 extern crate alloc;
 
 pub mod assets;
+pub mod autolayout;
 pub mod bare;
 pub mod chrome;
 pub mod class;

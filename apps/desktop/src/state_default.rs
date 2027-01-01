@@ -70,6 +70,7 @@ impl Default for State {
             comment_field: rune::TextEdit::default(),
             comment_filter: comments::Filter::Open,
             toasts: Vec::new(),
+            convert: None,
             last_sync: "synced",
             share_open: false,
             share_rx: None,

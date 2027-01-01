@@ -48,8 +48,8 @@ pub(crate) fn layer_secondary(s: &mut State, node: crdt::NodeId, e: &PointerEven
 
 /// D-58's menu, as the artboard groups it: edit verbs, the component
 /// verbs, the copies, then lock and hide. What the artboard draws and the
-/// product does not do yet: wrap in auto layout, z-order, the copy-as
-/// formats beyond JSX: is absent rather than dead (D-088).
+/// product does not do yet: z-order, the copy-as formats beyond JSX: is
+/// absent rather than dead (D-088). Add auto layout exists now (0047).
 fn layer_menu(at: rune::PointerPress, tx: &mut Tx) {
     let chord = |text: &str| {
         text.parse::<rune::Shortcut>()
@@ -60,6 +60,8 @@ fn layer_menu(at: rune::PointerPress, tx: &mut Tx) {
         .item(PopupItem::new("paste", "Paste").key_equivalent(chord("mod+v")))
         .item(PopupItem::new("duplicate", "Duplicate").key_equivalent(chord("mod+d")))
         .item(PopupItem::new("delete", "Delete"))
+        .separator()
+        .item(PopupItem::new("auto-layout", "Add auto layout").key_equivalent(chord("shift+a")))
         .separator()
         .item(PopupItem::new("component", "Create component").key_equivalent(chord("mod+alt+k")))
         .item(PopupItem::new("detach", "Detach instance"))
@@ -93,6 +95,7 @@ fn layer_menu(at: rune::PointerPress, tx: &mut Tx) {
             }
             Some("duplicate") => st.duplicate_selection(),
             Some("delete") => st.delete_selection(),
+            Some("auto-layout") => crate::input::run_edit(st, crate::keys::Edit::AutoLayout),
             Some("component") => crate::input::run_edit(st, crate::keys::Edit::MakeComponent),
             Some("detach") => st.detach_selection(),
             Some("reset") => st.reset_overrides(),
@@ -173,6 +176,7 @@ mod tests {
             "f",
             "t",
             "shift+1",
+            "shift+a",
         ] {
             assert!(
                 chord.parse::<rune::Shortcut>().is_ok(),

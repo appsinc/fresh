@@ -297,6 +297,9 @@ pub(crate) enum Edit {
     ZoomActual,
     ZoomFit,
     ToggleRail,
+    /// Convert the selected absolute frame to auto layout, previewed first
+    /// (`⇧A`, Figma's add-auto-layout chord; ours converts, 0047).
+    AutoLayout,
     /// Show or hide every frame's layout grid overlay (`⌃G`, Figma's chord).
     ToggleLayoutGrids,
     /// Show or hide the pixel grid at high zoom (`⌘'`, Figma's chord).
@@ -316,6 +319,7 @@ impl Edit {
         Self::Delete,
         Self::Group,
         Self::Ungroup,
+        Self::AutoLayout,
         Self::Rename,
         Self::MakeComponent,
         Self::Detach,
@@ -339,6 +343,7 @@ impl Edit {
             Self::Duplicate => "⌘D",
             Self::Group => "⌘G",
             Self::Ungroup => "⇧⌘G",
+            Self::AutoLayout => "⇧A",
             Self::Rename => "⌘R",
             Self::MakeComponent => "⌥⌘K",
             Self::Detach => "⌥⌘B",
@@ -391,7 +396,15 @@ impl Edit {
             // differ by screen. They stay bare chords, resolved in `chords()`
             // like Delete, so the menu item cannot eat them app-wide (the
             // `⌘F` trap in AGENTS.md).
-            Self::Delete | Self::ZoomFit | Self::ToggleLayoutGrids | Self::TogglePixelGrid => {
+            // `⇧A` is a bare shifted letter like `⇧1`: a menu item holding
+            // it would eat a capital A in every text field in the app (the
+            // `⌘F` trap in AGENTS.md, one key wider). It stays a bare chord,
+            // resolved in `editing()` behind every focus check.
+            Self::Delete
+            | Self::ZoomFit
+            | Self::AutoLayout
+            | Self::ToggleLayoutGrids
+            | Self::TogglePixelGrid => {
                 return None;
             }
         })
@@ -424,6 +437,7 @@ impl Edit {
             | Self::Delete
             | Self::Group
             | Self::Ungroup
+            | Self::AutoLayout
             | Self::Rename
             | Self::MakeComponent
             | Self::Detach => "Object",
@@ -443,6 +457,7 @@ impl Edit {
             Self::Duplicate => "Duplicate",
             Self::Group => "Group selection",
             Self::Ungroup => "Ungroup",
+            Self::AutoLayout => "Add auto layout",
             Self::Rename => "Rename layer",
             Self::MakeComponent => "Make component",
             Self::Detach => "Detach instance",
@@ -537,6 +552,16 @@ pub(crate) fn editing(k: &KeyEvent) -> Option<Edit> {
     // it and a designer's hands already know where it is.
     if k.mods.shift && matches!(&k.key, Key::Text(c) if c == "!" || c == "1") {
         return Some(Edit::ZoomFit);
+    }
+    // `⇧A` adds auto layout, Figma's own chord. Bare shift only: `⌘A` is
+    // select-all's, and a capital A in a focused field never reaches here.
+    if k.mods.shift
+        && !k.mods.cmd
+        && !k.mods.ctrl
+        && !k.mods.alt
+        && matches!(&k.key, Key::Text(c) if c.eq_ignore_ascii_case("a"))
+    {
+        return Some(Edit::AutoLayout);
     }
     None
 }
