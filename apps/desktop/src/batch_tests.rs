@@ -205,6 +205,47 @@ fn the_gap_field_draws_mixed_over_a_disagreeing_selection() {
     );
 }
 
+/// Copy properties takes the key object's paint, effects and typography;
+/// paste lands them on every selected node, replaces what they had in
+/// those families, leaves layout alone, and undoes as one step.
+#[test]
+fn copied_properties_paste_onto_the_whole_selection_and_undo_once() {
+    let (mut s, a, b) = two_selected();
+    // b carries its own look and its own layout.
+    s.doc.editor.selection_mut().select(b);
+    s.set_fill_token("ink");
+    let b_class_before = class_of(&s, b);
+    assert!(b_class_before.contains("bg-ink"));
+
+    // Style the source by hand: paint, an effect, typography, and layout.
+    s.doc.editor.selection_mut().select(a);
+    s.set_fill_token("accent");
+    s.add_shadow(false);
+    s.set_type("text-2xl");
+
+    // Copy from a, paste onto both.
+    s.doc.editor.selection_mut().select(a);
+    s.copy_properties();
+    s.doc.editor.selection_mut().set([a, b]);
+    s.paste_properties();
+
+    for node in [a, b] {
+        let class = class_of(&s, node);
+        assert!(class.contains("bg-accent"), "{node}: {class}");
+        assert!(class.contains("shadow-md"), "{node}: {class}");
+        assert!(class.contains("text-2xl"), "{node}: {class}");
+        assert!(!class.contains("bg-ink"), "paste replaces: {class}");
+    }
+    // Layout stayed: b keeps its own width, not a's.
+    assert!(class_of(&s, b).contains("w-[300px]"), "{}", class_of(&s, b));
+    assert!(class_of(&s, a).contains("w-[600px]"), "{}", class_of(&s, a));
+
+    // One undo restores both targets together.
+    s.undo();
+    assert_eq!(class_of(&s, b), b_class_before, "b came back whole");
+    assert!(class_of(&s, a).contains("bg-accent"), "a kept its own look");
+}
+
 /// Select same, from the canvas: the menu entry replaces the selection with
 /// every node on the page sharing the key object's trait, and a criterion
 /// nothing matches leaves the selection alone.

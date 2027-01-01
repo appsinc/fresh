@@ -20,6 +20,7 @@ mod canvas_host;
 mod canvas_view;
 mod comments;
 mod context_menu;
+mod copy_props;
 mod document;
 mod document_scene;
 mod edit;
@@ -427,6 +428,10 @@ struct State {
     recent_colours: Vec<String>,
     /// What was last copied, as values rather than ids.
     clipboard: Vec<layers::Clipped>,
+    /// The property clipboard (0046): the copyable classes of the last
+    /// ⌥⌘C, pasted onto a selection by ⌥⌘V. See `copy_props.rs` for the
+    /// family split.
+    copied_props: Option<Vec<String>>,
     /// A paste is owed a system-clipboard read. Set where no `Tx` exists
     /// (the chord table, the context menu's pick) and taken by
     /// `svg_paste::flush_paste` on the next seam that has one.
@@ -673,6 +678,7 @@ impl Default for State {
             picker_hex: rune::TextEdit::default(),
             recent_colours: Vec::new(),
             clipboard: Vec::new(),
+            copied_props: None,
             drag: None,
             tool: crate::tools::Tool::default(),
             shape: crate::tools::ShapeKind::default(),
