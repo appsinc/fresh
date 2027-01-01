@@ -118,6 +118,7 @@ impl Default for State {
             mode_dark: false,
             edits: 0,
             canvas: false,
+            scale_file: false,
             view: canvas::View::default(),
             picker: None,
             drag_start: (0.0, 0.0),

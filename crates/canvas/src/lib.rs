@@ -33,6 +33,7 @@ pub mod bench;
 pub mod blur;
 mod blur_pass;
 pub mod dash;
+pub mod file;
 pub mod gradient;
 pub mod image;
 pub mod images;

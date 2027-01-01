@@ -386,6 +386,10 @@ struct State {
     /// Show the GPU canvas instead of the gallery. Not a product mode — it is
     /// the spike surface for `0005-canvas-gpu-seam`.
     canvas: bool,
+    /// On the canvas surface, draw the structured 10k file instead of the
+    /// demo grid: the scale proof's photon scene (0046). Set by the `scale`
+    /// scene, never at runtime.
+    scale_file: bool,
     /// Which AUTO LAYOUT row the inspector has focused, as an index into
     /// [`live::Field::ALL`]. One index rather than a `Field` so the drawn row
     /// and the edited row cannot drift: both read the same table.
@@ -636,3 +640,7 @@ mod scene_tests;
 #[cfg(test)]
 #[path = "optimistic_tests.rs"]
 mod optimistic_tests;
+
+#[cfg(test)]
+#[path = "scale_tests.rs"]
+mod scale_tests;
