@@ -55,6 +55,7 @@ mod position;
 mod presence;
 mod rail;
 mod rotate;
+mod scale;
 mod scenes;
 mod screens;
 mod search;

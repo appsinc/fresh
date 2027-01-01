@@ -525,6 +525,8 @@ pub(crate) fn tool(k: &KeyEvent) -> Option<crate::tools::Tool> {
     Some(match c.to_ascii_lowercase().as_str() {
         "v" => crate::tools::Tool::Select,
         "h" => crate::tools::Tool::Hand,
+        // Figma's scale letter (0046).
+        "k" => crate::tools::Tool::Scale,
         "f" => crate::tools::Tool::Frame,
         // Figma's rectangle letter arms the Shape tool with whichever
         // primitive the caret menu last picked (0045).

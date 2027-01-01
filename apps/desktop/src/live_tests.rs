@@ -680,8 +680,8 @@ fn the_sheet_lists_what_is_really_bound() {
         assert!(!edit.chord().is_empty(), "{edit:?} prints no key");
         assert!(!edit.label().is_empty(), "{edit:?} has no label");
     }
-    // Every tool key the dock advertises is one `keys::tool` answers.
-    for tool in crate::tools::Tool::BAR.iter().flatten() {
+    // Every tool key the sheet advertises is one `keys::tool` answers.
+    for tool in crate::tools::Tool::LETTERED {
         let Some(key) = tool.shortcut() else { continue };
         let press = rune::KeyEvent {
             key: rune::Key::Text(key.to_lowercase()),

@@ -143,6 +143,15 @@ pub(crate) fn text_run(
         if let Some(step) = utility.strip_prefix("text-") {
             if let Some(found) = theme.get(Namespace::Text, step).and_then(px) {
                 size = found;
+            } else if let Some(found) = step
+                .strip_prefix('[')
+                .and_then(|inner| inner.strip_suffix(']'))
+                .and_then(px)
+            {
+                // An arbitrary size, `text-[48px]`: the subset accepts it
+                // (D-022) and the Scale tool writes it, so the canvas must
+                // draw it rather than quietly falling back to 16.
+                size = found;
             }
             match step {
                 "center" => align = TextAlign::Center,
@@ -435,6 +444,15 @@ mod tests {
     }
 
     use doc::resolve::Active;
+
+    /// An arbitrary size draws at its own pixels: the subset accepts
+    /// `text-[48px]` (D-022) and the Scale tool writes it, so a canvas
+    /// that fell back to 16 would be ignoring a stored class.
+    #[test]
+    fn an_arbitrary_text_size_resolves_to_its_pixels() {
+        assert_eq!(run_of("text-[48px]").size, 48.0);
+        assert_eq!(run_of("text-xl").size, 20.0, "tokens still resolve");
+    }
 
     #[test]
     fn leading_resolves_px_tokens_multipliers_and_arbitrary_values() {
