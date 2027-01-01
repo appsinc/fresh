@@ -1043,6 +1043,13 @@ name = "ids"
 version = "0.1.8-pre.1"
 
 [[package]]
+name = "import"
+version = "0.1.8-pre.1"
+dependencies = [
+ "doc",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

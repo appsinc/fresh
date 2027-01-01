@@ -81,6 +81,7 @@ authz = { path = "crates/authz" }
 client = { path = "crates/client" }
 crdt = { path = "crates/crdt" }
 doc = { path = "crates/doc" }
+import = { path = "crates/import" }
 apiauth = { path = "crates/apiauth" }
 docwire = { path = "crates/docwire" }
 ids = { path = "crates/ids" }
