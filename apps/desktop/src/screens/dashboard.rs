@@ -95,6 +95,10 @@ pub(crate) fn header(p: Palette, title: &str) -> El {
         .px(space::S8)
         .child(text(title.to_owned()).font(title_style()).color(c(p.text)))
         .child(row().key("sp").grow(1.0))
+        .child(
+            button("import", "Import", Emphasis::Secondary, p)
+                .on_press(|st: &mut crate::State| st.open_import()),
+        )
         .child(button("new", "New file", Emphasis::Primary, p))
 }
 

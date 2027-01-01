@@ -42,6 +42,7 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
         || s.find_field.focused
         || s.palette_open
         || s.insert_open
+        || s.import_open
     {
         return Handled::No;
     }
@@ -302,6 +303,16 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
     // The export dialog: Escape puts it away (D-56).
     if s.export_open && matches!(k.key, Key::Escape) {
         s.close_export();
+        return Some(true);
+    }
+
+    // The import dialog and its report modal: Escape puts them away (0047).
+    if s.import_open && matches!(k.key, Key::Escape) {
+        s.close_import();
+        return Some(true);
+    }
+    if s.import_report_open && matches!(k.key, Key::Escape) {
+        s.close_import_report();
         return Some(true);
     }
 

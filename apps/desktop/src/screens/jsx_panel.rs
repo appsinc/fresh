@@ -21,8 +21,9 @@ const SHOWN: usize = 40;
 /// The Code tab's sections, or nothing while no node is selected.
 #[must_use]
 pub(crate) fn code_mode(s: &crate::State, p: Palette) -> Vec<El> {
+    let report = crate::importer::stored(s);
     let Some(node) = s.doc.editor.selection().key() else {
-        return vec![
+        let mut sections = vec![
             row()
                 .key("jsx-none")
                 .w_full()
@@ -34,6 +35,10 @@ pub(crate) fn code_mode(s: &crate::State, p: Palette) -> Vec<El> {
                         .color(c(p.text_faint)),
                 ),
         ];
+        if let Some(report) = report.as_ref() {
+            sections.push(import_report_section(s, report, p));
+        }
+        return sections;
     };
     let source = client::component::jsx_of(&s.doc.editor, node);
     let file = s.file.as_ref().map_or("Untitled", |f| f.name.as_str());
@@ -71,7 +76,7 @@ pub(crate) fn code_mode(s: &crate::State, p: Palette) -> Vec<El> {
     }
 
     let done = s.copied.as_ref().is_some_and(|(which, _)| which == "jsx");
-    vec![
+    let mut sections = vec![
         breadcrumb(s, node, p),
         path_row(file, p),
         code,
@@ -101,7 +106,120 @@ pub(crate) fn code_mode(s: &crate::State, p: Palette) -> Vec<El> {
             .mt(space::S4)
             .fill(c(p.line)),
         footer(done, p),
-    ]
+    ];
+    if let Some(report) = report.as_ref() {
+        sections.push(import_report_section(s, report, p));
+    }
+    sections
+}
+
+/// Compact persisted import report rendered at the foot of the Code tab.
+fn import_report_section(s: &crate::State, report: &serde_json::Value, p: Palette) -> El {
+    let counts = &report["counts"];
+    let conflicts = report["tokenConflicts"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let entries = report["entries"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let shown = report["count"].as_u64().unwrap_or(entries.len() as u64);
+    let total = report["total"].as_u64().unwrap_or(entries.len() as u64);
+    let tone = crate::importer::tone(counts, p);
+
+    let mut section = col()
+        .key("jsx-import-report")
+        .w_full()
+        .px(space::S5)
+        .py(space::S4)
+        .gap(space::S3)
+        .child(el().key("jir-rule").w_full().h(1.0).fill(c(p.line)))
+        .child(
+            row()
+                .key("jir-head")
+                .w_full()
+                .center_y()
+                .gap(space::S3)
+                .child(
+                    el().key("jir-dot")
+                        .size(6.0, 6.0)
+                        .radius(radius::PILL)
+                        .fill(tone),
+                )
+                .child(
+                    text("Import report")
+                        .font(ui::control::tab_label_style())
+                        .color(c(p.text))
+                        .grow(1.0),
+                )
+                .child(
+                    text(if s.import_detail { "Hide" } else { "Details" })
+                        .font(ui::control::label_style())
+                        .color(c(p.text_dim))
+                        .on_press(|st: &mut crate::State| st.toggle_import_detail()),
+                ),
+        )
+        .child(
+            text(
+                report["headline"]
+                    .as_str()
+                    .unwrap_or("Import complete")
+                    .to_owned(),
+            )
+            .font(ui::control::status_style())
+            .color(c(p.text_dim))
+            .w_full()
+            .wrap(),
+        );
+
+    if !conflicts.is_empty() {
+        let mut c_col = col().key("jir-conflicts").w_full().min_w(0.0).gap(2.0);
+        for (idx, conflict) in conflicts.iter().take(4).enumerate() {
+            let name = conflict["name"].as_str().unwrap_or("?");
+            let arrived = conflict["arrivedAs"].as_str().unwrap_or("?");
+            c_col = c_col.child(
+                text(format!("Token conflict: {name} \u{2192} {arrived}"))
+                    .font(micro_mono_style())
+                    .color(c(p.caution))
+                    .key(format!("jirc-{idx}"))
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        section = section.child(c_col);
+    }
+
+    if s.import_detail {
+        let mut details = col().key("jir-details").w_full().min_w(0.0).gap(2.0).child(
+            text(format!("{shown} of {total} entries"))
+                .font(micro_mono_style())
+                .color(c(p.text_faint)),
+        );
+        for (idx, entry) in entries.iter().take(24).enumerate() {
+            details = details.child(
+                text(crate::importer::detail_line(entry))
+                    .font(micro_mono_style())
+                    .color(c(p.text_dim))
+                    .key(format!("jird-{idx}"))
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        if entries.len() > 24 {
+            details = details.child(
+                text(format!(
+                    "\u{2026} {} more in report dialog",
+                    entries.len() - 24
+                ))
+                .font(micro_mono_style())
+                .color(c(p.text_faint))
+                .key("jird-more"),
+            );
+        }
+        section = section.child(details);
+    }
+    section
 }
 
 /// Where the selection lives: page / parents / node, the artboard's trail.

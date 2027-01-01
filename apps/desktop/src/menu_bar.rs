@@ -24,6 +24,11 @@ pub(crate) fn items() -> Vec<MenuItem<State>> {
             .menu("File")
             .id("file.new")
             .key_equivalent(accel("mod+n")),
+        MenuItem::new("Import\u{2026}", |s: &mut State, _: &mut Tx| {
+            s.open_import()
+        })
+        .menu("File")
+        .id("file.import"),
         MenuItem::new("Export frames…", |s: &mut State, _: &mut Tx| {
             if s.place == crate::Place::Editor {
                 s.open_export();

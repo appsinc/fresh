@@ -672,6 +672,11 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "home-menu-archived" => scene_menu_archived,
     // Appended, never inserted: see the note at the head of this block.
     "live-image" => crate::live_scenes::scene_image,
+    "live-import-paper" => crate::import_scenes::scene_import_paper,
+    "live-import-figma" => crate::import_scenes::scene_import_figma,
+    "live-import-report" => crate::import_scenes::scene_import_report,
+    "live-import-code" => crate::import_scenes::scene_import_code,
+    "live-autolayout-preview" => crate::import_scenes::scene_autolayout_preview,
     "scale" => scene_scale,
 ];
 
@@ -682,4 +687,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 134;
+pub(crate) const EXTRA_SCENES: usize = 144;

@@ -26,6 +26,7 @@ pub(crate) mod effects_panel;
 pub(crate) mod export_dialog;
 pub(crate) mod foundations;
 pub(crate) mod image_panel;
+pub(crate) mod import_dialog;
 pub(crate) mod insert;
 pub(crate) mod inspector_grid;
 pub(crate) mod inspector_layout;

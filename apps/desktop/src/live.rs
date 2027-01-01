@@ -343,6 +343,8 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
         .children(crate::screens::palette::overlay(s, p))
         .children(crate::screens::insert::overlay(s, p))
         .children(crate::screens::export_dialog::overlay(s, p))
+        .children(crate::screens::import_dialog::overlay(s, p))
+        .children(crate::screens::import_dialog::report_overlay(s, p))
         .children(crate::screens::share_modal::overlay(s, p))
         .children(crate::screens::comments::pins(s, p))
         .children(crate::screens::comments::thread_popover(s, p))

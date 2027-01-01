@@ -221,6 +221,8 @@ pub(crate) enum Item {
     Restore,
     /// Make a file inside this project.
     NewFileHere,
+    /// Open the Import dialog (Paper or Figma).
+    Import,
     /// Rename the project.
     RenameProject,
     /// Delete the project, keeping its files.
@@ -239,6 +241,7 @@ impl Item {
             Self::MoveOut => "Move out of project".to_owned(),
             Self::Restore => "Restore".to_owned(),
             Self::NewFileHere => "New file here".to_owned(),
+            Self::Import => "Import\u{2026}".to_owned(),
             Self::RenameProject => "Rename".to_owned(),
             Self::DeleteProject => "Delete project".to_owned(),
             Self::Rule => return None,
@@ -257,6 +260,7 @@ pub(crate) fn plan(s: &State, menu: &Menu) -> Vec<Item> {
         Menu::Background(_) => vec![
             Item::Run(Action::NewFile),
             Item::Run(Action::NewProject),
+            Item::Import,
             Item::Rule,
             Item::Run(if s.list {
                 Action::GridView
@@ -355,6 +359,10 @@ fn render(key: &str, subject: &str, items: &[Item], p: Palette) -> El {
                     st.new_file();
                 })
             }
+            Item::Import => menu::item(&row_key, &label, p).on_press(|st: &mut State| {
+                st.menu = None;
+                st.open_import();
+            }),
             Item::RenameProject => {
                 let id = subject.to_owned();
                 menu::item_keyed(&row_key, &label, Action::Rename.keycap(), p)

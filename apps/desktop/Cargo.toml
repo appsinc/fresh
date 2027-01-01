@@ -13,6 +13,7 @@ typeset.workspace = true
 client.workspace = true
 doc.workspace = true
 crdt.workspace = true
+import.workspace = true
 mcp.workspace = true
 rune.workspace = true
 rune-codecs.workspace = true

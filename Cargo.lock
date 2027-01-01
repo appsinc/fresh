@@ -543,6 +543,7 @@ dependencies = [
  "doc",
  "getrandom 0.4.4",
  "ids",
+ "import",
  "mcp",
  "platform",
  "rune",

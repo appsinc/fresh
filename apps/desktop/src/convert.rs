@@ -73,10 +73,19 @@ impl State {
         let Some(pending) = self.convert.take() else {
             return;
         };
-        if let Ok(applied) = self.doc.run(pending.command) {
-            self.agent.record(&applied.ops);
-            self.doc.editor.selection_mut().select(pending.frame);
-            self.field = 0;
+        match self.doc.run(pending.command) {
+            Ok(applied) => {
+                self.agent.record(&applied.ops);
+                self.doc.editor.selection_mut().select(pending.frame);
+                self.field = 0;
+            }
+            Err(refusal) => {
+                self.toast(
+                    crate::toast::Tone::Reject,
+                    "Couldn\u{2019}t apply auto layout",
+                    format!("{refusal}. Run Add auto layout again to refresh the preview."),
+                );
+            }
         }
         self.edits += 1;
     }
@@ -190,7 +199,8 @@ pub(crate) fn strip(s: &State, p: Palette) -> Option<El> {
             .w_full()
             .center()
             .child(bar)
-            .pin(Some(0.0), None, Some(0.0), Some(48.0)),
+            // Sit cleanly above the bottom status bar and floating toolbar.
+            .pin(Some(0.0), None, Some(0.0), Some(120.0)),
     )
 }
 

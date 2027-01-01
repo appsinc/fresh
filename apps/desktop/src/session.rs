@@ -267,6 +267,9 @@ impl State {
         self.signin = false;
         self.live = true;
         self.place = Place::Editor;
+        if let Some(pending) = self.pending_import.take() {
+            self.apply_pending_import(pending);
+        }
         self.edits += 1;
     }
 }
@@ -294,8 +297,11 @@ pub(crate) fn landing(s: &mut State) -> bool {
             // entry for it goes: the snapshot that follows carries the real
             // name and timestamp.
             s.settled_create(&landing.file);
+            let imported = s.pending_import.is_some();
             s.open(landing.file);
-            s.place = Place::Dashboard;
+            if !imported {
+                s.place = Place::Dashboard;
+            }
             true
         }
         Ok(Err(e)) => {
@@ -311,6 +317,7 @@ pub(crate) fn landing(s: &mut State) -> bool {
             // showing me a document I have never seen", when the truth is one
             // request failed. The dashboard can say so and still be useful.
             s.landing_rx = None;
+            s.pending_import = None;
             // The optimistic card has to go with it, or a file that was never
             // made sits in the list until the next refresh.
             s.failed_create();
@@ -323,6 +330,7 @@ pub(crate) fn landing(s: &mut State) -> bool {
         Err(TryRecvError::Empty) => false,
         Err(TryRecvError::Disconnected) => {
             s.landing_rx = None;
+            s.pending_import = None;
             s.trouble = Some("Opening your file stopped unexpectedly.".to_owned());
             true
         }

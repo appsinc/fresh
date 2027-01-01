@@ -69,6 +69,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(key) = s.focus_field.take() {
         tx.focus(key, false);
     }
+    s.flush_import(tx);
 
     // The search box, every frame. Rune owns the field now and gives no
     // change hook, so this is where a new term is noticed (`manage::keys`).
@@ -173,6 +174,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.poll_share_patch();
     changed |= s.poll_comments();
     changed |= s.poll_comment_write();
+    changed |= s.poll_figma();
 
     // Typing in the palette re-arms the first match: the lit row is an
     // answer to the query, and a stale index would light a survivor of the

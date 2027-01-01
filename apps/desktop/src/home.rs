@@ -232,6 +232,16 @@ fn shell(s: &State, person: &str, workspace: &str, content: El, p: Palette) -> E
         None => screen,
     };
 
+    let screen = match crate::screens::import_dialog::overlay(s, p) {
+        Some(overlay) => screen.child(overlay.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))),
+        None => screen,
+    };
+
+    let screen = match crate::screens::import_dialog::report_overlay(s, p) {
+        Some(overlay) => screen.child(overlay.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))),
+        None => screen,
+    };
+
     match s.prompt.as_ref() {
         Some(prompt) if !prompt.live() => {
             screen.child(modal(s, prompt, p).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
@@ -261,6 +271,10 @@ fn heading(s: &State, p: Palette) -> El {
     // Nothing is created from inside the trash.
     if s.shelf != Shelf::Archive {
         heading = heading
+            .child(
+                button("import", "Import", Emphasis::Secondary, p)
+                    .on_press(|st: &mut State| st.open_import()),
+            )
             .child(
                 button_icon(
                     "new-folder",

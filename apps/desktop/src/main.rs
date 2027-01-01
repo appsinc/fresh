@@ -29,6 +29,7 @@ mod edit;
 mod effects;
 mod export;
 mod field_edit;
+mod figma;
 mod frame;
 mod glyph_scene;
 mod gradient;
@@ -37,6 +38,8 @@ mod hit;
 mod home;
 mod image_decode;
 mod images;
+mod import_scenes;
+mod importer;
 mod input;
 mod inspector;
 mod keys;
@@ -234,6 +237,23 @@ struct State {
     insert_open: bool,
     /// D-56: whether the export dialog is up.
     export_open: bool,
+    /// 0047: the Import dialog (Paper and Figma) and its report modal.
+    import_open: bool,
+    import_tab: importer::Tab,
+    import_status: Option<String>,
+    import_paste_wanted: bool,
+    import_pick_wanted: bool,
+    pending_import: Option<importer::Pending>,
+    import_report: Option<import::report::Report>,
+    import_report_open: bool,
+    import_detail: bool,
+    /// 0047: Figma REST import controls and background fetch channel.
+    figma_url: rune::TextEdit,
+    figma_token_input: rune::TextEdit,
+    figma_has_token: bool,
+    figma_convert_auto_layout: bool,
+    figma_busy: bool,
+    figma_rx: Option<std::sync::mpsc::Receiver<Result<import::figma::Outcome, String>>>,
     /// D-49/D-50: the sidebar, the file's comments, the fetch and the write
     /// in flight, the open thread's root, the composer's target and text,
     /// and the sidebar's filter.
@@ -648,3 +668,7 @@ mod optimistic_tests;
 #[cfg(test)]
 #[path = "scale_tests.rs"]
 mod scale_tests;
+
+#[cfg(test)]
+#[path = "import_tests.rs"]
+mod import_tests;

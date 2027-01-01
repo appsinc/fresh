@@ -5,8 +5,8 @@
 
 use crate::State;
 use crate::{
-    NativeSocket, Place, RailTab, api, assets, comments, document, manage, mcp, settings, signin,
-    splash, theme,
+    NativeSocket, Place, RailTab, api, assets, comments, document, importer, manage, mcp, settings,
+    signin, splash, theme,
 };
 
 impl Default for State {
@@ -61,6 +61,21 @@ impl Default for State {
             palette_last_query: String::new(),
             insert_open: false,
             export_open: false,
+            import_open: false,
+            import_tab: importer::Tab::Paper,
+            import_status: None,
+            import_paste_wanted: false,
+            import_pick_wanted: false,
+            pending_import: None,
+            import_report: None,
+            import_report_open: false,
+            import_detail: false,
+            figma_url: rune::TextEdit::default(),
+            figma_token_input: rune::TextEdit::default(),
+            figma_has_token: false,
+            figma_convert_auto_layout: false,
+            figma_busy: false,
+            figma_rx: None,
             comments_open: false,
             comments: Vec::new(),
             comments_rx: None,

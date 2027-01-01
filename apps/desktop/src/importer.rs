@@ -1,27 +1,46 @@
-//! The Import flow: a Paper export becomes a file here (0047, D-102).
+//! The Import flow: Paper JSX exports and Figma REST files become documents
+//! here (0047, D-102).
 //!
-//! The dialog offers the two ways an export arrives: pasted (the clipboard,
-//! read on the next frame with a `Tx`, the `svg_paste` shape) or chosen from
-//! disk. The importer itself lives in `crates/import`; the application lands
-//! through `client::importing`, which is the same writes `import_paper`
-//! makes over MCP (D-020).
+//! The dialog offers both sources under one modal: Paper (paste from the
+//! clipboard or pick a file from disk) and Figma (file URL/key with a keychain
+//! PAT, fetched on a worker thread in `figma.rs`). Application lands through
+//! `client::importing` for Paper and the equivalent command pipeline for
+//! Figma, keeping every import undoable, synced, and visible to MCP (D-020).
 //!
-//! **Where it lands.** Signed in, the import creates a new file, named by
-//! the export, and applies once that file's document opens; the result is a
-//! row on the server and content in its room, which is what D-079 means by
-//! state that survives a restart. Offline there is no file to create, so
-//! the import lands in the open document as a new page; the report says so
-//! either way.
+//! **Where it lands.** Signed in, the import creates a new file named by the
+//! export and applies once that file's document opens; the result is a row on
+//! the server and content in its room, surviving a restart (D-079). Offline,
+//! it lands in the open document as new page(s); the report says so either way.
 
 use ui::tokens::Palette;
 
-use crate::{State, ids, toast};
+use crate::{State, toast};
+
+/// Which tab is active in the Import modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Tab {
+    #[default]
+    Paper,
+    Figma,
+}
+
+/// An import waiting for its newly created server file to open.
+pub(crate) enum Pending {
+    Paper(Box<import::paper::Import>),
+    Figma {
+        prepared: Box<import::figma::Prepared>,
+        assets: Vec<import::figma::Asset>,
+    },
+}
 
 impl State {
     /// Open the Import dialog. The File menu and the dashboard both land here.
     pub(crate) fn open_import(&mut self) {
         self.import_open = true;
         self.import_status = None;
+        if self.auth_auto && self.import_tab == Tab::Figma {
+            self.refresh_figma_token_status();
+        }
         self.edits += 1;
     }
 
@@ -29,6 +48,15 @@ impl State {
         self.import_open = false;
         self.import_paste_wanted = false;
         self.import_pick_wanted = false;
+        self.edits += 1;
+    }
+
+    pub(crate) fn select_import_tab(&mut self, tab: Tab) {
+        self.import_tab = tab;
+        self.import_status = None;
+        if self.auth_auto && tab == Tab::Figma {
+            self.refresh_figma_token_status();
+        }
         self.edits += 1;
     }
 
@@ -53,7 +81,7 @@ impl State {
                     s.import_status = Some("The clipboard has no text on it.".to_owned());
                     s.edits += 1;
                 } else {
-                    s.import_source(&text);
+                    s.import_source(text);
                 }
             });
         }
@@ -61,7 +89,7 @@ impl State {
             let options = rune::FileDialogOptions::default()
                 .filter("Paper export", &["jsx", "tsx", "js", "css", "txt"])
                 .confirm_label("Import");
-            tx.open_file(options, |s: &mut State, picked| match picked {
+            tx.open_file(options, |s: &mut State, picked, _tx| match picked {
                 Ok(Some(path)) => match std::fs::read_to_string(&path) {
                     Ok(text) => s.import_source(&text),
                     Err(e) => {
@@ -102,7 +130,7 @@ impl State {
             // file's document opens (`session::open` takes the pending one).
             let id = self.fresh_id(ids::Kind::File);
             let name = result.page.name.clone();
-            self.pending_import = Some(Box::new(result));
+            self.pending_import = Some(Pending::Paper(Box::new(result)));
             let project = self.project.clone();
             self.create_file_with(id, name, project);
             self.close_import();
@@ -112,7 +140,17 @@ impl State {
         }
     }
 
-    /// Land an import in the open document and show its receipts.
+    /// Apply a pending import after `session::open` prepared the target document.
+    pub(crate) fn apply_pending_import(&mut self, pending: Pending) {
+        match pending {
+            Pending::Paper(result) => self.apply_import(*result),
+            Pending::Figma { prepared, assets } => {
+                self.apply_figma_import(*prepared, assets);
+            }
+        }
+    }
+
+    /// Land a Paper import in the open document and show its receipts.
     pub(crate) fn apply_import(&mut self, result: import::paper::Import) {
         let name = result.page.name.clone();
         match client::importing::apply(&mut self.doc, &result, &name) {
@@ -120,10 +158,12 @@ impl State {
                 // The agent's mirror of the document sees the import the way
                 // it sees every other edit.
                 self.agent.record(&outcome.ops);
-                self.selection = Some(outcome.page);
+                self.page = Some(outcome.page);
+                self.doc.editor.selection_mut().select(outcome.page);
                 self.import_report = Some(result.report);
                 self.import_report_open = true;
                 self.import_detail = false;
+                self.live = true;
                 self.edits += 1;
             }
             Err(refusal) => {
@@ -138,6 +178,11 @@ impl State {
 
     pub(crate) fn close_import_report(&mut self) {
         self.import_report_open = false;
+        self.edits += 1;
+    }
+
+    pub(crate) fn toggle_import_detail(&mut self) {
+        self.import_detail = !self.import_detail;
         self.edits += 1;
     }
 }
