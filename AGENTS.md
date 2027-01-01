@@ -427,6 +427,20 @@ The same trap, one layer out: `2>/dev/null >&2` sends *both* streams to
 `/dev/null`, because redirections apply left to right. `just dev-up` hid its own
 log that way for three CI runs. `cargo xtask check` guards that one.
 
+**And the trap that actually lands bad commits: `gates; echo $?; git commit`.**
+A shell block that runs the gates, echoes their status, then commits
+*unconditionally* does not read that status, so a red gate commits anyway.
+This happened twice in one session: once the 800-line cap, once a failing
+scene-count test, each costing a follow-up "fix what the last commit broke"
+commit. **Run the gates and read the result, then commit in a separate
+step**, or chain on the real exit codes:
+
+```sh
+cargo test --workspace && cargo xtask check && git commit -m "..."
+```
+
+Never `;` between a gate and a commit.
+
 ### Rules
 
 - **Do not mark a todo complete, claim a feature works, or make a completion commit** while
