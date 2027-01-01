@@ -674,3 +674,44 @@ pub(crate) fn scene_typing(s: &mut State) {
     s.sync_text_edit();
     s.text_field.set_selection(0, 5);
 }
+
+/// Scene setup: Phase E's structure surfaces in one pose. A frame in grid
+/// mode with three columns (the Grid section shows), a vertical guide on
+/// the page and a 12-column layout grid on the frame (the chrome draws
+/// both over the rulers and frame labels that are always on).
+pub(crate) fn scene_grid(s: &mut State) {
+    scene_live(s);
+    let Some(page) = s.active_page() else { return };
+    let Some(frame) = s.doc.editor.children(page).first().copied() else {
+        return;
+    };
+    s.doc.editor.selection_mut().select(frame);
+    s.apply_change(client::layout::Change::GridMode);
+    s.apply_change(client::layout::Change::GridCols(3));
+    let _ = s.doc.run(client::Command::Set {
+        node: page,
+        key: crate::guides::GUIDES_KEY.to_string(),
+        value: "v180".to_string(),
+    });
+    let _ = s.doc.run(client::Command::Set {
+        node: frame,
+        key: "prop:layout-grid".to_string(),
+        value: "cols:12 gutter:20 margin:0 color:#FF00001A".to_string(),
+    });
+    s.grids_shown = true;
+}
+
+/// Scene setup: a multi-select whose widths disagree, so the W field
+/// wears the Mixed state the batch seam renders (0046).
+pub(crate) fn scene_batch(s: &mut State) {
+    scene_live(s);
+    let Some(page) = s.active_page() else { return };
+    let Some(frame) = s.doc.editor.children(page).first().copied() else {
+        return;
+    };
+    let children = s.doc.editor.children(frame);
+    if children.len() < 2 {
+        return;
+    }
+    s.doc.editor.selection_mut().set([children[0], children[1]]);
+}
