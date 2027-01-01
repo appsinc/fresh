@@ -90,7 +90,7 @@ pub(super) fn import_paper<H: Host>(host: &mut H, args: &Value) -> Result<ToolRe
     // counter walks forward by hand (the `detach_node` pattern).
     let mut next = next_node_id(host.document());
 
-    // 1. Tokens, onto the #theme node — created first when the document has
+    // 1. Tokens, onto the #theme node, created first when the document has
     //    none, which a brand-new file does not.
     if !result.tokens.is_empty() {
         let theme_node = match theme_node(host.document()) {

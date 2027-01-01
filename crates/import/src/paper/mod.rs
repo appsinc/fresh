@@ -19,7 +19,7 @@
 //! parameters and its `cva` tables), the theme tokens to add, and the
 //! [`Report`]. Nothing is applied here: this crate owns no document and no
 //! I/O, so the desktop lowers the result through `client::Command` and MCP
-//! lowers it through ops — one importer, two hands.
+//! lowers it through ops: one importer, two hands.
 
 mod classes;
 mod module;
@@ -60,7 +60,7 @@ pub struct Import {
 ///
 /// Per-part failure is not this: a component that will not parse is dropped
 /// *into the report* and the rest arrives. This is for the cases where there
-/// is no rest — text that is not JSX, or no page to import.
+/// is no rest: text that is not JSX, or no page to import.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused {
     pub message: String,

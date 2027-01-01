@@ -20,6 +20,9 @@ typeset.workspace = true
 # in the browser shell and the desktop had no copy at all (D-086).
 docwire.workspace = true
 sync.workspace = true
+# The Paper importer and the report it serialises onto the document (0047).
+import.workspace = true
+serde_json.workspace = true
 # Wired as code lands: canvas, mcp, platform, ui
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

@@ -9,7 +9,7 @@
 //!   (`display: flex` → `flex`, `padding: 16px` → `p-[16px]`);
 //! - everything else becomes the arbitrary-property spelling
 //!   (`[align-self:stretch]`), which the class pass then preserves inert and
-//!   flags (D-055) — so the report names exactly which declarations had no
+//!   flags (D-055), so the report names exactly which declarations had no
 //!   utility, and none of them is lost.
 //!
 //! Rewrites are span edits over the same `oxc` parse `doc` uses, applied
@@ -34,7 +34,7 @@ struct Edit {
 /// Rewrite every `style` attribute in the module into classes.
 ///
 /// Returns the source untouched when it has no style attribute, and `None`
-/// when the text does not parse at all — the caller reports that through the
+/// when the text does not parse at all; the caller reports that through the
 /// module splitter, which produces the better message.
 #[must_use]
 pub(crate) fn convert(source: &str) -> Option<String> {
@@ -260,7 +260,7 @@ fn kebab(camel: &str) -> String {
 }
 
 /// The exact utility for one declaration, or the arbitrary-property spelling
-/// when none exists — which the class pass preserves inert and the report
+/// when none exists, which the class pass preserves inert and the report
 /// flags, naming the declaration (D-055).
 fn utility(property: &str, value: &str) -> String {
     if let Some(class) = exact(property, value) {

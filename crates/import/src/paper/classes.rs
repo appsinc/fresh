@@ -1,13 +1,13 @@
 //! The class pass and the token merge: where the report gets its truth.
 //!
-//! Every class string that arrives — on a node, or inside a `cva` table —
+//! Every class string that arrives, on a node or inside a `cva` table,
 //! goes through `doc`'s own class parser against the merged theme, and the
 //! parser's verdicts become report entries:
 //!
 //! - accepted and untouched → **mapped**;
 //! - accepted through a v3 → v4 rename → **normalised** (the one rewrite
 //!   D-055 permits; the rename table is `doc::scope::V3_RENAMES`, which is
-//!   the spec's list — this crate deliberately has no second copy);
+//!   the spec's list; this crate deliberately has no second copy);
 //! - refused → **preserved inert** on the node, exactly as written (D-055).
 //!
 //! Tokens merge before any class is read, because a conflict changes how a
@@ -231,7 +231,7 @@ fn rewrite_cva(
 /// Cut every top-level `@theme { … }` block out of the text.
 ///
 /// Returns `(css, rest)`: the blocks joined into one stylesheet for
-/// [`Theme::parse`], and the text with the blocks removed — which is the JSX
+/// [`Theme::parse`], and the text with the blocks removed, which is the JSX
 /// module. Paper's token export is CSS custom properties, so a person
 /// pasting "the whole file" pastes both at once and this is what accepts it.
 pub(crate) fn split_theme(source: &str) -> (String, String) {
