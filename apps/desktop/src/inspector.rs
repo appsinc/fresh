@@ -113,6 +113,15 @@ pub(crate) enum Field {
     /// Tracking the letter spacing in px, negative allowed.
     Leading,
     Tracking,
+    /// Grid mode (D-054), appended for the same reason. Columns and Rows are
+    /// the track counts; FitMin is the auto-fit template's minimum width,
+    /// live only while the Fit columns toggle is on.
+    GridCols,
+    GridRows,
+    FitMin,
+    /// A grid child's spans, shown when the parent is a grid.
+    ColSpan,
+    RowSpan,
 }
 
 impl Field {
@@ -148,6 +157,11 @@ impl Field {
         Self::StrokeLeft,
         Self::Leading,
         Self::Tracking,
+        Self::GridCols,
+        Self::GridRows,
+        Self::FitMin,
+        Self::ColSpan,
+        Self::RowSpan,
     ];
 
     /// How far one press of `[` or `]` moves a length, in pixels.
@@ -232,10 +246,35 @@ impl Field {
                     &client::component::library(editor),
                     &theme,
                 );
-                if !layout.flex {
+                // A grid child's own placement reads off its classes whatever
+                // the node itself is, so the guard below stays container-only.
+                if matches!(self, Self::ColSpan | Self::RowSpan) {
+                    let span = if self == Self::ColSpan {
+                        layout.col_span
+                    } else {
+                        layout.row_span
+                    };
+                    return match span {
+                        Some(doc::layout::Span::Count(n)) => Some(f32::from(n)),
+                        _ => None,
+                    };
+                }
+                if !layout.flex && !layout.grid {
                     return None;
                 }
                 match self {
+                    Self::GridCols => match layout.grid_cols {
+                        Some(doc::layout::GridTracks::Count(n)) => Some(f32::from(n)),
+                        _ => None,
+                    },
+                    Self::GridRows => match layout.grid_rows {
+                        Some(doc::layout::GridTracks::Count(n)) => Some(f32::from(n)),
+                        _ => None,
+                    },
+                    Self::FitMin => match layout.grid_cols {
+                        Some(doc::layout::GridTracks::AutoFit(px)) => Some(px),
+                        _ => None,
+                    },
                     Self::Gap => Some(layout.gap.0),
                     Self::Padding => Some(layout.padding[0]),
                     Self::PadTop | Self::PadRight | Self::PadBottom | Self::PadLeft => {
@@ -399,8 +438,68 @@ impl Field {
             &client::component::library(editor),
             theme,
         );
-        if !layout.flex {
+        // A grid child's spans answer off its own classes, before the
+        // container guard: a span is meaningful whatever the node itself is.
+        if matches!(self, Self::ColSpan | Self::RowSpan) {
+            use doc::layout::Span;
+            let (span, max) = if self == Self::ColSpan {
+                (layout.col_span, 12)
+            } else {
+                (layout.row_span, 6)
+            };
+            let current = match span {
+                Some(Span::Count(n)) => i32::from(n),
+                Some(Span::Full) => max,
+                None => 0,
+            };
+            let next = (current + if forward { 1 } else { -1 }).clamp(0, max);
+            let next = u16::try_from(next).ok().filter(|n| *n > 0);
+            return Some(if self == Self::ColSpan {
+                Change::ColSpan(next)
+            } else {
+                Change::RowSpan(next)
+            });
+        }
+        if !layout.flex && !layout.grid {
             return None;
+        }
+        // In grid mode the segments own the mode switch: a bracket nudge on
+        // the Direction row must not silently convert the frame back to flex.
+        if layout.grid && self == Self::Direction {
+            return None;
+        }
+        if matches!(self, Self::GridCols | Self::GridRows | Self::FitMin) {
+            use doc::layout::GridTracks;
+            if !layout.grid {
+                return None;
+            }
+            return Some(match self {
+                Self::GridCols => {
+                    let n = match layout.grid_cols {
+                        Some(GridTracks::Count(n)) => i32::from(n),
+                        _ => 2,
+                    };
+                    let next = (n + if forward { 1 } else { -1 }).clamp(1, 12);
+                    Change::GridCols(u16::try_from(next).unwrap_or(1))
+                }
+                Self::GridRows => {
+                    let n = match layout.grid_rows {
+                        Some(GridTracks::Count(n)) => i32::from(n),
+                        _ => 0,
+                    };
+                    let next = (n + if forward { 1 } else { -1 }).clamp(0, 6);
+                    Change::GridRows(u16::try_from(next).ok().filter(|n| *n > 0))
+                }
+                _ => {
+                    // Live only while the auto-fit template stands; the Fit
+                    // toggle is what turns it on.
+                    let Some(GridTracks::AutoFit(px)) = layout.grid_cols else {
+                        return None;
+                    };
+                    let step = if forward { Self::STEP } else { -Self::STEP };
+                    Change::FitColumns((px + step).max(1.0))
+                }
+            });
         }
         let nudge = |value: f32| (value + if forward { Self::STEP } else { -Self::STEP }).max(0.0);
 
@@ -464,7 +563,12 @@ impl Field {
             | Self::StrokeBottom
             | Self::StrokeLeft
             | Self::Leading
-            | Self::Tracking => return None,
+            | Self::Tracking
+            | Self::GridCols
+            | Self::GridRows
+            | Self::FitMin
+            | Self::ColSpan
+            | Self::RowSpan => return None,
         })
     }
 }
@@ -580,10 +684,28 @@ impl Field {
             &client::component::library(editor),
             theme,
         );
-        if !layout.flex {
+        // Spans answer off the child's own classes, before the container
+        // guard, like `step` does.
+        if matches!(self, Self::ColSpan | Self::RowSpan) {
+            let max = if self == Self::ColSpan { 12 } else { 6 };
+            let n = (value as i32).clamp(0, max);
+            let next = u16::try_from(n).ok().filter(|n| *n > 0);
+            return Some(if self == Self::ColSpan {
+                Change::ColSpan(next)
+            } else {
+                Change::RowSpan(next)
+            });
+        }
+        if !layout.flex && !layout.grid {
             return None;
         }
         Some(match self {
+            Self::GridCols => Change::GridCols((value as i32).clamp(1, 12) as u16),
+            Self::GridRows => {
+                let n = (value as i32).clamp(0, 6);
+                Change::GridRows(u16::try_from(n).ok().filter(|n| *n > 0))
+            }
+            Self::FitMin => Change::FitColumns(value.max(1.0)),
             Self::Gap => Change::Gap(value),
             Self::Padding => Change::Padding(value),
             Self::PadTop | Self::PadRight | Self::PadBottom | Self::PadLeft => {
@@ -617,7 +739,9 @@ impl Field {
             | Self::StrokeBottom
             | Self::StrokeLeft
             | Self::Leading
-            | Self::Tracking => {
+            | Self::Tracking
+            | Self::ColSpan
+            | Self::RowSpan => {
                 return None;
             }
         })
@@ -629,102 +753,8 @@ impl Field {
     }
 }
 
-/// Evaluate the arithmetic a numeric field accepts: `120/3`, `40+8*2`,
-/// parentheses, unary minus. Figma takes expressions here and hands do not
-/// stop knowing that because they switched tools.
-///
-/// A tiny recursive descent over `+ - * /` rather than a dependency: the
-/// grammar is four operators and will not grow, because anything beyond
-/// arithmetic belongs in a token, not a field.
-#[must_use]
-pub(crate) fn eval(expression: &str) -> Option<f32> {
-    let mut chars = expression
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect::<Vec<_>>();
-    chars.push('\0');
-    let mut at = 0usize;
-    let value = sum(&chars, &mut at)?;
-    (chars[at] == '\0' && value.is_finite()).then_some(value)
-}
-
-fn sum(chars: &[char], at: &mut usize) -> Option<f32> {
-    let mut left = product(chars, at)?;
-    loop {
-        match chars[*at] {
-            '+' => {
-                *at += 1;
-                left += product(chars, at)?;
-            }
-            '-' => {
-                *at += 1;
-                left -= product(chars, at)?;
-            }
-            _ => return Some(left),
-        }
-    }
-}
-
-fn product(chars: &[char], at: &mut usize) -> Option<f32> {
-    let mut left = atom(chars, at)?;
-    loop {
-        match chars[*at] {
-            '*' => {
-                *at += 1;
-                left *= atom(chars, at)?;
-            }
-            '/' => {
-                *at += 1;
-                let divisor = atom(chars, at)?;
-                left /= divisor;
-            }
-            _ => return Some(left),
-        }
-    }
-}
-
-fn atom(chars: &[char], at: &mut usize) -> Option<f32> {
-    match chars[*at] {
-        '-' => {
-            *at += 1;
-            atom(chars, at).map(|v| -v)
-        }
-        '(' => {
-            *at += 1;
-            let inner = sum(chars, at)?;
-            if chars[*at] != ')' {
-                return None;
-            }
-            *at += 1;
-            Some(inner)
-        }
-        c if c.is_ascii_digit() || c == '.' => {
-            let start = *at;
-            while chars[*at].is_ascii_digit() || chars[*at] == '.' {
-                *at += 1;
-            }
-            chars[start..*at].iter().collect::<String>().parse().ok()
-        }
-        _ => None,
-    }
-}
-
-#[cfg(test)]
-mod eval_tests {
-    use super::eval;
-
-    #[test]
-    fn the_field_arithmetic_figma_hands_expect() {
-        assert_eq!(eval("120/3"), Some(40.0));
-        assert_eq!(eval("40+8"), Some(48.0));
-        assert_eq!(eval("40 + 8 * 2"), Some(56.0));
-        assert_eq!(eval("(40+8)*2"), Some(96.0));
-        assert_eq!(eval("-4+10"), Some(6.0));
-        assert_eq!(eval("12.5"), Some(12.5));
-        assert_eq!(eval(""), None);
-        assert_eq!(eval("4+"), None);
-        assert_eq!(eval("(4"), None);
-        assert_eq!(eval("abc"), None);
-        assert_eq!(eval("4/0"), None, "a division by zero is not a length");
-    }
-}
+/// The arithmetic a numeric field accepts. Split to `inspector_eval.rs`
+/// at the 800-line cap; the grammar and its tests moved whole.
+#[path = "inspector_eval.rs"]
+mod inspector_eval;
+pub(crate) use inspector_eval::eval;

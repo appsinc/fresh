@@ -93,6 +93,20 @@ const FAMILIES: &[&str] = &[
     "bg-[url(assets/0123456789abcdef0123456789abcdef.png)] object-contain",
     "bg-[url(assets/0123456789abcdef0123456789abcdef.png)] object-none object-top-left",
     "bg-[url(assets/0123456789abcdef0123456789abcdef.png)] object-none bg-repeat",
+    // Phase E's grid mode (0046, D-054): everything the Grid section and the
+    // grid child's row write, one agent write each. Tracks, the one auto-fit
+    // template, the place shorthands, spans, explicit lines, and the per-axis
+    // gap the shared field serialises.
+    "grid grid-cols-3 grid-rows-2",
+    "inline-grid grid-cols-2",
+    "grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))]",
+    "grid place-items-center place-content-stretch",
+    "grid grid-cols-4 gap-x-2 gap-y-4",
+    "col-span-2 row-span-3",
+    "col-span-full",
+    "col-start-2 col-end-4 row-start-1 row-end-3",
+    "col-start-auto row-span-full",
+    "place-self-end",
 ];
 
 #[test]

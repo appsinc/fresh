@@ -286,6 +286,18 @@ pub(crate) fn layout_fields(
     // reading it without one shows a panel full of zeroes for a button that is
     // plainly 40 pixels tall on the canvas beside it.
     let layout = client::layout::layout_of_with(editor, node, parent, active, &library, &theme);
+    // Grid mode (D-054): the shared rows keep their labels so the panel's
+    // label-keyed reads work in both modes; the track counts draw from the
+    // layout directly, like the segments do.
+    if layout.grid {
+        return vec![
+            ("Layout", "Grid".to_string()),
+            ("Gap", number(layout.gap.0)),
+            ("Padding", number(layout.padding[0])),
+            ("Width", sizing_word(layout.width)),
+            ("Height", sizing_word(layout.height)),
+        ];
+    }
     if !layout.flex {
         // An honest empty state. A frame that is not auto layout has no
         // direction or gap, and showing zeroes would invent values it does not

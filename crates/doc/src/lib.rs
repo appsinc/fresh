@@ -30,6 +30,7 @@ pub mod colour_use;
 pub mod conflict;
 pub mod error;
 pub mod family;
+pub mod grid;
 pub mod jsx;
 pub mod layout;
 pub mod resolve;

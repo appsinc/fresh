@@ -412,6 +412,10 @@ pub(crate) mod fixture {
 mod canvas_tests;
 
 #[cfg(test)]
+#[path = "grid_tests.rs"]
+mod grid_tests;
+
+#[cfg(test)]
 #[path = "drag_tests.rs"]
 mod drag_tests;
 
