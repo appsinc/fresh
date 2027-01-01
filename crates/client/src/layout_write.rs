@@ -471,7 +471,7 @@ pub fn change(editor: &Editor, node: NodeId, change: Change, theme: &Theme) -> c
 
 /// The node's own base layout, resolved through the library: what a mode
 /// switch inspects before deciding what to strip, read at the light base for
-/// the same reason `change` writes there — a mode switch is not a variant
+/// the same reason `change` writes there: a mode switch is not a variant
 /// override (D-33).
 fn base_layout(editor: &Editor, node: NodeId, theme: &Theme) -> doc::layout::Layout {
     super::layout_of_with(

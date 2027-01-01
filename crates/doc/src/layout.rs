@@ -214,7 +214,7 @@ pub struct Layout {
     /// values Tailwind itself compiles to.
     pub order: Option<i32>,
     /// `grid` / `inline-grid`: the frame is a grid container (D-054). When
-    /// both `flex` and `grid` are written by hand, grid wins — the write
+    /// both `flex` and `grid` are written by hand, grid wins; the write
     /// path can never produce the pair, because the two share the display
     /// conflict group.
     pub grid: bool,

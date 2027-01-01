@@ -4,7 +4,7 @@
 //! Split from `layout.rs` at the 800-line cap, along the seam the feature
 //! itself draws: everything here exists only when a frame is a grid, and
 //! [`crate::layout::Layout`] holds the fields these types fill. The same
-//! rules apply — a pure value layer, no solving, every shape enumerable.
+//! rules apply: a pure value layer, no solving, every shape enumerable.
 
 use crate::layout::Layout;
 
@@ -33,7 +33,7 @@ pub enum Span {
     Full,
 }
 
-/// `place-*`'s closed set — both axes at once, which is why `Baseline` is
+/// `place-*`'s closed set, both axes at once, which is why `Baseline` is
 /// absent: CSS's place shorthands take it only on the align half, and the
 /// subset keeps the shorthand whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
