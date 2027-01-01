@@ -99,6 +99,9 @@ pub(crate) fn draw(scene: &mut Scene, s: &crate::State, page: NodeId, p: &ui::to
     if s.grids_shown {
         layout_grids(scene, editor, &rects, zoom);
     }
+    if let Some(pending) = &s.convert {
+        ghosts(scene, &pending.ghosts, zoom);
+    }
     frame_labels(
         scene,
         editor,
@@ -113,6 +116,22 @@ pub(crate) fn draw(scene: &mut Scene, s: &crate::State, page: NodeId, p: &ui::to
         pixel_grid(scene, view, zoom, (sw, sh));
     }
     rulers(scene, s, &mut s.atlas.borrow_mut(), zoom, (sw, sh), &ink);
+}
+
+/// The Add auto layout preview (0047): each planned box as a ghost outline,
+/// drawn where flex will put it rather than where the box sits. Selection
+/// blue, 1px on screen, so it reads as editor chrome beside the ring and is
+/// unmistakable the moment a plan would move something.
+fn ghosts(scene: &mut Scene, boxes: &[[f32; 4]], zoom: f32) {
+    let ink = [0.145, 0.388, 0.922, 0.9];
+    for b in boxes {
+        scene.push(Node {
+            rect: [b[0] + INSET, b[1] + INSET, b[2], b[3]],
+            border_widths: [1.0 / zoom; 4],
+            border: ink,
+            ..Node::default()
+        });
+    }
 }
 
 /// A rect pinned to the slot: `(x, y, w, h)` in slot points, as canvas space.

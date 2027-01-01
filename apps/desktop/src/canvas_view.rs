@@ -132,6 +132,18 @@ impl canvas_host::HasView for State {
             if let Some(node) = self.text_editing {
                 generation = generation.rotate_left(7).wrapping_add(node);
             }
+            // The Add auto layout preview draws in this scene, so entering,
+            // leaving or replanning it must rebuild (0047).
+            if let Some(pending) = &self.convert {
+                generation = generation.rotate_left(3).wrapping_add(pending.frame);
+                for ghost in &pending.ghosts {
+                    for value in ghost {
+                        generation = generation
+                            .rotate_left(5)
+                            .wrapping_add(u64::from(value.to_bits()));
+                    }
+                }
+            }
             for rect in [self.marquee(), self.insertion()].into_iter().flatten() {
                 for value in [rect.0, rect.1, rect.2, rect.3] {
                     generation = generation

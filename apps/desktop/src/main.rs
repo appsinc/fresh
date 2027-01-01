@@ -21,6 +21,7 @@ mod canvas_view;
 mod chrome_scene;
 mod comments;
 mod context_menu;
+mod convert;
 mod copy_props;
 mod document;
 mod document_scene;
@@ -248,6 +249,9 @@ struct State {
     comment_filter: comments::Filter,
     /// D-59: the toasts currently up, oldest first.
     toasts: Vec<toast::Toast>,
+    /// 0047: a planned Add auto layout, waiting on Apply or Cancel. The
+    /// canvas draws its ghosts; the strip over the canvas settles it.
+    convert: Option<convert::Pending>,
     /// The sync label last frame, for the edges that raise a toast.
     last_sync: &'static str,
     /// D-51: the share modal, the mint in flight, and the minted link.

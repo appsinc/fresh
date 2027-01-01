@@ -142,6 +142,7 @@ pub(crate) fn run_edit(s: &mut State, edit: keys::Edit) {
         Edit::Duplicate => s.duplicate_selection(),
         Edit::Group => s.group_selection(),
         Edit::Ungroup => s.ungroup_selection(),
+        Edit::AutoLayout => s.begin_auto_layout(),
         // **In the rail, where the name is drawn**, not in a dialog over the
         // canvas: a rename that happened somewhere else left the person
         // checking afterwards that it had landed on the right layer.
@@ -380,6 +381,23 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
             _ => {}
         }
         return None;
+    }
+
+    // **A pending Add auto layout owns Enter and Escape (0047)**: the strip
+    // on screen names the two keys, so they must mean what it says wherever
+    // focus sits.
+    if s.convert.is_some() {
+        match k.key {
+            Key::Enter => {
+                s.apply_auto_layout();
+                return Some(true);
+            }
+            Key::Escape => {
+                s.cancel_auto_layout();
+                return Some(true);
+            }
+            _ => {}
+        }
     }
 
     // **The editor's own chords, from the same table the cheat sheet prints.**

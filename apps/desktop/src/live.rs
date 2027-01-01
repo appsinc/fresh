@@ -346,6 +346,7 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
         .children(crate::screens::share_modal::overlay(s, p))
         .children(crate::screens::comments::pins(s, p))
         .children(crate::screens::comments::thread_popover(s, p))
+        .children(crate::convert::strip(s, p).into_iter().collect::<Vec<_>>())
         .children(crate::screens::toasts::overlay(s, p))
         .children(crate::text_editing::overlay(s, p))
         .children(crate::text_editing::toolbar(s, p))
