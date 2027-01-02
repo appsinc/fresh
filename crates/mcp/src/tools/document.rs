@@ -415,7 +415,7 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         }
         // Unknown here is not unknown everywhere — `super::call` tries the
         // workspace half next, and only it can say a name is nobody's.
-        _ => Err(unknown(name)),
+        _ => super::creative::call(host, name, args).unwrap_or_else(|| Err(unknown(name))),
     }
 }
 

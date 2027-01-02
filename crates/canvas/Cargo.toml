@@ -13,6 +13,9 @@ rune-paint.workspace = true
 bytemuck.workspace = true
 # Glyph coverage, for the atlas this renderer uploads. Rune-free, like the rest.
 typeset.workspace = true
+# Portable live GPU shader presets and non-destructive photo grading (D-104).
+shaders.workspace = true
+photo.workspace = true
 
 
 [lints]

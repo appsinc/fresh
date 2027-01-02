@@ -22,6 +22,10 @@ docwire.workspace = true
 sync.workspace = true
 # The Paper importer and the report it serialises onto the document (0047).
 import.workspace = true
+# Unified creative editor domain crates (D-104).
+shaders.workspace = true
+photo.workspace = true
+codegen.workspace = true
 serde_json.workspace = true
 # Wired as code lands: canvas, mcp, platform, ui
 

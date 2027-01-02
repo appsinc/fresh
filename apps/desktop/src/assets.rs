@@ -104,6 +104,35 @@ impl Assets {
         self.revision
     }
 
+    /// Look up a decoded image asset by its asset name without cloning.
+    pub(crate) fn decoded_by_name(&self, name: &str) -> Option<&crate::canvas_host::ImageAsset> {
+        self.decoded.iter().find(|a| a.name == name)
+    }
+
+    /// Insert or replace an in-memory decoded RGBA8 image asset (used by
+    /// procedural scenes and tests without writing to disk).
+    pub(crate) fn insert_decoded(
+        &mut self,
+        name: String,
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+    ) {
+        if let Some(existing) = self.decoded.iter_mut().find(|a| a.name == name) {
+            existing.width = width;
+            existing.height = height;
+            existing.pixels = pixels;
+        } else {
+            self.decoded.push(crate::canvas_host::ImageAsset {
+                name,
+                width,
+                height,
+                pixels,
+            });
+        }
+        self.revision += 1;
+    }
+
     /// Rasterise any svg job the atlas does not hold yet. The same shape as
     /// [`Assets::decode_pass`], driven by the same edit-driven scan: a name
     /// already rastered or already refused costs a compare, and `revision`

@@ -15,7 +15,7 @@ struct View {
     transform: vec4<f32>,
     // target size xy, then the slot's size xy
     viewport: vec4<f32>,
-    // [0] = 1.0 when the target encodes sRGB on write
+    // [0] = 1.0 when the target encodes sRGB on write; [1] = animation time in seconds
     flags: vec4<f32>,
 }
 
@@ -33,6 +33,12 @@ struct PaintRec {
     words: array<vec4<f32>, 12>,
 }
 @group(0) @binding(3) var<storage, read> paint: array<PaintRec>;
+// Sparse 256-byte extra uniform records for live GPU shader fills and
+// non-destructive photo grading. Indexed 1-based by `PaintRec.words[11].y`.
+struct ExtraRec {
+    words: array<vec4<f32>, 16>,
+}
+@group(0) @binding(5) var<storage, read> extras: array<ExtraRec>;
 
 struct In {
     @location(0) rect: vec4<f32>,
@@ -734,11 +740,31 @@ fn shade(in: Out) -> vec4<f32> {
     // transparent and the composite leaves the plain fill, which is the
     // documented loading state; the group opacity still applies, so a
     // loading image node fades like a loaded one.
-    if rec.words[1].x > 3.5 {
+    let paint_kind = rec.words[1].x;
+    if paint_kind > 4.5 && paint_kind < 5.5 {
+        // Kind 5 is a live procedural GPU shader fill evaluated over normalized
+        // box UV in encoded sRGB, composited over the fill cleanly.
+        if rec.words[11].y > 0.5 {
+            let uv = clamp(
+                (in.local + in.half_size) / max(2.0 * in.half_size, vec2<f32>(1e-4)),
+                vec2<f32>(0.0),
+                vec2<f32>(1.0),
+            );
+            let e = extras[u32(round(rec.words[11].y)) - 1u];
+            let sh = eval_builtin_shader(
+                u32(round(rec.words[11].z)),
+                uv,
+                view.flags.y,
+                e.words,
+            );
+            colour = layered(u32(round(rec.words[1].w)), sh, in.fill);
+            colour.a = colour.a * rec.words[1].z;
+        }
+    } else if paint_kind > 3.5 {
         let img = image_at(rec, in.local, in.half_size, view.transform.x);
         colour = layered(u32(round(rec.words[1].w)), img, in.fill);
         colour.a = colour.a * rec.words[1].z;
-    } else if rec.words[1].x > 0.5 {
+    } else if paint_kind > 0.5 {
         let grad = gradient_at(rec, in.local, in.half_size);
         colour = layered(u32(round(rec.words[1].w)), grad, in.fill);
         colour.a = colour.a * rec.words[1].z;

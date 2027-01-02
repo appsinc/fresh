@@ -80,6 +80,8 @@ pub(crate) struct CanvasCompositor {
     /// repeat. The *authoritative* view lives in app state — see `State::view`
     /// in `main.rs` for why it cannot live here.
     last_view: Option<View>,
+    /// Last shader animation clock forwarded to the renderer.
+    last_time: Option<f32>,
     /// `None` until the first frame, and again after a device change. Rune can
     /// swap the device between frames, and comparing devices by identity is
     /// explicitly wrong — `f.device_key()` is the supported way.
@@ -103,6 +105,7 @@ impl CanvasCompositor {
         Self {
             scene: Scene::new(),
             last_view: None,
+            last_time: None,
             renderer: None,
             uploaded: false,
             generation: None,
@@ -147,6 +150,11 @@ pub(crate) struct ImageAsset {
 /// about `apps/desktop`'s `State`, and the `Compositor` impl is generic over it.
 pub(crate) trait HasView {
     fn canvas_view(&self) -> View;
+
+    /// Animation clock in seconds for live GPU shader fills.
+    fn shader_time(&self) -> f32 {
+        0.0
+    }
 
     /// The decoded image assets the document references.
     ///
@@ -206,6 +214,7 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
             // and a new image atlas, so the decoded assets go again too.
             self.uploaded = false;
             self.image_revision = None;
+            self.last_time = None;
         }
         // The document changed, so the instances must be re-emitted. A pan
         // never reaches here, which is the whole point of the counter.
@@ -303,6 +312,13 @@ impl<S: HasView + 'static> Compositor<S> for CanvasCompositor {
         // on the upload and the zoom, and the composite follows the view
         // uniform on its own.
         renderer.prepare(f.device, f.queue, f.encoder, &view, at);
+
+        // Forward live shader clock before writing the view uniform.
+        let time = f.rt.state.shader_time();
+        if self.last_time != Some(time) {
+            renderer.set_time(time);
+            self.last_time = Some(time);
+        }
 
         // Stage five, every frame. This is the whole of a pan.
         renderer.set_view(f.queue, &view, at);

@@ -28,6 +28,8 @@ fn node(x: f32, y: f32) -> Node {
         stroke_style: crate::dash::StrokeStyle::Solid,
         image: None,
         flip: [false; 2],
+        shader: None,
+        photo_grade: None,
     }
 }
 
@@ -475,6 +477,8 @@ mod glyph_tests {
             stroke_style: crate::dash::StrokeStyle::Solid,
             image: None,
             flip: [false; 2],
+            shader: None,
+            photo_grade: None,
         }
     }
 
@@ -606,5 +610,138 @@ mod image_tests {
         assert_eq!(list.images[0].key, ImageKey::of("logo.png"));
         let full = scene.draw_list();
         assert_eq!(full.images[0].at, 2, "unculled, the same node is third");
+    }
+}
+
+#[cfg(test)]
+mod creative_tests {
+    use super::*;
+    use crate::images::{Fit, ImageFill, ImageKey, KIND_IMAGE};
+
+    #[test]
+    fn extra_rec_layout_is_256_bytes() {
+        assert_eq!(core::mem::size_of::<ExtraRec>(), 256);
+    }
+
+    #[test]
+    fn ordinary_scenes_leave_extras_empty() {
+        let mut scene = Scene::new();
+        scene.push(node(0.0, 0.0));
+        scene.push(Node {
+            image: Some(ImageFill {
+                key: ImageKey::of("plain.png"),
+                fit: Fit::Cover,
+                position: [0.5, 0.5],
+                tile: false,
+                opacity: 1.0,
+            }),
+            ..node(20.0, 0.0)
+        });
+        let list = scene.draw_list();
+        assert!(list.extras.is_empty());
+        assert_eq!(list.paint[0].words[11][1], 0.0);
+        assert_eq!(list.paint[1].words[11][1], 0.0);
+    }
+
+    #[test]
+    fn shader_fill_packs_extra_rec_with_kind_5_and_preset_id() {
+        let spec = shaders::ShaderSpec::from_preset("mesh_gradient").expect("mesh_gradient");
+        let params = spec.pack_uniforms();
+        let preset_id = spec.preset_gpu_id();
+        assert_eq!(preset_id, 1);
+
+        let mut scene = Scene::new();
+        scene.push(node(0.0, 0.0));
+        scene.push(Node {
+            shader: Some(ShaderFill { preset_id, params }),
+            ..node(20.0, 0.0)
+        });
+
+        let list = scene.draw_list();
+        assert_eq!(list.extras.len(), 1);
+        assert_eq!(list.extras[0].words, params);
+        assert_eq!(list.paint[0].words[11][1], 0.0);
+        assert_eq!(list.paint[1].words[1][0], KIND_SHADER);
+        assert_eq!(list.paint[1].words[1][2], 1.0, "shader group opacity");
+        assert_eq!(list.paint[1].words[11][1], 1.0, "1-based extra_index");
+        assert_eq!(list.paint[1].words[11][2], 1.0, "mesh_gradient preset id");
+    }
+
+    #[test]
+    fn photo_grade_packs_into_extras_alongside_image_fill() {
+        let noir = (photo::find_preset("noir_bw").expect("noir_bw").grade)();
+        let packed = noir.pack_uniforms();
+
+        let mut scene = Scene::new();
+        scene.push(Node {
+            image: Some(ImageFill {
+                key: ImageKey::of("photo.png"),
+                fit: Fit::Cover,
+                position: [0.5, 0.5],
+                tile: false,
+                opacity: 1.0,
+            }),
+            photo_grade: Some(packed),
+            ..node(10.0, 10.0)
+        });
+
+        let list = scene.draw_list();
+        assert_eq!(list.images.len(), 1);
+        assert_eq!(list.extras.len(), 1);
+        assert_eq!(list.paint[0].words[1][0], KIND_IMAGE);
+        assert_eq!(list.paint[0].words[11][1], 1.0, "1-based extra_index");
+        assert_eq!(list.extras[0].words[..12], packed);
+        assert_eq!(list.extras[0].words[12..16], [[0.0; 4]; 4]);
+    }
+
+    #[test]
+    fn shader_and_photo_grade_share_sparse_extras_in_document_order() {
+        let spec = shaders::ShaderSpec::from_preset("aurora").expect("aurora");
+        let noir = (photo::find_preset("noir_bw").expect("noir_bw").grade)();
+        let mut scene = Scene::new();
+        scene.push(Node {
+            shader: Some(ShaderFill {
+                preset_id: spec.preset_gpu_id(),
+                params: spec.pack_uniforms(),
+            }),
+            ..node(0.0, 0.0)
+        });
+        scene.push(node(10.0, 0.0));
+        scene.push(Node {
+            image: Some(ImageFill {
+                key: ImageKey::of("graded.png"),
+                fit: Fit::Fill,
+                position: [0.5, 0.5],
+                tile: false,
+                opacity: 1.0,
+            }),
+            photo_grade: Some(noir.pack_uniforms()),
+            ..node(20.0, 0.0)
+        });
+
+        let list = scene.draw_list();
+        assert_eq!(list.extras.len(), 2);
+        assert_eq!(list.paint[0].words[1][0], KIND_SHADER);
+        assert_eq!(list.paint[0].words[11][1], 1.0);
+        assert_eq!(list.paint[0].words[11][2], spec.preset_gpu_id() as f32);
+        assert_eq!(list.paint[1].words[11][1], 0.0);
+        assert_eq!(list.paint[2].words[1][0], KIND_IMAGE);
+        assert_eq!(list.paint[2].words[11][1], 2.0);
+    }
+
+    #[test]
+    fn shader_preset_id_zero_does_not_emit_extra_rec() {
+        let mut scene = Scene::new();
+        scene.push(Node {
+            shader: Some(ShaderFill {
+                preset_id: 0,
+                params: [[0.0; 4]; 16],
+            }),
+            ..node(0.0, 0.0)
+        });
+        let list = scene.draw_list();
+        assert!(list.extras.is_empty());
+        assert_eq!(list.paint[0].words[1][0], 0.0);
+        assert_eq!(list.paint[0].words[11][1], 0.0);
     }
 }

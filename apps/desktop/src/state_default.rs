@@ -204,6 +204,7 @@ impl Default for State {
             pixel_grid: true,
             grid_open: None,
             paste_wanted: false,
+            creative: crate::creative_state::CreativeState::default(),
         }
     }
 }

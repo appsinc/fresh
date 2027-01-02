@@ -23,6 +23,8 @@ mod comments;
 mod context_menu;
 mod convert;
 mod copy_props;
+mod creative_scenes;
+mod creative_state;
 mod document;
 mod document_scene;
 mod edit;
@@ -598,6 +600,8 @@ struct State {
     pixel_grid: bool,
     /// Which Layout grid row's part editor is open in the inspector.
     grid_open: Option<usize>,
+    /// Unified multi-mode creative editor state (Design/Vector/Photo/Shaders/Motion/Code).
+    pub(crate) creative: creative_state::CreativeState,
 }
 
 impl State {
@@ -710,3 +714,6 @@ mod recovery_tests;
 
 #[cfg(test)]
 mod parity_tests;
+
+#[cfg(test)]
+mod creative_tests;

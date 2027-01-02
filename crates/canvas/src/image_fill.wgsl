@@ -66,5 +66,16 @@ fn image_at(rec: PaintRec, local: vec2<f32>, half_size: vec2<f32>, scale: f32) -
     let uv = clamp(mix(r.xy, r.zw, t), r.xy + half_texel, r.zw - half_texel);
     // Level 0 explicitly: a tiled wrap makes the implicit-derivative form
     // discontinuous at the seam, and the atlas has one mip anyway.
-    return textureSampleLevel(image_atlas, atlas_sampler, uv, 0.0);
+    var col = textureSampleLevel(image_atlas, atlas_sampler, uv, 0.0);
+    // Optional non-destructive GPU photo grade attached via ExtraRec (@binding(5)).
+    if rec.words[11].y > 0.5 {
+        let e = extras[u32(round(rec.words[11].y)) - 1u];
+        let g = array<vec4<f32>, 12>(
+            e.words[0], e.words[1], e.words[2], e.words[3],
+            e.words[4], e.words[5], e.words[6], e.words[7],
+            e.words[8], e.words[9], e.words[10], e.words[11],
+        );
+        col = apply_photo_grade(col, clamp(t, vec2<f32>(0.0), vec2<f32>(1.0)), g);
+    }
+    return col;
 }

@@ -602,6 +602,10 @@ pub(crate) struct Live<'a> {
     pub states: Option<El>,
     /// The export scale the inspector shows (D-34).
     pub export_scale: u8,
+    /// Top-bar segmented mode switcher (`Design | Vector | Photo | Shaders | Motion | Code`).
+    pub mode_bar: El,
+    /// Active creative-mode inspector panel when outside Design mode.
+    pub creative_panel: Option<El>,
 }
 
 pub(crate) fn live(v: Live<'_>) -> El {
@@ -645,6 +649,8 @@ pub(crate) fn live(v: Live<'_>) -> El {
         grid_open,
         alt,
         presence,
+        mode_bar,
+        creative_panel,
     } = v;
     col()
         .key("live")
@@ -678,6 +684,8 @@ pub(crate) fn live(v: Live<'_>) -> El {
                 // nothing would be the dead control this shell exists to stop
                 // shipping.
                 ui::chrome::tab_add("t-add", p).on_press(|st: &mut crate::State| st.new_file()),
+                rune::el().key("tab-mode-sp").grow(1.0),
+                mode_bar,
             ],
         ))
         .child(
@@ -708,10 +716,9 @@ pub(crate) fn live(v: Live<'_>) -> El {
                     vec![]
                 })
                 .child(live_canvas(p, dock, states, tree::rows(editor).is_empty()))
-                .child(match comments_panel {
-                    // D-50: comments take the inspector's slot, not a new
-                    // column: the artboard draws them where the inspector
-                    // was, and the canvas does not resize.
+                .child(match comments_panel.or(creative_panel) {
+                    // D-50 and creative modes take the inspector's slot cleanly
+                    // so the canvas keeps its width.
                     Some(panel) => panel,
                     None => super::inspector_panel::live_inspector_full(
                         p,

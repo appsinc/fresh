@@ -74,7 +74,7 @@ pub struct Run {
 /// | row | words | owner |
 /// |-----|-------|-------|
 /// | 0   | border widths top, right, bottom, left (canvas units) | strokes |
-/// | 1   | x: paint kind (0 solid, 1 linear, 2 radial, 3 conic, 4 image); y: angle in radians (linear direction or conic from); z: group opacity over the composite; w: bg-blend mode index | gradients, images |
+/// | 1   | x: paint kind (0 solid, 1 linear, 2 radial, 3 conic, 4 image, 5 shader); y: angle in radians (linear direction or conic from); z: group opacity over the composite; w: bg-blend mode index | gradients, images, shaders |
 /// | 2   | gradient stop 0 colour rgba (sRGB, straight); **kind 4**: the image's atlas rect u0, v0, u1, v1, written by the renderer at upload | gradients, images |
 /// | 3   | gradient stop 1 colour rgba; **kind 4**: x fit mode, y and z position fractions, w tile flag | gradients, images |
 /// | 4   | gradient stop 2 colour rgba; **kind 4**: x, y natural size in canvas units, written by the renderer at upload (zero until the key resolves, which paints the plain fill) | gradients, images |
@@ -84,7 +84,7 @@ pub struct Run {
 /// | 8   | inner shadow 1 colour rgba (sRGB; zero alpha means no layer) | shadows |
 /// | 9   | inner shadow 2: offset x, offset y, sigma, spread | shadows |
 /// | 10  | inner shadow 2 colour rgba | shadows |
-/// | 11  | x: border style (0 solid, 1 dashed, 2 dotted); y, z, w: reserved | strokes |
+/// | 11  | x: border style (0 solid, 1 dashed, 2 dotted); y: 1-based extra_index into `DrawList::extras` (0 = none); z: shader preset id (1..=12); w: reserved | strokes, shaders, photo |
 ///
 /// Rows 6 to 11 were added for shadows: two rows cannot hold a drop-shadow
 /// control word plus two inner layers (eight floats each), and squatting on
@@ -104,6 +104,34 @@ impl Default for PaintRec {
     }
 }
 
+/// The paint kind word for a live procedural GPU shader fill (`words[1].x`).
+pub const KIND_SHADER: f32 = 5.0;
+
+/// Live procedural GPU shader fill attached to a node (`crates/shaders`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShaderFill {
+    /// Built-in preset id (`1..=12`, from `shaders::ShaderSpec::preset_gpu_id`).
+    pub preset_id: u32,
+    /// Packed 256-byte uniform parameters (`u_params[0..15]`).
+    pub params: [[f32; 4]; 16],
+}
+
+/// Sparse 256-byte extra uniform record uploaded beside `PaintRec` (`@binding(5)`).
+/// Used for shader fills (16 `vec4`s) and photo grades (first 12 `vec4`s).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ExtraRec {
+    pub words: [[f32; 4]; 16],
+}
+
+impl Default for ExtraRec {
+    fn default() -> Self {
+        Self {
+            words: [[0.0; 4]; 16],
+        }
+    }
+}
+
 /// Instances ready to upload, with the blend runs that partition them.
 ///
 /// One type rather than a pair of slices, because the three only mean
@@ -114,6 +142,9 @@ impl Default for PaintRec {
 pub struct DrawList {
     pub instances: Vec<Instance>,
     pub paint: Vec<PaintRec>,
+    /// Sparse extra uniform records for shader fills and photo grades,
+    /// indexed 1-based by `PaintRec.words[11][1]`. Empty for ordinary scenes.
+    pub extras: Vec<ExtraRec>,
     pub runs: Vec<Run>,
     /// The blurred nodes' work orders, indexing into `instances`, in
     /// instance order (a node's backdrop job before its layer job). At most
@@ -215,6 +246,11 @@ pub struct Node {
     /// what was painted beneath this node is blurred and masked to the
     /// node's rounded box before the node's own fill paints over it.
     pub backdrop_blur: Option<f32>,
+    /// Optional live procedural GPU shader fill (`crates/shaders`).
+    pub shader: Option<ShaderFill>,
+    /// Optional non-destructive GPU photo grade uniforms (`crates/photo`),
+    /// applied when this node draws an image fill.
+    pub photo_grade: Option<[[f32; 4]; 12]>,
 }
 
 impl Default for Node {
@@ -238,6 +274,8 @@ impl Default for Node {
             blur: None,
             backdrop_blur: None,
             stroke_style: crate::dash::StrokeStyle::Solid,
+            shader: None,
+            photo_grade: None,
         }
     }
 }
@@ -431,13 +469,30 @@ fn list<'a>(nodes: impl Iterator<Item = &'a Node>) -> DrawList {
     let mut out = DrawList::default();
     for node in nodes {
         out.instances.push(node.instance());
-        out.paint.push(node.paint_rec());
+        let mut rec = node.paint_rec();
         let at = out.instances.len() as u32 - 1;
-        // The image refs, indexing this very list for the same reason the
-        // blur jobs do: a culled scene's refs point at the culled positions.
-        if let Some(image) = &node.image {
+        // Sparse extra uniform records: shader fills take kind 5 and store
+        // their 16-vec4 block; graded image fills keep kind 4 and store their
+        // 12-vec4 grade in the first 12 slots. Ordinary nodes push nothing.
+        if let Some(sf) = node.shader
+            && sf.preset_id > 0
+        {
+            out.extras.push(ExtraRec { words: sf.params });
+            rec.words[1] = [KIND_SHADER, 0.0, 1.0, 0.0];
+            rec.words[11][1] = out.extras.len() as f32;
+            rec.words[11][2] = sf.preset_id as f32;
+        } else if let Some(image) = &node.image {
+            // The image refs, indexing this very list for the same reason the
+            // blur jobs do: a culled scene's refs point at the culled positions.
             out.images.push(ImageRef { at, key: image.key });
+            if let Some(grade_words) = node.photo_grade {
+                let mut words = [[0.0; 4]; 16];
+                words[..12].copy_from_slice(&grade_words);
+                out.extras.push(ExtraRec { words });
+                rec.words[11][1] = out.extras.len() as f32;
+            }
         }
+        out.paint.push(rec);
         // The blur jobs, indexing this very list, so a culled scene's jobs
         // point at the culled positions. Backdrop before layer: the patch
         // beneath the node has to land before whatever replaces the node's

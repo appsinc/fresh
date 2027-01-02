@@ -485,6 +485,7 @@ impl Case {
                         canvas::InnerShadow::NONE,
                     ])
                 }),
+                ..Node::default()
             });
         }
         scene

@@ -88,3 +88,31 @@ fn the_blend_factors_match_their_css_derivations() {
         );
     }
 }
+
+/// The combined WGSL module stitches canvas, image fills, all 12 built-in
+/// shader presets, and the photo grading pipeline into one balanced module.
+#[test]
+fn combined_wgsl_includes_shader_and_photo_hooks_with_balanced_delimiters() {
+    let wgsl = crate::extras::combined_wgsl();
+    assert!(wgsl.contains("@group(0) @binding(5) var<storage, read> extras: array<ExtraRec>;"));
+    assert!(wgsl.contains("fn eval_builtin_shader("));
+    assert!(wgsl.contains("fn apply_photo_grade("));
+    assert!(wgsl.contains("view.flags.y"));
+
+    let mut braces = 0_i32;
+    let mut parens = 0_i32;
+    let mut brackets = 0_i32;
+    for ch in wgsl.chars() {
+        match ch {
+            '{' => braces += 1,
+            '}' => braces -= 1,
+            '(' => parens += 1,
+            ')' => parens -= 1,
+            '[' => brackets += 1,
+            ']' => brackets -= 1,
+            _ => {}
+        }
+        assert!(braces >= 0 && parens >= 0 && brackets >= 0);
+    }
+    assert_eq!((braces, parens, brackets), (0, 0, 0));
+}

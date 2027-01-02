@@ -294,6 +294,17 @@ pub(crate) fn scene(
             image_of(editor, rect.node, rect.active, &library, &theme, alpha).or_else(|| {
                 crate::svg_raster::fill_of(editor, rect.node, rect.active, &library, &theme, alpha)
             });
+        let shader = client::creative::read_shader(editor, rect.node).and_then(|spec| {
+            let id = spec.preset_gpu_id();
+            (id > 0).then(|| canvas::ShaderFill {
+                preset_id: id,
+                params: spec.pack_uniforms(),
+            })
+        });
+        let photo_grade = image.as_ref().and_then(|_| {
+            let g = client::creative::read_photo_grade(editor, rect.node);
+            (!g.is_identity()).then(|| g.pack_uniforms())
+        });
         // The node's own flips (`-scale-x-100` / `-scale-y-100`), per node:
         // a flip mirrors this node's content about its own centre and is
         // not composed down the tree the way rotation is.
@@ -340,7 +351,7 @@ pub(crate) fn scene(
             // A gradient or image node's fill word stays unfaded: it is the
             // layer under the background-image, and the composite fades once
             // by the record's opacity word, in the shader.
-            fill: if gradient.is_some() || image.is_some() {
+            fill: if gradient.is_some() || image.is_some() || shader.is_some() {
                 fill
             } else {
                 [fill[0], fill[1], fill[2], fill[3] * alpha]
@@ -410,6 +421,8 @@ pub(crate) fn scene(
                 &library,
                 &theme,
             ),
+            shader,
+            photo_grade,
         });
         // The node's text, laid out along its own box. Cut by the node's own
         // content clip rather than the inherited one: text is this node's
