@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.11-pre.1 — 2027-01-01
+
+### Added
+
+- **desktop** — wire presentation hotspots, Alt-measure redlines, Figma chords, and live onboarding
+- **desktop** — persist crash-recovery op journal with SIGKILL proof
+- **web** — add interactive prototype presentation mode
+- **share** — emit multi-frame prototype payloads with trusted CRDT node IDs
+- **desktop** — add Prototype tab, noodles, presentation, onboarding, and parity
+- **site** — add declarative Play mode with hash-pinned CSP for prototypes
+- **mcp** — add prototyping, token export, and a11y tools
+- **client** — add prototype navigation graph, session, and token export
+- **doc** — add prototyping interaction grammar and WCAG AA a11y checks
 ## 0.1.10-pre.1 — 2027-01-01
 
 ### Added
