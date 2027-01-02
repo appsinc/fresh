@@ -227,8 +227,10 @@ name = "canvas"
 version = "0.1.10-pre.1"
 dependencies = [
  "bytemuck",
+ "photo",
  "rune-gpu",
  "rune-paint",
+ "shaders",
  "typeset",
 ]
 
@@ -297,13 +299,16 @@ dependencies = [
 name = "client"
 version = "0.1.10-pre.1"
 dependencies = [
+ "codegen",
  "crdt",
  "doc",
  "docwire",
  "import",
+ "photo",
  "proptest",
  "rune-layout",
  "serde_json",
+ "shaders",
  "sync",
  "typeset",
  "wasm-bindgen-test",
@@ -323,6 +328,16 @@ name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
+
+[[package]]
+name = "codegen"
+version = "0.1.10-pre.1"
+dependencies = [
+ "crdt",
+ "doc",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "compact_str"
@@ -539,12 +554,14 @@ dependencies = [
  "base64ct",
  "canvas",
  "client",
+ "codegen",
  "crdt",
  "doc",
  "getrandom 0.4.4",
  "ids",
  "import",
  "mcp",
+ "photo",
  "platform",
  "rune",
  "rune-codecs",
@@ -552,6 +569,7 @@ dependencies = [
  "rune-svg",
  "serde_json",
  "sha2 0.10.9",
+ "shaders",
  "sync",
  "typeset",
  "ui",
@@ -1207,11 +1225,14 @@ name = "mcp"
 version = "0.1.10-pre.1"
 dependencies = [
  "base64ct",
+ "codegen",
  "crdt",
  "doc",
  "import",
+ "photo",
  "serde",
  "serde_json",
+ "shaders",
  "wasm-bindgen-test",
 ]
 
@@ -1633,6 +1654,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
 dependencies = [
  "siphasher",
+]
+
+[[package]]
+name = "photo"
+version = "0.1.10-pre.1"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2888,6 +2918,15 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.2",
  "digest 0.11.3",
+]
+
+[[package]]
+name = "shaders"
+version = "0.1.10-pre.1"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

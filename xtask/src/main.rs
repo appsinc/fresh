@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 /// Crates that compile to native, browser wasm and Workers wasm (the three-target rule).
-const PORTABLE: [&str; 3] = ["doc", "crdt", "mcp"];
+const PORTABLE: [&str; 6] = ["doc", "crdt", "mcp", "shaders", "photo", "codegen"];
 
 /// Packages that must never appear in a portable crate's dependency graph.
 const NOT_PORTABLE: [&str; 5] = ["tokio", "async-std", "reqwest", "rune", "wgpu"];
