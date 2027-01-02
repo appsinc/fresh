@@ -129,6 +129,19 @@ fn every_mutating_tool_supports_a_dry_run() {
             "set_interaction",
             json!({ "node": 2, "trigger": "click", "action": "navigate:1", "transition": "dissolve", "fixed": true }),
         ),
+        (
+            "set_shader",
+            json!({ "node": 1, "preset": "aurora", "speed": 1.25 }),
+        ),
+        (
+            "set_photo_grade",
+            json!({ "node": 1, "preset": "portra_400", "exposure": 0.5 }),
+        ),
+        ("reset_photo_grade", json!({ "node": 1 })),
+        (
+            "import_html_snippet",
+            json!({ "parent": 1, "html": "<div class=\"flex p-4\"><span>Hi</span></div>" }),
+        ),
     ];
 
     for (name, args) in cases {

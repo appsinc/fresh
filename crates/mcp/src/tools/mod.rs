@@ -17,6 +17,8 @@ mod autolayout;
 pub(crate) mod colour;
 mod comments;
 pub(crate) mod components;
+mod creative;
+mod creative_code;
 pub mod document;
 mod import;
 mod invite_ready;
@@ -42,6 +44,7 @@ pub fn all() -> Vec<Tool> {
     tools.extend(proto::tools());
     tools.extend(import::tools());
     tools.extend(invite_ready::tools());
+    tools.extend(creative::tools());
     tools.extend(workspace::all());
     tools.extend(comments::all());
     tools.extend(assets::tools());

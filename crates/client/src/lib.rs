@@ -40,6 +40,7 @@ pub mod autolayout;
 pub mod blur;
 pub mod command;
 pub mod component;
+pub mod creative;
 pub mod editor;
 pub mod gradient;
 pub mod history;

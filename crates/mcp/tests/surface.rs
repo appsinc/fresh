@@ -471,6 +471,7 @@ fn reads_and_writes_are_labelled_so_a_transport_can_gate_them() {
         // an op, matching `import_report`.
         // `export_tokens` and `check_a11y` are Phase H read-only document
         // checks (0049) and stage nothing.
+        // `export_code` is Wave 1 read-only code emission and stages nothing.
         let reads = tool.name.starts_with("get_")
             || tool.name.starts_with("list_")
             || tool.name.starts_with("search_")
@@ -478,6 +479,7 @@ fn reads_and_writes_are_labelled_so_a_transport_can_gate_them() {
             || tool.name == "import_report"
             || tool.name == "interaction_report"
             || tool.name == "export_tokens"
+            || tool.name == "export_code"
             || tool.name == "check_a11y";
         assert_eq!(
             tool.mutates, !reads,
