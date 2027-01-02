@@ -156,16 +156,20 @@ pub(crate) async fn view_unlock(_req: Request, ctx: RouteContext<()>) -> Result<
     source_reply(&ctx, &document, &name).await
 }
 
-/// The share page's body: the name from Postgres, the source from the DO.
+/// The share page's body: the name from Postgres, the source and frame map from the DO.
 async fn source_reply(ctx: &RouteContext<()>, document_id: &str, name: &str) -> Result<Response> {
     let stub = ctx
         .env
         .durable_object("FRESH_DOC_ROOM")?
         .id_from_name(document_id)?
         .get_stub()?;
-    let mut reply = stub.fetch_with_str("https://do/source").await?;
-    let source = reply.text().await?;
-    Response::from_json(&serde_json::json!({ "name": name, "source": source }))
+    let mut reply = stub.fetch_with_str("https://do/share").await?;
+    let payload: crate::doc_room::SharePayload = reply.json().await?;
+    Response::from_json(&serde_json::json!({
+        "name": name,
+        "source": payload.source,
+        "frames": payload.frames,
+    }))
 }
 
 /// `PATCH /share-links/:id` — change a link's settings (D-52).

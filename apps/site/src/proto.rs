@@ -19,7 +19,7 @@ pub const CSP_BASE: &str = "default-src 'none'; style-src 'unsafe-inline'; img-s
      form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 /// Base64 SHA-256 digest of [`PLAYER_JS`], verified by unit tests.
-pub const PLAYER_JS_SHA256: &str = "IYWi/rzFIokREmEYh5decfsCipS6+s40K7qWyp/juC8=";
+pub const PLAYER_JS_SHA256: &str = "oq88uzxZ2EUDlX//HuOxk02qaOWL7kWYPzd0VjvIF7E=";
 
 /// Static CSS added only when a share page carries valid prototype flows.
 const PLAYER_CSS: &str = "\
@@ -29,6 +29,7 @@ background:#18181B;color:#ECEDEE;font-size:11px;font-weight:500;cursor:pointer}\
 #proto-bar button[aria-pressed=\"true\"]{background:#34D399;border-color:#34D399;color:#022C22}\
 #proto-bar button[hidden],#proto-hint[hidden]{display:none}\
 #proto-hint{color:#A1A1AA;font-size:11px}\
+#page [data-proto-frame][hidden]{display:none}\
 body[data-proto=\"play\"] #page [data-interactions]{cursor:pointer}\
 body[data-proto=\"play\"] #page [data-fixed=\"true\"]{position:fixed;z-index:20}\
 .proto-layer{box-sizing:border-box;position:fixed;inset:0;z-index:40;display:flex;padding:16px;\
@@ -95,6 +96,7 @@ const PLAYER_JS: &str = concat!(
     "out.push({tr:tr,key:key,act:act,target:target,url:url,trans:trans,dur:dur,pos:pos,scrim:scrim,outside:outside});",
     "}}return out;}",
     "function findTarget(id){return isId(id)?page.querySelector('[data-node-id=\"'+id+'\"]'):null;}",
+    "function isVisible(el){return !!(el&&!el.closest(\"[hidden]\"));}",
     "function rememberHidden(el){if(!origHidden.has(el))origHidden.set(el,el.hidden);}",
     "function applyTransition(el,trans,dur){",
     "el.classList.remove(\"proto-dissolve\",\"proto-slide\");",
@@ -147,7 +149,7 @@ const PLAYER_JS: &str = concat!(
     "toggle.setAttribute(\"aria-pressed\",\"true\");",
     "toggle.textContent=\"Stop\";",
     "if(hint)hint.hidden=false;",
-    "activeFrame=page.querySelector(\"[data-node-id]\")||null;",
+    "activeFrame=page.querySelector(\"[data-proto-frame]:not([hidden])\")||page.querySelector(\"[data-proto-frame]\")||page.querySelector(\"[data-node-id]\")||null;",
     "}else{",
     "while(overlays.length>0)closeTopOverlay();",
     "origHidden.forEach(function(was,el){",
@@ -166,7 +168,7 @@ const PLAYER_JS: &str = concat!(
     "if(item.tr===\"click\")el.addEventListener(\"click\",function(e){if(playing){e.stopPropagation();run(item);}});",
     "else if(item.tr===\"hover\")el.addEventListener(\"mouseenter\",function(){run(item);});",
     "else if(item.tr===\"press\")el.addEventListener(\"pointerdown\",function(){run(item);});",
-    "else if(item.tr===\"key\")keyBindings.push(item);",
+    "else if(item.tr===\"key\")keyBindings.push({el:el,item:item});",
     "})(items[i]);}})(nodes[n]);}",
     "toggle.addEventListener(\"click\",function(){setPlaying(!playing);});",
     "if(backBtn)backBtn.addEventListener(\"click\",function(){if(playing&&history.length>0)navigate(history.pop(),false,\"none\",0);});",
@@ -175,10 +177,11 @@ const PLAYER_JS: &str = concat!(
     "var tag=e.target&&e.target.tagName;",
     "var editing=tag===\"INPUT\"||tag===\"TEXTAREA\"||tag===\"SELECT\"||(e.target&&e.target.isContentEditable);",
     "if(e.key===\"Escape\"){",
-    "if(overlays.length>0){for(var j=0;j<keyBindings.length;j++){if(keyBindings[j].key===\"Escape\"){run(keyBindings[j]);return;}}}",
+    "if(overlays.length>0){for(var j=0;j<keyBindings.length;j++){if(keyBindings[j].item.key===\"Escape\"&&isVisible(keyBindings[j].el)){run(keyBindings[j].item);return;}}}",
     "setPlaying(false);return;}",
     "if(editing)return;",
-    "for(var i=0;i<keyBindings.length;i++){if(keyBindings[i].key===e.key)run(keyBindings[i]);}});",
+    "var due=[];for(var i=0;i<keyBindings.length;i++){if(keyBindings[i].item.key===e.key&&isVisible(keyBindings[i].el))due.push(keyBindings[i].item);}",
+    "for(var k=0;k<due.length;k++)run(due[k]);});",
     "})();"
 );
 
