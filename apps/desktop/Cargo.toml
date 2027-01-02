@@ -6,39 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-
 [dependencies]
-canvas.workspace = true
-typeset.workspace = true
-client.workspace = true
-codegen.workspace = true
-doc.workspace = true
-crdt.workspace = true
-import.workspace = true
-mcp.workspace = true
-photo.workspace = true
-shaders.workspace = true
-vector.workspace = true
-motion.workspace = true
-rune.workspace = true
-rune-codecs.workspace = true
-rune-jpeg.workspace = true
-rune-svg.workspace = true
-platform.workspace = true
-# The document's socket to its Durable Object (D-086). The state machine over
-# it is `client::Live`, shared with `apps/web`: neither shell may fork the
-# other, and reconnection is exactly the behaviour that diverges when they do.
-sync.workspace = true
-ui.workspace = true
-
-# Sign-in (0028-auth-and-identity.md). Blocking HTTP on a worker thread, so
-# no second async runtime lands inside Rune's event loop.
-base64ct.workspace = true
-getrandom.workspace = true
-ids.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-ureq.workspace = true
+app.workspace = true
+# Native desktop enables Rune's full default features plus `tooling` (`--snap`,
+# `--scene`, `--script`) and `native-file-dialog` (D-105).
+rune = { workspace = true, default-features = true, features = ["tooling", "native-file-dialog"] }
 
 [dev-dependencies]
 # The photon harness is an example, so it needs the analysis crate at dev time.

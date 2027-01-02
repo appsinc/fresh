@@ -20,6 +20,7 @@ mod access;
 mod asset_routes;
 mod auth;
 mod comment_routes;
+mod cors;
 mod db;
 mod limit;
 mod live;
@@ -35,7 +36,34 @@ pub use doc_room::DocRoom;
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
-    Router::new()
+    let origin = req.headers().get("origin").ok().flatten();
+    let app_url = env.var("APP_URL").ok().map(|v| v.to_string());
+    let api_resource = env.var("API_RESOURCE").ok().map(|v| v.to_string());
+    let auth_url = env.var("AUTH_URL").ok().map(|v| v.to_string());
+    let allowed = origin.as_deref().and_then(|o| {
+        cors::allowed_origin(
+            o,
+            app_url.as_deref(),
+            api_resource.as_deref(),
+            auth_url.as_deref(),
+        )
+    });
+
+    if req.method() == Method::Options {
+        let headers = Headers::new();
+        headers.set("vary", "Origin")?;
+        return if let Some(allowed) = allowed {
+            headers.set("access-control-allow-origin", allowed)?;
+            headers.set("access-control-allow-methods", cors::ALLOW_METHODS)?;
+            headers.set("access-control-allow-headers", cors::ALLOW_HEADERS)?;
+            headers.set("access-control-max-age", cors::MAX_AGE)?;
+            Ok(Response::empty()?.with_status(204).with_headers(headers))
+        } else {
+            Ok(Response::empty()?.with_status(403).with_headers(headers))
+        };
+    }
+
+    let resp = Router::new()
         .get("/health", |_, _| Response::ok("ok"))
         // The protected-resource metadata an agent harness discovers before it
         // knows where to authorize. Deliberately unauthenticated: a client
@@ -156,5 +184,21 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         // is the only app that knows.
         .post_async("/internal/workspace/:id/changed", live::internal_changed)
         .run(req, env)
-        .await
+        .await?;
+
+    // WebSocket 101 responses are immutable in Cloudflare Workers and do not
+    // carry CORS headers.
+    if resp.status_code() == 101 {
+        return Ok(resp);
+    }
+
+    if let Some(allowed) = allowed {
+        let headers = resp.headers().clone();
+        headers.set("access-control-allow-origin", allowed)?;
+        let vary = cors::merge_vary(headers.get("vary").ok().flatten().as_deref());
+        headers.set("vary", &vary)?;
+        return Ok(resp.with_headers(headers));
+    }
+
+    Ok(resp)
 }

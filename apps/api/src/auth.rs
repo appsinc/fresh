@@ -55,12 +55,10 @@ pub(crate) struct Authenticated {
 /// # Errors
 /// Any [`AuthError`], unchanged, so the caller can map it to a status.
 pub(crate) async fn authenticate(req: &Request, env: &Env) -> Result<Authenticated, AuthError> {
-    let bearer = req
-        .headers()
-        .get("authorization")
-        .ok()
-        .flatten()
-        .ok_or(AuthError::Missing)?;
+    let bearer = match req.headers().get("authorization").ok().flatten() {
+        Some(h) => h,
+        None => websocket_query_bearer(req).ok_or(AuthError::Missing)?,
+    };
 
     // Comma-separated, because one Worker answers to two resource
     // identifiers: its REST origin and its MCP endpoint. Both name this
@@ -321,5 +319,98 @@ pub(crate) async fn fetch_identity(
             .get("workspace")
             .and_then(|w| w.get("name"))
             .and_then(string),
+    }
+}
+
+/// Extract `Bearer <token>` from `?access_token=` on browser WebSocket
+/// upgrades (`Upgrade: websocket`). Browser `new WebSocket(url)` cannot set
+/// an `Authorization` header; ordinary REST HTTP requests still require the
+/// header so tokens never appear in standard HTTP URLs.
+fn websocket_query_bearer(req: &Request) -> Option<String> {
+    let is_ws = req
+        .headers()
+        .get("upgrade")
+        .ok()
+        .flatten()
+        .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
+    let url = req.url().ok()?;
+    query_bearer_for_upgrade(is_ws, url.query())
+}
+
+fn query_bearer_for_upgrade(is_ws_upgrade: bool, query: Option<&str>) -> Option<String> {
+    if !is_ws_upgrade {
+        return None;
+    }
+    let query = query?;
+    for pair in query.split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
+        if k == "access_token" && !v.is_empty() {
+            let decoded = percent_decode(v);
+            if !decoded.is_empty() {
+                return Some(format!("Bearer {decoded}"));
+            }
+        }
+    }
+    None
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+const fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn websocket_upgrade_reads_access_token_query_param() {
+        assert_eq!(
+            query_bearer_for_upgrade(true, Some("foo=1&access_token=eyJ.abc.def")).as_deref(),
+            Some("Bearer eyJ.abc.def")
+        );
+        assert_eq!(
+            query_bearer_for_upgrade(true, Some("access_token=a%2Bb%2Fc%3D")).as_deref(),
+            Some("Bearer a+b/c=")
+        );
+    }
+
+    #[test]
+    fn plain_http_requests_never_accept_query_tokens() {
+        assert_eq!(
+            query_bearer_for_upgrade(false, Some("access_token=eyJ.abc.def")),
+            None
+        );
+    }
+
+    #[test]
+    fn empty_or_missing_access_token_is_rejected() {
+        assert_eq!(query_bearer_for_upgrade(true, Some("access_token=")), None);
+        assert_eq!(query_bearer_for_upgrade(true, None), None);
     }
 }

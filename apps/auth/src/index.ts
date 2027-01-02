@@ -67,16 +67,63 @@ const app = new Hono<{ Bindings: Env }>();
  * host-only session cookie draws, and it would be pointless to hold one and
  * not the other.
  */
-app.use("/api/auth/*", async (c, next) => {
-  const allowed = [c.env.APP_URL].filter(Boolean);
-  return cors({
-    origin: (origin) => (allowed.includes(origin) ? origin : null),
-    allowMethods: ["GET", "POST", "OPTIONS"],
-    allowHeaders: ["content-type", "authorization"],
-    credentials: true,
-    maxAge: 600,
-  })(c, next);
-});
+function isLoopbackUrl(raw: string | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const host = new URL(raw).hostname;
+    return host === "localhost" || host === "127.0.0.1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Origins allowed to make credentialed or bearer-authenticated browser calls to
+ * `apps/auth`. Always includes `APP_URL`, plus local `:8800` web dev origins
+ * only when running against a local stack. Never `*`, never `view.`.
+ */
+export function allowedCorsOrigins(env: Env): string[] {
+  const origins = new Set<string>();
+  if (env.APP_URL) {
+    try {
+      origins.add(new URL(env.APP_URL).origin);
+    } catch {
+      origins.add(env.APP_URL.replace(/\/+$/, ""));
+    }
+  }
+  const localDev =
+    isLoopbackUrl(env.BETTER_AUTH_URL) ||
+    isLoopbackUrl(env.API_URL) ||
+    isLoopbackUrl(env.APP_URL);
+  if (localDev) {
+    origins.add("http://127.0.0.1:8800");
+    origins.add("http://localhost:8800");
+  }
+  return [...origins];
+}
+
+const CORS_PATHS = [
+  "/api/auth/*",
+  "/workspaces",
+  "/workspaces/*",
+  "/billing/*",
+  "/invitations",
+  "/invitations/*",
+  "/agent/*",
+] as const;
+
+for (const path of CORS_PATHS) {
+  app.use(path, async (c, next) => {
+    const allowed = allowedCorsOrigins(c.env);
+    return cors({
+      origin: (origin) => (allowed.includes(origin) ? origin : null),
+      allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+      allowHeaders: ["content-type", "authorization"],
+      credentials: true,
+      maxAge: 600,
+    })(c, next);
+  });
+}
 
 /**
  * Liveness only, and deliberately so: it must answer before the environment is

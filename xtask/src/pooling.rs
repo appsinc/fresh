@@ -190,31 +190,33 @@ fn is_store_call(line: &str) -> bool {
 /// Crude, and it catches the only shape this bug has ever taken.
 pub(crate) fn check_inputs_are_bound(root: &Path) -> Result<(), Vec<String>> {
     let mut problems = Vec::new();
-    for path in crate::rs_files(&root.join("apps/desktop/src")) {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let lines: Vec<&str> = text.lines().collect();
-        for (number, line) in lines.iter().enumerate() {
-            // The definition itself, and the gallery's static mock, are not
-            // calls to it.
-            if !line.contains("input(")
-                || line.contains("fn input")
-                || line.contains("field_static")
-            {
+    for dir in ["crates/app/src", "apps/desktop/src"] {
+        for path in crate::rs_files(&root.join(dir)) {
+            let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
-            }
-            // The builder chain runs until the call is closed; ten lines is
-            // past the longest one in the app and short enough that an
-            // unrelated `on_edit` further down cannot satisfy it.
-            let window = lines[number..lines.len().min(number + 10)].join("\n");
-            if !window.contains(".on_edit(") {
-                problems.push(format!(
-                    "{}:{} builds a text input with no `.on_edit(..)` — it will draw a \
-                     caret and discard every keystroke",
-                    path.display(),
-                    number + 1,
-                ));
+            };
+            let lines: Vec<&str> = text.lines().collect();
+            for (number, line) in lines.iter().enumerate() {
+                // The definition itself, and the gallery's static mock, are not
+                // calls to it.
+                if !line.contains("input(")
+                    || line.contains("fn input")
+                    || line.contains("field_static")
+                {
+                    continue;
+                }
+                // The builder chain runs until the call is closed; ten lines is
+                // past the longest one in the app and short enough that an
+                // unrelated `on_edit` further down cannot satisfy it.
+                let window = lines[number..lines.len().min(number + 10)].join("\n");
+                if !window.contains(".on_edit(") {
+                    problems.push(format!(
+                        "{}:{} builds a text input with no `.on_edit(..)` — it will draw a \
+                         caret and discard every keystroke",
+                        path.display(),
+                        number + 1,
+                    ));
+                }
             }
         }
     }
@@ -235,7 +237,12 @@ pub(crate) fn check_inputs_are_bound(root: &Path) -> Result<(), Vec<String>> {
 /// positive is a sentence to rewrite, which is the outcome either way.
 pub(crate) fn check_no_em_dash(root: &Path) -> Result<(), Vec<String>> {
     let mut problems = Vec::new();
-    for dir in ["apps/desktop/src", "crates/ui/src", "crates/client/src"] {
+    for dir in [
+        "crates/app/src",
+        "apps/desktop/src",
+        "crates/ui/src",
+        "crates/client/src",
+    ] {
         for path in crate::rs_files(&root.join(dir)) {
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;

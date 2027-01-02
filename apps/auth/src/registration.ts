@@ -95,8 +95,15 @@ export function inferApplicationType<T>(body: T): T {
  * registration that is otherwise fine.
  */
 function stripFirstPartyClaim(record: Record<string, unknown>): Record<string, unknown> {
-  if (!("metadata" in record)) return record;
-  const { metadata: _discarded, ...rest } = record;
+  if (!("metadata" in record) && !("skip_consent" in record) && !("skipConsent" in record)) {
+    return record;
+  }
+  const {
+    metadata: _discarded,
+    skip_consent: _discardedSkipConsentSnake,
+    skipConsent: _discardedSkipConsentCamel,
+    ...rest
+  } = record;
   return rest;
 }
 

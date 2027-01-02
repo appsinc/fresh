@@ -53,8 +53,18 @@ import type { Env } from "./env";
  */
 export const FIRST_PARTY_CLIENT_ID = "FreshDesktopFirstPartyClient0001";
 
-/** The row id. Fixed, so the upsert below has something to conflict on. */
+/**
+ * The client id `apps/web` is built with.
+ *
+ * Kept as a fixed constant so the browser editor shares the same first-party
+ * workspace switching privileges as desktop without registering a new client
+ * per session.
+ */
+export const FIRST_PARTY_WEB_CLIENT_ID = "FreshWebFirstPartyClient00000001";
+
+/** The row ids. Fixed, so the upserts below have something to conflict on. */
 const ROW_ID = "frsh1stpartydesktop0000000000000";
+const WEB_ROW_ID = "frsh1stpartyweb00000000000000000";
 
 /**
  * One registered redirect, and **any loopback port authorizes against it**.
@@ -82,12 +92,12 @@ const REDIRECT = "http://127.0.0.1:51734/callback";
 export async function ensureFirstPartyClient(pool: Pool, env: Env): Promise<void> {
   await pool.query(
     `INSERT INTO "oauthClient" (
-       id, "clientId", disabled, scopes, "clientCredentialsScopes",
+       id, "clientId", disabled, "skipConsent", scopes, "clientCredentialsScopes",
        "createdAt", "updatedAt", name, "redirectUris",
        "tokenEndpointAuthMethod", "applicationType", "grantTypes", "responseTypes",
        "dpopBoundAccessTokens", metadata
      ) VALUES (
-       $1, $2, FALSE,
+       $1, $2, FALSE, TRUE,
        '["openid", "profile", "email", "offline_access"]'::jsonb, '[]'::jsonb,
        now(), now(), 'Fresh for macOS', $3::jsonb,
        'none', 'native',
@@ -97,20 +107,75 @@ export async function ensureFirstPartyClient(pool: Pool, env: Env): Promise<void
      ON CONFLICT (id) DO UPDATE
        SET metadata = EXCLUDED.metadata,
            disabled = FALSE,
+           "skipConsent" = TRUE,
            "redirectUris" = EXCLUDED."redirectUris",
            "updatedAt" = now()`,
     [ROW_ID, FIRST_PARTY_CLIENT_ID, JSON.stringify([REDIRECT])],
   );
 
   // `resourceId` holds the resource **identifier**, not the resource row's id
-  // — which is easy to get wrong because the column is named like a foreign
-  // key and the two are different strings.
+  // (easy to get wrong because the column is named like a foreign key and the
+  // two are different strings).
+  const resources = [env.API_URL, `${env.API_URL}/mcp`];
   await pool.query(
     `INSERT INTO "oauthClientResource" (id, "clientId", "resourceId", "createdAt")
      SELECT substr(md5($1 || r.identifier), 1, 32), $1, r.identifier, now()
        FROM "oauthResource" r
       WHERE r.identifier = ANY($2::text[]) AND r.disabled IS NOT TRUE
      ON CONFLICT (id) DO NOTHING`,
-    [FIRST_PARTY_CLIENT_ID, [env.API_URL, `${env.API_URL}/mcp`]],
+    [FIRST_PARTY_CLIENT_ID, resources],
+  );
+
+  // First-party public PKCE client for the browser editor (`apps/web`).
+  // `@better-auth/oauth-provider` accepts only `"web"` or `"native"` for
+  // `applicationType`, and rejects `http:` loopback redirects when
+  // `applicationType` is `"web"`. Using `"native"` allows exact-match HTTPS
+  // redirects (`env.APP_URL`) alongside local dev loopback redirects on `:8800`
+  // while still enforcing PKCE because `tokenEndpointAuthMethod` is `"none"`.
+  const appBase = env.APP_URL?.replace(/\/+$/, "");
+  const webRedirects = Array.from(
+    new Set(
+      [
+        appBase,
+        appBase ? `${appBase}/` : "",
+        "http://127.0.0.1:8800/",
+        "http://localhost:8800/",
+      ].filter(Boolean),
+    ),
+  );
+
+  await pool.query(
+    `INSERT INTO "oauthClient" (
+       id, "clientId", disabled, "skipConsent", scopes, "clientCredentialsScopes",
+       "createdAt", "updatedAt", name, "redirectUris",
+       "tokenEndpointAuthMethod", "applicationType", "grantTypes", "responseTypes",
+       "dpopBoundAccessTokens", metadata
+     ) VALUES (
+       $1, $2, FALSE, TRUE,
+       '["openid", "profile", "email", "offline_access"]'::jsonb, '[]'::jsonb,
+       now(), now(), 'Fresh for Web', $3::jsonb,
+       'none', 'native',
+       '["authorization_code", "refresh_token"]'::jsonb, '["code"]'::jsonb,
+       FALSE, '{"firstParty": true}'::jsonb
+     )
+     ON CONFLICT (id) DO UPDATE
+       SET metadata = EXCLUDED.metadata,
+           disabled = FALSE,
+           "skipConsent" = TRUE,
+           name = EXCLUDED.name,
+           "redirectUris" = EXCLUDED."redirectUris",
+           "tokenEndpointAuthMethod" = EXCLUDED."tokenEndpointAuthMethod",
+           "applicationType" = EXCLUDED."applicationType",
+           "updatedAt" = now()`,
+    [WEB_ROW_ID, FIRST_PARTY_WEB_CLIENT_ID, JSON.stringify(webRedirects)],
+  );
+
+  await pool.query(
+    `INSERT INTO "oauthClientResource" (id, "clientId", "resourceId", "createdAt")
+     SELECT substr(md5($1 || r.identifier), 1, 32), $1, r.identifier, now()
+       FROM "oauthResource" r
+      WHERE r.identifier = ANY($2::text[]) AND r.disabled IS NOT TRUE
+     ON CONFLICT (id) DO NOTHING`,
+    [FIRST_PARTY_WEB_CLIENT_ID, resources],
   );
 }

@@ -57,6 +57,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "app"
+version = "0.1.13-pre.1"
+dependencies = [
+ "base64ct",
+ "canvas",
+ "client",
+ "codegen",
+ "crdt",
+ "doc",
+ "docwire",
+ "getrandom 0.4.4",
+ "ids",
+ "import",
+ "js-sys",
+ "mcp",
+ "motion",
+ "photo",
+ "platform",
+ "rune",
+ "rune-codecs",
+ "rune-jpeg",
+ "rune-svg",
+ "serde_json",
+ "sha2 0.10.9",
+ "shaders",
+ "sync",
+ "typeset",
+ "ui",
+ "ureq",
+ "vector",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "async-trait"
 version = "0.1.92"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -554,31 +590,10 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 name = "desktop"
 version = "0.1.13-pre.1"
 dependencies = [
- "base64ct",
+ "app",
  "canvas",
- "client",
- "codegen",
- "crdt",
- "doc",
- "getrandom 0.4.4",
- "ids",
- "import",
- "mcp",
- "motion",
- "photo",
- "platform",
  "rune",
- "rune-codecs",
- "rune-jpeg",
- "rune-svg",
- "serde_json",
- "sha2 0.10.9",
- "shaders",
- "sync",
  "typeset",
- "ui",
- "ureq",
- "vector",
 ]
 
 [[package]]
@@ -3670,15 +3685,8 @@ dependencies = [
 name = "web"
 version = "0.1.13-pre.1"
 dependencies = [
- "client",
- "crdt",
- "doc",
- "docwire",
- "rune",
- "sync",
- "ui",
+ "app",
  "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]
