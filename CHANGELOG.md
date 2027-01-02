@@ -1,5 +1,223 @@
 # Changelog
 
+## 0.1.10-pre.1 — 2027-01-01
+
+### Added
+
+- **desktop** — wire Paper and Figma import UI, report, and live scenes
+- **mcp** — register convert_to_auto_layout and add import_figma
+- **import** — fix Figma mapper defects, wire autolayout plan, add fixtures
+- **client** — apply a Paper import through the editing loop
+- **mcp** — import_paper and import_report, one surface for both hands
+- **client** — plan to command, and the re-solve fidelity pins
+- **import** — the Paper importer, every class accounted for
+- **client** — Command::Restructure, one undo step for compound writes
+- **doc** — infer auto layout from absolute boxes (0047)
+- **import** — the report every importer feeds (Phase F spine)
+- **desktop** — the scale photon scene, and a refusal that names the rev
+- **editor** — the scale tool, on K, writing lengths as classes
+- **editor** — tidy up and distribute spacing on a free selection
+- **editor** — copy and paste properties, on the alt chords
+- **editor** — the inspector's Layout grid section
+- **mcp** — select_same answers the menu's question as ids
+- **canvas** — a deterministic 10k-layer file, benched against the budgets
+- **editor** — the Grid segment, its section, and the grid child's row
+- **editor** — rulers, draggable guides, pixel grid, frame labels
+- **editor** — select same, from the context menu
+- **editor** — inspector writes apply across the whole selection
+- **client** — the grid writes, through the one Change pipe
+- **client** — lower grid layout to the engine's css-grid solver
+- **client** — a multi-node set lands as one undo step
+- **doc** — grid layout's value layer reads out of the class string
+- **doc** — guides and layout grids as chrome props (D-103)
+- **editor** — the export carries the atlas, and twice is identical
+- **mcp** — paste_svg, the clipboard paste an agent can call (D-020)
+- **desktop** — the status bar reports uploads still owed
+- **editor** — svg nodes rasterise recoloured through their classes
+- **desktop** — the Alt text field on image nodes
+- **desktop** — D-31's image entry, the Fit well and the Crop grid
+- **editor** — pasting svg source creates an svg node
+- **desktop** — the image tool places a file or a pasted image
+- **client** — resolve an svg node's fill and stroke classes
+- **doc** — an svg node stores its markup verbatim
+- **desktop** — asset bytes reach the canvas, decoded once
+- **desktop** — the flatten carries image fills and flips
+- **mcp** — upload_asset and place_image, one surface on both transports
+- **editor** — flip horizontal and vertical in the position block
+- **typeset** — list markers draw as real ink
+- **canvas** — image fills as textured quads, and the flips
+- **editor** — the shape tool draws rectangles, ellipses and lines
+- **sync+desktop** — place now, cache locally, upload when the link allows
+- **api** — upload and serve assets through R2, behind the extractor
+- **client** — the image-fill and flip readers
+- **doc** — object-scale-down and the v4 corner positions
+- **store** — the asset table, insert-or-noop on the same bytes
+- **doc** — one definition of a content-addressed asset name
+- **doc** — the asset url and the list family enter the subset
+- **editor** — the ink row carries the artboard's opacity and eye, dimmed
+- **editor** — the D-18 Typography section in full
+- **client** — leading, tracking and indent through the change seam
+- **doc** — figure keywords replace within their axis; seed the scales
+- **editor** — the glyph flatten draws the whole block
+- **client** — the text run carries the full typography set
+- **editor** — blur rows in Effects, the stroke style well picks dashes
+- **typeset** — line layout: wrap, leading, tracking, align, rules, figures
+- **canvas** — dashed and dotted borders, Chrome's measured pattern
+- **editor** — text edits in place on the canvas (D-18)
+- **client** — read border-dashed and border-dotted as a stroke style
+- **canvas** — layer and backdrop blur, a separable gaussian offscreen
+- **editor** — the gradient editor: kind, angle, stops
+- **editor** — the paint scene proves gradients and shadows in the app
+- **editor** — D-31's Effects rows and the gradient fill entry
+- **client** — resolve blur-* and backdrop-blur-* through the theme
+- **editor** — the flatten resolves gradients beside the fill
+- **editor** — the fill row's minus, and removes take every mode
+- **canvas** — linear, radial and conic gradients in oklab, with bg-blend
+- **editor** — per-side stroke widths, designed then built
+- **editor** — the flatten casts shadow-* and inset-shadow-*
+- **editor** — the full picker, D-31's Custom tab
+- **client** — the gradient and bg-blend readers
+- **editor** — the stroke row grows D-31's width, style and position
+- **client** — resolve shadow-* and inset-shadow-* through the theme
+- **canvas** — drop and inner shadows in the paint rows and the shader
+- **doc** — gradient angles, radial and conic kinds, stop positions
+- **editor** — Selection colours, listed once and replaced everywhere
+- **canvas** — the paint-words buffer, proven by per-side borders
+- **editor** — a scene for the blend word and the bounds fields
+- **editor** — the blend menu and z-* paint order
+- **canvas** — blend modes drawn as pipeline runs in document order
+- **client** — resolve the mix-blend family to the renderable modes
+- **doc** — mix-blend accepts Tailwind's plus-lighter
+- **editor** — the disabled X/Y pair says why on hover
+- **editor** — scenes for the absolute, padding and corner states
+- **editor** — the constraints pad re-anchors absolute nodes (D-29b)
+- **editor** — Self, Order, per-corner radius and the baseline bar
+- **editor** — the size menu, with min and max bounds (D-29b)
+- **editor** — scrub any numeric field to change it
+- **editor** — the rotation field in the Position block goes live
+- **editor** — D-29's padding block, per side with a link toggle
+- **editor** — D-29's direction segments and nine-dot anchor pad
+- **editor** — rotate the selection by dragging outside a corner
+- **canvas** — opacity-* multiplies down the subtree
+- **editor** — dragging an absolute node writes its insets
+- **canvas** — overflow-hidden clips a subtree
+- **editor** — the selection chrome turns with the node
+- **editor** — the position block writes absolute placement
+- **editor** — hit test a rotated node where it is drawn
+- **canvas** — cull a rotated node by the box its corners sweep
+- **canvas** — per-corner radii, resolved from the rounded-* family
+- **canvas** — rotate the quad about its centre in the vertex stage
+- **editor** — resolve the rotate class family into an angle per node
+- **editor** — opacity and radius are fields, not readouts
+- **editor** — the focused field takes a typed number, and the math Figma hands expect
+- **doc** — the layout model learns position, bounds and child overrides
+- **editor** — comments land everywhere at once (D-49, D-50)
+- **dashboard** — the rail and the grid take D-06's shape
+- **editor** — the inspector grows D-37's Code tab, and D-36 sits right
+- **editor** — context menus carry the D-57/D-58 inventories
+- **editor** — toasts copied from the D-59 artboard
+- **editor** — the export dialog copied from the D-56 artboard
+- **editor** — the command palette and quick insert copied from D-54/D-55
+- **editor** — the share modal copied from the D-51/D-52 artboards
+- **collab** — public link settings — allow-copy and expiry (D-52)
+- **api** — the share page gets its document (D-51's public half)
+- **collab** — the share modal mints a real public link (D-51)
+- **collab** — live cursors and follow mode in the desktop (D-47, D-48)
+- **editor** — toasts (D-59)
+- **editor** — right-click context menus, canvas and layer (D-57, D-58)
+- **editor** — the export dialog (D-56)
+- **editor** — quick insert (D-55)
+- **editor** — the command palette (D-54)
+- **editor** — the JSX panel shows the selection as source (D-37)
+- **editor** — the state switcher previews interaction variants (D-36)
+- **editor** — every frame is its own viewport — breakpoints resolve (D-35)
+- **theme** — a token rename follows every usage
+- **editor** — stroke on the canvas and in the inspector (D-31)
+- **editor** — export a node to PNG (D-34), and the exact sRGB transform
+- **editor** — variants as dropdowns, reset overrides, hide and lock
+- **editor** — typography (D-30), and the merge split it stood on
+- **editor** — search in file (D-28)
+- **editor** — the Theme panel (D-27)
+- **mcp** — create_component, place_instance, detach_node
+- **editor** — the components library (D-26)
+- **editor** — align and distribute actually align
+- **editor** — pages are real (D-100)
+- **editor** — the shortcuts sheet opens where the shortcuts are
+- **editor** — a native menu bar, from the table the keyboard reads
+- **editor** — rename a layer where its name is drawn
+- **editor** — a resize snaps to the edges around it
+- **mcp** — move_node reorders, not only reparents
+- **editor** — drag to reorder, with a line that says where it lands
+- **editor** — recent colours in the picker
+- **editor** — a real colour picker, and set_token over MCP
+- **editor** — the keyboard map, and a cheat sheet that cannot lie
+- **editor** — group, ungroup, copy and paste
+- **editor** — rename, delete and duplicate
+- **editor** — move, marquee, multi-select, and a canvas that redraws
+- **editor** — drag the handles to resize
+- **goldens** — hold the text rasterizer, and give an agent create_text
+- **editor** — text on the canvas, and the text tool back
+- **canvas** — a glyph path through the existing pipeline
+- **typeset** — a glyph atlas, packed and cached
+- **typeset** — rasterize a glyph to coverage
+- **typeset** — measure text, on every target the document runs on
+- **editor** — the Fill row changes the fill, and nothing is silently dead
+- **editor** — open from the grid, close the tab, fold layers and sections
+- **editor** — wire the inspector, and give the canvas pan and zoom
+- **canvas** — draw the eight selection handles
+- **editor** — the floating toolbar, and tools that insert real nodes
+- **editor** — click the canvas to select what is under the pointer
+- **editor** — build the inspector from the D-16 artboard
+- **editor** — build the rail from the D-16 artboard
+- **editor** — build the editor's frame from the D-16 artboard
+
+### Fixed
+
+- **import** — harden Paper style, module, and theme splitting
+- **client** — snapshot only removed nodes when undoing restructure
+- **doc** — skip and roll back nested frames exceeding max drift
+- **editor** — the image layer stays out of the solid fill row
+- **editor** — a plain frame still offers clip content
+- **goldens** — a dozen pixels of cross-rasteriser AA is not a break
+- **editor** — the typography scene shows glyphs, not a mid-edit shell
+- **goldens** — survive the container Chrome's small-window squash
+- **goldens** — the blur cost sanity cap knows a software rasteriser
+- **editor** — the gradient shape keyword stops posing as a solid fill
+- **canvas** — eight y-samples in the shadow integral
+- **editor** — the scene count follows the three new scene pairs
+- **editor** — the gap field keeps its height beside the pad
+- **xtask** — the walk skips .claude, where agent worktrees hold whole checkouts
+- **editor** — the comment tool opens through open_comments, pins count by enumerate
+- **editor** — the shortcuts sheet takes D-60's shape
+- **editor** — follow pill, follow border and cursor tag match D-47/D-48
+- **goldens** — the text golden gets a glyph tolerance of its own
+- **collab** — presence repaints, survives idle, and resume survives a race
+- **editor** — the rename field takes keystrokes again
+- **editor** — put the keyboard in the search field, on both surfaces
+- **editor** — an agent's edit appears when it lands, not on a keystroke
+- **client** — reopening a document no longer overwrites its own nodes
+- **editor** — a new frame is visible, fits the view, and text says it cannot
+- **editor** — a new file can be built on
+- **editor** — drop the doc comment whose table is gone
+- **web** — follow the layer row's new shape, and use rfind
+
+### Changed
+
+- **client** — one flip reader resolves both serialisations
+- split the seed tokens and the shadow pins at the 800-line cap
+- **editor** — the inspector's field edits leave edit.rs at the cap
+- **editor** — the field tests get their own file at the cap
+- **editor** — the rail's enums live in rail.rs
+- **desktop** — auth tests move out at the 800-line cap
+- **editor** — split the paint panel at the 800-line cap
+- **editor** — split the instance panel and tests at the 800-line cap
+- split the editing actions and the canvas tests at the cap
+- **canvas** — split the scene and hit test out of document.rs
+- **editor** — split the live inspector out at the 800-line cap
+
+### Reverted
+
+- **dashboard** — the rail keeps its own order
 ## 0.1.9-pre.1 — 2026-12-29
 
 ### Added

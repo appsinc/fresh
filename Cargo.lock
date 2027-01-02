@@ -22,7 +22,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "api"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "apiauth",
  "authz",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "apiauth"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "authz",
  "base64ct",
@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "authz"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 
 [[package]]
 name = "autocfg"
@@ -224,7 +224,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "canvas"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "bytemuck",
  "rune-gpu",
@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "client"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "crdt",
  "doc",
@@ -439,7 +439,7 @@ dependencies = [
 
 [[package]]
 name = "crdt"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "proptest",
 ]
@@ -534,7 +534,7 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
 name = "desktop"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "base64ct",
  "canvas",
@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "doc"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -616,7 +616,7 @@ dependencies = [
 
 [[package]]
 name = "docwire"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "crdt",
  "serde",
@@ -814,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "goldens"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "canvas",
  "rune",
@@ -1043,11 +1043,11 @@ dependencies = [
 
 [[package]]
 name = "ids"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 
 [[package]]
 name = "import"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "doc",
  "libm",
@@ -1204,7 +1204,7 @@ checksum = "0e7465ac9959cc2b1404e8e2367b43684a6d13790fe23056cc8c6c5a6b7bcb94"
 
 [[package]]
 name = "mcp"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "base64ct",
  "crdt",
@@ -1669,7 +1669,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "platform"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "keyring",
 ]
@@ -2922,7 +2922,7 @@ checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "site"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "doc",
  "serde_json",
@@ -2974,7 +2974,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "store"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "tokio",
  "tokio-postgres",
@@ -3042,7 +3042,7 @@ dependencies = [
 
 [[package]]
 name = "sync"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "crdt",
  "docwire",
@@ -3298,14 +3298,14 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "typeset"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "rune-font",
 ]
 
 [[package]]
 name = "ui"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "rune",
 ]
@@ -3604,7 +3604,7 @@ dependencies = [
 
 [[package]]
 name = "web"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 dependencies = [
  "client",
  "crdt",
@@ -3926,7 +3926,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.1.9-pre.1"
+version = "0.1.10-pre.1"
 
 [[package]]
 name = "yoke"
