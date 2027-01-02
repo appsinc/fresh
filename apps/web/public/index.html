@@ -39,7 +39,7 @@
   // Dynamic, not a static `import`: a static one is hoisted and would load the
   // module before the switch above could take effect.
   try {
-    const { default: init } = await import("./dist/web.js");
+    const { default: init } = await import("./dist/0797ee3e89fb/web.js");
     await init();
     document.getElementById("boot")?.remove();
   } catch (e) {

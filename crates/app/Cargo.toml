@@ -33,6 +33,7 @@ vector.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 platform.workspace = true
+rune = { workspace = true, default-features = true }
 ureq.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

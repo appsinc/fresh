@@ -30,11 +30,34 @@ ui = { path = "crates/ui" }
 # accepted and silently do nothing, so the app just opens a window. That is how
 # the screenshot rule and the latency harness both quietly had no floor under
 # them. Discovered by 0005-input-to-photon; see its shipped record.
-# Workspace `rune` keeps only the portable `full-runtime` feature so `crates/ui`,
-# `crates/app`, and `apps/web` compile cleanly to `wasm32-unknown-unknown` (D-105).
-# `apps/desktop` enables `default-features = true` plus `tooling` and
-# `native-file-dialog` on native builds.
-rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", default-features = false, features = ["full-runtime"] }
+# Workspace `rune` enables the portable UI, font, icon, text, image, and shader
+# features so `crates/ui`, `crates/app`, and `apps/web` render full typography,
+# SVG icons, and GPU/CPU-boot frames on `wasm32-unknown-unknown` (D-105), while
+# keeping native-only features (`native-file-dialog`, `hot`, `tooling`, OS media)
+# scoped to `apps/desktop`.
+rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", default-features = false, features = [
+    "full-runtime",
+    "embedded-fonts",
+    "text-full",
+    "text-edit",
+    "text-selection",
+    "icons",
+    "svg",
+    "svg-raster",
+    "png",
+    "jpeg",
+    "webp",
+    "json",
+    "css-grid",
+    "virtual-list",
+    "uber-shaders",
+    "layer-effects",
+    "cpu-boot",
+    "retained-paint",
+    "partial-damage",
+    "a11y-tree",
+    "web-browser",
+] }
 # crates/canvas takes these and never `rune` itself (D-006). Same rev. Verified
 # rune-free by reading each Cargo.toml at the pinned rev: rune-gpu needs
 # rune-core, rune-alloc, procwatch, raw-window-handle and bytemuck; rune-paint
@@ -167,6 +190,16 @@ opt-level = 2
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
+
+# Size-optimised browser wasm profile so `apps/web/public/dist/web_bg.wasm`
+# stays well below Cloudflare Workers' 25 MiB static-asset limit and loads fast.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
 
 # Fork as insurance, not as architecture (D-007). Point this at a local checkout to
 # test a patch before it is a fork; keep it commented on main.

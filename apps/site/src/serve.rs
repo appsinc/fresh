@@ -73,12 +73,20 @@ pub fn app_asset_path(path: &str) -> &str {
 }
 
 /// Cache policy for static assets served on `app.freshdesign.ai`.
+///
+/// Only content-hashed bundles under `/dist/<hex-hash>/...` are immutable;
+/// `/index.html` and any unhashed asset always revalidate so a deploy can never
+/// mix a stale `web.js` with a fresh `web_bg.wasm`.
 #[must_use]
 pub fn app_cache_control(asset_path: &str) -> &'static str {
-    if asset_path.starts_with("/dist/") {
+    if let Some(rest) = asset_path.strip_prefix("/dist/")
+        && let Some((segment, _)) = rest.split_once('/')
+        && segment.len() >= 8
+        && segment.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         "public, max-age=31536000, immutable"
     } else {
-        "no-cache"
+        "no-cache, must-revalidate"
     }
 }
 
@@ -435,16 +443,23 @@ mod tests {
     }
 
     #[test]
-    fn app_cache_control_sets_immutable_for_dist_and_no_cache_for_html() {
+    fn app_cache_control_sets_immutable_only_for_content_hashed_dist_assets() {
         assert_eq!(
-            app_cache_control("/dist/web.js"),
+            app_cache_control("/dist/a1b2c3d4e5f6/web.js"),
             "public, max-age=31536000, immutable"
         );
         assert_eq!(
-            app_cache_control("/dist/web_bg.wasm"),
+            app_cache_control("/dist/a1b2c3d4e5f6/web_bg.wasm"),
             "public, max-age=31536000, immutable"
         );
-        assert_eq!(app_cache_control("/index.html"), "no-cache");
-        assert_eq!(app_cache_control("/favicon.ico"), "no-cache");
+        assert_eq!(
+            app_cache_control("/dist/a1b2c3d4e5f6/snippets/foo/bar.js"),
+            "public, max-age=31536000, immutable"
+        );
+        // Unhashed paths must never be marked immutable so deploys never mix
+        // a cached web.js with a newly deployed web_bg.wasm.
+        assert_eq!(app_cache_control("/dist/web.js"), "no-cache, must-revalidate");
+        assert_eq!(app_cache_control("/index.html"), "no-cache, must-revalidate");
+        assert_eq!(app_cache_control("/favicon.ico"), "no-cache, must-revalidate");
     }
 }

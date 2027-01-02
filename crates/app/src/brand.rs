@@ -35,8 +35,14 @@ pub(crate) static GITHUB: Icon = Icon::svg(
 );
 
 /// Google's `G`. Its four published paths, taking one colour rather than four
-/// — the geometry is Google's, only the paint is ours.
+/// -- the geometry is Google's, only the paint is ours.
 pub(crate) static GOOGLE: Icon = Icon::svg(
     "google",
     r##"<svg viewBox="0 0 18 18" fill="currentColor" stroke="none"><path d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.91c1.7-1.57 2.69-3.88 2.69-6.62Z"/><path d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.91-2.26c-.81.54-1.84.86-3.05.86-2.34 0-4.33-1.58-5.04-3.71H.96v2.33A9 9 0 0 0 9 18Z"/><path d="M3.96 10.71A5.41 5.41 0 0 1 3.68 9c0-.6.1-1.18.28-1.71V4.96H.96A9 9 0 0 0 0 9c0 1.45.35 2.82.96 4.04l3-2.33Z"/><path d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.59C13.46.89 11.43 0 9 0A9 9 0 0 0 .96 4.96l3 2.33C4.67 5.16 6.66 3.58 9 3.58Z"/></svg>"##,
+);
+
+/// Minimal envelope glyph for the email sign-in action.
+pub(crate) static MAIL: Icon = Icon::svg(
+    "mail",
+    r##"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M22 7l-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>"##,
 );

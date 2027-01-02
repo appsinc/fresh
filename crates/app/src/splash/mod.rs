@@ -471,6 +471,7 @@ fn status_line(auth: &SignIn, p: Palette, t: f32) -> El {
 /// D-01 drew `ui::icon::FRAME` before this existed: a generic grid glyph,
 /// standing in for the logo on the one screen that is nothing but the logo.
 #[must_use]
+#[allow(dead_code)]
 pub(crate) fn finished_mark(side: f32) -> El {
     el().key("fresh-mark").w(side).h(side).shape(mark::mark(
         side,

@@ -320,11 +320,19 @@ worktree-rm branch:
 #
 # Rune creates the canvas itself, so index.html only boots the module.
 web:
-    cargo build -p web --target wasm32-unknown-unknown --release
-    mkdir -p apps/web/public/dist
-    cp apps/web/index.html apps/web/public/index.html
-    PATH="$(dirname "$(asdf which cargo 2>/dev/null || command -v cargo)"):$HOME/.cargo/bin:$PATH" wasm-bindgen --target web --no-typescript --out-dir apps/web/public/dist \
-        target/wasm32-unknown-unknown/release/web.wasm
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build -p web --target wasm32-unknown-unknown --profile wasm-release
+    wasm="target/wasm32-unknown-unknown/wasm-release/web.wasm"
+    hash="$(shasum -a 256 "$wasm" | cut -c1-12)"
+    rm -rf apps/web/public/dist
+    mkdir -p "apps/web/public/dist/${hash}"
+    PATH="$(dirname "$(asdf which cargo 2>/dev/null || command -v cargo)"):$HOME/.cargo/bin:$PATH" wasm-bindgen \
+        --target web --no-typescript \
+        --out-dir "apps/web/public/dist/${hash}" \
+        "$wasm"
+    sed "s|./dist/web.js|./dist/${hash}/web.js|g" apps/web/index.html > apps/web/public/index.html
+    echo "web bundle ready: apps/web/public/dist/${hash}/"
 
 # Serve it. Any static server does; python is the one every machine has.
 web-serve: web

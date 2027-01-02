@@ -1,41 +1,18 @@
 //! D-01 as a working screen rather than a picture of one.
 //!
-//! Sits beside the gallery for the same reason `live` does: the 64 screens are
-//! `fn(Palette) -> El` static renders, and this one is a function of state that
-//! changes while you watch it.
+//! Matches the approved Paper auth screens (`D-01v2 · Auth · Dark` and
+//! `D-01v2L · Auth · Light`) and renders identically across native desktop
+//! (macOS, Windows, Linux) and browser `wasm32` (`app.freshdesign.ai`).
 //!
 //! **The browser is another process, so the result arrives on a thread.** The
 //! shell is woken by `Waker` and collects it in `poll`; without that the window
 //! would sit on "Waiting for your browser" until the user happened to press a
-//! key — a screen that only updates when you touch it, which is the exact trap
-//! `handoff.md` records against `apps/web`.
-//!
-//! # The design
-//!
-//! **The screen is a frame on a canvas, and it says so.** A sign-in card with
-//! a hairline border and a centred stack is what every tool ships; it tells a
-//! designer nothing about what they have just opened. So this one is drawn the
-//! way Fresh draws anything: a selected frame, outlined in the selection
-//! colour, with its name on a tab above the top-left corner — the first thing
-//! a designer recognises in any editor, and here it is the product
-//! demonstrating itself before asking for anything.
-//!
-//! Three consequences worth keeping:
-//!
-//! 1. **The frame's name is the status.** `Sign in` becomes `Signing in…`,
-//!    then `Signed in`. A label that was going to be decoration does a job, and
-//!    the state is legible from the one place the eye already is.
-//! 2. **The only accent on the screen is the selection.** Buttons carry their
-//!    own weight through fill and border, so blue reads as *selected* rather
-//!    than as *press me* — which is what blue means everywhere else in this app.
-//! 3. **The mark is the headline.** A near-empty screen can carry a mark or a
-//!    sentence; the mark says the same thing without asking to be read, and it
-//!    leaves the three real choices as the only words with weight.
+//! key.
 
-use rune::{El, col, row, text};
+use rune::{El, TextStyle, col, el, row, text};
 use ui::c;
-use ui::control::{body_style, label_style, title_style};
-use ui::tokens::{Palette, radius, space};
+use ui::control::body_style;
+use ui::tokens::{Palette, radius, space, tracking, weight};
 
 use crate::State;
 use crate::auth::{AuthError, Session};
@@ -46,7 +23,8 @@ use crate::brand;
 pub(crate) enum SignIn {
     #[default]
     Idle,
-    /// The browser is open and we are listening on loopback.
+    /// The browser is open and we are listening on loopback (native) or
+    /// redirecting through OAuth PKCE (web).
     Waiting,
     /// Signed in. Holds the session so the next screen has it.
     Done(Session),
@@ -67,52 +45,98 @@ impl SignIn {
         })
     }
 
-    /// The colour of the frame's name. Selection blue, except when the tab is
-    /// reporting a failure — a red sentence under a blue label reads as two
-    /// unrelated facts.
-    fn frame_tint(&self, p: Palette) -> rune::Color {
+    fn heading(&self) -> &'static str {
         match self {
-            Self::Failed(_) => c(p.reject),
-            _ => c(p.accent),
+            Self::Idle | Self::Failed(_) => "Sign in to Fresh",
+            Self::Waiting => "Finish in your browser",
+            Self::Done(_) => "Signed in to Fresh",
         }
     }
 
-    /// The name on the frame's tab, which is also where the state is readable.
-    fn frame_name(&self) -> &'static str {
+    fn subtitle(&self) -> &'static str {
         match self {
-            Self::Idle => "Sign in",
-            Self::Waiting => "Signing in…",
-            Self::Done(_) => "Signed in",
-            Self::Failed(_) => "Sign in failed",
+            Self::Idle | Self::Failed(_) => {
+                "Design, vector, photo, shaders, motion, and code in one GPU canvas."
+            }
+            Self::Waiting => "This window is listening and will carry on by itself.",
+            Self::Done(_) => "Your session is active and synced across local and cloud.",
         }
     }
 }
 
-/// The frame's own width. Everything inside is full-width within its padding,
-/// so this one number sets the proportions of the whole screen.
-const FRAME: f32 = 360.0;
-/// Room around the frame for the crop marks, which are drawn outside it.
-const BLEED: f32 = 14.0;
-/// How far the marks stand off the surface. The name tab clears the top-left
-/// mark by this much too, or the mark's arm runs through the label like a
-/// strikethrough — which is exactly how it first rendered.
-const STANDOFF: f32 = 7.0;
-const INSET: f32 = 28.0;
-/// macOS control height for a primary action. Matches D-01.
-const ACTION: f32 = 40.0;
-/// The mark's size in the lockup. The splash's hand-off ends here, so the two
-/// screens have to agree — `splash::tests` asserts they do.
+/// Centered card width from `D-01v2 · Auth`.
+const CARD_WIDTH: f32 = 420.0;
+/// Inner padding of the centered auth card.
+const CARD_PADDING: f32 = 36.0;
+/// Outer viewport padding for the top and bottom chrome bars.
+const SHELL_PAD_Y: f32 = 32.0;
+const SHELL_PAD_X: f32 = 44.0;
+/// Full-width OAuth action button height from `D-01v2 · Auth`.
+const ACTION_HEIGHT: f32 = 44.0;
+/// The mark's size at splash hand-off. Kept aligned with `splash::tests`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const LOCKUP_MARK: f32 = 40.0;
 
-/// Which sign-in to start. The desktop names its provider so the browser does
-/// not land on a page asking the same question again — `fresh_provider` on the
-/// authorize request, signed by the server along with everything else.
+/// Which sign-in to start. Names the provider so the auth server does not land
+/// on a page asking the same question again (`fresh_provider` on authorize).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Provider {
     GitHub,
     Google,
-    /// No hint: the browser offers everything, including creating an account.
+    /// No hint: the auth server offers everything, including email and signup.
     Any,
+}
+
+fn brand_wordmark_style() -> TextStyle {
+    TextStyle::new(15.0, f32::from(weight::SEMIBOLD))
+        .lh(20.0)
+        .tracking(-0.02)
+}
+
+fn status_pill_style() -> TextStyle {
+    TextStyle::new(10.0, f32::from(weight::MEDIUM))
+        .lh(14.0)
+        .tracking(0.02)
+        .mono()
+}
+
+fn eyebrow_style() -> TextStyle {
+    TextStyle::new(11.0, f32::from(weight::MEDIUM))
+        .lh(16.0)
+        .tracking(tracking::CAPS + 0.02)
+        .mono()
+}
+
+fn card_title_style() -> TextStyle {
+    TextStyle::new(26.0, f32::from(weight::SEMIBOLD))
+        .lh(32.0)
+        .tracking(-0.03)
+}
+
+fn card_subtitle_style() -> TextStyle {
+    TextStyle::new(14.0, f32::from(weight::REGULAR)).lh(21.0)
+}
+
+fn action_label_style() -> TextStyle {
+    TextStyle::new(14.0, f32::from(weight::MEDIUM))
+        .lh(20.0)
+        .tracking(-0.01)
+}
+
+fn divider_label_style() -> TextStyle {
+    TextStyle::new(12.0, f32::from(weight::REGULAR)).lh(16.0)
+}
+
+fn prompt_dim_style() -> TextStyle {
+    TextStyle::new(13.0, f32::from(weight::REGULAR)).lh(18.0)
+}
+
+fn prompt_link_style() -> TextStyle {
+    TextStyle::new(13.0, f32::from(weight::MEDIUM)).lh(18.0)
+}
+
+fn footer_style() -> TextStyle {
+    TextStyle::new(12.0, f32::from(weight::REGULAR)).lh(16.0)
 }
 
 /// D-01, wired (or D-02 Create account when chosen from the secondary link).
@@ -124,190 +148,192 @@ pub(crate) fn view(s: &State, p: Palette) -> El {
         .key("d01-live")
         .w_full()
         .h_full()
-        .center()
-        .gap(space::S5)
-        .fill(c(p.bg))
-        .child(frame(s, p))
-        .child(footnote(s, p))
-}
-
-/// The selected frame: a name tab, the surface it names, and the crop marks
-/// that say it is selected.
-///
-/// **The marks are drawn from the surface's measured rectangle, not from
-/// arithmetic.** `shape_between` hands the builder a keyed element's presented
-/// rect, which matters more than it sounds: the card's height is the sum of a
-/// font's metrics and whichever state is showing, so a hardcoded number would
-/// be right in the screenshot and wrong the first time an error wrapped onto a
-/// second line.
-///
-/// Corner marks rather than Figma's filled squares, for two reasons. They sit
-/// wholly outside the surface, so nothing paints over them — a square centred
-/// on the corner is half-hidden by the card, which is drawn after it. And a
-/// crop mark is already our own: the Fresh logo is four of them.
-fn frame(s: &State, p: Palette) -> El {
-    col()
-        .key("frame")
-        .w(FRAME + BLEED * 2.0)
-        .px(BLEED)
-        .pb(BLEED)
-        // The tab sits against the frame's left edge, as it does on a canvas.
+        .px(SHELL_PAD_X)
+        .py(SHELL_PAD_Y)
+        .fill(c(p.canvas))
+        .child(top_bar(p))
+        .child(el().key("top-spacer").grow(1.0))
         .child(
-            row().key("tab").w_full().pb(STANDOFF + 4.0).child(
-                text(s.auth.frame_name())
-                    .font(label_style())
-                    .color(s.auth.frame_tint(p)),
-            ),
-        )
-        .child(
-            col()
-                .key("surface")
+            row()
+                .key("card-stage")
                 .w_full()
-                .padding(INSET)
-                .gap(space::S8)
-                .radius(radius::PANEL)
-                .fill(c(p.panel))
-                // **The outline is the selection, not a focus ring.** It is
-                // the one accent on the screen, which is what makes it read as
-                // the frame being selected rather than the card being active.
-                .border(1.0, c(p.accent))
-                .child(lockup(p))
-                .child(body(s, p)),
+                .center()
+                .child(card(s, p)),
         )
-        .child(marks(p))
+        .child(el().key("bottom-spacer").grow(1.0))
+        .child(bottom_bar(p))
 }
 
-/// The crop marks, drawn from the surface's measured rectangle.
-///
-/// **Last, and a sibling of the surface, for two separate reasons.**
-/// `shape_between` resolves its keys among siblings, so from the parent it
-/// silently draws nothing — measured with a deliberately garish probe, after
-/// the marks failed to appear and the code looked right. And a shape paints
-/// under later children, so drawn any earlier the card would cover the half of
-/// each mark that overlaps it.
-fn marks(p: Palette) -> El {
-    const ARM: f32 = 11.0;
-    const GAP: f32 = STANDOFF;
-    const STROKE: f32 = 1.25;
-    let ink = c(p.accent);
-
-    rune::el().key("marks").w_full().h(0.0).shape_between(
-        ["surface".to_owned()],
-        move |rects, shape| {
-            let Some([[x, y, w, h]]) = rects else {
-                return shape;
-            };
-            let (l, r) = (x - GAP, x + w + GAP);
-            let (t, b) = (y - GAP, y + h + GAP);
-            // Each corner is two strokes meeting at the mark's own corner, so
-            // the arms read as one bracket rather than two stray lines.
-            [
-                ((l, t), (1.0, 1.0)),
-                ((r, t), (-1.0, 1.0)),
-                ((l, b), (1.0, -1.0)),
-                ((r, b), (-1.0, -1.0)),
-            ]
-            .into_iter()
-            .fold(shape, |out, ((cx, cy), (dx, dy))| {
-                out.line(
-                    [cx, cy],
-                    [cx + ARM * dx, cy],
-                    STROKE,
-                    rune::LineCap::Round,
-                    ink,
-                )
-                .line(
-                    [cx, cy],
-                    [cx, cy + ARM * dy],
-                    STROKE,
-                    rune::LineCap::Round,
-                    ink,
-                )
-            })
-        },
-    )
-}
-
-/// Mark over wordmark. The logo, not a tagline.
-///
-/// **The real mark, at the size the splash hands it over at.** This drew
-/// `ui::icon::FRAME` first — a generic grid glyph standing in for the logo on
-/// the one screen that is nothing but the logo. The splash shrinks its lockup to
-/// 40 points and dissolves; D-01 draws the same geometry at 40 points in the
-/// same place, so what the eye sees is the mark settling rather than one picture
-/// being swapped for another.
-fn lockup(p: Palette) -> El {
-    col()
-        .key("lockup")
+/// Minimal top chrome: Fresh luminous mark + wordmark on left, status pill on right.
+fn top_bar(p: Palette) -> El {
+    row()
+        .key("auth-top-bar")
         .w_full()
-        .center()
-        .gap(space::S3)
-        .child(crate::splash::finished_mark(LOCKUP_MARK))
-        .child(text("Fresh").font(title_style()).color(c(p.text)))
+        .items_center()
+        .child(
+            row()
+                .key("brand-lockup")
+                .items_center()
+                .gap(10.0)
+                .child(rune::icon(&brand::FRESH, 24.0))
+                .child(
+                    text("Fresh")
+                        .font(brand_wordmark_style())
+                        .color(c(p.text)),
+                ),
+        )
+        .child(el().key("top-bar-spacer").grow(1.0))
+        .child(
+            row()
+                .key("platform-pill")
+                .items_center()
+                .gap(6.0)
+                .px(11.0)
+                .py(5.0)
+                .radius(radius::PILL)
+                .fill(c(p.bg))
+                .border(1.0, c(p.line))
+                .child(
+                    el().key("status-dot")
+                        .w(6.0)
+                        .h(6.0)
+                        .radius(radius::PILL)
+                        .fill(c(p.accept)),
+                )
+                .child(
+                    text("Local + Cloud")
+                        .font(status_pill_style())
+                        .color(c(p.text_dim)),
+                ),
+        )
 }
 
-/// Whatever the current state gives you to do.
+/// Centered elevated Sign-in Card matching `D-01v2 · Auth`.
+fn card(s: &State, p: Palette) -> El {
+    let mut c_el = col()
+        .key("surface")
+        .w(CARD_WIDTH)
+        .padding(CARD_PADDING)
+        .gap(space::S8)
+        .radius(radius::MODAL)
+        .fill(c(p.bg))
+        .border(1.0, c(p.line_strong))
+        .shadow(20.0, 56.0, c(p.shadow))
+        .child(card_heading(s, p))
+        .child(body(s, p));
+
+    if !matches!(s.auth, SignIn::Done(_)) {
+        c_el = c_el.child(create_account_prompt(p));
+    }
+    c_el
+}
+
+fn card_heading(s: &State, p: Palette) -> El {
+    col()
+        .key("card-heading")
+        .w_full()
+        .gap(space::S4)
+        .child(
+            text("CREATIVE STUDIO · MCP-FIRST")
+                .font(eyebrow_style())
+                .color(c(p.text_faint)),
+        )
+        .child(
+            text(s.auth.heading())
+                .font(card_title_style())
+                .color(c(p.text)),
+        )
+        .child(
+            text(s.auth.subtitle())
+                .font(card_subtitle_style())
+                .color(c(p.text_dim))
+                .wrap(),
+        )
+}
+
+/// Whatever the current auth state gives the user to act on.
 fn body(s: &State, p: Palette) -> El {
     match &s.auth {
         SignIn::Idle => choices(p),
         SignIn::Waiting => col()
             .key("body")
             .w_full()
-            .center()
             .gap(space::S4)
             .child(
-                text("Finish in your browser")
-                    .font(body_style())
-                    .color(c(p.text)),
+                row()
+                    .key("waiting-pill")
+                    .w_full()
+                    .center()
+                    .h(ACTION_HEIGHT)
+                    .radius(radius::CARD)
+                    .fill(c(p.panel))
+                    .border(1.0, c(p.line))
+                    .gap(space::S4)
+                    .child(
+                        el().key("waiting-dot")
+                            .w(7.0)
+                            .h(7.0)
+                            .radius(radius::PILL)
+                            .fill(c(p.accept)),
+                    )
+                    .child(
+                        text("Waiting for sign-in...")
+                            .font(action_label_style())
+                            .color(c(p.text_dim)),
+                    ),
             )
             .child(
-                text("This window is listening, and will carry on by itself.")
-                    .font(label_style())
-                    .color(c(p.text_faint)),
+                action("cancel-wait", "Try a different provider", None, ActionTone::Subtle, p)
+                    .on_press(|st: &mut State| {
+                        st.auth = SignIn::Idle;
+                        st.auth_rx = None;
+                    }),
             ),
         SignIn::Done(_) => col()
             .key("body")
             .w_full()
-            .center()
-            .gap(space::S6)
+            .gap(space::S5)
             .child(
-                text("You are signed in on this Mac.")
-                    .font(body_style())
-                    .color(c(p.text)),
-            )
-            .child(
-                action("signout", "Sign out", None, false, p)
+                action("signout", "Sign out", None, ActionTone::Secondary, p)
                     .on_press(|st: &mut State| st.sign_out()),
             ),
         SignIn::Failed(why) => col()
             .key("body")
             .w_full()
-            .gap(space::S6)
+            .gap(space::S5)
             .child(
-                // Red for the sentence only. The frame's tab already says the
-                // state, so the outline does not have to shout it too.
-                text(why.clone())
-                    .font(label_style())
-                    .color(c(p.reject))
-                    .wrap(),
+                row()
+                    .key("auth-error")
+                    .w_full()
+                    .px(space::S5)
+                    .py(10.0)
+                    .radius(radius::CARD)
+                    .fill(c(p.panel))
+                    .border(1.0, c(p.reject))
+                    .child(
+                        text(why.clone())
+                            .font(body_style())
+                            .color(c(p.reject))
+                            .wrap(),
+                    ),
             )
             .child(choices(p)),
     }
 }
 
-/// The three ways in, in the order D-02 fixes: GitHub first, because the
-/// documents are git repositories and most of our users already have one.
+/// The three sign-in providers in the approved order: GitHub primary, Google
+/// secondary, hairline `or` divider, and Email.
 fn choices(p: Palette) -> El {
     col()
         .key("choices")
         .w_full()
-        .gap(space::S3)
+        .gap(10.0)
         .child(
             action(
                 "github",
                 "Continue with GitHub",
                 Some(&brand::GITHUB),
-                true,
+                ActionTone::Primary,
                 p,
             )
             .on_press(|st: &mut State| st.begin_sign_in(Provider::GitHub)),
@@ -317,41 +343,85 @@ fn choices(p: Palette) -> El {
                 "google",
                 "Continue with Google",
                 Some(&brand::GOOGLE),
-                false,
+                ActionTone::Secondary,
                 p,
             )
             .on_press(|st: &mut State| st.begin_sign_in(Provider::Google)),
         )
+        .child(or_divider(p))
         .child(
-            action("email", "Continue with email", None, false, p)
-                .on_press(|st: &mut State| st.begin_sign_in(Provider::Any)),
+            action(
+                "email",
+                "Continue with email",
+                Some(&brand::MAIL),
+                ActionTone::Subtle,
+                p,
+            )
+            .on_press(|st: &mut State| st.begin_sign_in(Provider::Any)),
         )
 }
 
-/// A full-width action. Not `ui::control::button`: that one is 28pt and hugs
-/// its label because that is right for a toolbar, and a screen asks for the
-/// size it wants rather than the shared component growing a variant for one
-/// caller.
-fn action(key: &str, label: &str, mark: Option<&'static rune::Icon>, lead: bool, p: Palette) -> El {
-    // **Weight without accent, and the same weight in both themes.** The
-    // recommended path inverts — ink where the screen is paper and paper where
-    // it is ink — so it is the highest-contrast object on the card either way.
-    //
-    // It was `raised` first, which is lighter than `well` in the dark palette
-    // and *white* in the light one: on a near-white card the recommended
-    // button came out quieter than the two below it. A weight that depends on
-    // which way the palette happens to run is not a weight.
-    let (fill, hover, stroke, fg) = if lead {
-        (c(p.text), c(p.text_dim), c(p.text), c(p.bg))
-    } else {
-        (c(p.well), c(p.raised), c(p.line), c(p.text))
+fn or_divider(p: Palette) -> El {
+    row()
+        .key("or-divider")
+        .w_full()
+        .items_center()
+        .gap(space::S5)
+        .py(space::S2)
+        .child(el().key("div-l").grow(1.0).h(1.0).fill(c(p.line)))
+        .child(
+            text("or")
+                .font(divider_label_style())
+                .color(c(p.text_faint)),
+        )
+        .child(el().key("div-r").grow(1.0).h(1.0).fill(c(p.line)))
+}
+
+#[derive(Clone, Copy)]
+enum ActionTone {
+    Primary,
+    Secondary,
+    Subtle,
+}
+
+/// A full-width auth button sized to 44px with clear visual hierarchy across
+/// both Dark and Light palettes.
+fn action(
+    key: &str,
+    label: &str,
+    mark: Option<&'static rune::Icon>,
+    tone: ActionTone,
+    p: Palette,
+) -> El {
+    let (fill, hover, stroke, fg, icon_fg) = match tone {
+        ActionTone::Primary => (
+            c(p.text),
+            c(p.text_dim),
+            c(p.text),
+            c(p.on_accent),
+            c(p.on_accent),
+        ),
+        ActionTone::Secondary => (
+            c(p.panel),
+            c(p.well),
+            c(p.line_strong),
+            c(p.text),
+            c(p.text),
+        ),
+        ActionTone::Subtle => (
+            c(p.bg),
+            c(p.panel),
+            c(p.line_strong),
+            c(p.text),
+            c(p.text_dim),
+        ),
     };
 
-    let mut inner = row().key("inner").center().gap(space::S4);
+    let mut inner = row().key("inner").center().gap(10.0);
     if let Some(icon) = mark {
-        inner = inner.child(rune::icon(icon, 16.0).color(fg));
+        inner = inner.child(rune::icon(icon, 16.0).color(icon_fg));
     }
-    inner = inner.child(text(label).font(body_style()).color(fg));
+    inner = inner.child(text(label).font(action_label_style()).color(fg));
 
     row()
         .key(key)
@@ -360,8 +430,9 @@ fn action(key: &str, label: &str, mark: Option<&'static rune::Icon>, lead: bool,
         .focusable(true)
         .center()
         .w_full()
-        .h(ACTION)
-        .radius(radius::CONTROL)
+        .h(ACTION_HEIGHT)
+        .px(space::S6)
+        .radius(radius::CARD)
         .fill(fill)
         .hover(hover)
         .border(1.0, stroke)
@@ -369,21 +440,15 @@ fn action(key: &str, label: &str, mark: Option<&'static rune::Icon>, lead: bool,
         .child(inner)
 }
 
-/// Outside the frame, because it is not part of the design — it is the way out
-/// of it. Kept even now that an account is required: a new person has to have
-/// somewhere to go from the first screen they ever see.
-fn footnote(s: &State, p: Palette) -> El {
-    if matches!(s.auth, SignIn::Done(_)) {
-        return col().key("foot").h(0.0);
-    }
-
+fn create_account_prompt(p: Palette) -> El {
     row()
         .key("foot")
+        .w_full()
         .center()
-        .gap(space::S2)
+        .gap(space::S3)
         .child(
-            text("No account?")
-                .font(label_style())
+            text("New to Fresh?")
+                .font(prompt_dim_style())
                 .color(c(p.text_faint)),
         )
         .child(
@@ -392,9 +457,60 @@ fn footnote(s: &State, p: Palette) -> El {
                 .role("link")
                 .label("Create account")
                 .focusable(true)
-                .font(label_style())
-                .color(c(p.text_dim))
+                .font(prompt_link_style())
+                .color(c(p.text))
                 .on_press(|st: &mut State| st.open_create_account()),
+        )
+}
+
+/// Minimal bottom chrome: free tier note on left, universal Docs / Privacy links on right.
+fn bottom_bar(p: Palette) -> El {
+    row()
+        .key("auth-bottom-bar")
+        .w_full()
+        .items_center()
+        .child(
+            row()
+                .key("free-tier-note")
+                .items_center()
+                .gap(space::S4)
+                .child(rune::icon(&ui::icon::LAYERS, 14.0).color(c(p.text_faint)))
+                .child(
+                    text("Free for personal use · Unlimited MCP")
+                        .font(footer_style())
+                        .color(c(p.text_faint)),
+                ),
+        )
+        .child(el().key("bottom-bar-spacer").grow(1.0))
+        .child(
+            row()
+                .key("footer-links")
+                .items_center()
+                .gap(space::S6)
+                .child(
+                    text("Docs")
+                        .key("footer-docs")
+                        .role("link")
+                        .label("Docs")
+                        .focusable(true)
+                        .font(footer_style())
+                        .color(c(p.text_faint))
+                        .on_press(|_: &mut State| {
+                            crate::host::open_external_url("https://freshdesign.ai/docs");
+                        }),
+                )
+                .child(
+                    text("Privacy")
+                        .key("footer-privacy")
+                        .role("link")
+                        .label("Privacy")
+                        .focusable(true)
+                        .font(footer_style())
+                        .color(c(p.text_faint))
+                        .on_press(|_: &mut State| {
+                            crate::host::open_external_url("https://freshdesign.ai/privacy");
+                        }),
+                ),
         )
 }
 
@@ -404,14 +520,53 @@ impl State {
         self.begin_sign_in(provider);
     }
 
-    /// Open the browser and start listening. Returns immediately: the flow
-    /// blocks on a person, and blocking the UI thread on a person is how an
-    /// app earns a spinning beachball.
+    /// Start OAuth sign-in asynchronously so the UI stays responsive.
     fn begin_sign_in(&mut self, provider: Provider) {
         if matches!(self.auth, SignIn::Waiting) {
             return;
         }
         self.auth = SignIn::Waiting;
         self.auth_rx = crate::auth::begin_sign_in_async(self.waker.clone(), provider);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signin_view_builds_cleanly_in_both_themes_and_all_states() {
+        let mut s = State::default();
+        for dark in [true, false] {
+            let p = Palette::new(dark);
+            s.auth = SignIn::Idle;
+            let _ = view(&s, p);
+
+            s.auth = SignIn::Waiting;
+            let _ = view(&s, p);
+
+            s.auth = SignIn::Failed("Provider returned an error".to_owned());
+            let _ = view(&s, p);
+        }
+    }
+
+    #[test]
+    fn describe_maps_every_auth_error_to_failed_state() {
+        assert!(matches!(
+            SignIn::describe(&AuthError::Abandoned),
+            SignIn::Failed(_)
+        ));
+        assert!(matches!(
+            SignIn::describe(&AuthError::StateMismatch),
+            SignIn::Failed(_)
+        ));
+        assert!(matches!(
+            SignIn::describe(&AuthError::Server("boom".to_owned())),
+            SignIn::Failed(msg) if msg.contains("boom")
+        ));
+        assert!(matches!(
+            SignIn::describe(&AuthError::Local("offline".to_owned())),
+            SignIn::Failed(msg) if msg.contains("offline")
+        ));
     }
 }
