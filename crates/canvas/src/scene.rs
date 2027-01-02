@@ -132,6 +132,59 @@ impl Default for ExtraRec {
     }
 }
 
+/// One tessellated vector fill or stroke mesh rendered on the GPU.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeshDraw {
+    /// Canvas-space offset added to every vertex position.
+    pub origin: [f32; 2],
+    /// Tessellated vertices (`pos` in local path space, `uv` in `0..=1`).
+    pub vertices: Vec<vector::Vertex>,
+    /// Triangle indices (length multiple of 3).
+    pub indices: Vec<u32>,
+    /// Straight RGBA fill color (0..=1). Used when `shader` is `None`.
+    pub fill: [f32; 4],
+    /// Optional live GPU shader fill evaluated across vertex `uv`.
+    pub shader: Option<ShaderFill>,
+    /// Optional canvas-space scissor clip `[x0, y0, x1, y1]`.
+    pub clip: Option<[f32; 4]>,
+}
+
+impl MeshDraw {
+    /// Canvas-space AABB `[x0, y0, x1, y1]` for culling, or `None` when empty.
+    #[must_use]
+    pub fn bounds(&self) -> Option<[f32; 4]> {
+        if self.vertices.is_empty() || self.indices.len() < 3 {
+            return None;
+        }
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for v in &self.vertices {
+            let x = v.pos[0] + self.origin[0];
+            let y = v.pos[1] + self.origin[1];
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+        Some([min_x, min_y, max_x, max_y])
+    }
+}
+
+/// GPU vertex format for the vector triangle mesh pass (64 bytes).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct MeshVertex {
+    pub pos: [f32; 2],
+    pub uv: [f32; 2],
+    pub color: [f32; 4],
+    /// `[extra_index_1based, preset_id, has_clip, 0.0]`
+    pub meta: [f32; 4],
+    /// `[x0, y0, x1, y1]` in canvas space when `meta[2] > 0.5`.
+    pub clip: [f32; 4],
+}
+
 /// Instances ready to upload, with the blend runs that partition them.
 ///
 /// One type rather than a pair of slices, because the three only mean
@@ -142,8 +195,8 @@ impl Default for ExtraRec {
 pub struct DrawList {
     pub instances: Vec<Instance>,
     pub paint: Vec<PaintRec>,
-    /// Sparse extra uniform records for shader fills and photo grades,
-    /// indexed 1-based by `PaintRec.words[11][1]`. Empty for ordinary scenes.
+    /// Sparse extra uniform records for shader fills, photo grades, and vector
+    /// mesh shaders, indexed 1-based. Empty for ordinary scenes.
     pub extras: Vec<ExtraRec>,
     pub runs: Vec<Run>,
     /// The blurred nodes' work orders, indexing into `instances`, in
@@ -156,6 +209,10 @@ pub struct DrawList {
     /// arrived at all), so the renderer resolves each key at upload and
     /// writes the atlas rect and natural size into that row's paint record.
     pub images: Vec<ImageRef>,
+    /// Packed vertices for tessellated vector meshes. Empty for ordinary scenes.
+    pub mesh_vertices: Vec<MeshVertex>,
+    /// Triangle indices into `mesh_vertices` (length multiple of 3).
+    pub mesh_indices: Vec<u32>,
 }
 
 /// One instance that wants an image, by key. See [`DrawList::images`].
@@ -385,20 +442,28 @@ impl Node {
     }
 }
 
-/// The canvas's nodes.
+/// The canvas's nodes and tessellated vector meshes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Scene {
     nodes: Vec<Node>,
+    meshes: Vec<MeshDraw>,
 }
 
 impl Scene {
     #[must_use]
     pub const fn new() -> Self {
-        Self { nodes: Vec::new() }
+        Self {
+            nodes: Vec::new(),
+            meshes: Vec::new(),
+        }
     }
 
     pub fn push(&mut self, node: Node) {
         self.nodes.push(node);
+    }
+
+    pub fn push_mesh(&mut self, mesh: MeshDraw) {
+        self.meshes.push(mesh);
     }
 
     #[must_use]
@@ -408,7 +473,7 @@ impl Scene {
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+        self.nodes.is_empty() && self.meshes.is_empty()
     }
 
     #[must_use]
@@ -422,24 +487,36 @@ impl Scene {
         &self.nodes
     }
 
+    /// The tessellated vector meshes, for reading.
+    #[must_use]
+    pub fn meshes(&self) -> &[MeshDraw] {
+        &self.meshes
+    }
+
     /// Every node as an instance, unculled. The exact path.
     #[must_use]
     pub fn instances(&self) -> Vec<Instance> {
         self.nodes.iter().map(Node::instance).collect()
     }
 
-    /// Every node as an instance with its blend runs, unculled. The exact path.
+    /// Every node and vector mesh ready for upload, unculled. The exact path.
     #[must_use]
     pub fn draw_list(&self) -> DrawList {
-        list(self.nodes.iter())
+        list(self.nodes.iter(), self.meshes.iter())
     }
 
-    /// [`Scene::visible_instances`], with the blend runs the draw needs.
+    /// [`Scene::visible_instances`], with the blend runs and visible vector
+    /// meshes the draw needs.
     #[must_use]
     pub fn visible_draw_list(&self, view: &View, at: Placement) -> DrawList {
         let [vx, vy, vw, vh] = view.visible(at);
         let visible = [vx, vy, vx + vw, vy + vh];
-        list(self.nodes.iter().filter(|n| overlaps(n.bounds(), visible)))
+        list(
+            self.nodes.iter().filter(|n| overlaps(n.bounds(), visible)),
+            self.meshes
+                .iter()
+                .filter(|m| m.bounds().is_some_and(|b| overlaps(b, visible))),
+        )
     }
 
     /// Instances for the nodes the view can see.
@@ -465,7 +542,10 @@ impl Scene {
 /// A run extends while the blend holds and a new one opens where it changes:
 /// never a sort, because paint order is document order and reordering by
 /// blend would put a multiplied node under the sibling it is meant to sit on.
-fn list<'a>(nodes: impl Iterator<Item = &'a Node>) -> DrawList {
+fn list<'a>(
+    nodes: impl Iterator<Item = &'a Node>,
+    meshes: impl Iterator<Item = &'a MeshDraw>,
+) -> DrawList {
     let mut out = DrawList::default();
     for node in nodes {
         out.instances.push(node.instance());
@@ -512,6 +592,39 @@ fn list<'a>(nodes: impl Iterator<Item = &'a Node>) -> DrawList {
                 start: at,
                 count: 1,
             }),
+        }
+    }
+    for mesh in meshes {
+        if mesh.vertices.is_empty() || mesh.indices.len() < 3 {
+            continue;
+        }
+        let (extra_idx, preset_id) = match mesh.shader {
+            Some(sf) if sf.preset_id > 0 => {
+                out.extras.push(ExtraRec { words: sf.params });
+                (out.extras.len() as f32, sf.preset_id as f32)
+            }
+            _ => (0.0, 0.0),
+        };
+        let (has_clip, clip) = match mesh.clip {
+            Some(c) => (1.0, c),
+            None => (0.0, [0.0; 4]),
+        };
+        let base = out.mesh_vertices.len() as u32;
+        let vert_len = mesh.vertices.len() as u32;
+        out.mesh_vertices
+            .extend(mesh.vertices.iter().map(|v| MeshVertex {
+                pos: [v.pos[0] + mesh.origin[0], v.pos[1] + mesh.origin[1]],
+                uv: v.uv,
+                color: mesh.fill,
+                meta: [extra_idx, preset_id, has_clip, 0.0],
+                clip,
+            }));
+        for tri in mesh.indices.as_chunks::<3>().0 {
+            if tri[0] < vert_len && tri[1] < vert_len && tri[2] < vert_len {
+                out.mesh_indices.push(base + tri[0]);
+                out.mesh_indices.push(base + tri[1]);
+                out.mesh_indices.push(base + tri[2]);
+            }
         }
     }
     out

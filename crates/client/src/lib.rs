@@ -60,6 +60,7 @@ pub mod svg;
 pub mod theme;
 pub mod tokens_export;
 pub mod tree;
+pub mod vector_motion;
 
 pub use command::{Command, NodeRef, Place, Refusal};
 pub use editor::{Applied, Editor, ROOT};

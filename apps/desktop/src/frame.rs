@@ -62,8 +62,10 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // The splash first, because it is the only thing on screen while it runs
     // and it has to keep drawing whether or not the auth thread has anything
     // to say.
+    let motion_anim = s.live && s.vm.motion_playing && s.auth_auto && s.advance_motion_clock(now);
     let animating = splash::poll(s, now, tx)
         || confirming
+        || motion_anim
         || (s.live && s.creative.shader_playing && s.has_animated_shaders() && s.auth_auto);
 
     // A field asked for the keyboard; this is the first frame with a `Tx` to

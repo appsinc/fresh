@@ -146,7 +146,7 @@ pub(crate) fn call<H: Host>(
         "reset_photo_grade" => Some(reset_photo_grade(host, args)),
         "export_code" => Some(creative_code::export_code(host, args)),
         "import_html_snippet" => Some(creative_code::import_html_snippet(host, args)),
-        _ => None,
+        _ => super::vector_motion::call(host, name, args),
     }
 }
 

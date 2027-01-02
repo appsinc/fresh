@@ -558,6 +558,47 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
             s.toggle_photo_before_after();
             return Some(true);
         }
+        if s.creative.mode == crate::creative_state::EditorMode::Vector
+            && !k.mods.cmd
+            && !k.mods.ctrl
+            && !k.mods.alt
+            && s.text_editing.is_none()
+            && !s.alt_field.focused
+            && !s.comment_field.focused
+            && s.field_entry.is_none()
+        {
+            match &k.key {
+                Key::Text(t) if t.eq_ignore_ascii_case("p") => {
+                    s.set_vector_tool(crate::vector_motion_state::VectorTool::Pen);
+                    return Some(true);
+                }
+                Key::Text(t) if t.eq_ignore_ascii_case("a") => {
+                    s.set_vector_tool(crate::vector_motion_state::VectorTool::NodeEdit);
+                    return Some(true);
+                }
+                Key::Enter
+                    if s.vm.vector_tool == crate::vector_motion_state::VectorTool::Pen
+                        || s.vm.pen_node.is_some() =>
+                {
+                    s.pen_close_path();
+                    return Some(true);
+                }
+                _ => {}
+            }
+        }
+        if s.creative.mode == crate::creative_state::EditorMode::Motion
+            && !k.mods.cmd
+            && !k.mods.ctrl
+            && !k.mods.alt
+            && s.text_editing.is_none()
+            && !s.alt_field.focused
+            && !s.comment_field.focused
+            && s.field_entry.is_none()
+            && matches!(&k.key, Key::Text(t) if t == " ")
+        {
+            s.toggle_motion_playing();
+            return Some(true);
+        }
         // A bare letter picks a tool. After the chords, so `⌘V` is paste and
         // not the select tool, which is the one pair that would otherwise
         // collide.

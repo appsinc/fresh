@@ -20,6 +20,8 @@ import.workspace = true
 shaders.workspace = true
 photo.workspace = true
 codegen.workspace = true
+vector.workspace = true
+motion.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test.workspace = true

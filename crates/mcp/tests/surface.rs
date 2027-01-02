@@ -472,6 +472,7 @@ fn reads_and_writes_are_labelled_so_a_transport_can_gate_them() {
         // `export_tokens` and `check_a11y` are Phase H read-only document
         // checks (0049) and stage nothing.
         // `export_code` is Wave 1 read-only code emission and stages nothing.
+        // `preview_motion_frame` is Wave 2 read-only pose evaluation and code export.
         let reads = tool.name.starts_with("get_")
             || tool.name.starts_with("list_")
             || tool.name.starts_with("search_")
@@ -480,7 +481,8 @@ fn reads_and_writes_are_labelled_so_a_transport_can_gate_them() {
             || tool.name == "interaction_report"
             || tool.name == "export_tokens"
             || tool.name == "export_code"
-            || tool.name == "check_a11y";
+            || tool.name == "check_a11y"
+            || tool.name == "preview_motion_frame";
         assert_eq!(
             tool.mutates, !reads,
             "{} is labelled wrongly — a `get_`/`list_`/`search_` tool reads and \

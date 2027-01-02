@@ -26,6 +26,8 @@ import.workspace = true
 shaders.workspace = true
 photo.workspace = true
 codegen.workspace = true
+vector.workspace = true
+motion.workspace = true
 serde_json.workspace = true
 # Wired as code lands: canvas, mcp, platform, ui
 

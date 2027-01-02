@@ -22,12 +22,15 @@ mod creative_code;
 pub mod document;
 mod import;
 mod invite_ready;
+mod motion_tools;
 mod pages;
 mod proto;
 mod reads;
 mod structure;
 pub(crate) mod svg;
 mod theme;
+mod vector_motion;
+mod vector_parse;
 pub mod workspace;
 
 use crate::tool::{Scope, Tool};
@@ -45,6 +48,7 @@ pub fn all() -> Vec<Tool> {
     tools.extend(import::tools());
     tools.extend(invite_ready::tools());
     tools.extend(creative::tools());
+    tools.extend(vector_motion::tools());
     tools.extend(workspace::all());
     tools.extend(comments::all());
     tools.extend(assets::tools());

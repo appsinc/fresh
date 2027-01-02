@@ -109,6 +109,7 @@ pub(crate) fn draw(scene: &mut Scene, s: &crate::State, page: NodeId, p: &ui::to
     if s.inspector_proto {
         proto_noodles(scene, editor, &rects, zoom);
     }
+    crate::vector_overlay::draw(scene, s, &rects, zoom);
     frame_labels(
         scene,
         editor,

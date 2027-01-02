@@ -129,7 +129,18 @@ impl canvas_host::HasView for State {
                 .rotate_left(2)
                 .wrapping_add(u64::from(self.inspector_proto))
                 .rotate_left(2)
-                .wrapping_add(u64::from(self.alt_held));
+                .wrapping_add(u64::from(self.alt_held))
+                .rotate_left(3)
+                .wrapping_add(self.creative.mode as u64)
+                .rotate_left(5)
+                .wrapping_add(u64::from(self.vm.motion_time_ms.to_bits()))
+                .rotate_left(3)
+                .wrapping_add(self.vm.vector_tool as u64);
+            if let Some((si, ai)) = self.vm.active_anchor {
+                generation = generation
+                    .rotate_left(5)
+                    .wrapping_add((si as u64).wrapping_mul(31).wrapping_add(ai as u64 + 1));
+            }
             if let Some(hovered) = self.hovered_node {
                 generation = generation
                     .rotate_left(7)
@@ -211,6 +222,10 @@ impl canvas_host::HasView for State {
                         _ => None,
                     },
                     editing: self.text_editing,
+                    motion_time_ms: (self.creative.mode
+                        == crate::creative_state::EditorMode::Motion
+                        || self.vm.motion_time_ms > 0.0)
+                        .then_some(self.vm.motion_time_ms),
                 },
             );
             // The precision chrome, over everything: rulers, guides, layout
