@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.12-pre.1 — 2027-01-01
+
+### Added
+
+- **desktop** — add multi-mode editor shell with live Shaders, Photo, and Code panels
+- **mcp** — add client creative commands and 7 local/remote MCP tools
+- **canvas** — add sparse GPU shader fill and non-destructive photo grading passes
+- **codegen** — add portable multi-target codegen crate for React, HTML/CSS, SwiftUI, DTCG, WGSL
+- **photo** — add portable photo crate with non-destructive GPU grading and histogram
+- **shaders** — add portable shaders crate with 12 WGSL presets and uniform packer
 ## 0.1.11-pre.1 — 2027-01-01
 
 ### Added
