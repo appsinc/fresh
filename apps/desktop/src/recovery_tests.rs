@@ -1,34 +1,21 @@
-//! Standalone local crash-recovery journal verification suite (Phase H).
+//! Production crash-recovery op-journal and subprocess `SIGKILL` test suite (Phase H).
 //!
-//! # Current persistence audit in `apps/desktop/src/`
-//!
-//! - `assets.rs` writes content-addressed image bytes to disk under
-//!   `~/Library/Application Support/Fresh/assets` (macOS) or
-//!   `$XDG_DATA_HOME/fresh/assets` (other platforms).
-//! - `session.rs` keeps document ops in `client::Live<NativeSocket>` in memory
-//!   and syncs them over WebSocket to the document Durable Object.
-//! - There is **no local append-only op journal on disk yet**.
-//!
-//! # Recommendation for Stage 2
-//!
-//! Persist unsynced/committed `crdt::Op` entries to a per-file append-only
-//! JSON-Lines journal under `<app_data>/journals/<file_id>.jsonl` with
-//! `sync_data()` after each batch. On reload, replay complete lines, truncate
-//! any incomplete trailing partial write, and compact once the Durable Object
-//! acknowledges the batch.
-//!
-//! This module stays self-contained in `#[cfg(test)]` using unique temp
-//! directories under `std::env::temp_dir()`, never touching the user's home.
+//! Exercises `crate::journal::OpJournal` and its integration with `session.rs`
+//! inside unique temp directories under `std::env::temp_dir()`, never touching
+//! the user's home directory.
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, File, OpenOptions};
-    use std::io::{BufRead, BufReader, Write};
-    use std::path::{Path, PathBuf};
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use crdt::{Document, FracIndex, Op, Stamp};
-    use serde_json::json;
+
+    use crate::journal::{OpJournal, encode_op, path_in};
+    use crate::session::with_journal_dir;
+    use crate::{State, api};
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -54,175 +41,6 @@ mod tests {
     impl Drop for TempDir {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.path);
-        }
-    }
-
-    #[derive(Debug)]
-    struct Recovery {
-        ops: Vec<Op>,
-        discarded_tail: bool,
-        valid_bytes: u64,
-    }
-
-    fn encode_op(op: &Op) -> String {
-        let value = match op {
-            Op::SetProperty {
-                node,
-                key,
-                value,
-                stamp,
-            } => json!({
-                "kind": "set_property",
-                "node": node,
-                "key": key,
-                "value": value,
-                "lamport": stamp.lamport,
-                "actor": stamp.actor,
-            }),
-            Op::InsertNode {
-                node,
-                parent,
-                index,
-                stamp,
-            } => json!({
-                "kind": "insert_node",
-                "node": node,
-                "parent": parent,
-                "index": index.as_str(),
-                "lamport": stamp.lamport,
-                "actor": stamp.actor,
-            }),
-            Op::RemoveNode { node, stamp } => json!({
-                "kind": "remove_node",
-                "node": node,
-                "lamport": stamp.lamport,
-                "actor": stamp.actor,
-            }),
-            Op::MoveNode {
-                node,
-                parent,
-                index,
-                stamp,
-            } => json!({
-                "kind": "move_node",
-                "node": node,
-                "parent": parent,
-                "index": index.as_str(),
-                "lamport": stamp.lamport,
-                "actor": stamp.actor,
-            }),
-        };
-        serde_json::to_string(&value).expect("serialize op")
-    }
-
-    fn decode_op(line: &str) -> Option<Op> {
-        let v: serde_json::Value = serde_json::from_str(line).ok()?;
-        let kind = v.get("kind")?.as_str()?;
-        let stamp = Stamp::new(
-            v.get("lamport")?.as_u64()?,
-            v.get("actor")?.as_u64()? as u32,
-        );
-        let node = v.get("node")?.as_u64()?;
-        match kind {
-            "set_property" => Some(Op::SetProperty {
-                node,
-                key: v.get("key")?.as_str()?.to_owned(),
-                value: v.get("value")?.as_str()?.to_owned(),
-                stamp,
-            }),
-            "insert_node" => Some(Op::InsertNode {
-                node,
-                parent: v.get("parent")?.as_u64()?,
-                index: FracIndex::from_wire(v.get("index")?.as_str()?)?,
-                stamp,
-            }),
-            "remove_node" => Some(Op::RemoveNode { node, stamp }),
-            "move_node" => Some(Op::MoveNode {
-                node,
-                parent: v.get("parent")?.as_u64()?,
-                index: FracIndex::from_wire(v.get("index")?.as_str()?)?,
-                stamp,
-            }),
-            _ => None,
-        }
-    }
-
-    /// Minimal append-only JSON-Lines op journal used to verify crash recovery.
-    struct OpJournal {
-        path: PathBuf,
-        file: File,
-    }
-
-    impl OpJournal {
-        fn open(path: PathBuf) -> std::io::Result<Self> {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let file = OpenOptions::new().create(true).append(true).open(&path)?;
-            Ok(Self { path, file })
-        }
-
-        fn append_committed(&mut self, op: &Op) -> std::io::Result<()> {
-            let line = encode_op(op);
-            self.file.write_all(line.as_bytes())?;
-            self.file.write_all(b"\n")?;
-            self.file.flush()?;
-            self.file.sync_data()
-        }
-
-        fn recover_and_repair(path: &Path) -> std::io::Result<Recovery> {
-            if !path.exists() {
-                return Ok(Recovery {
-                    ops: Vec::new(),
-                    discarded_tail: false,
-                    valid_bytes: 0,
-                });
-            }
-            let file = File::open(path)?;
-            let mut reader = BufReader::new(file);
-            let mut ops = Vec::new();
-            let mut valid_bytes: u64 = 0;
-            let mut discarded_tail = false;
-            let mut buf = String::new();
-
-            loop {
-                buf.clear();
-                let read = reader.read_line(&mut buf)?;
-                if read == 0 {
-                    break;
-                }
-                if !buf.ends_with('\n') {
-                    discarded_tail = true;
-                    break;
-                }
-                let trimmed = buf.trim_end_matches(&['\r', '\n'][..]);
-                match decode_op(trimmed) {
-                    Some(op) => {
-                        ops.push(op);
-                        valid_bytes += read as u64;
-                    }
-                    None => {
-                        discarded_tail = true;
-                        break;
-                    }
-                }
-            }
-
-            if discarded_tail {
-                let f = OpenOptions::new().write(true).open(path)?;
-                f.set_len(valid_bytes)?;
-                f.sync_data()?;
-            }
-
-            Ok(Recovery {
-                ops,
-                discarded_tail,
-                valid_bytes,
-            })
-        }
-
-        fn path(&self) -> &Path {
-            &self.path
         }
     }
 
@@ -267,6 +85,19 @@ mod tests {
         ]
     }
 
+    fn offline_api() -> api::Api {
+        api::Api::at("http://127.0.0.1:1".to_owned(), "test-token".to_owned())
+    }
+
+    fn file_row(id: &str, name: &str) -> api::FileRow {
+        api::FileRow {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            project: None,
+            updated_at: 0,
+        }
+    }
+
     #[test]
     fn recovers_every_committed_op_across_drop_and_reload() {
         let dir = TempDir::new("full");
@@ -278,13 +109,13 @@ mod tests {
             let mut journal = OpJournal::open(path.clone()).expect("open journal");
             for op in &ops {
                 expected.apply(op);
-                journal.append_committed(op).expect("append op");
+                journal.append(op).expect("append op");
             }
             // Simulated abrupt exit: drop without explicit close method.
             drop(journal);
         }
 
-        let recovery = OpJournal::recover_and_repair(&path).expect("recover");
+        let recovery = OpJournal::load_and_repair(&path).expect("recover");
         assert!(!recovery.discarded_tail);
         assert_eq!(recovery.ops, ops);
 
@@ -310,19 +141,18 @@ mod tests {
         {
             let mut journal = OpJournal::open(path.clone()).expect("open journal");
             for op in &committed {
-                journal.append_committed(op).expect("append committed");
+                journal.append(op).expect("append committed");
             }
             // Simulate a crash midway through writing an uncommitted keystroke.
             let encoded = encode_op(&uncommitted);
             let half = encoded.len() / 2;
-            journal
-                .file
-                .write_all(&encoded.as_bytes()[..half])
+            let mut raw = OpenOptions::new().append(true).open(&path).expect("reopen");
+            raw.write_all(&encoded.as_bytes()[..half])
                 .expect("write partial tail");
-            journal.file.flush().expect("flush partial");
+            raw.flush().expect("flush partial");
         }
 
-        let recovery = OpJournal::recover_and_repair(&path).expect("recover");
+        let recovery = OpJournal::load_and_repair(&path).expect("recover");
         assert!(recovery.discarded_tail);
         assert_eq!(recovery.ops, committed);
         assert!(recovery.valid_bytes > 0);
@@ -337,16 +167,15 @@ mod tests {
         {
             let mut journal = OpJournal::open(path.clone()).expect("open journal");
             for op in committed {
-                journal.append_committed(op).expect("append");
+                journal.append(op).expect("append");
             }
-            journal
-                .file
-                .write_all(b"{\"kind\":\"set_property\",\"broken\":\n")
+            let mut raw = OpenOptions::new().append(true).open(&path).expect("reopen");
+            raw.write_all(b"{\"kind\":\"set_property\",\"broken\":\n")
                 .expect("write corrupt line");
-            journal.file.flush().expect("flush");
+            raw.flush().expect("flush");
         }
 
-        let recovery = OpJournal::recover_and_repair(&path).expect("recover");
+        let recovery = OpJournal::load_and_repair(&path).expect("recover");
         assert!(recovery.discarded_tail);
         assert_eq!(recovery.ops, committed);
     }
@@ -370,25 +199,24 @@ mod tests {
 
         {
             let mut journal = OpJournal::open(path.clone()).expect("open");
-            journal.append_committed(&first).expect("append first");
-            journal
-                .file
-                .write_all(b"{\"kind\":\"set_proper")
+            journal.append(&first).expect("append first");
+            let mut raw = OpenOptions::new().append(true).open(&path).expect("reopen");
+            raw.write_all(b"{\"kind\":\"set_proper")
                 .expect("partial write");
-            journal.file.flush().expect("flush");
+            raw.flush().expect("flush");
         }
 
-        let first_recovery = OpJournal::recover_and_repair(&path).expect("first recover");
+        let first_recovery = OpJournal::load_and_repair(&path).expect("first recover");
         assert!(first_recovery.discarded_tail);
         assert_eq!(first_recovery.ops, vec![first.clone()]);
 
         {
             let mut journal = OpJournal::open(path.clone()).expect("reopen");
             assert_eq!(journal.path(), path.as_path());
-            journal.append_committed(&second).expect("append second");
+            journal.append(&second).expect("append second");
         }
 
-        let second_recovery = OpJournal::recover_and_repair(&path).expect("second recover");
+        let second_recovery = OpJournal::load_and_repair(&path).expect("second recover");
         assert!(!second_recovery.discarded_tail);
         assert_eq!(second_recovery.ops, vec![first, second]);
     }
@@ -397,14 +225,250 @@ mod tests {
     fn missing_and_empty_journals_recover_empty() {
         let dir = TempDir::new("empty");
         let missing = dir.join("does-not-exist.jsonl");
-        let r1 = OpJournal::recover_and_repair(&missing).expect("missing");
+        let r1 = OpJournal::load_and_repair(&missing).expect("missing");
         assert!(!r1.discarded_tail);
         assert!(r1.ops.is_empty());
+        assert!(
+            !missing.exists(),
+            "loading a missing journal must not create it"
+        );
 
         let empty = dir.join("empty.jsonl");
         let _j = OpJournal::open(empty.clone()).expect("create empty");
-        let r2 = OpJournal::recover_and_repair(&empty).expect("empty");
+        let r2 = OpJournal::load_and_repair(&empty).expect("empty");
         assert!(!r2.discarded_tail);
         assert!(r2.ops.is_empty());
+    }
+
+    #[test]
+    fn session_replays_journal_on_open_persists_new_ops_and_compacts() {
+        let dir = TempDir::new("session");
+        let file_id = "file_crash_replay_1";
+        let journal_path = path_in(&dir.path, file_id).expect("journal path");
+        let ops = sample_ops();
+
+        // Pre-populate the crash journal as if an earlier process exited abruptly.
+        {
+            let mut journal = OpJournal::open(journal_path.clone()).expect("open");
+            journal.append_batch(&ops).expect("append committed ops");
+        }
+
+        with_journal_dir(Some(dir.path.clone()), || {
+            let mut s = State {
+                api: Some(offline_api()),
+                auth_auto: false,
+                ..State::default()
+            };
+            s.open(file_row(file_id, "Recovered doc"));
+
+            assert_eq!(s.doc.editor.document().get(20, "class"), Some("px-4 py-2"));
+            assert!(s.doc.editor.document().is_removed(10));
+            assert_eq!(s.doc.link.pending().len(), ops.len());
+
+            // A new local edit persisted via sync_journal lands durably on disk.
+            let extra = Op::SetProperty {
+                node: 20,
+                key: "name".to_owned(),
+                value: "Updated after restart".to_owned(),
+                stamp: Stamp::new(7, 1),
+            };
+            s.doc.incorporate(std::slice::from_ref(&extra));
+            s.sync_journal();
+
+            let recovered = OpJournal::load_and_repair(&journal_path).expect("recover");
+            assert!(!recovered.discarded_tail);
+            assert_eq!(recovered.ops.len(), ops.len() + 1);
+            assert_eq!(recovered.ops.last(), Some(&extra));
+
+            // Direct persist_journal_ops also appends cleanly.
+            let direct = Op::SetProperty {
+                node: 20,
+                key: "class".to_owned(),
+                value: "px-6".to_owned(),
+                stamp: Stamp::new(8, 1),
+            };
+            s.persist_journal_ops(std::slice::from_ref(&direct));
+            let after_direct = OpJournal::load_and_repair(&journal_path).expect("recover direct");
+            assert_eq!(after_direct.ops.len(), ops.len() + 2);
+            assert_eq!(after_direct.ops.last(), Some(&direct));
+
+            // Compacting reconciles disk back to the live pending queue.
+            s.compact_journal();
+            let after_compact = OpJournal::load_and_repair(&journal_path).expect("recover compact");
+            assert_eq!(after_compact.ops.len(), ops.len() + 1);
+        });
+    }
+
+    #[test]
+    fn session_with_auth_auto_false_never_touches_default_home_journal() {
+        let mut s = State {
+            api: Some(offline_api()),
+            auth_auto: false,
+            ..State::default()
+        };
+        s.open(file_row("file_headless_isolation", "Headless"));
+        assert!(
+            s.journal_path().is_none(),
+            "headless state with auth_auto == false must not resolve a $HOME journal path"
+        );
+        assert_eq!(s.replay_journal(), 0);
+        s.persist_journal_ops(&sample_ops());
+        s.sync_journal();
+        s.compact_journal();
+    }
+
+    /// Child entrypoint for [`kill_9_mid_edit_recovers_every_committed_op`].
+    ///
+    /// Returns immediately during normal test runs when
+    /// `FRESH_RECOVERY_CHILD_JOURNAL` is unset.
+    #[cfg(unix)]
+    #[test]
+    fn kill_9_child_helper() {
+        let Ok(path) = std::env::var("FRESH_RECOVERY_CHILD_JOURNAL") else {
+            return;
+        };
+        let path = PathBuf::from(path);
+        let committed = sample_ops();
+        let uncommitted = Op::SetProperty {
+            node: 20,
+            key: "class".to_owned(),
+            value: "px-12 py-6 bg-red-500".to_owned(),
+            stamp: Stamp::new(99, 1),
+        };
+
+        let mut journal = OpJournal::open(path.clone()).expect("child open journal");
+        for op in &committed {
+            journal.append(op).expect("child append committed op");
+        }
+
+        // Write a partial uncommitted trailing byte slice without newline so
+        // SIGKILL leaves a genuine torn tail on disk.
+        let encoded = encode_op(&uncommitted);
+        let half = encoded.len() / 2;
+        let mut raw = OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .expect("child reopen raw");
+        raw.write_all(&encoded.as_bytes()[..half])
+            .expect("child write partial tail");
+        raw.flush().expect("child flush partial tail");
+
+        println!("\nREADY");
+        std::io::stdout().flush().expect("child flush stdout");
+
+        // Block until the parent sends SIGKILL (bounded so an orphan never hangs).
+        for _ in 0..300 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_9_mid_edit_recovers_every_committed_op() {
+        use std::io::{BufRead, BufReader, Read};
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{Command, Stdio};
+
+        let dir = TempDir::new("kill9");
+        let path = dir.join("sigkill.jsonl");
+        let exe = std::env::current_exe().expect("current test binary");
+
+        let mut child = Command::new(exe)
+            .args([
+                "--exact",
+                "recovery_tests::tests::kill_9_child_helper",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("FRESH_RECOVERY_CHILD_JOURNAL", &path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn child test process");
+
+        let stdout = child.stdout.take().expect("child stdout pipe");
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let mut ready = false;
+        loop {
+            line.clear();
+            let n = reader.read_line(&mut line).expect("read child stdout");
+            if n == 0 {
+                break;
+            }
+            if line.trim() == "READY" || line.trim().ends_with("READY") {
+                ready = true;
+                break;
+            }
+        }
+
+        if !ready {
+            let mut stderr = String::new();
+            if let Some(mut err) = child.stderr.take() {
+                let _ = err.read_to_string(&mut stderr);
+            }
+            let status = child.wait().expect("wait exited child");
+            panic!("child never printed READY (status={status:?}, stderr={stderr})");
+        }
+
+        // Send genuine SIGKILL (kill -9) to the live child process.
+        let pid = child.id();
+        let kill_status = Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status()
+            .expect("invoke kill -9");
+        assert!(kill_status.success(), "kill -9 must succeed");
+
+        let exit = child.wait().expect("wait for SIGKILL child");
+        assert_eq!(
+            exit.signal(),
+            Some(9),
+            "child must die from signal 9 (SIGKILL), got {exit:?}"
+        );
+
+        // 1 & 2. Re-open the journal in the parent: every committed op survives
+        // byte-identically and the partial uncommitted tail is cleanly truncated.
+        let committed = sample_ops();
+        let recovery = OpJournal::load_and_repair(&path).expect("recover after SIGKILL");
+        assert!(
+            recovery.discarded_tail,
+            "partial uncommitted trailing write must be detected and truncated"
+        );
+        assert_eq!(
+            recovery.ops, committed,
+            "every committed op must survive SIGKILL byte-identically"
+        );
+
+        let mut expected = Document::new();
+        expected.apply_all(&committed);
+        let mut replayed = Document::new();
+        replayed.apply_all(&recovery.ops);
+        assert_eq!(replayed.get(20, "class"), expected.get(20, "class"));
+        assert_eq!(replayed.is_removed(10), expected.is_removed(10));
+        assert_eq!(replayed.children(1), expected.children(1));
+
+        // 3. Appending a new op after recovery works cleanly with no corrupt tail.
+        let after_op = Op::SetProperty {
+            node: 20,
+            key: "name".to_owned(),
+            value: "Post-crash edit".to_owned(),
+            stamp: Stamp::new(100, 1),
+        };
+        {
+            let mut reopened = OpJournal::open(path.clone()).expect("reopen after SIGKILL");
+            reopened
+                .append(&after_op)
+                .expect("append new op after recovery");
+        }
+
+        let second_recovery =
+            OpJournal::load_and_repair(&path).expect("reload after post-recovery append");
+        assert!(
+            !second_recovery.discarded_tail,
+            "journal must be clean after repair and append"
+        );
+        let mut all_expected = committed;
+        all_expected.push(after_op);
+        assert_eq!(second_recovery.ops, all_expected);
     }
 }
