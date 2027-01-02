@@ -92,12 +92,12 @@ const REDIRECT = "http://127.0.0.1:51734/callback";
 export async function ensureFirstPartyClient(pool: Pool, env: Env): Promise<void> {
   await pool.query(
     `INSERT INTO "oauthClient" (
-       id, "clientId", disabled, scopes, "clientCredentialsScopes",
+       id, "clientId", disabled, "skipConsent", scopes, "clientCredentialsScopes",
        "createdAt", "updatedAt", name, "redirectUris",
        "tokenEndpointAuthMethod", "applicationType", "grantTypes", "responseTypes",
        "dpopBoundAccessTokens", metadata
      ) VALUES (
-       $1, $2, FALSE,
+       $1, $2, FALSE, TRUE,
        '["openid", "profile", "email", "offline_access"]'::jsonb, '[]'::jsonb,
        now(), now(), 'Fresh for macOS', $3::jsonb,
        'none', 'native',
@@ -107,6 +107,7 @@ export async function ensureFirstPartyClient(pool: Pool, env: Env): Promise<void
      ON CONFLICT (id) DO UPDATE
        SET metadata = EXCLUDED.metadata,
            disabled = FALSE,
+           "skipConsent" = TRUE,
            "redirectUris" = EXCLUDED."redirectUris",
            "updatedAt" = now()`,
     [ROW_ID, FIRST_PARTY_CLIENT_ID, JSON.stringify([REDIRECT])],
@@ -145,12 +146,12 @@ export async function ensureFirstPartyClient(pool: Pool, env: Env): Promise<void
 
   await pool.query(
     `INSERT INTO "oauthClient" (
-       id, "clientId", disabled, scopes, "clientCredentialsScopes",
+       id, "clientId", disabled, "skipConsent", scopes, "clientCredentialsScopes",
        "createdAt", "updatedAt", name, "redirectUris",
        "tokenEndpointAuthMethod", "applicationType", "grantTypes", "responseTypes",
        "dpopBoundAccessTokens", metadata
      ) VALUES (
-       $1, $2, FALSE,
+       $1, $2, FALSE, TRUE,
        '["openid", "profile", "email", "offline_access"]'::jsonb, '[]'::jsonb,
        now(), now(), 'Fresh for Web', $3::jsonb,
        'none', 'native',
@@ -160,6 +161,7 @@ export async function ensureFirstPartyClient(pool: Pool, env: Env): Promise<void
      ON CONFLICT (id) DO UPDATE
        SET metadata = EXCLUDED.metadata,
            disabled = FALSE,
+           "skipConsent" = TRUE,
            name = EXCLUDED.name,
            "redirectUris" = EXCLUDED."redirectUris",
            "tokenEndpointAuthMethod" = EXCLUDED."tokenEndpointAuthMethod",

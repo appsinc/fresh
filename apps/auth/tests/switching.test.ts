@@ -175,21 +175,37 @@ async function connect(
   expect(signedIn.status, "sign-in must redirect onward").toBe(303);
   cookies.take(signedIn);
 
-  const consentUrl = new URL(signedIn.headers.get("location")!, AUTH_URL);
-  const consent = await fetchWorker(
-    new Request(consentUrl, { headers: { cookie: cookies.header(), accept: "text/html" } }),
-  );
-  const consentHtml = await consent.text();
+  const nextUrl = new URL(signedIn.headers.get("location")!, AUTH_URL);
+  const isFirstParty =
+    clientId === FIRST_PARTY || clientId === FIRST_PARTY_WEB_CLIENT_ID;
+  let code: string | null;
+  if (isFirstParty) {
+    // First-party Fresh clients (Desktop and Web) must skip the external agent
+    // consent screen and receive the authorization code directly.
+    expect(nextUrl.pathname, "first-party clients must skip /agent/consent").not.toBe(
+      "/agent/consent",
+    );
+    code = nextUrl.searchParams.get("code");
+    expect(code, "first-party redirect must carry an authorization code").toBeTruthy();
+  } else {
+    expect(nextUrl.pathname, "third-party agents must land on /agent/consent").toBe(
+      "/agent/consent",
+    );
+    const consent = await fetchWorker(
+      new Request(nextUrl, { headers: { cookie: cookies.header(), accept: "text/html" } }),
+    );
+    const consentHtml = await consent.text();
 
-  const allowed = await fetchWorker(
-    new Request(`${AUTH_URL}/agent/consent`, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded", cookie: cookies.header() },
-      body: new URLSearchParams({ decision: "allow", oauth_query: hiddenQuery(consentHtml) }),
-    }),
-  );
-  expect(allowed.status, "allowing must redirect to the client").toBe(303);
-  const code = new URL(allowed.headers.get("location")!).searchParams.get("code");
+    const allowed = await fetchWorker(
+      new Request(`${AUTH_URL}/agent/consent`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", cookie: cookies.header() },
+        body: new URLSearchParams({ decision: "allow", oauth_query: hiddenQuery(consentHtml) }),
+      }),
+    );
+    expect(allowed.status, "allowing must redirect to the client").toBe(303);
+    code = new URL(allowed.headers.get("location")!).searchParams.get("code");
+  }
 
   const token = await fetchWorker(
     new Request(`${AUTH_URL}/api/auth/oauth2/token`, {
@@ -352,8 +368,12 @@ describe("the first-party marker", () => {
     const stripped = inferApplicationType({
       redirect_uris: [REDIRECT],
       metadata: { firstParty: true },
+      skip_consent: true,
+      skipConsent: true,
     }) as Record<string, unknown>;
     expect("metadata" in stripped).toBe(false);
+    expect("skip_consent" in stripped).toBe(false);
+    expect("skipConsent" in stripped).toBe(false);
     // And still does the job it was written for.
     expect(stripped.application_type).toBe("native");
   });
