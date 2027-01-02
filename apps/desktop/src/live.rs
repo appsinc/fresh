@@ -345,6 +345,21 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             presence: crate::presence::top_bar(s, p),
             typography: screens::typography_panel::section(s, p),
             export_scale: s.export_scale,
+            mode_bar: screens::mode_bar::mode_bar(s.creative.mode, p),
+            creative_panel: match s.creative.mode {
+                crate::creative_state::EditorMode::Design => None,
+                crate::creative_state::EditorMode::Vector => {
+                    Some(screens::mode_bar::vector_wave2_panel(p))
+                }
+                crate::creative_state::EditorMode::Photo => Some(screens::photo_panel::view(s, p)),
+                crate::creative_state::EditorMode::Shaders => {
+                    Some(screens::shader_panel::view(s, p))
+                }
+                crate::creative_state::EditorMode::Motion => {
+                    Some(screens::mode_bar::motion_wave2_panel(p))
+                }
+                crate::creative_state::EditorMode::Code => Some(screens::code_panel::view(s, p)),
+            },
         }))
         // D-54, after the editor: a pinned overlay is positioned, not
         // lifted — z-order is sibling order, and the first cut of this sat

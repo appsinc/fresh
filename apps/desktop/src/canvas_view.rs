@@ -54,6 +54,14 @@ impl canvas_host::HasView for State {
         self.view
     }
 
+    fn shader_time(&self) -> f32 {
+        if self.creative.shader_playing {
+            self.clock as f32
+        } else {
+            0.0
+        }
+    }
+
     /// Zero is the GPU spike's demo scene, which never changes. Live mode
     /// counts from one and moves with every edit, so switching between the two
     /// screens is itself a change and the compositor rebuilds.

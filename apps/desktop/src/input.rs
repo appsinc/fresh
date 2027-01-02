@@ -40,6 +40,8 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
         || s.renaming.is_some()
         || s.token_open.is_some()
         || s.find_field.focused
+        || s.creative.shader_wgsl.focused
+        || s.creative.html_import_text.focused
         || s.palette_open
         || s.insert_open
         || s.import_open
@@ -473,6 +475,8 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
         && s.renaming.is_none()
         && s.token_open.is_none()
         && !s.find_field.focused
+        && !s.creative.shader_wgsl.focused
+        && !s.creative.html_import_text.focused
     {
         // `⌘K` is the palette's, by D-54's own line in the screen list —
         // which is why Make component sits on `⌥⌘K` now.
@@ -541,6 +545,18 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
             {
                 return Some(true);
             }
+        }
+        if s.creative.mode == crate::creative_state::EditorMode::Photo
+            && !k.mods.cmd
+            && !k.mods.ctrl
+            && !k.mods.alt
+            && s.text_editing.is_none()
+            && !s.alt_field.focused
+            && !s.comment_field.focused
+            && matches!(&k.key, Key::Text(t) if t == "\\")
+        {
+            s.toggle_photo_before_after();
+            return Some(true);
         }
         // A bare letter picks a tool. After the chords, so `⌘V` is paste and
         // not the select tool, which is the one pair that would otherwise

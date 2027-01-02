@@ -685,6 +685,9 @@ pub(crate) const SCENES: &[Scene] = scenes![
     "live-onboarding-create" => crate::proto_scenes::scene_onboarding_create,
     "live-onboarding-welcome" => crate::proto_scenes::scene_onboarding_welcome,
     "live-onboarding-connected" => crate::proto_scenes::scene_onboarding_connected,
+    "live-mode-shaders" => crate::creative_scenes::scene_mode_shaders,
+    "live-mode-photo" => crate::creative_scenes::scene_mode_photo,
+    "live-mode-code" => crate::creative_scenes::scene_mode_code,
 ];
 
 /// Scenes that are not gallery screens — `canvas` and `live`, in both themes.
@@ -694,4 +697,4 @@ pub(crate) const SCENES: &[Scene] = scenes![
 /// `cfg(test)` because only that assertion reads it. It is a constant, not a
 /// branch: nothing about the built program changes.
 #[cfg(test)]
-pub(crate) const EXTRA_SCENES: usize = 158;
+pub(crate) const EXTRA_SCENES: usize = 164;
