@@ -153,13 +153,7 @@ pub(crate) fn view(s: &State, p: Palette) -> El {
         .fill(c(p.canvas))
         .child(top_bar(p))
         .child(el().key("top-spacer").grow(1.0))
-        .child(
-            row()
-                .key("card-stage")
-                .w_full()
-                .center()
-                .child(card(s, p)),
-        )
+        .child(row().key("card-stage").w_full().center().child(card(s, p)))
         .child(el().key("bottom-spacer").grow(1.0))
         .child(bottom_bar(p))
 }
@@ -176,11 +170,7 @@ fn top_bar(p: Palette) -> El {
                 .items_center()
                 .gap(10.0)
                 .child(rune::icon(&brand::FRESH, 24.0))
-                .child(
-                    text("Fresh")
-                        .font(brand_wordmark_style())
-                        .color(c(p.text)),
-                ),
+                .child(text("Fresh").font(brand_wordmark_style()).color(c(p.text))),
         )
         .child(el().key("top-bar-spacer").grow(1.0))
         .child(
@@ -283,20 +273,22 @@ fn body(s: &State, p: Palette) -> El {
                     ),
             )
             .child(
-                action("cancel-wait", "Try a different provider", None, ActionTone::Subtle, p)
-                    .on_press(|st: &mut State| {
-                        st.auth = SignIn::Idle;
-                        st.auth_rx = None;
-                    }),
+                action(
+                    "cancel-wait",
+                    "Try a different provider",
+                    None,
+                    ActionTone::Subtle,
+                    p,
+                )
+                .on_press(|st: &mut State| {
+                    st.auth = SignIn::Idle;
+                    st.auth_rx = None;
+                }),
             ),
-        SignIn::Done(_) => col()
-            .key("body")
-            .w_full()
-            .gap(space::S5)
-            .child(
-                action("signout", "Sign out", None, ActionTone::Secondary, p)
-                    .on_press(|st: &mut State| st.sign_out()),
-            ),
+        SignIn::Done(_) => col().key("body").w_full().gap(space::S5).child(
+            action("signout", "Sign out", None, ActionTone::Secondary, p)
+                .on_press(|st: &mut State| st.sign_out()),
+        ),
         SignIn::Failed(why) => col()
             .key("body")
             .w_full()

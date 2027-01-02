@@ -458,8 +458,17 @@ mod tests {
         );
         // Unhashed paths must never be marked immutable so deploys never mix
         // a cached web.js with a newly deployed web_bg.wasm.
-        assert_eq!(app_cache_control("/dist/web.js"), "no-cache, must-revalidate");
-        assert_eq!(app_cache_control("/index.html"), "no-cache, must-revalidate");
-        assert_eq!(app_cache_control("/favicon.ico"), "no-cache, must-revalidate");
+        assert_eq!(
+            app_cache_control("/dist/web.js"),
+            "no-cache, must-revalidate"
+        );
+        assert_eq!(
+            app_cache_control("/index.html"),
+            "no-cache, must-revalidate"
+        );
+        assert_eq!(
+            app_cache_control("/favicon.ico"),
+            "no-cache, must-revalidate"
+        );
     }
 }
