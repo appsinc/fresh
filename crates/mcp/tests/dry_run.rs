@@ -142,6 +142,15 @@ fn every_mutating_tool_supports_a_dry_run() {
             "import_html_snippet",
             json!({ "parent": 1, "html": "<div class=\"flex p-4\"><span>Hi</span></div>" }),
         ),
+        (
+            "create_vector_path",
+            json!({ "parent": 1, "shape": "star", "width": 80, "height": 80 }),
+        ),
+        (
+            "edit_vector_path",
+            json!({ "node": 1, "svg_d": "M0 0 L80 0 L80 80 Z" }),
+        ),
+        ("set_keyframes", json!({ "node": 1, "preset": "fade_up" })),
     ];
 
     for (name, args) in cases {
@@ -295,4 +304,50 @@ fn convert_to_auto_layout_and_import_figma_support_a_dry_run() {
             prepared,
         }),
     );
+}
+
+#[test]
+fn boolean_op_supports_a_dry_run() {
+    for (label, host) in hosts() {
+        let mut server = Server::new(host);
+        let a = call(
+            &mut server,
+            "create_vector_path",
+            json!({ "parent": 0, "shape": "rect", "width": 100, "height": 100 }),
+        )["node"]
+            .as_u64()
+            .expect("node a");
+        let b = call(
+            &mut server,
+            "create_vector_path",
+            json!({ "parent": 0, "svg_d": "M50 50 L150 50 L150 150 L50 150 Z" }),
+        )["node"]
+            .as_u64()
+            .expect("node b");
+
+        let before = call(&mut server, "get_document", json!({}));
+        for keep_inputs in [false, true] {
+            let preview = call(
+                &mut server,
+                "boolean_op",
+                json!({
+                    "a": a,
+                    "b": b,
+                    "op": "subtract",
+                    "keep_inputs": keep_inputs,
+                    "dryRun": true
+                }),
+            );
+            assert_eq!(preview["dryRun"], json!(true), "{label}");
+            assert!(
+                preview["changes"].as_array().is_some_and(|c| !c.is_empty()),
+                "{label}: boolean_op previewed nothing (keep_inputs={keep_inputs})"
+            );
+            assert_eq!(
+                before,
+                call(&mut server, "get_document", json!({})),
+                "{label}: boolean_op applied anyway (keep_inputs={keep_inputs})"
+            );
+        }
+    }
 }

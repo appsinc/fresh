@@ -49,6 +49,14 @@ pub fn fill_with(
     )
 }
 
+/// Resolve a colour token (`brand`, `surface`) or arbitrary hex (`[#2563EB]`).
+fn resolve_colour(token: &str, theme: &Theme) -> Option<Rgba> {
+    if let Some(hex) = token.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+        return rgba(hex);
+    }
+    theme.get(Namespace::Color, token).and_then(rgba)
+}
+
 /// The `bg-*` colour in an already-resolved class list.
 #[must_use]
 pub fn from_classes(classes: &ClassList, theme: &Theme) -> Rgba {
@@ -60,9 +68,8 @@ pub fn from_classes(classes: &ClassList, theme: &Theme) -> Rgba {
         // an inert class cannot be ruled out of the file and taking the last
         // keeps this agreeing with CSS if one ever survives.
         .filter_map(|class| class.utility.strip_prefix("bg-"))
+        .filter_map(|token| resolve_colour(token, theme))
         .next_back()
-        .and_then(|token| theme.get(Namespace::Color, token))
-        .and_then(rgba)
         .unwrap_or(NONE)
 }
 
@@ -117,9 +124,8 @@ pub fn text_colour(
         .accepted()
         .iter()
         .filter_map(|class| class.utility.strip_prefix("text-"))
-        .filter_map(|token| theme.get(Namespace::Color, token))
+        .filter_map(|token| resolve_colour(token, theme))
         .next_back()
-        .and_then(rgba)
         // **Ink, not nothing.** A text node whose class names no colour still
         // has to be readable: falling back to transparent would make the
         // commonest case invisible.
