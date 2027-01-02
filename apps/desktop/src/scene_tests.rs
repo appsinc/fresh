@@ -34,7 +34,7 @@ fn every_scene_renders_something_different() {
             "signin={} auth={:?} canvas={}/{} live={} place={:?} screen={} dark={:?} shelf={:?} \
              list={} menu={:?} prompt={:?} typed={} selection={:?} \
              found={:?} archive={} members={} file={:?} splash={}/{:?} mode={} \
-             projects={} files={} edits={} field={} selected={:?} class={:?} sort={:?}/{} scene={} sheet={} renaming={:?} rail={:?}/{} token={:?} find={}/{} palette={} insert={} export={} import={}/{:?}/{}/{} convert={} toasts={} peers={} share={}/{} code={} comments={}/{} preview={:?}",
+             projects={} files={} edits={} field={} selected={:?} class={:?} sort={:?}/{} scene={} sheet={} renaming={:?} rail={:?}/{} token={:?} find={}/{} palette={} insert={} export={} import={}/{:?}/{}/{} convert={} toasts={} peers={} share={}/{} code={} proto={} presenting={} onboarding={:?} alt={}/{:?} comments={}/{} preview={:?}",
             s.signin,
             // The splash's status line reads this, so two poses that are
             // otherwise identical still differ on screen.
@@ -111,6 +111,11 @@ fn every_scene_renders_something_different() {
             // D-51 vs D-52: the same modal, before and after the mint.
             s.share_link.is_some(),
             s.inspector_code,
+            s.inspector_proto,
+            s.proto_session.is_some(),
+            s.onboarding,
+            s.alt_held,
+            s.hovered_node,
             s.comments_open,
             s.comments.len(),
             s.preview,

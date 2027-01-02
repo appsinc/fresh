@@ -42,6 +42,7 @@ mod import_scenes;
 mod importer;
 mod input;
 mod inspector;
+mod journal;
 mod keys;
 mod layers;
 mod layout_grid;
@@ -51,8 +52,10 @@ mod live_scenes;
 mod manage;
 mod mcp;
 mod mcp_workspace;
+mod measure;
 mod menu_bar;
 mod menus;
+mod onboarding;
 mod optimistic;
 mod pages;
 mod palette;
@@ -60,6 +63,10 @@ mod picker;
 mod picker_custom;
 mod position;
 mod presence;
+mod presentation;
+mod proto_noodles;
+mod proto_scenes;
+mod proto_state;
 mod rail;
 mod rotate;
 mod scale;
@@ -474,6 +481,31 @@ struct State {
     rail_tab: RailTab,
     /// D-37: the inspector's Code tab is showing instead of Inspect.
     inspector_code: bool,
+    /// D-38: the inspector's Prototype tab is showing instead of Inspect.
+    /// Mutually exclusive with `inspector_code`.
+    inspector_proto: bool,
+    /// D-39: active presentation mode session over the document graph.
+    proto_session: Option<client::proto::Session>,
+    /// D-39: active device preset index inside presentation mode.
+    proto_device: usize,
+    /// D-39: last safe external URL activated inside presentation mode.
+    proto_last_url: Option<String>,
+    /// Live Option/Alt modifier state for Alt-measure and Option-drag duplicate.
+    alt_held: bool,
+    /// Node currently hovered under the canvas pointer for Alt-measure.
+    hovered_node: Option<crdt::NodeId>,
+    /// Active onboarding step (`D-02`, `D-03`, `D-04`, `D-04b`, or none).
+    onboarding: onboarding::OnboardingStep,
+    /// Live email input bound on `D-02` Create account.
+    onboarding_email: rune::TextEdit,
+    /// Validation or auth error displayed on `D-02` Create account.
+    onboarding_email_error: Option<String>,
+    /// Local vs Remote mode selected on `D-04` / `D-04b`.
+    onboarding_mode: onboarding::AgentMode,
+    /// Selected agent harness tab on `D-04` / `D-04b`.
+    onboarding_harness: onboarding::AgentHarness,
+    /// Incoming MCP agent calls recorded for `D-04b` Agent connected.
+    agent_calls: Vec<onboarding::RecordedCall>,
     /// What the components library's search field holds.
     component_filter: rune::TextEdit,
     /// The export scale the inspector's Export section has chosen (D-34).
@@ -672,3 +704,9 @@ mod scale_tests;
 #[cfg(test)]
 #[path = "import_tests.rs"]
 mod import_tests;
+
+#[cfg(test)]
+mod recovery_tests;
+
+#[cfg(test)]
+mod parity_tests;

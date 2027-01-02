@@ -6,7 +6,7 @@
 
 use doc::Theme;
 
-use crate::documents::{Documents, GateError, Resolved};
+use crate::documents::{Documents, FrameSource, GateError, Resolved};
 use crate::page;
 
 /// Which hostname a request arrived on.
@@ -60,6 +60,9 @@ pub struct Reply {
     /// Reported upward rather than dropped: a styling or element gap on a
     /// public page is a real defect and must be visible to a developer.
     pub gaps: Vec<String>,
+    /// True when the page ships the fixed prototype player script and requires
+    /// its SHA-256 hash in the Content-Security-Policy header.
+    pub has_proto: bool,
 }
 
 impl Reply {
@@ -68,6 +71,7 @@ impl Reply {
             status,
             html,
             gaps: Vec::new(),
+            has_proto: false,
         }
     }
 }
@@ -84,17 +88,25 @@ pub fn from_resolved(resolved: Resolved, theme: &Theme) -> Reply {
         // 401 rather than 200: the resource exists and needs credentials, and
         // a crawler should not index a gate as though it were the page.
         Resolved::PasswordRequired => Reply::page(401, page::gate(false)),
-        Resolved::Open { name, source } => render(&name, &source, theme),
+        Resolved::Open {
+            name,
+            source,
+            frames,
+        } => render(&name, &source, &frames, theme),
     }
 }
 
-/// `POST view./:token` — the gate's form, once the attempt has been made.
+/// `POST view./:token` - the gate's form, once the attempt has been made.
 #[must_use]
 pub fn from_unlock(outcome: Result<Resolved, GateError>, theme: &Theme) -> Reply {
     match outcome {
         Err(GateError::NotFound) => Reply::page(404, page::not_found()),
         Err(GateError::Wrong) => Reply::page(401, page::gate(true)),
-        Ok(Resolved::Open { name, source }) => render(&name, &source, theme),
+        Ok(Resolved::Open {
+            name,
+            source,
+            frames,
+        }) => render(&name, &source, &frames, theme),
         Ok(Resolved::PasswordRequired) => Reply::page(401, page::gate(true)),
         Ok(Resolved::NotFound) => Reply::page(404, page::not_found()),
     }
@@ -111,37 +123,61 @@ pub fn unlock(docs: &impl Documents, theme: &Theme, token: &str, password: &str)
 }
 
 /// Parse and render, or say why not.
-fn render(name: &str, source: &str, theme: &Theme) -> Reply {
-    // The frame's component is named for its file; a share page has no file
-    // name to match against, so the document's own name is used.
-    let stem = component_name(source);
-    match doc::jsx::parse_frame(source, &stem) {
-        Ok(tree) => {
-            let rendered = page::share(name, &tree, theme);
-            // Three distinct causes, named separately, because the fix for
-            // each is different: widen the emitter, widen the subset, or widen
-            // the allow-list.
-            let mut gaps: Vec<String> = rendered
-                .unsupported
-                .iter()
-                .map(|c| format!("accepted but not yet emitted as CSS: {c}"))
-                .collect();
-            gaps.extend(
-                rendered
-                    .inert
-                    .iter()
-                    .map(|c| format!("outside the Tailwind subset, so unstyled: {c}")),
-            );
-            gaps.extend(rendered.dropped.iter().map(|t| format!("dropped tag: {t}")));
-            Reply {
-                status: 200,
-                html: rendered.html,
-                gaps,
+fn render(name: &str, source: &str, frames: &[FrameSource], theme: &Theme) -> Reply {
+    let rendered = if frames.is_empty() {
+        // The frame's component is named for its file; a share page has no file
+        // name to match against, so the document's own name is used.
+        let stem = component_name(source);
+        match doc::jsx::parse_frame(source, &stem) {
+            Ok(tree) => page::share(name, &tree, theme),
+            // **Never a blank page.** A share link that renders nothing is
+            // indistinguishable from a broken server to the person holding it.
+            Err(failure) => {
+                return Reply::page(200, page::unrenderable(name, &failure.to_string()));
             }
         }
-        // **Never a blank page.** A share link that renders nothing is
-        // indistinguishable from a broken server to the person holding it.
-        Err(failure) => Reply::page(200, page::unrenderable(name, &failure.to_string())),
+    } else {
+        let mut parsed = Vec::with_capacity(frames.len());
+        for frame in frames {
+            let stem = component_name(&frame.source);
+            match doc::jsx::parse_frame(&frame.source, &stem) {
+                Ok(tree) => parsed.push((frame, tree)),
+                Err(failure) => {
+                    return Reply::page(200, page::unrenderable(name, &failure.to_string()));
+                }
+            }
+        }
+        let inputs: Vec<page::FrameInput<'_>> = parsed
+            .iter()
+            .map(|(frame, tree)| page::FrameInput {
+                id: frame.id,
+                tree,
+                ids: &frame.ids,
+            })
+            .collect();
+        page::share_frames(name, &inputs, theme)
+    };
+
+    // Three distinct causes, named separately, because the fix for
+    // each is different: widen the emitter, widen the subset, or widen
+    // the allow-list.
+    let mut gaps: Vec<String> = rendered
+        .unsupported
+        .iter()
+        .map(|c| format!("accepted but not yet emitted as CSS: {c}"))
+        .collect();
+    gaps.extend(
+        rendered
+            .inert
+            .iter()
+            .map(|c| format!("outside the Tailwind subset, so unstyled: {c}")),
+    );
+    gaps.extend(rendered.dropped.iter().map(|t| format!("dropped tag: {t}")));
+    Reply {
+        status: 200,
+        html: rendered.html,
+        gaps,
+        has_proto: rendered.has_proto,
     }
 }
 
@@ -158,4 +194,199 @@ fn component_name(source: &str) -> String {
         .and_then(|rest| rest.split('(').next())
         .map(|name| name.trim().to_string())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::documents::Fixture;
+
+    fn sample_proto_frames() -> Vec<FrameSource> {
+        vec![
+            FrameSource {
+                id: 2,
+                name: "Home".to_string(),
+                source: r#"export default function Frame() {
+  return (
+    <section className="p-8 bg-bg">
+      <button data-interactions="trigger:click action:navigate:5 transition:dissolve">
+        Open Details
+      </button>
+      <button data-interactions="trigger:click action:overlay:9 pos:top">
+        Open Modal
+      </button>
+    </section>
+  );
+}"#
+                .to_string(),
+                ids: BTreeMap::from([
+                    ("root".to_string(), 2),
+                    ("0".to_string(), 3),
+                    ("0.0".to_string(), 4),
+                    ("1".to_string(), 8),
+                ]),
+            },
+            FrameSource {
+                id: 5,
+                name: "Details".to_string(),
+                source: r#"export default function Frame() {
+  return (
+    <section className="p-8">
+      <h1>Details</h1>
+      <button data-interactions="trigger:click action:back">Back</button>
+    </section>
+  );
+}"#
+                .to_string(),
+                ids: BTreeMap::from([
+                    ("root".to_string(), 5),
+                    ("0".to_string(), 6),
+                    ("1".to_string(), 7),
+                ]),
+            },
+            FrameSource {
+                id: 9,
+                name: "Modal".to_string(),
+                source: r#"export default function Frame() {
+  return (
+    <div className="p-4">
+      <button data-interactions="trigger:click action:close">Dismiss</button>
+    </div>
+  );
+}"#
+                .to_string(),
+                ids: BTreeMap::from([("root".to_string(), 9), ("0".to_string(), 10)]),
+            },
+        ]
+    }
+
+    #[test]
+    fn multi_frame_prototype_renders_first_visible_and_siblings_hidden_with_trusted_ids() {
+        let docs = Fixture::new().open_frames("tok", "Flow", sample_proto_frames());
+        let reply = view(&docs, &crate::theme(), "tok");
+        assert_eq!(reply.status, 200);
+        assert!(reply.has_proto);
+        assert!(reply.html.contains("id=\"proto-toggle\""));
+        assert!(reply.html.contains("<script>"));
+        assert!(
+            reply
+                .html
+                .contains("<div data-proto-frame=\"2\" data-node-id=\"2\">"),
+            "first frame must be visible with trusted data-node-id: {}",
+            reply.html
+        );
+        assert!(
+            reply
+                .html
+                .contains("<div data-proto-frame=\"5\" data-node-id=\"5\" hidden>"),
+            "sibling target frame must start hidden with trusted data-node-id: {}",
+            reply.html
+        );
+        assert!(
+            reply
+                .html
+                .contains("<div data-proto-frame=\"9\" data-node-id=\"9\" hidden>"),
+            "overlay frame must start hidden with trusted data-node-id: {}",
+            reply.html
+        );
+        assert!(
+            reply
+                .html
+                .contains("<button data-node-id=\"3\" data-interactions=\"trigger:click action:navigate:5 transition:dissolve\">"),
+            "child button carries trusted id and interaction: {}",
+            reply.html
+        );
+        assert!(
+            reply
+                .html
+                .contains("<button data-node-id=\"8\" data-interactions=\"trigger:click action:overlay:9 pos:top\">"),
+            "overlay trigger carries trusted id and interaction: {}",
+            reply.html
+        );
+        // Frame root id must not be duplicated on the inner root element.
+        assert_eq!(reply.html.matches("data-node-id=\"2\"").count(), 1);
+        assert_eq!(reply.html.matches("data-node-id=\"5\"").count(), 1);
+        assert_eq!(reply.html.matches("data-node-id=\"9\"").count(), 1);
+    }
+
+    #[test]
+    fn multi_frame_share_without_interactions_stays_static_and_shows_all_frames() {
+        let frames = vec![
+            FrameSource {
+                id: 2,
+                name: "A".to_string(),
+                source: "export default function Frame() { return (<div>Frame A</div>); }"
+                    .to_string(),
+                ids: BTreeMap::from([("root".to_string(), 2)]),
+            },
+            FrameSource {
+                id: 3,
+                name: "B".to_string(),
+                source: "export default function Frame() { return (<div>Frame B</div>); }"
+                    .to_string(),
+                ids: BTreeMap::from([("root".to_string(), 3)]),
+            },
+        ];
+        let docs = Fixture::new().open_frames("static", "Static", frames);
+        let reply = view(&docs, &crate::theme(), "static");
+        assert_eq!(reply.status, 200);
+        assert!(!reply.has_proto);
+        assert!(!reply.html.contains("id=\"proto-toggle\""));
+        assert!(!reply.html.to_lowercase().contains("<script"));
+        assert!(
+            reply
+                .html
+                .contains("<div data-proto-frame=\"2\" data-node-id=\"2\">")
+        );
+        assert!(
+            reply
+                .html
+                .contains("<div data-proto-frame=\"3\" data-node-id=\"3\">")
+        );
+        assert!(
+            !reply.html.contains(" hidden>"),
+            "static multi-frame shares must not hide frames without Play mode"
+        );
+    }
+
+    #[test]
+    fn untrusted_data_node_id_cannot_spoof_multi_frame_targets() {
+        let frames = vec![FrameSource {
+            id: 2,
+            name: "Home".to_string(),
+            source: r#"export default function Frame() {
+  return (
+    <section data-node-id="999">
+      <button data-node-id="555" data-interactions="trigger:click action:navigate:5">Go</button>
+    </section>
+  );
+}"#
+            .to_string(),
+            ids: BTreeMap::from([("root".to_string(), 2), ("0".to_string(), 3)]),
+        }];
+        let docs = Fixture::new().open_frames("spoof", "Spoof", frames);
+        let reply = view(&docs, &crate::theme(), "spoof");
+        assert!(reply.has_proto);
+        assert!(reply.html.contains("data-node-id=\"2\""));
+        assert!(reply.html.contains("data-node-id=\"3\""));
+        assert!(!reply.html.contains("data-node-id=\"999\""));
+        assert!(!reply.html.contains("data-node-id=\"555\""));
+    }
+
+    #[test]
+    fn gated_multi_frame_prototype_unlocks_with_all_frames() {
+        let docs = Fixture::new().gated_frames("sec", "LockedFlow", sample_proto_frames(), "open");
+        let locked = view(&docs, &crate::theme(), "sec");
+        assert_eq!(locked.status, 401);
+        assert!(!locked.has_proto);
+        assert!(!locked.html.contains("data-proto-frame"));
+
+        let opened = unlock(&docs, &crate::theme(), "sec", "open");
+        assert_eq!(opened.status, 200);
+        assert!(opened.has_proto);
+        assert!(opened.html.contains("data-proto-frame=\"2\""));
+        assert!(opened.html.contains("data-proto-frame=\"5\""));
+    }
 }

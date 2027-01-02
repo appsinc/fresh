@@ -170,3 +170,163 @@ fn share_link_settings_change_and_expire() {
         .send();
     assert_eq!(again.status, 404, "{}", again.body);
 }
+
+/// Multi-frame prototype share payload (0048): authoring two frames and wiring
+/// a cross-frame `navigate:<frame_b_id>` interaction via MCP exposes both
+/// frames, their canonical `data-interactions`, and trusted CRDT node-id maps
+/// on `GET /view/:token/source` and `POST /view/:token/unlock`.
+#[test]
+fn multi_frame_prototype_share_exposes_frames_interactions_and_trusted_ids() {
+    use serde_json::{Value, json};
+
+    let person = account("share-proto");
+    let started = Call::post(API, "/start").bearer(&person.token).send();
+    assert_eq!(started.status, 201, "{}", started.body);
+    let file = started.json()["file"]["id"]
+        .as_str()
+        .expect("a file id")
+        .to_owned();
+
+    let mut rpc_id = 0u64;
+    let mut call_mcp = |name: &str, arguments: Value| -> Value {
+        rpc_id += 1;
+        let reply = Call::post(API, format!("/files/{file}/mcp"))
+            .bearer(&person.token)
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "method": "tools/call",
+                "params": { "name": name, "arguments": arguments },
+            }))
+            .send();
+        assert_eq!(reply.status, 200, "{name}: {}", reply.body);
+        let body = reply.json();
+        assert!(body.get("error").is_none(), "{name} error: {body}");
+        assert_ne!(
+            body["result"]["isError"],
+            json!(true),
+            "{name} tool error: {body}"
+        );
+        body["result"]["structuredContent"].clone()
+    };
+
+    let page_id = call_mcp("create_page", json!({ "name": "Main" }))["node"]
+        .as_u64()
+        .expect("page id");
+
+    let frame_a_id = call_mcp(
+        "create_frame",
+        json!({
+            "parent": page_id,
+            "properties": {
+                "tag": "section",
+                "prop:name": "Home",
+                "class": "flex flex-col gap-4 p-8",
+            },
+        }),
+    )["node"]
+        .as_u64()
+        .expect("frame A id");
+
+    let button_id = call_mcp(
+        "create_frame",
+        json!({
+            "parent": frame_a_id,
+            "properties": {
+                "tag": "button",
+                "prop:name": "NextButton",
+                "class": "px-4 py-2",
+            },
+        }),
+    )["node"]
+        .as_u64()
+        .expect("button id");
+
+    let button_text_id = call_mcp(
+        "create_text",
+        json!({ "parent": button_id, "text": "Go to Details" }),
+    )["node"]
+        .as_u64()
+        .expect("button text id");
+
+    let frame_b_id = call_mcp(
+        "create_frame",
+        json!({
+            "parent": page_id,
+            "properties": {
+                "tag": "section",
+                "prop:name": "Details",
+                "class": "flex flex-col gap-4 p-8",
+            },
+        }),
+    )["node"]
+        .as_u64()
+        .expect("frame B id");
+
+    let details_text_id = call_mcp(
+        "create_text",
+        json!({ "parent": frame_b_id, "text": "Details Screen" }),
+    )["node"]
+        .as_u64()
+        .expect("details text id");
+
+    let wired = call_mcp(
+        "set_interaction",
+        json!({
+            "node": button_id,
+            "trigger": "click",
+            "action": format!("navigate:{frame_b_id}"),
+            "transition": "dissolve",
+        }),
+    );
+    assert_eq!(wired["count"], json!(1));
+
+    let shared = Call::post(API, format!("/files/{file}/share"))
+        .bearer(&person.token)
+        .send();
+    assert_eq!(shared.status, 201, "{}", shared.body);
+    let token = shared.json()["token"].as_str().expect("a token").to_owned();
+
+    let page = Call::get(API, format!("/view/{token}/source")).send();
+    assert_eq!(page.status, 200, "{}", page.body);
+    let json = page.json();
+
+    // Backward-compatible legacy source stays intact.
+    let legacy_source = json["source"].as_str().expect("legacy source");
+    assert!(legacy_source.contains("export default function"));
+
+    let frames = json["frames"].as_array().expect("frames array");
+    assert_eq!(frames.len(), 2, "both frames present: {json}");
+
+    let frame_a = &frames[0];
+    assert_eq!(frame_a["id"], json!(frame_a_id));
+    assert_eq!(frame_a["name"], json!("Home"));
+    assert_eq!(frame_a["ids"]["root"], json!(frame_a_id));
+    assert_eq!(frame_a["ids"]["0"], json!(button_id));
+    assert_eq!(frame_a["ids"]["0.0"], json!(button_text_id));
+    let source_a = frame_a["source"].as_str().expect("frame A source");
+    assert!(
+        source_a.contains(&format!(
+            "data-interactions=\"trigger:click action:navigate:{frame_b_id} transition:dissolve\""
+        )),
+        "frame A carries canonical interaction targeting frame B: {source_a}"
+    );
+    doc::jsx::parse_frame(source_a, "Frame").expect("frame A JSX parses cleanly");
+
+    let frame_b = &frames[1];
+    assert_eq!(frame_b["id"], json!(frame_b_id));
+    assert_eq!(frame_b["name"], json!("Details"));
+    assert_eq!(frame_b["ids"]["root"], json!(frame_b_id));
+    assert_eq!(frame_b["ids"]["0"], json!(details_text_id));
+    let source_b = frame_b["source"].as_str().expect("frame B source");
+    assert!(
+        source_b.contains("Details Screen"),
+        "frame B content present: {source_b}"
+    );
+    doc::jsx::parse_frame(source_b, "Frame").expect("frame B JSX parses cleanly");
+
+    // Unlock on an ungated link returns the exact same multi-frame payload.
+    let unlocked = Call::post(API, format!("/view/{token}/unlock")).send();
+    assert_eq!(unlocked.status, 200, "{}", unlocked.body);
+    assert_eq!(unlocked.json()["frames"], json["frames"]);
+}

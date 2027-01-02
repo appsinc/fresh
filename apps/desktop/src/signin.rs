@@ -115,8 +115,11 @@ pub(crate) enum Provider {
     Any,
 }
 
-/// D-01, wired.
+/// D-01, wired (or D-02 Create account when chosen from the secondary link).
 pub(crate) fn view(s: &State, p: Palette) -> El {
+    if s.onboarding == crate::onboarding::OnboardingStep::CreateAccount {
+        return crate::onboarding::create_account_live(s, p);
+    }
     col()
         .key("d01-live")
         .w_full()
@@ -384,20 +387,23 @@ fn footnote(s: &State, p: Palette) -> El {
                 .color(c(p.text_faint)),
         )
         .child(
-            text("Create one")
+            text("Create account")
                 .key("create-link")
                 .role("link")
-                .label("Create one")
+                .label("Create account")
                 .focusable(true)
                 .font(label_style())
                 .color(c(p.text_dim))
-                // The same browser flow: the sign-in page creates accounts
-                // too, so there is no second screen to send anyone to.
-                .on_press(|st: &mut State| st.begin_sign_in(Provider::Any)),
+                .on_press(|st: &mut State| st.open_create_account()),
         )
 }
 
 impl State {
+    /// Open the browser and start listening for OAuth sign-in.
+    pub(crate) fn start_sign_in(&mut self, provider: Provider) {
+        self.begin_sign_in(provider);
+    }
+
     /// Open the browser and start listening. Returns immediately: the flow
     /// blocks on a person, and blocking the UI thread on a person is how an
     /// app earns a spinning beachball.

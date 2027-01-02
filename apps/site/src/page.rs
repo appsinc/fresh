@@ -5,11 +5,13 @@
 //! "No framework" is not "no JS", but none of these pages needs any, so none
 //! has any: the password gate is a form, and a form posts without help.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use doc::Theme;
 
 use crate::css;
+use crate::proto;
 use crate::render::{self, escape};
 
 /// The chrome every public page shares.
@@ -61,31 +63,111 @@ pub struct SharePage {
     pub inert: BTreeSet<String>,
     /// Tags dropped by the renderer's allow-list.
     pub dropped: BTreeSet<String>,
+    /// True when the page contains valid prototype interactions and ships the
+    /// Play mode toggle and fixed player script.
+    pub has_proto: bool,
+}
+
+/// One parsed frame ready for multi-frame share-page rendering.
+#[derive(Debug)]
+pub struct FrameInput<'a> {
+    pub id: u64,
+    pub tree: &'a doc::jsx::Tree,
+    pub ids: &'a BTreeMap<String, u64>,
 }
 
 /// Render a parsed document as a public page.
 #[must_use]
 pub fn share(name: &str, tree: &doc::jsx::Tree, theme: &Theme) -> SharePage {
     let rendered = render::render(tree);
-    let sheet = css::stylesheet(&rendered.classes, theme);
+    assemble_share(
+        name,
+        rendered.html,
+        &rendered.classes,
+        rendered.dropped,
+        rendered.has_interactions,
+        theme,
+    )
+}
+
+/// Render one or more parsed frames with trusted CRDT node-id maps.
+///
+/// Each frame is wrapped in a `[data-proto-frame]` container carrying its
+/// trusted `data-node-id` so Play mode can switch frames (`navigate:<id>`) and
+/// open frame overlays (`overlay:<id>`). When the document carries prototype
+/// interactions, frame 0 starts visible and sibling frames start `hidden`.
+#[must_use]
+pub fn share_frames(name: &str, frames: &[FrameInput<'_>], theme: &Theme) -> SharePage {
+    let mut classes = BTreeSet::new();
+    let mut dropped = BTreeSet::new();
+    let mut has_proto = false;
+    let mut rendered_frames = Vec::with_capacity(frames.len());
+
+    for frame in frames {
+        // The wrapper owns the frame root's `data-node-id`, so omit `"root"`
+        // from the inner element to avoid duplicate ids in the DOM.
+        let child_ids: BTreeMap<String, u64> = frame
+            .ids
+            .iter()
+            .filter(|(path, _)| path.as_str() != "root")
+            .map(|(path, id)| (path.clone(), *id))
+            .collect();
+        let rendered = render::render_with_ids(frame.tree, Some(&child_ids));
+        classes.extend(rendered.classes);
+        dropped.extend(rendered.dropped);
+        has_proto |= rendered.has_interactions;
+        rendered_frames.push((frame.id, rendered.html));
+    }
+
+    let mut page_html = String::new();
+    for (idx, (frame_id, html)) in rendered_frames.iter().enumerate() {
+        let hidden = if has_proto && idx > 0 { " hidden" } else { "" };
+        if *frame_id > 0 {
+            let _ = write!(
+                page_html,
+                "<div data-proto-frame=\"{frame_id}\" data-node-id=\"{frame_id}\"{hidden}>{html}</div>"
+            );
+        } else {
+            let _ = write!(page_html, "<div data-proto-frame{hidden}>{html}</div>");
+        }
+    }
+
+    assemble_share(name, page_html, &classes, dropped, has_proto, theme)
+}
+
+fn assemble_share(
+    name: &str,
+    page_html: String,
+    classes: &BTreeSet<String>,
+    dropped: BTreeSet<String>,
+    has_proto: bool,
+    theme: &Theme,
+) -> SharePage {
+    let sheet = css::stylesheet(classes, theme);
+
+    let (proto_css, proto_bar, proto_script) = if has_proto {
+        (proto::styles(), proto::chrome_bar(), proto::script_tag())
+    } else {
+        ("", "", String::new())
+    };
 
     let head = format!(
-        "<style>#page{{all:initial}}#page *{{box-sizing:border-box}}{}</style>",
+        "<style>#page{{all:initial}}#page *{{box-sizing:border-box}}{}{proto_css}</style>",
         sheet.css
     );
     let body = format!(
-        "<div id=\"chrome\"><strong>{}</strong><span>read-only</span></div>\
-<div id=\"page\">{}</div>\
-<div id=\"footer\">Rendered from JSX</div>",
+        "<div id=\"chrome\"><strong>{}</strong><span>read-only</span>{proto_bar}</div>\
+<div id=\"page\">{page_html}</div>\
+<div id=\"footer\">Rendered from JSX</div>{proto_script}",
         escape(name),
-        rendered.html
     );
 
     SharePage {
         html: shell(&escape(name), &head, &body),
         unsupported: sheet.unsupported,
         inert: sheet.inert,
-        dropped: rendered.dropped,
+        dropped,
+        has_proto,
     }
 }
 

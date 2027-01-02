@@ -16,10 +16,28 @@
 //! message. A client that could name its own actor could forge another
 //! editor's writes and win a last-writer-wins tie-break on purpose.
 
-use crdt::{Document, Op};
+use std::collections::BTreeMap;
+
+use crdt::{Document, NodeId, Op};
 use docwire::{ClientMessage, ServerMessage, WireOp};
 use mcp::{Host as McpHost, LogHost, Server as McpServer};
 use worker::*;
+
+/// One top-level frame in a shared document, with its trusted CRDT node-id map.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ShareFrame {
+    pub(crate) id: u64,
+    pub(crate) name: String,
+    pub(crate) source: String,
+    pub(crate) ids: BTreeMap<String, u64>,
+}
+
+/// The share payload the Durable Object builds for `apps/site`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SharePayload {
+    pub(crate) source: String,
+    pub(crate) frames: Vec<ShareFrame>,
+}
 
 /// Where the op log lives in DO storage.
 const LOG_KEY: &str = "ops";
@@ -68,7 +86,7 @@ impl DurableObject for DocRoom {
         }
 
         // The document as JSX source, for the share page (D-51). The same
-        // replay the MCP path does, through the file's own printer — so a
+        // replay the MCP path does, through the file's own printer - so a
         // public page shows byte-for-byte what a commit would write.
         if req.path().ends_with("/source") {
             let log = self.load_log().await?;
@@ -79,6 +97,19 @@ impl DurableObject for DocRoom {
             let host = LogHost::replay(&ops, actor);
             let source = mcp::file_source(McpHost::document(&host));
             return Response::from_bytes(source.into_bytes());
+        }
+
+        // Full share payload: legacy `source` plus per-frame JSX and trusted
+        // structural-path -> NodeId maps for multi-frame Play mode (0048).
+        if req.path().ends_with("/share") {
+            let log = self.load_log().await?;
+            let ops: Vec<Op> = log
+                .iter()
+                .filter_map(|w| w.clone().into_op(w.actor).ok())
+                .collect();
+            let host = LogHost::replay(&ops, actor);
+            let payload = share_payload(McpHost::document(&host));
+            return Response::from_json(&payload);
         }
 
         let pair = WebSocketPair::new()?;
@@ -409,4 +440,255 @@ impl DocRoom {
 fn send(ws: &WebSocket, message: &ServerMessage) -> Result<()> {
     let text = serde_json::to_string(message).map_err(|e| Error::RustError(e.to_string()))?;
     ws.send_with_str(text)
+}
+
+/// Build the public share payload: legacy `source` plus every top-level frame
+/// with its trusted structural-path -> `NodeId` map.
+pub(crate) fn share_payload(doc: &Document) -> SharePayload {
+    let source = mcp::file_source(doc);
+    let frames = share_frame_roots(doc)
+        .into_iter()
+        .map(|frame_id| build_share_frame(doc, frame_id))
+        .collect();
+    SharePayload { source, frames }
+}
+
+fn share_frame_roots(doc: &Document) -> Vec<NodeId> {
+    let is_skipped = |id: NodeId| {
+        matches!(
+            doc.get(id, "tag"),
+            Some("#theme" | "#component" | "#text" | "#page")
+        )
+    };
+    let root_children: Vec<NodeId> = doc
+        .children(0)
+        .into_iter()
+        .filter(|id| !doc.is_removed(*id))
+        .collect();
+    let pages: Vec<NodeId> = root_children
+        .iter()
+        .copied()
+        .filter(|id| doc.get(*id, "tag") == Some("#page"))
+        .collect();
+    if pages.is_empty() {
+        return root_children
+            .into_iter()
+            .filter(|id| !is_skipped(*id))
+            .collect();
+    }
+    let mut frames = Vec::new();
+    for page in pages {
+        for child in doc.children(page) {
+            if !doc.is_removed(child) && !is_skipped(child) {
+                frames.push(child);
+            }
+        }
+    }
+    frames
+}
+
+fn build_share_frame(doc: &Document, frame_id: NodeId) -> ShareFrame {
+    let name = doc
+        .get(frame_id, "prop:name")
+        .map(doc::jsx::unquote)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Frame".to_owned());
+
+    let mut ids = BTreeMap::new();
+    let mut trail = Vec::new();
+    let mut root = print_node_with_ids(doc, frame_id, &mut trail, &mut ids);
+    if root.tag() == "#page" {
+        root.set("tag", "div");
+    }
+
+    let source = doc::jsx::print_frame(&doc::jsx::Tree {
+        name: "Frame".to_owned(),
+        props: doc::jsx::Props::default(),
+        cva: BTreeMap::new(),
+        root,
+    });
+
+    ShareFrame {
+        id: frame_id,
+        name,
+        source,
+        ids,
+    }
+}
+
+fn print_node_with_ids(
+    doc: &Document,
+    node_id: NodeId,
+    trail: &mut Vec<usize>,
+    ids: &mut BTreeMap<String, u64>,
+) -> doc::jsx::Node {
+    let path = if trail.is_empty() {
+        String::from("root")
+    } else {
+        trail
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(".")
+    };
+    ids.insert(path, node_id);
+
+    let mut out = doc::jsx::Node::element("div");
+    for (key, value) in doc.properties(node_id) {
+        if key == "prop:name" {
+            continue;
+        }
+        if key.starts_with("prop:") && value.is_empty() {
+            continue;
+        }
+        out.set(&key, &value);
+    }
+
+    if doc.get(node_id, "svg").is_some() {
+        return out;
+    }
+
+    // Match `doc::jsx::print_frame` + `doc::jsx::parse_frame` child order so
+    // structural paths stay aligned after parsing on `apps/site`:
+    // named slot children print as sorted JSX attributes and parse ahead of
+    // body children; empty unbound `#text` nodes collapse out during parsing.
+    let mut slots: Vec<(String, NodeId)> = Vec::new();
+    let mut body: Vec<NodeId> = Vec::new();
+    for child in doc.children(node_id) {
+        if doc.is_removed(child) {
+            continue;
+        }
+        let props = doc.properties(child);
+        if let Some(slot_name) = props
+            .iter()
+            .find_map(|(k, _)| k.strip_prefix("slot:").map(ToOwned::to_owned))
+        {
+            slots.push((slot_name, child));
+        } else {
+            let is_empty_unbound_text = doc.get(child, "tag") == Some("#text")
+                && !props.iter().any(|(k, _)| k.starts_with("bind:"))
+                && doc.get(child, "text").is_none_or(|t| t.trim().is_empty());
+            if !is_empty_unbound_text {
+                body.push(child);
+            }
+        }
+    }
+    slots.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut idx = 0usize;
+    for (_, child) in slots {
+        trail.push(idx);
+        out.push(print_node_with_ids(doc, child, trail, ids));
+        trail.pop();
+        idx += 1;
+    }
+    for child in body {
+        trail.push(idx);
+        out.push(print_node_with_ids(doc, child, trail, ids));
+        trail.pop();
+        idx += 1;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crdt::{FracIndex, Stamp};
+
+    fn insert(doc: &mut Document, node: NodeId, parent: NodeId, order: u8, lamport: u64) {
+        let index = FracIndex::from_wire(&format!("{order:02x}")).expect("valid frac index");
+        doc.apply(&Op::InsertNode {
+            node,
+            parent,
+            index,
+            stamp: Stamp::new(lamport, 1),
+        });
+    }
+
+    fn prop(doc: &mut Document, node: NodeId, key: &str, value: &str, lamport: u64) {
+        doc.apply(&Op::SetProperty {
+            node,
+            key: key.to_owned(),
+            value: value.to_owned(),
+            stamp: Stamp::new(lamport, 1),
+        });
+    }
+
+    #[test]
+    fn share_payload_exports_multi_frame_sources_and_trusted_ids() {
+        let mut doc = Document::new();
+        insert(&mut doc, 1, 0, 1, 1);
+        prop(&mut doc, 1, "tag", "#page", 2);
+
+        // Frame A (id = 2) with button (id = 3) navigating to Frame B (id = 5).
+        insert(&mut doc, 2, 1, 1, 3);
+        prop(&mut doc, 2, "tag", "section", 4);
+        prop(&mut doc, 2, "prop:name", "Home", 5);
+        insert(&mut doc, 3, 2, 1, 6);
+        prop(&mut doc, 3, "tag", "button", 7);
+        prop(
+            &mut doc,
+            3,
+            "prop:interactions",
+            "\"trigger:click action:navigate:5\"",
+            8,
+        );
+        insert(&mut doc, 4, 3, 1, 9);
+        prop(&mut doc, 4, "tag", "#text", 10);
+        prop(&mut doc, 4, "text", "Next", 11);
+
+        // Frame B (id = 5) with heading (id = 6).
+        insert(&mut doc, 5, 1, 2, 12);
+        prop(&mut doc, 5, "tag", "section", 13);
+        prop(&mut doc, 5, "prop:name", "Details", 14);
+        insert(&mut doc, 6, 5, 1, 15);
+        prop(&mut doc, 6, "tag", "h1", 16);
+        insert(&mut doc, 7, 6, 1, 17);
+        prop(&mut doc, 7, "tag", "#text", 18);
+        prop(&mut doc, 7, "text", "Screen B", 19);
+
+        let payload = share_payload(&doc);
+        assert!(payload.source.contains("export default function Frame"));
+        assert_eq!(payload.frames.len(), 2);
+
+        let a = &payload.frames[0];
+        assert_eq!(a.id, 2);
+        assert_eq!(a.name, "Home");
+        assert_eq!(a.ids.get("root"), Some(&2));
+        assert_eq!(a.ids.get("0"), Some(&3));
+        assert_eq!(a.ids.get("0.0"), Some(&4));
+        assert!(
+            a.source
+                .contains("data-interactions=\"trigger:click action:navigate:5\""),
+            "{}",
+            a.source
+        );
+        let parsed_a = doc::jsx::parse_frame(&a.source, "Frame").expect("frame A parses");
+        assert_eq!(parsed_a.root.children().len(), 1);
+        assert_eq!(parsed_a.root.children()[0].tag(), "button");
+
+        let b = &payload.frames[1];
+        assert_eq!(b.id, 5);
+        assert_eq!(b.name, "Details");
+        assert_eq!(b.ids.get("root"), Some(&5));
+        assert_eq!(b.ids.get("0"), Some(&6));
+        assert_eq!(b.ids.get("0.0"), Some(&7));
+        let parsed_b = doc::jsx::parse_frame(&b.source, "Frame").expect("frame B parses");
+        assert_eq!(parsed_b.root.children().len(), 1);
+        assert_eq!(parsed_b.root.children()[0].tag(), "h1");
+    }
+
+    #[test]
+    fn cleared_empty_props_do_not_break_printed_frame_jsx() {
+        let mut doc = Document::new();
+        insert(&mut doc, 2, 0, 1, 1);
+        prop(&mut doc, 2, "tag", "div", 2);
+        prop(&mut doc, 2, "prop:interactions", "", 3);
+        prop(&mut doc, 2, "prop:fixed", "", 4);
+
+        let payload = share_payload(&doc);
+        assert_eq!(payload.frames.len(), 1);
+        doc::jsx::parse_frame(&payload.frames[0].source, "Frame").expect("parses cleanly");
+    }
 }

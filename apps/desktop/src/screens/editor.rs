@@ -568,6 +568,8 @@ pub(crate) struct Live<'a> {
     pub jsx: Vec<El>,
     /// Whether the inspector's Code tab is the one lit.
     pub inspector_code: bool,
+    /// D-38: the Prototype tab body, prebuilt when `inspector_proto` is true.
+    pub proto_panel: Option<El>,
     /// A number mid-entry in the focused inspector field.
     pub field_entry: Option<String>,
     /// Whether D-29's padding diamond is held open by hand.
@@ -630,6 +632,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
         states,
         jsx,
         inspector_code,
+        proto_panel,
         comments_panel,
         field_entry,
         padding_unlinked,
@@ -720,6 +723,7 @@ pub(crate) fn live(v: Live<'_>) -> El {
                         typography,
                         jsx,
                         inspector_code,
+                        proto_panel,
                         export_scale,
                         presence,
                         field_entry.as_deref(),

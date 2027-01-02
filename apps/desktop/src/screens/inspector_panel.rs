@@ -60,6 +60,7 @@ pub(super) fn live_inspector_renaming(
         Vec::new(),
         Vec::new(),
         false,
+        None,
         1,
         None,
         None,
@@ -90,6 +91,7 @@ pub(super) fn live_inspector_full(
     typography: Vec<El>,
     code: Vec<El>,
     code_open: bool,
+    proto_panel: Option<El>,
     export_scale: u8,
     presence: Option<El>,
     entry: Option<&str>,
@@ -106,12 +108,27 @@ pub(super) fn live_inspector_full(
     let Some(node) = editor.selection().key() else {
         return page_inspector(p, editor, active, zoom, presence);
     };
+    let proto_open = proto_panel.is_some();
     // D-37: the Code tab replaces the whole panel below the top row. The
     // tabs stay, because they are the way back.
     if code_open {
-        let mut sections = vec![inspector_top(p, zoom, presence), inspect_code_tabs(p, true)];
+        let mut sections = vec![
+            inspector_top(p, zoom, presence),
+            inspect_code_tabs(p, true, false),
+        ];
         sections.extend(code);
         return inspector(p, sections);
+    }
+    // D-38: the Prototype tab replaces the panel below the tabs.
+    if let Some(panel) = proto_panel {
+        return inspector(
+            p,
+            vec![
+                inspector_top(p, zoom, presence),
+                inspect_code_tabs(p, false, true),
+                panel,
+            ],
+        );
     }
     let name = editor
         .document()
@@ -136,7 +153,7 @@ pub(super) fn live_inspector_full(
 
     let mut sections = vec![
         inspector_top(p, zoom, presence),
-        inspect_code_tabs(p, false),
+        inspect_code_tabs(p, false, proto_open),
         node_header(
             p,
             &name,
@@ -147,10 +164,15 @@ pub(super) fn live_inspector_full(
             node_kind == Kind::Instance && !client::component::overrides(editor, node).is_empty(),
         ),
         align_row(p),
+    ];
+    if let Some(badge) = crate::proto_state::a11y_badge(editor, node, p) {
+        sections.push(badge);
+    }
+    sections.extend(vec![
         prop_header("pos-h", "Position", None, p),
         position_group(p, editor, node, field, offset, entry),
         inspector_rule("r-pos", p),
-    ];
+    ]);
     // D-32: Selection colours sits between Position and Auto layout, and
     // only when the selection spans more than one colour (or more than one
     // layer): a single-colour selection has nothing to cross-replace.
@@ -262,8 +284,8 @@ pub(super) fn live_inspector_full(
     inspector(p, sections)
 }
 
-/// D-37's Inspect | Code tabs, under the share row.
-fn inspect_code_tabs(p: Palette, code: bool) -> El {
+/// D-37 and D-38: Inspect | Code | Prototype tabs, under the share row.
+fn inspect_code_tabs(p: Palette, code: bool, proto: bool) -> El {
     rune::row()
         .key("ins-tabs-pad")
         .w_full()
@@ -273,14 +295,27 @@ fn inspect_code_tabs(p: Palette, code: bool) -> El {
             ui::chrome::rail_tab_strip(
                 "ins-tabs",
                 vec![
-                    ui::chrome::rail_tab("Inspect", !code, p).on_press(|st: &mut crate::State| {
-                        st.inspector_code = false;
-                        st.edits += 1;
-                    }),
-                    ui::chrome::rail_tab("Code", code, p).on_press(|st: &mut crate::State| {
-                        st.inspector_code = true;
-                        st.edits += 1;
-                    }),
+                    ui::chrome::rail_tab("Inspect", !code && !proto, p).on_press(
+                        |st: &mut crate::State| {
+                            st.inspector_code = false;
+                            st.inspector_proto = false;
+                            st.edits += 1;
+                        },
+                    ),
+                    ui::chrome::rail_tab("Code", code && !proto, p).on_press(
+                        |st: &mut crate::State| {
+                            st.inspector_code = true;
+                            st.inspector_proto = false;
+                            st.edits += 1;
+                        },
+                    ),
+                    ui::chrome::rail_tab("Prototype", proto && !code, p).on_press(
+                        |st: &mut crate::State| {
+                            st.inspector_code = false;
+                            st.inspector_proto = true;
+                            st.edits += 1;
+                        },
+                    ),
                 ],
                 p,
             )
@@ -402,6 +437,11 @@ fn inspector_top(p: Palette, zoom: f32, presence: Option<El>) -> El {
                 )
                 .child(rune::icon(&ui::icon::CHEVRON, 9.0).color(c(p.text_faint)))
                 .on_press(|st: &mut crate::State| st.zoom_reset()),
+        )
+        // D-39: start presentation mode over the selected or first frame.
+        .child(
+            button("present", "Present", Emphasis::Secondary, p)
+                .on_press(|st: &mut crate::State| st.start_presentation()),
         )
         // D-51: the share modal, and a link that renders at `view.`.
         .child(

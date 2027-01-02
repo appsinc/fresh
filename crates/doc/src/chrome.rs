@@ -55,22 +55,26 @@ pub const GUIDES_PROP: &str = "guides";
 /// The property name a frame's layout grids live under (after `prop:`).
 pub const LAYOUT_GRID_PROP: &str = "layout-grid";
 
-/// The `data-*` spelling a chrome prop prints as in JSX, if it is one.
+/// The `data-*` spelling a chrome or prototype prop prints as in JSX.
 #[must_use]
 pub fn data_attribute(prop: &str) -> Option<&'static str> {
     match prop {
         GUIDES_PROP => Some("data-guides"),
         LAYOUT_GRID_PROP => Some("data-layout-grid"),
+        crate::proto::INTERACTIONS_PROP => Some("data-interactions"),
+        crate::proto::FIXED_PROP => Some("data-fixed"),
         _ => None,
     }
 }
 
-/// The chrome prop a `data-*` attribute parses to, if it is one.
+/// The chrome or prototype prop a `data-*` attribute parses to.
 #[must_use]
 pub fn prop_of_attribute(attribute: &str) -> Option<&'static str> {
     match attribute {
         "data-guides" => Some(GUIDES_PROP),
         "data-layout-grid" => Some(LAYOUT_GRID_PROP),
+        "data-interactions" => Some(crate::proto::INTERACTIONS_PROP),
+        "data-fixed" => Some(crate::proto::FIXED_PROP),
         _ => None,
     }
 }

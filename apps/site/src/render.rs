@@ -18,7 +18,7 @@
 //! A name is not a place escaping helps — `<img onerror=…>` is bad because of
 //! what the name means, not because of a character in it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use doc::jsx::{Node, Tree, node::key};
@@ -159,17 +159,66 @@ pub struct Rendered {
     /// rather than silent: a page missing content should say so somewhere a
     /// developer can see.
     pub dropped: BTreeSet<String>,
+    /// True when at least one valid, safe `data-interactions` attribute reached
+    /// the rendered HTML.
+    pub has_interactions: bool,
+}
+
+/// Whether a host element tag is permitted in rendered share-page HTML.
+#[must_use]
+pub(crate) fn is_allowed_tag(tag: &str) -> bool {
+    ALLOWED.contains(&tag)
+}
+
+/// Whether a tag's entire subtree is dropped as non-content source.
+#[must_use]
+pub(crate) fn is_opaque_tag(tag: &str) -> bool {
+    OPAQUE.contains(&tag)
+}
+
+/// Validate a raw `prop:interactions` value through `doc::proto::parse` and
+/// return its canonical string form, or `None` if no valid safe entries remain.
+#[must_use]
+pub(crate) fn validate_interactions(value: &str) -> Option<String> {
+    let parsed = doc::proto::parse(value);
+    if parsed.is_empty() {
+        return None;
+    }
+    Some(doc::proto::print(&parsed))
 }
 
 /// Render a frame's tree to HTML.
 #[must_use]
 pub fn render(tree: &Tree) -> Rendered {
+    render_with_ids(tree, None)
+}
+
+/// Render a frame's tree to HTML, optionally stamping trusted `data-node-id`
+/// attributes from a CRDT sidecar map (structural path -> node id).
+///
+/// `data-node-id` is never read from JSX props: only entries from `ids` reach
+/// the HTML, so untrusted JSX cannot spoof prototype targets.
+#[must_use]
+pub fn render_with_ids(tree: &Tree, ids: Option<&BTreeMap<String, u64>>) -> Rendered {
     let mut out = Rendered::default();
-    node(&tree.root, &mut out);
+    let mut trail = Vec::new();
+    node(&tree.root, ids, &mut trail, &mut out);
     out
 }
 
-fn node(n: &Node, out: &mut Rendered) {
+fn path_of(trail: &[usize]) -> String {
+    if trail.is_empty() {
+        String::from("root")
+    } else {
+        trail
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(".")
+    }
+}
+
+fn node(n: &Node, ids: Option<&BTreeMap<String, u64>>, trail: &mut Vec<usize>, out: &mut Rendered) {
     if n.is_text() {
         // A bound text node has no content of its own until components are
         // expanded; rendering the binding name would leak an implementation
@@ -181,8 +230,10 @@ fn node(n: &Node, out: &mut Rendered) {
     }
 
     if n.is_fragment() {
-        for child in n.children() {
-            node(child, out);
+        for (i, child) in n.children().iter().enumerate() {
+            trail.push(i);
+            node(child, ids, trail, out);
+            trail.pop();
         }
         return;
     }
@@ -193,8 +244,10 @@ fn node(n: &Node, out: &mut Rendered) {
     // are still real content, so render them rather than dropping the subtree.
     if n.is_component() {
         out.dropped.insert(tag.to_string());
-        for child in n.children() {
-            node(child, out);
+        for (i, child) in n.children().iter().enumerate() {
+            trail.push(i);
+            node(child, ids, trail, out);
+            trail.pop();
         }
         return;
     }
@@ -202,8 +255,10 @@ fn node(n: &Node, out: &mut Rendered) {
     if !ALLOWED.contains(&tag) {
         out.dropped.insert(tag.to_string());
         if !OPAQUE.contains(&tag) {
-            for child in n.children() {
-                node(child, out);
+            for (i, child) in n.children().iter().enumerate() {
+                trail.push(i);
+                node(child, ids, trail, out);
+                trail.pop();
             }
         }
         return;
@@ -211,6 +266,15 @@ fn node(n: &Node, out: &mut Rendered) {
 
     out.html.push('<');
     out.html.push_str(tag);
+
+    if let Some(id_map) = ids {
+        let path = path_of(trail);
+        if let Some(&node_id) = id_map.get(&path)
+            && node_id > 0
+        {
+            let _ = write!(out.html, " data-node-id=\"{node_id}\"");
+        }
+    }
 
     if let Some(class) = n.get(key::CLASS) {
         for name in class.split_whitespace() {
@@ -223,6 +287,9 @@ fn node(n: &Node, out: &mut Rendered) {
 
     for (name, value) in n.props() {
         if let Some(attr) = attribute(name, value) {
+            if attr.0 == "data-interactions" {
+                out.has_interactions = true;
+            }
             let _ = write!(out.html, " {}=\"", attr.0);
             escape_into(&attr.1, &mut out.html);
             out.html.push('"');
@@ -235,8 +302,10 @@ fn node(n: &Node, out: &mut Rendered) {
     }
 
     out.html.push('>');
-    for child in n.children() {
-        node(child, out);
+    for (i, child) in n.children().iter().enumerate() {
+        trail.push(i);
+        node(child, ids, trail, out);
+        trail.pop();
     }
     let _ = write!(out.html, "</{tag}>");
 }
@@ -260,6 +329,13 @@ fn attribute(name: &str, value: &str) -> Option<(String, String)> {
     if name == "href" || name == "src" {
         return safe_url(&text).map(|url| (name.to_string(), url));
     }
+    if name == doc::proto::INTERACTIONS_PROP {
+        return validate_interactions(&text)
+            .map(|canonical| ("data-interactions".to_string(), canonical));
+    }
+    if name == doc::proto::FIXED_PROP {
+        return (text.trim() == "true").then(|| ("data-fixed".to_string(), "true".to_string()));
+    }
     if !ATTRS.contains(&name) {
         return None;
     }
@@ -280,11 +356,8 @@ fn safe_url(value: &str) -> Option<String> {
 }
 
 /// Strip the JSON quoting `crates/doc` stores literals under.
-fn unquote(value: &str) -> String {
-    value
-        .strip_prefix('"')
-        .and_then(|v| v.strip_suffix('"'))
-        .map_or_else(|| value.to_string(), |inner| inner.replace("\\\"", "\""))
+pub(crate) fn unquote(value: &str) -> String {
+    doc::jsx::parse::json_unstring(value).unwrap_or_else(|| value.to_string())
 }
 
 /// Escape for both text content and a double-quoted attribute value.
@@ -309,4 +382,95 @@ pub fn escape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     escape_into(value, &mut out);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_with_ids_stamps_trusted_node_ids_by_structural_path() {
+        let tree = doc::jsx::parse_frame(
+            r#"export default function Frame() {
+  return (
+    <section className="p-4">
+      <button>Go</button>
+      <div><span>Nested</span></div>
+    </section>
+  );
+}"#,
+            "Frame",
+        )
+        .expect("parse");
+
+        let ids = BTreeMap::from([
+            ("root".to_string(), 10),
+            ("0".to_string(), 11),
+            ("1".to_string(), 12),
+            ("1.0".to_string(), 13),
+        ]);
+        let rendered = render_with_ids(&tree, Some(&ids));
+        assert!(
+            rendered.html.contains("<section data-node-id=\"10\""),
+            "{}",
+            rendered.html
+        );
+        assert!(
+            rendered
+                .html
+                .contains("<button data-node-id=\"11\">Go</button>"),
+            "{}",
+            rendered.html
+        );
+        assert!(
+            rendered
+                .html
+                .contains("<div data-node-id=\"12\"><span data-node-id=\"13\">Nested</span></div>"),
+            "{}",
+            rendered.html
+        );
+    }
+
+    #[test]
+    fn hand_written_data_node_id_in_untrusted_jsx_is_ignored() {
+        let tree = doc::jsx::parse_frame(
+            r#"export default function Frame() {
+  return (
+    <div data-node-id="999">
+      <button data-node-id="888">Click</button>
+    </div>
+  );
+}"#,
+            "Frame",
+        )
+        .expect("parse");
+
+        // Without trusted ids, zero data-node-id attributes reach HTML.
+        let untrusted = render(&tree);
+        assert!(
+            !untrusted.html.contains("data-node-id"),
+            "hand-written data-node-id must never reach HTML: {}",
+            untrusted.html
+        );
+
+        // With trusted ids, only the trusted map values appear.
+        let ids = BTreeMap::from([("root".to_string(), 2), ("0".to_string(), 3)]);
+        let trusted = render_with_ids(&tree, Some(&ids));
+        assert!(trusted.html.contains("<div data-node-id=\"2\">"));
+        assert!(trusted.html.contains("<button data-node-id=\"3\">"));
+        assert!(!trusted.html.contains("999"));
+        assert!(!trusted.html.contains("888"));
+    }
+
+    #[test]
+    fn zero_node_id_is_not_emitted() {
+        let tree = doc::jsx::parse_frame(
+            "export default function Frame() { return (<div />); }",
+            "Frame",
+        )
+        .expect("parse");
+        let ids = BTreeMap::from([("root".to_string(), 0)]);
+        let rendered = render_with_ids(&tree, Some(&ids));
+        assert!(!rendered.html.contains("data-node-id"));
+    }
 }

@@ -404,9 +404,15 @@ pub fn call<H: Host>(host: &mut H, name: &str, args: &Value) -> Result<ToolResul
         "remove_node" => remove_node(host, args),
         "place_image" => super::assets::place_image(host, args),
         "convert_to_auto_layout" => super::autolayout::convert_to_auto_layout(host, args),
+        "set_interaction" => super::proto::set_interaction(host, args),
+        "list_flows" => super::proto::list_flows(host, args),
+        "interaction_report" => super::proto::interaction_report(host, args),
         "import_paper" => super::import::import_paper(host, args),
         "import_figma" => super::import::import_figma(host, args),
         "import_report" => super::import::import_report(host),
+        "export_tokens" | "check_a11y" => {
+            super::invite_ready::call(host, name, args).unwrap_or_else(|| Err(unknown(name)))
+        }
         // Unknown here is not unknown everywhere — `super::call` tries the
         // workspace half next, and only it can say a name is nobody's.
         _ => Err(unknown(name)),

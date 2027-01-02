@@ -531,3 +531,7 @@ dev-stop:
 # either way, which is the point.
 test-wasm:
     cargo test --target wasm32-unknown-unknown -p doc -p sync -p client -p mcp
+
+# Non-destructive production endpoint smoke check before sending invites (0049).
+smoke-prod:
+    bash scripts/smoke-prod.sh

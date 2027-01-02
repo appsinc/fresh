@@ -43,6 +43,7 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
         || s.palette_open
         || s.insert_open
         || s.import_open
+        || s.onboarding != crate::onboarding::OnboardingStep::None
     {
         return Handled::No;
     }
@@ -185,6 +186,11 @@ pub(crate) fn run_edit(s: &mut State, edit: keys::Edit) {
         // chord causes is what rebuilds the canvas.
         Edit::ToggleLayoutGrids => s.grids_shown = !s.grids_shown,
         Edit::TogglePixelGrid => s.pixel_grid = !s.pixel_grid,
+        Edit::ToggleVisibility => {
+            if let Some(node) = s.doc.editor.selection().key() {
+                s.toggle_hidden(node);
+            }
+        }
     }
 }
 
@@ -196,13 +202,14 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
     // anyway. The cost is that an agent's edit lands on the next interaction
     // rather than instantly — honest for a shell whose redraw is key-driven,
     // and the thing to revisit when live rendering arrives.
+    let alt_changed = s.set_alt_held(k.mods.alt || tx.mods().alt);
     let agent_ops = s.agent.drain();
     let agent_edited = !agent_ops.is_empty();
     if agent_edited {
         // `receive`, not a command: these ops are already stamped and already
         // in the log. Re-running them as commands would mint a second set.
         s.doc.incorporate(&agent_ops);
-        s.edits += 1;
+        s.record_agent_handshake("mcp_write", &format!("{} ops applied", agent_ops.len()), 4);
     }
 
     if let Some(handled) = chords(s, k) {
@@ -211,11 +218,18 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
         // image places as an image fill, svg markup becomes an svg node,
         // anything else is the layer clipboard (0045).
         s.flush_paste(tx);
-        return handled;
+        return handled || agent_edited || alt_changed;
     }
 
     match navigate(s, &k.key) {
-        Handled::No => agent_edited,
+        Handled::No => {
+            if alt_changed && !agent_edited {
+                tx.live_only();
+                true
+            } else {
+                agent_edited || alt_changed
+            }
+        }
         Handled::Commit => true,
         Handled::LiveOnly if !agent_edited => {
             // The canvas is not built from Rune elements (D-005), so a viewport
@@ -243,18 +257,21 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
     // tested seam is the key alone — which means a modifier combination has to
     // be read here. The rail advertises `⌘F`; this is what makes that true
     // rather than a label.
+    // `⌘/` opens the keyboard shortcuts dialog everywhere, including offline
+    // (`s.api.is_none()`), as long as the sign-in gate and text modes are closed.
+    if !s.signin
+        && k.is_command('/')
+        && s.prompt.is_none()
+        && s.picker.is_none()
+        && s.renaming.is_none()
+    {
+        s.shortcuts_open = !s.shortcuts_open;
+        return Some(true);
+    }
+
     if s.api.is_some() && !s.signin {
         if k.is_command('o') && k.mods.shift {
             home::toggle(s);
-            return Some(true);
-        }
-        // **`⌘/` from anywhere**, which is what the dialog's own doc comment
-        // promises and what a key for "I do not know the keys" has to mean.
-        // Outside the dashboard's table below, because that table is only
-        // consulted on the dashboard and this is the one binding that cannot
-        // be: in the editor it did nothing at all.
-        if k.is_command('/') && s.prompt.is_none() && s.picker.is_none() && s.renaming.is_none() {
-            s.shortcuts_open = !s.shortcuts_open;
             return Some(true);
         }
         // **The dashboard's table, before anything that only sees a `Key`.**
@@ -279,6 +296,41 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
     // picker below does: a name being typed is the most specific thing on
     // screen, and a key it does not claim would reach a tool letter and
     // change the tool under the person's hands.
+    // Presentation mode owns Escape, R (restart), and Left (back) while open.
+    if s.proto_session.is_some() {
+        match &k.key {
+            Key::Escape => {
+                s.escape_presentation();
+                return Some(true);
+            }
+            Key::Left => {
+                s.back_presentation();
+                return Some(true);
+            }
+            Key::Text(t)
+                if t.eq_ignore_ascii_case("r") && !k.mods.cmd && !k.mods.ctrl && !k.mods.alt =>
+            {
+                s.restart_presentation();
+                return Some(true);
+            }
+            _ => {}
+        }
+        return Some(false);
+    }
+
+    // Active onboarding modal owns Escape and blocks canvas chords underneath.
+    if s.onboarding != crate::onboarding::OnboardingStep::None {
+        if matches!(k.key, Key::Escape) {
+            s.skip_onboarding();
+            return Some(true);
+        }
+        if s.onboarding == crate::onboarding::OnboardingStep::CreateAccount {
+            // Let Rune's email TextEdit receive typing and submit keys.
+            return None;
+        }
+        return Some(false);
+    }
+
     // Escape closes the shortcuts sheet wherever it was opened from. The
     // dashboard's own handler does this too, and only reaches it there.
     if s.shortcuts_open && matches!(k.key, Key::Escape) {
@@ -456,6 +508,39 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
                 run_edit(s, edit);
             }
             return Some(true);
+        }
+        // Arrow keys nudge selected absolute nodes by 1px (or 10px with Shift)
+        // when no text field, modal, or canvas-pan mode is active.
+        if !s.signin
+            && !s.canvas
+            && s.place == Place::Editor
+            && !s.export_open
+            && !s.import_open
+            && !s.import_report_open
+            && !s.share_open
+            && !s.shortcuts_open
+            && s.text_editing.is_none()
+            && !s.alt_field.focused
+            && s.composing.is_none()
+            && !s.comment_field.focused
+            && s.field_entry.is_none()
+            && !k.mods.cmd
+            && !k.mods.ctrl
+            && !k.mods.alt
+        {
+            let step = if k.mods.shift { 10.0 } else { 1.0 };
+            let delta = match k.key {
+                Key::Left => Some((-step, 0.0)),
+                Key::Right => Some((step, 0.0)),
+                Key::Up => Some((0.0, -step)),
+                Key::Down => Some((0.0, step)),
+                _ => None,
+            };
+            if let Some((dx, dy)) = delta
+                && s.nudge_selection(dx, dy)
+            {
+                return Some(true);
+            }
         }
         // A bare letter picks a tool. After the chords, so `⌘V` is paste and
         // not the select tool, which is the one pair that would otherwise

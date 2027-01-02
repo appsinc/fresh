@@ -7,15 +7,16 @@
 use client::tree::{self, Kind};
 use rune::{Align, Cx, El, Key, KeyEvent, Side, Tx, col, row, text};
 use ui::c;
-use ui::control::{LayerKind, body_style, label_style, layer_row};
+use ui::control::{Emphasis, LayerKind, body_style, button, label_style, layer_row};
 use ui::tokens::{Palette, space};
 
 use crate::State;
 use crate::peers;
+use crate::present;
 
 /// The rail's width, from the design conventions' chrome table.
 const RAIL: f32 = 240.0;
-const CAPTION_H: f32 = 22.0;
+const CAPTION_H: f32 = 36.0;
 
 /// `client::tree`'s kind to the one `ui` draws.
 ///
@@ -57,6 +58,14 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     // halfway through leaving it rather than sliding out.
     for cursor in cursors(s) {
         shell = shell.child(cursor);
+    }
+    if let Some(pres) = &s.presentation {
+        shell = shell.child(present::overlay_live(s, pres, p).pin(
+            Some(0.0),
+            Some(0.0),
+            Some(0.0),
+            Some(0.0),
+        ));
     }
     shell
 }
@@ -177,6 +186,11 @@ fn caption(s: &State, p: Palette) -> El {
             text(format!("{count} layers"))
                 .font(body_style())
                 .color(c(p.text_faint)),
+        )
+        .child(
+            button("present", "Present", Emphasis::Secondary, p).on_press(|st: &mut State| {
+                st.start_presentation();
+            }),
         )
         // The connection, where a person can see it. These are the four states
         // D-53 designs, driven by the real socket rather than a fixture.

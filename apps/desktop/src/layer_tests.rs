@@ -323,6 +323,7 @@ fn every_advertised_editor_chord_is_bound() {
         (Edit::ZoomActual, cmd('0', false)),
         (Edit::ZoomOut, cmd('-', false)),
         (Edit::ToggleRail, cmd('\\', false)),
+        (Edit::ToggleVisibility, cmd('h', true)),
         (Edit::Delete, press(Key::Backspace, Mods::default())),
     ];
     for (edit, event) in cases {

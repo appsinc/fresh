@@ -23,6 +23,7 @@
 
 extern crate alloc;
 
+pub mod a11y;
 pub mod assets;
 pub mod autolayout;
 pub mod bare;
@@ -35,6 +36,7 @@ pub mod family;
 pub mod grid;
 pub mod jsx;
 pub mod layout;
+pub mod proto;
 pub mod resolve;
 pub mod scope;
 pub mod select_same;

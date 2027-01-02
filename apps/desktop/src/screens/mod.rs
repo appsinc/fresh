@@ -37,6 +37,7 @@ pub(crate) mod jsx_panel;
 pub(crate) mod layout_grid_panel;
 pub(crate) mod paint_panel;
 pub(crate) mod palette;
+pub(crate) mod proto_panel;
 pub(crate) mod public;
 pub(crate) mod rail;
 pub(crate) mod search_panel;
