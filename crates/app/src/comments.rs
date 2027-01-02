@@ -6,7 +6,8 @@
 //! and the fold happens at read time so the panel and the popover cannot
 //! disagree about what a thread contains.
 
-use crate::{State, spawn};
+use crate::State;
+use crate::host::http::spawn_async;
 
 /// D-50's filter strip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -67,7 +68,9 @@ impl State {
             return;
         }
         let id = file.id.clone();
-        self.comments_rx = Some(spawn(self.waker.clone(), move || api.list_comments(&id)));
+        self.comments_rx = Some(spawn_async(self.waker.clone(), async move {
+            api.list_comments_async(&id).await
+        }));
     }
 
     /// What a press with the comment tool does: open the composer on the
@@ -114,16 +117,18 @@ impl State {
             (None, None) => return,
         };
         self.comment_field.text.clear();
-        self.comment_writes.push(spawn(self.waker.clone(), move || {
-            api.create_comment(
-                None,
-                &file_id,
-                &text,
-                node.as_deref(),
-                parent.as_deref(),
-                false,
-            )
-        }));
+        self.comment_writes
+            .push(spawn_async(self.waker.clone(), async move {
+                api.create_comment_async(
+                    None,
+                    &file_id,
+                    &text,
+                    node.as_deref(),
+                    parent.as_deref(),
+                    false,
+                )
+                .await
+            }));
         self.edits += 1;
     }
 
@@ -144,16 +149,18 @@ impl State {
         let (id, file, body) = (id.to_owned(), file.to_owned(), body.to_owned());
         let node = node.map(ToOwned::to_owned);
         let parent = parent.map(ToOwned::to_owned);
-        self.comment_writes.push(spawn(self.waker.clone(), move || {
-            api.create_comment(
-                Some(&id),
-                &file,
-                &body,
-                node.as_deref(),
-                parent.as_deref(),
-                true,
-            )
-        }));
+        self.comment_writes
+            .push(spawn_async(self.waker.clone(), async move {
+                api.create_comment_async(
+                    Some(&id),
+                    &file,
+                    &body,
+                    node.as_deref(),
+                    parent.as_deref(),
+                    true,
+                )
+                .await
+            }));
         self.edits += 1;
     }
 
@@ -164,7 +171,9 @@ impl State {
         };
         let id = id.to_owned();
         self.comment_writes
-            .push(spawn(self.waker.clone(), move || api.resolve_comment(&id)));
+            .push(spawn_async(self.waker.clone(), async move {
+                api.resolve_comment_async(&id).await
+            }));
         self.edits += 1;
     }
 
@@ -176,7 +185,9 @@ impl State {
         };
         let id = root.to_owned();
         self.comment_writes
-            .push(spawn(self.waker.clone(), move || api.resolve_comment(&id)));
+            .push(spawn_async(self.waker.clone(), async move {
+                api.resolve_comment_async(&id).await
+            }));
         self.open_thread = None;
         self.edits += 1;
     }

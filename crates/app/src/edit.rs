@@ -230,7 +230,7 @@ impl State {
         // the agent should not be answering about a file that is not open.
         self.doc = client::Live::new(
             client::Editor::new(sync::LOCAL_ACTOR),
-            sync::NativeSocket::offline(),
+            crate::host::socket::doc_offline(),
             "offline",
         );
         self.agent.reset(&[]);

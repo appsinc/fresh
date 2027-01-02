@@ -14,7 +14,7 @@
 //! `apps/desktop` deliberately carries no `serde` derive dependency and three
 //! endpoints do not justify one.
 
-use std::time::Duration;
+use crate::host::http::{HttpReq, HttpResp, fetch_raw};
 
 #[path = "api_assets.rs"]
 mod assets_client;
@@ -24,12 +24,6 @@ pub(crate) use comments::CommentRow;
 
 /// The API this build talks to. Production unless told otherwise (D-080).
 const PRODUCTION: &str = "https://api.freshdesign.ai";
-
-/// How long a call may take before the screen is told it failed.
-///
-/// Short enough that a person is not left watching a spinner, long enough for
-/// a cold Worker and a Hyperdrive connection on a bad network.
-const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Why a call did not answer, in words a screen can show.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,11 +124,11 @@ pub(crate) struct Api {
 /// Where public share links live. Production unless overridden, the same
 /// rule the API base follows (D-080).
 pub(crate) fn view_base_url() -> String {
-    std::env::var("FRESH_VIEW_URL").unwrap_or_else(|_| "https://view.freshdesign.ai".to_owned())
+    crate::host::env_or("FRESH_VIEW_URL", "https://view.freshdesign.ai")
 }
 
 pub(crate) fn base_url() -> String {
-    std::env::var("FRESH_API_URL").unwrap_or_else(|_| PRODUCTION.to_owned())
+    crate::host::env_or("FRESH_API_URL", PRODUCTION)
 }
 
 impl Api {
@@ -154,9 +148,15 @@ impl Api {
         }
     }
 
-    /// `POST /start` — the file to open, created if there is none (D-086).
+    /// `POST /start`: the file to open, created if there is none (D-086).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(dead_code)]
     pub(crate) fn start(&self) -> Result<Landing, ApiError> {
-        let body = self.call("POST", "/start")?;
+        crate::host::http::block_on_sync(self.start_async())
+    }
+
+    pub(crate) async fn start_async(&self) -> Result<Landing, ApiError> {
+        let body = self.request_async("POST", "/start", None).await?;
         let file = file_row(body.get("file").ok_or_else(|| missing("file"))?)?;
         Ok(Landing {
             file,
@@ -167,17 +167,8 @@ impl Api {
         })
     }
 
-    /// `POST /files` — a new file, named by the server (D-086).
-    ///
-    /// The name is deliberately not ours to choose: one vocabulary, filled in
-    /// where the row is created, so the desktop, the browser and an agent over
-    /// MCP cannot drift into three.
     /// `POST /files`, with the id this client minted (D-093).
-    ///
-    /// Sending our own id is what lets the row be on screen before this call
-    /// is made, and what makes the call safe to repeat: the server stores the
-    /// id as given and a second create with it returns the same row.
-    pub(crate) fn create_file(
+    pub(crate) async fn create_file_async(
         &self,
         id: &str,
         name: &str,
@@ -187,24 +178,19 @@ impl Api {
         if let Some(folder) = project {
             body["folderId"] = serde_json::Value::String(folder.to_owned());
         }
-        file_row(&self.send("/files", &body)?)
+        file_row(&self.request_async("POST", "/files", Some(&body)).await?)
     }
 
-    /// Everything the dashboard draws, in the two calls it takes.
-    ///
-    /// Sequential rather than concurrent: this runs on a worker thread nobody
-    /// is waiting on, and two threads to save one round trip is complexity
-    /// bought with nothing.
-    pub(crate) fn workspace(&self) -> Result<Workspace, ApiError> {
-        // **Three at once, not three in a row.** Measured against production
-        // they are about 500, 500 and 750ms, and in sequence that was most of
-        // what a refresh cost (D-093). Nothing here depends on anything else
-        // here, so the only reason they were serial was that it was easier to
-        // write.
+    /// Everything the dashboard draws, fetched concurrently.
+    pub(crate) async fn workspace_async(&self) -> Result<Workspace, ApiError> {
+        #[cfg(not(target_arch = "wasm32"))]
         let (me, folders, files) = std::thread::scope(|scope| {
-            let me = scope.spawn(|| self.call("GET", "/me"));
-            let folders = scope.spawn(|| self.call("GET", "/folders"));
-            let files = self.call("GET", "/files");
+            let me = scope
+                .spawn(|| crate::host::http::block_on_sync(self.request_async("GET", "/me", None)));
+            let folders = scope.spawn(|| {
+                crate::host::http::block_on_sync(self.request_async("GET", "/folders", None))
+            });
+            let files = crate::host::http::block_on_sync(self.request_async("GET", "/files", None));
             (
                 me.join().unwrap_or_else(|_| {
                     Err(ApiError::Unreachable(
@@ -219,6 +205,13 @@ impl Api {
                 files,
             )
         });
+        #[cfg(target_arch = "wasm32")]
+        let (me, folders, files) = crate::host::http::join3(
+            self.request_async("GET", "/me", None),
+            self.request_async("GET", "/folders", None),
+            self.request_async("GET", "/files", None),
+        )
+        .await;
         let (me, folders, files) = (me?, folders?, files?);
 
         Ok(Workspace {
@@ -281,58 +274,40 @@ impl Api {
         &self.token
     }
 
-    /// One request, with a method, a path and an optional body.
-    ///
-    /// `send` and `call` predate this and are kept because they read better at
-    /// their call sites; everything the dashboard added goes through here
-    /// rather than growing a third near-copy of the same five lines.
-    pub(crate) fn request(
+    /// One authenticated JSON request, cross-platform over `host::http`.
+    pub(crate) async fn request_async(
         &self,
-        method: &str,
+        method: &'static str,
         path: &str,
         body: Option<&serde_json::Value>,
     ) -> Result<serde_json::Value, ApiError> {
-        let url = format!("{}{path}", self.base);
-        let agent = self.agent();
-        let bearer = self.bearer();
-
-        // **Two arms, not four.** `ureq` gives a body-carrying builder a
-        // different type from a bodyless one, so a single `match` over the
-        // method does not type-check — which is the library saying out loud
-        // that `GET` with a body is not a thing.
-        let sent = match (method, body) {
-            ("PATCH", Some(json)) => agent
-                .patch(&url)
-                .header("authorization", &bearer)
-                .send_json(json),
-            ("POST", Some(json)) => agent
-                .post(&url)
-                .header("authorization", &bearer)
-                .send_json(json),
-            ("POST", None) => agent
-                .post(&url)
-                .header("authorization", &bearer)
-                .send_empty(),
-            ("DELETE", _) => agent.delete(&url).header("authorization", &bearer).call(),
-            _ => agent.get(&url).header("authorization", &bearer).call(),
-        };
-        self.read(sent)
+        let mut req = HttpReq::new(method, format!("{}{path}", self.base)).bearer(&self.token);
+        if let Some(json) = body {
+            req = req.json_body(json);
+        }
+        let resp = fetch_raw(req).await.map_err(ApiError::Unreachable)?;
+        Self::read_json(resp)
     }
 
-    /// `PATCH /files/:id` — rename. The document id does not change, so an
-    /// open socket is not disturbed.
-    pub(crate) fn rename_file(&self, id: &str, name: &str) -> Result<FileRow, ApiError> {
+    /// `PATCH /files/:id`: rename.
+    pub(crate) async fn rename_file_async(
+        &self,
+        id: &str,
+        name: &str,
+    ) -> Result<FileRow, ApiError> {
         let body = serde_json::json!({ "name": name });
-        file_row(&self.request("PATCH", &format!("/files/{id}"), Some(&body))?)
+        file_row(
+            &self
+                .request_async("PATCH", &format!("/files/{id}"), Some(&body))
+                .await?,
+        )
     }
 
-    /// `POST /files/:id/share` — mint a public link (D-51).
-    ///
-    /// The token comes back exactly once; the server never returns it again
-    /// (D-058). The URL built here is the one thing a person needs, so the
-    /// token never travels anywhere else.
-    pub(crate) fn share_file(&self, id: &str) -> Result<ShareLink, ApiError> {
-        let reply = self.request("POST", &format!("/files/{id}/share"), None)?;
+    /// `POST /files/:id/share`: mint a public link (D-51).
+    pub(crate) async fn share_file_async(&self, id: &str) -> Result<ShareLink, ApiError> {
+        let reply = self
+            .request_async("POST", &format!("/files/{id}/share"), None)
+            .await?;
         let token = reply
             .get("token")
             .and_then(serde_json::Value::as_str)
@@ -355,11 +330,8 @@ impl Api {
         })
     }
 
-    /// `PATCH /share-links/:id` — change a link's settings (D-52).
-    ///
-    /// `expires_hours`: absent leaves the expiry alone, `Some(None)` clears
-    /// it, `Some(Some(h))` sets it `h` hours out — the wire's three states.
-    pub(crate) fn update_share_link(
+    /// `PATCH /share-links/:id`: change a link's settings (D-52).
+    pub(crate) async fn update_share_link_async(
         &self,
         id: &str,
         allow_copy: Option<bool>,
@@ -382,11 +354,13 @@ impl Api {
                 body.insert("expiresInHours".to_owned(), serde_json::json!(hours));
             }
         }
-        let reply = self.request(
-            "PATCH",
-            &format!("/share-links/{id}"),
-            Some(&serde_json::Value::Object(body)),
-        )?;
+        let reply = self
+            .request_async(
+                "PATCH",
+                &format!("/share-links/{id}"),
+                Some(&serde_json::Value::Object(body)),
+            )
+            .await?;
         Ok((
             reply
                 .get("allowCopy")
@@ -399,135 +373,92 @@ impl Api {
         ))
     }
 
-    /// `DELETE /share-links/:id`: turn the public link off (D-52's "Only
-    /// invited people"). A later re-share mints a fresh token.
-    pub(crate) fn revoke_share_link(&self, id: &str) -> Result<(), ApiError> {
-        self.request("DELETE", &format!("/share-links/{id}"), None)?;
+    /// `DELETE /share-links/:id`: turn the public link off.
+    pub(crate) async fn revoke_share_link_async(&self, id: &str) -> Result<(), ApiError> {
+        self.request_async("DELETE", &format!("/share-links/{id}"), None)
+            .await?;
         Ok(())
     }
 
-    /// `DELETE /files/:id` — to the trash, never destroyed.
-    pub(crate) fn delete_file(&self, id: &str) -> Result<(), ApiError> {
-        self.request("DELETE", &format!("/files/{id}"), None)?;
+    /// `DELETE /files/:id`: to the trash, never destroyed.
+    pub(crate) async fn delete_file_async(&self, id: &str) -> Result<(), ApiError> {
+        self.request_async("DELETE", &format!("/files/{id}"), None)
+            .await?;
         Ok(())
     }
 
-    /// `POST /files/:id/restore` — back out of the trash.
-    pub(crate) fn restore_file(&self, id: &str) -> Result<FileRow, ApiError> {
-        file_row(&self.request("POST", &format!("/files/{id}/restore"), None)?)
+    /// `POST /files/:id/restore`: back out of the trash.
+    pub(crate) async fn restore_file_async(&self, id: &str) -> Result<FileRow, ApiError> {
+        file_row(
+            &self
+                .request_async("POST", &format!("/files/{id}/restore"), None)
+                .await?,
+        )
     }
 
-    /// `POST /files/:id/move` — into a project, or out of every project.
-    ///
-    /// `None` means *no project*, which is a real destination and not a
-    /// missing argument — it is where a file lands when its project is
-    /// deleted, and the only way back out of one.
-    pub(crate) fn move_file(&self, id: &str, project: Option<&str>) -> Result<FileRow, ApiError> {
-        let body = serde_json::json!({ "folderId": project });
-        file_row(&self.request("POST", &format!("/files/{id}/move"), Some(&body))?)
-    }
-
-    /// `GET /archive` — what is in the trash.
-    pub(crate) fn archive(&self) -> Result<Vec<FileRow>, ApiError> {
-        Ok(rows(&self.request("GET", "/archive", None)?))
-    }
-
-    /// `GET /files?q=` — search the workspace by name.
-    ///
-    /// The whole workspace, not the project filter: a person searching is
-    /// looking for the file they cannot find, and it is by definition not
-    /// where they are looking.
-    pub(crate) fn search(&self, query: &str) -> Result<Vec<FileRow>, ApiError> {
-        let path = format!("/files?q={}", encode(query));
-        Ok(rows(&self.request("GET", &path, None)?))
-    }
-
-    /// `POST /folders` — a new project.
-    /// `POST /folders`, with our id, for the reason `create_file` sends one.
-    pub(crate) fn create_folder(&self, id: &str, name: &str) -> Result<Project, ApiError> {
-        let body = serde_json::json!({ "id": id, "name": name });
-        project(&self.request("POST", "/folders", Some(&body))?)
-    }
-
-    /// `PATCH /folders/:id` — rename a project.
-    pub(crate) fn rename_folder(&self, id: &str, name: &str) -> Result<Project, ApiError> {
-        let body = serde_json::json!({ "name": name });
-        project(&self.request("PATCH", &format!("/folders/{id}"), Some(&body))?)
-    }
-
-    /// `DELETE /folders/:id` — delete a project. **The files in it survive**,
-    /// unfiled, which is why this returns nothing worth looking at.
-    pub(crate) fn delete_folder(&self, id: &str) -> Result<(), ApiError> {
-        self.request("DELETE", &format!("/folders/{id}"), None)?;
-        Ok(())
-    }
-
-    /// A POST with a body.
-    fn send(&self, path: &str, body: &serde_json::Value) -> Result<serde_json::Value, ApiError> {
-        let url = format!("{}{path}", self.base);
-        let sent = self
-            .agent()
-            .post(&url)
-            .header("authorization", &self.bearer())
-            .send_json(body);
-        self.read(sent)
-    }
-
-    /// One call, with the bearer token on it.
-    fn call(&self, method: &str, path: &str) -> Result<serde_json::Value, ApiError> {
-        let url = format!("{}{path}", self.base);
-        let agent = self.agent();
-
-        // An empty body on a POST, because `/start` takes no arguments: what
-        // to do is entirely decided by what the caller's workspace contains.
-        let sent = if method == "POST" {
-            agent
-                .post(&url)
-                .header("authorization", &self.bearer())
-                .send_empty()
-        } else {
-            agent
-                .get(&url)
-                .header("authorization", &self.bearer())
-                .call()
-        };
-
-        self.read(sent)
-    }
-
-    fn agent(&self) -> ureq::Agent {
-        ureq::Agent::config_builder()
-            .timeout_global(Some(TIMEOUT))
-            .build()
-            .into()
-    }
-
-    /// One answer, as JSON or as words a screen can show.
-    fn read(
+    /// `POST /files/:id/move`: into a project, or out of every project.
+    pub(crate) async fn move_file_async(
         &self,
-        sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-    ) -> Result<serde_json::Value, ApiError> {
-        let mut response = match sent {
-            Ok(response) => response,
-            // ureq surfaces a 4xx or 5xx as an error unless asked not to, and
-            // the two cases need different words: a refusal is the server
-            // working, an unreachable host is not.
-            Err(ureq::Error::StatusCode(401 | 403)) => return Err(ApiError::Unauthorized),
-            Err(ureq::Error::StatusCode(code)) => {
-                return Err(ApiError::Refused(format!("Fresh refused that ({code}).")));
-            }
-            Err(e) => return Err(ApiError::Unreachable(e.to_string())),
-        };
-
-        let text = response
-            .body_mut()
-            .read_to_string()
-            .map_err(|e| ApiError::Unreadable(e.to_string()))?;
-        serde_json::from_str(&text).map_err(|e| ApiError::Unreadable(e.to_string()))
+        id: &str,
+        project: Option<&str>,
+    ) -> Result<FileRow, ApiError> {
+        let body = serde_json::json!({ "folderId": project });
+        file_row(
+            &self
+                .request_async("POST", &format!("/files/{id}/move"), Some(&body))
+                .await?,
+        )
     }
 
-    fn bearer(&self) -> String {
-        format!("Bearer {}", self.token)
+    /// `GET /archive`: what is in the trash.
+    pub(crate) async fn archive_async(&self) -> Result<Vec<FileRow>, ApiError> {
+        Ok(rows(&self.request_async("GET", "/archive", None).await?))
+    }
+
+    /// `GET /files?q=`: search the workspace by name.
+    pub(crate) async fn search_async(&self, query: &str) -> Result<Vec<FileRow>, ApiError> {
+        let path = format!("/files?q={}", encode(query));
+        Ok(rows(&self.request_async("GET", &path, None).await?))
+    }
+
+    /// `POST /folders`, with our id.
+    pub(crate) async fn create_folder_async(
+        &self,
+        id: &str,
+        name: &str,
+    ) -> Result<Project, ApiError> {
+        let body = serde_json::json!({ "id": id, "name": name });
+        project(&self.request_async("POST", "/folders", Some(&body)).await?)
+    }
+
+    /// `PATCH /folders/:id`: rename a project.
+    pub(crate) async fn rename_folder_async(
+        &self,
+        id: &str,
+        name: &str,
+    ) -> Result<Project, ApiError> {
+        let body = serde_json::json!({ "name": name });
+        project(
+            &self
+                .request_async("PATCH", &format!("/folders/{id}"), Some(&body))
+                .await?,
+        )
+    }
+
+    /// `DELETE /folders/:id`: delete a project. Files survive unfiled.
+    pub(crate) async fn delete_folder_async(&self, id: &str) -> Result<(), ApiError> {
+        self.request_async("DELETE", &format!("/folders/{id}"), None)
+            .await?;
+        Ok(())
+    }
+
+    /// Decode an HTTP response into JSON or a screen-ready [`ApiError`].
+    pub(crate) fn read_json(resp: HttpResp) -> Result<serde_json::Value, ApiError> {
+        match resp.status {
+            200..=299 => resp.json().map_err(ApiError::Unreadable),
+            401 | 403 => Err(ApiError::Unauthorized),
+            code => Err(ApiError::Refused(format!("Fresh refused that ({code})."))),
+        }
     }
 }
 

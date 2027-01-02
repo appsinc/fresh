@@ -6,7 +6,8 @@
 //! D-52's settings (copying, comments, expiry) and the revoke ride the same
 //! spawn-and-poll seam.
 
-use crate::{State, spawn};
+use crate::State;
+use crate::host::http::spawn_async;
 
 /// What a settings call came back with: new values, or the link gone.
 pub(crate) enum Patch {
@@ -43,7 +44,9 @@ impl State {
             return;
         }
         let id = file.id.clone();
-        self.share_rx = Some(spawn(self.waker.clone(), move || api.share_file(&id)));
+        self.share_rx = Some(spawn_async(self.waker.clone(), async move {
+            api.share_file_async(&id).await
+        }));
         self.edits += 1;
     }
 
@@ -64,8 +67,10 @@ impl State {
             return;
         }
         let id = link.id.clone();
-        self.share_patch_rx = Some(spawn(self.waker.clone(), move || {
-            api.revoke_share_link(&id).map(|()| Patch::Revoked)
+        self.share_patch_rx = Some(spawn_async(self.waker.clone(), async move {
+            api.revoke_share_link_async(&id)
+                .await
+                .map(|()| Patch::Revoked)
         }));
         self.edits += 1;
     }
@@ -108,8 +113,9 @@ impl State {
         }
         let id = link.id.clone();
         let expires_hours = expires.flatten();
-        self.share_patch_rx = Some(spawn(self.waker.clone(), move || {
-            api.update_share_link(&id, allow_copy, show_comments, expires_hours)
+        self.share_patch_rx = Some(spawn_async(self.waker.clone(), async move {
+            api.update_share_link_async(&id, allow_copy, show_comments, expires_hours)
+                .await
                 .map(|(copy, comments)| Patch::Settings(copy, comments))
         }));
         self.edits += 1;

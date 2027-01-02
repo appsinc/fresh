@@ -86,23 +86,33 @@ impl State {
             });
         }
         if core::mem::take(&mut self.import_pick_wanted) {
-            let options = rune::FileDialogOptions::default()
-                .filter("Paper export", &["jsx", "tsx", "js", "css", "txt"])
-                .confirm_label("Import");
-            tx.open_file(options, |s: &mut State, picked, _tx| match picked {
-                Ok(Some(path)) => match std::fs::read_to_string(&path) {
-                    Ok(text) => s.import_source(&text),
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let options = rune::FileDialogOptions::default()
+                    .filter("Paper export", &["jsx", "tsx", "js", "css", "txt"])
+                    .confirm_label("Import");
+                tx.open_file(options, |s: &mut State, picked, _tx| match picked {
+                    Ok(Some(path)) => match std::fs::read_to_string(&path) {
+                        Ok(text) => s.import_source(&text),
+                        Err(e) => {
+                            s.import_status = Some(format!("Could not read that file: {e}."));
+                            s.edits += 1;
+                        }
+                    },
+                    Ok(None) => {}
                     Err(e) => {
-                        s.import_status = Some(format!("Could not read that file: {e}."));
+                        s.import_status = Some(format!("Could not open that file: {e}."));
                         s.edits += 1;
                     }
-                },
-                Ok(None) => {}
-                Err(e) => {
-                    s.import_status = Some(format!("Could not open that file: {e}."));
-                    s.edits += 1;
-                }
-            });
+                });
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                self.import_file_rx = Some(crate::host::fs_io::pick_file(
+                    ".jsx,.tsx,.js,.css,.txt",
+                    self.waker.clone(),
+                ));
+            }
         }
     }
 

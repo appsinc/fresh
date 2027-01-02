@@ -1,6 +1,5 @@
 //! The comment client: D-49 and D-50's wire half, split from `api.rs`
-//! at the 800-line cap. Same rules: blocking `ureq` on a worker thread,
-//! hand-decoded JSON, nothing the screens in hand do not need.
+//! at the 800-line cap. Runs through `host::http` on both native and wasm32.
 
 use super::{Api, ApiError, string};
 
@@ -21,9 +20,20 @@ pub(crate) struct CommentRow {
 }
 
 impl Api {
-    /// `GET /files/:id/comments`: every live comment, oldest first (D-50).
+    /// Blocking wrapper for local MCP transport threads on native builds.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn list_comments(&self, file: &str) -> Result<Vec<CommentRow>, ApiError> {
-        let reply = self.request("GET", &format!("/files/{file}/comments"), None)?;
+        crate::host::http::block_on_sync(self.list_comments_async(file))
+    }
+
+    /// `GET /files/:id/comments`: every live comment, oldest first (D-50).
+    pub(crate) async fn list_comments_async(
+        &self,
+        file: &str,
+    ) -> Result<Vec<CommentRow>, ApiError> {
+        let reply = self
+            .request_async("GET", &format!("/files/{file}/comments"), None)
+            .await?;
         Ok(reply
             .get("comments")
             .and_then(serde_json::Value::as_array)
@@ -34,7 +44,7 @@ impl Api {
     /// `POST /files/:id/comments`: a thread, or a reply when `parent`
     /// names one (D-49). `via_agent` is the transport's fact: the UI always
     /// sends false, the local MCP mount always sends true.
-    pub(crate) fn create_comment(
+    pub(crate) async fn create_comment_async(
         &self,
         id: Option<&str>,
         file: &str,
@@ -45,8 +55,6 @@ impl Api {
     ) -> Result<CommentRow, ApiError> {
         let mut payload = serde_json::Map::new();
         if let Some(id) = id {
-            // The client's own id (D-093): an agent already holds it from
-            // the tool's reply, so the write must land under it.
             payload.insert("id".to_owned(), serde_json::json!(id));
         }
         payload.insert("body".to_owned(), serde_json::json!(body));
@@ -59,18 +67,22 @@ impl Api {
         if via_agent {
             payload.insert("viaAgent".to_owned(), serde_json::json!(true));
         }
-        let reply = self.request(
-            "POST",
-            &format!("/files/{file}/comments"),
-            Some(&serde_json::Value::Object(payload)),
-        )?;
+        let reply = self
+            .request_async(
+                "POST",
+                &format!("/files/{file}/comments"),
+                Some(&serde_json::Value::Object(payload)),
+            )
+            .await?;
         comment_row(&reply)
             .ok_or_else(|| ApiError::Unreadable("a comment without an id".to_owned()))
     }
 
     /// `POST /comments/:id/resolve`: close a thread (D-49).
-    pub(crate) fn resolve_comment(&self, id: &str) -> Result<CommentRow, ApiError> {
-        let reply = self.request("POST", &format!("/comments/{id}/resolve"), None)?;
+    pub(crate) async fn resolve_comment_async(&self, id: &str) -> Result<CommentRow, ApiError> {
+        let reply = self
+            .request_async("POST", &format!("/comments/{id}/resolve"), None)
+            .await?;
         comment_row(&reply)
             .ok_or_else(|| ApiError::Unreadable("a comment without an id".to_owned()))
     }

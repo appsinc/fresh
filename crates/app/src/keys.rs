@@ -376,6 +376,7 @@ impl Edit {
     /// `None` where the chord is not an accelerator a menu bar can own:
     /// `⌫` has to stay a bare key, because a menu item holding it would eat
     /// every backspace in every text field in the app.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) const fn accelerator(self) -> Option<&'static str> {
         Some(match self {
             Self::Copy => "mod+c",
@@ -424,6 +425,7 @@ impl Edit {
     /// the same keys, reached through the menu a Mac user already knows. Our
     /// own copies beside them would be a second Undo in the same menu, which
     /// is a control that looks broken whichever one is picked.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) const fn menu(self) -> Option<&'static str> {
         Some(match self {
             Self::ZoomIn

@@ -12,19 +12,18 @@
 //! server file (signed in) or as new pages in the open document (offline).
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use crdt::{NodeId, Op};
-use import::figma::{ApiError, Asset, FigmaApi, Image, Options, Outcome, Prepared};
-use sync::NativeSocket;
+use import::figma::{ApiError, Asset, Image, Options, Outcome, Prepared, Resources};
 
-use crate::{State, importer, spawn, toast};
+use crate::host::http::{HttpReq, fetch_raw, spawn_async};
+use crate::{DocSocket, State, importer, toast};
 
 /// Keychain account name for the Figma personal access token.
 pub(crate) const TOKEN_ACCOUNT: &str = "figma-pat";
 
 const FIGMA_API_BASE: &str = "https://api.figma.com";
-const TIMEOUT: Duration = Duration::from_secs(60);
+const TIMEOUT_SECS: u64 = 60;
 const SVG_BATCH_SIZE: usize = 50;
 
 /// Credential storage seam so tests never touch the host keychain.
@@ -34,20 +33,44 @@ pub(crate) trait TokenStore {
     fn delete(&self, account: &str) -> Result<(), String>;
 }
 
-/// The platform keychain (`platform::secret`).
+/// The platform keychain (native) or browser `localStorage` (wasm32).
 pub(crate) struct KeychainStore;
 
 impl TokenStore for KeychainStore {
     fn load(&self, account: &str) -> Result<Option<String>, String> {
-        platform::secret::load(account).map_err(|e| e.to_string())
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            platform::secret::load(account).map_err(|e| e.to_string())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Ok(crate::host::storage_web::local_get(&format!(
+                "fresh_secret_{account}"
+            )))
+        }
     }
 
     fn store(&self, account: &str, secret: &str) -> Result<(), String> {
-        platform::secret::store(account, secret).map_err(|e| e.to_string())
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            platform::secret::store(account, secret).map_err(|e| e.to_string())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::host::storage_web::local_set(&format!("fresh_secret_{account}"), secret)
+        }
     }
 
     fn delete(&self, account: &str) -> Result<(), String> {
-        platform::secret::delete(account).map_err(|e| e.to_string())
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            platform::secret::delete(account).map_err(|e| e.to_string())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::host::storage_web::local_remove(&format!("fresh_secret_{account}"));
+            Ok(())
+        }
     }
 }
 
@@ -59,121 +82,123 @@ fn scrub_token(message: &str, token: &str) -> String {
     message.replace(token, "[redacted]")
 }
 
-/// Percent-encode a query value (RFC 3986 unreserved set).
-fn encode_query(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.as_bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*byte as char);
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
-}
-
-/// Blocking `ureq` implementation of [`import::figma::FigmaApi`].
-pub(crate) struct UreqFigmaApi {
-    agent: ureq::Agent,
+/// Cross-platform async Figma REST client backed by `host::http`.
+struct FigmaClient {
     base: String,
     token: String,
 }
 
-impl UreqFigmaApi {
-    pub(crate) fn new(token: String) -> Self {
-        Self::at(FIGMA_API_BASE.to_owned(), token)
+impl FigmaClient {
+    fn new(token: String) -> Self {
+        Self {
+            base: FIGMA_API_BASE.to_owned(),
+            token,
+        }
     }
 
-    pub(crate) fn at(base: String, token: String) -> Self {
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(TIMEOUT))
-            .build()
-            .into();
-        Self { agent, base, token }
-    }
-
-    fn get_text(&self, url: &str) -> Result<String, ApiError> {
-        let sent = self
-            .agent
-            .get(url)
+    async fn get_text(&self, url: &str) -> Result<String, ApiError> {
+        let req = HttpReq::new("GET", url)
             .header("X-Figma-Token", &self.token)
-            .call();
-        let mut response = match sent {
-            Ok(resp) => resp,
-            Err(ureq::Error::StatusCode(401)) => {
-                return Err(ApiError::new("Figma rejected the access token (401)."));
-            }
-            Err(ureq::Error::StatusCode(403)) => {
-                return Err(ApiError::new("Figma denied access (403)."));
-            }
-            Err(ureq::Error::StatusCode(404)) => {
-                return Err(ApiError::new("Figma file was not found (404)."));
-            }
-            Err(ureq::Error::StatusCode(429)) => {
-                return Err(ApiError::new(
-                    "Figma rate limit reached (429). Try again shortly.",
-                ));
-            }
-            Err(ureq::Error::StatusCode(code)) => {
-                return Err(ApiError::new(format!("Figma returned HTTP {code}.")));
-            }
-            Err(err) => {
-                return Err(ApiError::new(scrub_token(&err.to_string(), &self.token)));
-            }
-        };
-        response
-            .body_mut()
-            .read_to_string()
-            .map_err(|err| ApiError::new(scrub_token(&err.to_string(), &self.token)))
+            .timeout_secs(TIMEOUT_SECS);
+        let resp = fetch_raw(req)
+            .await
+            .map_err(|err| ApiError::new(scrub_token(&err, &self.token)))?;
+        match resp.status {
+            200..=299 => resp
+                .text()
+                .map_err(|err| ApiError::new(scrub_token(&err, &self.token))),
+            401 => Err(ApiError::new("Figma rejected the access token (401).")),
+            403 => Err(ApiError::new("Figma denied access (403).")),
+            404 => Err(ApiError::new("Figma file was not found (404).")),
+            429 => Err(ApiError::new(
+                "Figma rate limit reached (429). Try again shortly.",
+            )),
+            code => Err(ApiError::new(format!("Figma returned HTTP {code}."))),
+        }
     }
 
-    fn download_bytes(&self, url: &str) -> Option<(Vec<u8>, String)> {
-        let mut response = self.agent.get(url).call().ok()?;
-        let content_type = response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
+    async fn download_bytes(&self, url: &str) -> Option<(Vec<u8>, String)> {
+        let req = HttpReq::new("GET", url).timeout_secs(TIMEOUT_SECS);
+        let resp = fetch_raw(req).await.ok()?;
+        if !(200..300).contains(&resp.status) {
+            return None;
+        }
+        let content_type = resp
+            .content_type
+            .as_deref()
             .and_then(|v| v.split(';').next())
             .map(str::trim)
             .unwrap_or("application/octet-stream")
             .to_owned();
-        let bytes = response.body_mut().read_to_vec().ok()?;
-        Some((bytes, content_type))
-    }
-}
-
-impl FigmaApi for UreqFigmaApi {
-    fn file(&mut self, key: &str) -> Result<String, ApiError> {
-        let url = format!("{}/v1/files/{}", self.base, encode_query(key));
-        self.get_text(&url)
+        Some((resp.body, content_type))
     }
 
-    fn image_fills(&mut self, key: &str, refs: &[String]) -> Result<Vec<Image>, ApiError> {
-        if refs.is_empty() {
-            return Ok(Vec::new());
+    async fn import_file(&self, key: &str, options: Options) -> Result<Outcome, ApiError> {
+        let encoded_key = crate::host::http::percent_encode(key);
+        let file_json = self
+            .get_text(&format!("{}/v1/files/{encoded_key}", self.base))
+            .await?;
+        let wanted = import::figma::wants(&file_json)?;
+
+        let mut resources = Resources::default();
+        let mut assets: Vec<Asset> = Vec::new();
+        if !wanted.image_refs.is_empty() {
+            for image in self.image_fills(&encoded_key, &wanted.image_refs).await {
+                let Some(name) = doc::assets::name_for(&image.bytes, &image.content_type) else {
+                    continue;
+                };
+                resources.images.insert(image.reference, name.clone());
+                if !assets.iter().any(|a| a.name == name) {
+                    assets.push(Asset {
+                        name,
+                        bytes: image.bytes,
+                        content_type: image.content_type,
+                    });
+                }
+            }
         }
-        let url = format!("{}/v1/files/{}/images", self.base, encode_query(key));
-        let Ok(body) = self.get_text(&url) else {
-            return Ok(Vec::new());
+        if !wanted.vector_ids.is_empty() {
+            for (id, svg) in self.rendered_svgs(&encoded_key, &wanted.vector_ids).await {
+                resources.svgs.insert(id, svg);
+            }
+        }
+        let variables_json = self
+            .get_text(&format!(
+                "{}/v1/files/{encoded_key}/variables/local",
+                self.base
+            ))
+            .await
+            .ok();
+        let prepared = import::figma::map_file_with(
+            &file_json,
+            &resources,
+            variables_json.as_deref(),
+            options,
+        )?;
+        Ok(Outcome { prepared, assets })
+    }
+
+    async fn image_fills(&self, encoded_key: &str, refs: &[String]) -> Vec<Image> {
+        let url = format!("{}/v1/files/{encoded_key}/images", self.base);
+        let Ok(body) = self.get_text(&url).await else {
+            return Vec::new();
         };
         let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&body) else {
-            return Ok(Vec::new());
+            return Vec::new();
         };
         let Some(images) = parsed
             .get("meta")
             .and_then(|m| m.get("images"))
             .and_then(serde_json::Value::as_object)
         else {
-            return Ok(Vec::new());
+            return Vec::new();
         };
-
         let mut out = Vec::new();
         for reference in refs {
             let Some(img_url) = images.get(reference).and_then(serde_json::Value::as_str) else {
                 continue;
             };
-            if let Some((bytes, content_type)) = self.download_bytes(img_url) {
+            if let Some((bytes, content_type)) = self.download_bytes(img_url).await {
                 out.push(Image {
                     reference: reference.clone(),
                     bytes,
@@ -181,30 +206,22 @@ impl FigmaApi for UreqFigmaApi {
                 });
             }
         }
-        Ok(out)
+        out
     }
 
-    fn rendered_svgs(
-        &mut self,
-        key: &str,
-        ids: &[String],
-    ) -> Result<Vec<(String, String)>, ApiError> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
+    async fn rendered_svgs(&self, encoded_key: &str, ids: &[String]) -> Vec<(String, String)> {
         let mut out = Vec::new();
         for chunk in ids.chunks(SVG_BATCH_SIZE) {
             let joined = chunk
                 .iter()
-                .map(|id| encode_query(id))
+                .map(|id| crate::host::http::percent_encode(id))
                 .collect::<Vec<_>>()
                 .join(",");
             let url = format!(
-                "{}/v1/images/{}?ids={joined}&format=svg",
-                self.base,
-                encode_query(key)
+                "{}/v1/images/{encoded_key}?ids={joined}&format=svg",
+                self.base
             );
-            let Ok(body) = self.get_text(&url) else {
+            let Ok(body) = self.get_text(&url).await else {
                 continue;
             };
             let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&body) else {
@@ -217,27 +234,14 @@ impl FigmaApi for UreqFigmaApi {
                 let Some(svg_url) = images.get(id).and_then(serde_json::Value::as_str) else {
                     continue;
                 };
-                if let Some((bytes, _)) = self.download_bytes(svg_url)
+                if let Some((bytes, _)) = self.download_bytes(svg_url).await
                     && let Ok(source) = String::from_utf8(bytes)
                 {
                     out.push((id.clone(), source));
                 }
             }
         }
-        Ok(out)
-    }
-
-    fn variables(&mut self, key: &str) -> Result<Option<String>, ApiError> {
-        let url = format!(
-            "{}/v1/files/{}/variables/local",
-            self.base,
-            encode_query(key)
-        );
-        match self.get_text(&url) {
-            Ok(json) => Ok(Some(json)),
-            Err(err) if err.message.contains("(404)") => Ok(None),
-            Err(err) => Err(err),
-        }
+        out
     }
 }
 
@@ -372,9 +376,11 @@ impl State {
         self.figma_busy = true;
         self.import_status = Some("Importing from Figma\u{2026}".to_owned());
         let waker = self.waker.clone();
-        self.figma_rx = Some(spawn(waker, move || {
-            let mut api = UreqFigmaApi::new(token.clone());
-            import::figma::import_file_with(&mut api, &key, options)
+        self.figma_rx = Some(spawn_async(waker, async move {
+            let client = FigmaClient::new(token.clone());
+            client
+                .import_file(&key, options)
+                .await
                 .map_err(|err| scrub_token(&err.message, &token))
         }));
         self.edits += 1;
@@ -481,12 +487,12 @@ impl State {
 /// Apply a [`Prepared`] Figma import through `client::Live::run`, merging
 /// tokens conservatively and storing the report under [`import::REPORT_KEY`].
 pub(crate) fn apply_prepared(
-    doc: &mut client::Live<NativeSocket>,
+    doc: &mut client::Live<DocSocket>,
     prepared: &Prepared,
 ) -> Result<(NodeId, import::report::Report, Vec<Op>), client::Refusal> {
     let mut ops: Vec<Op> = Vec::new();
     let mut report = prepared.report.clone();
-    let mut run = |doc: &mut client::Live<NativeSocket>,
+    let mut run = |doc: &mut client::Live<DocSocket>,
                    command: client::Command|
      -> Result<client::Applied, client::Refusal> {
         let applied = doc.run(command)?;

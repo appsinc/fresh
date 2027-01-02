@@ -25,15 +25,7 @@ pub(crate) fn setup(s: &mut State, waker: rune::Waker) {
         return;
     }
     s.auth = signin::SignIn::Waiting;
-    s.auth_rx = Some(spawn(Some(waker), || {
-        // `resume` answers `Ok(None)` when nobody has ever signed in here,
-        // which is not an error and must not be shown as one.
-        match auth::resume() {
-            Ok(Some(session)) => Ok(session),
-            Ok(None) => Err(auth::AuthError::Abandoned),
-            Err(e) => Err(e),
-        }
-    }));
+    s.auth_rx = Some(auth::resume_async(Some(waker)));
 }
 
 /// Collect whatever the auth thread has finished.
@@ -188,6 +180,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.poll_comments();
     changed |= s.poll_comment_write();
     changed |= s.poll_figma();
+    changed |= s.poll_web_io();
 
     // Typing in the palette re-arms the first match: the lit row is an
     // answer to the query, and a stale index would light a survivor of the
@@ -293,22 +286,95 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
 }
 
-/// Run `job` off the UI thread and wake the shell when it answers.
+/// Run `job` off the UI thread and wake the shell when it answers (native only).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn spawn<T: Send + 'static>(
     waker: Option<rune::Waker>,
-    // `FnOnce`, not a bare `fn` pointer: the caller chooses a provider before
-    // the thread starts, and that choice has to travel with the job.
     job: impl FnOnce() -> T + Send + 'static,
 ) -> std::sync::mpsc::Receiver<T> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let answer = job();
-        // Send before waking: the wake is what makes `poll` look, so a wake
-        // that arrives first just finds an empty channel and tries again.
         let _ = tx.send(answer);
         if let Some(wake) = waker {
             wake();
         }
     });
     rx
+}
+
+impl State {
+    /// Drain browser file-picker and async PNG export channels.
+    pub(crate) fn poll_web_io(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+
+        let mut changed = false;
+        if let Some(rx) = self.import_file_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(Some((_name, bytes))) => {
+                    self.import_file_rx = None;
+                    match String::from_utf8(bytes) {
+                        Ok(text) => self.import_source(&text),
+                        Err(e) => {
+                            self.import_status = Some(format!("Could not read that file: {e}."));
+                            self.edits += 1;
+                        }
+                    }
+                    changed = true;
+                }
+                Ok(None) | Err(TryRecvError::Disconnected) => {
+                    self.import_file_rx = None;
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(rx) = self.image_file_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(Some((name, bytes))) => {
+                    self.image_file_rx = None;
+                    self.place_image_named(&name, bytes);
+                    changed = true;
+                }
+                Ok(None) | Err(TryRecvError::Disconnected) => {
+                    self.image_file_rx = None;
+                    self.tool = crate::tools::Tool::Select;
+                    self.edits += 1;
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(rx) = self.export_web_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(Ok((filename, bytes))) => {
+                    self.export_web_rx = None;
+                    self.toast(
+                        crate::toast::Tone::Accept,
+                        format!("Exported {filename}"),
+                        "Downloaded to your browser".to_owned(),
+                    );
+                    self.export_status = Some(format!(
+                        "Exported {filename} \u{00B7} {} KB",
+                        bytes.div_ceil(1024)
+                    ));
+                    self.edits += 1;
+                    changed = true;
+                }
+                Ok(Err(why)) => {
+                    self.export_web_rx = None;
+                    self.toast(crate::toast::Tone::Reject, "Export failed", why.clone());
+                    self.export_status = Some(format!("Export failed: {why}"));
+                    self.edits += 1;
+                    changed = true;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.export_web_rx = None;
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        changed
+    }
 }

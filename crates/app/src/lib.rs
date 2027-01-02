@@ -38,6 +38,7 @@ mod gradient;
 mod guides;
 mod hit;
 mod home;
+mod host;
 mod image_decode;
 mod images;
 mod import_scenes;
@@ -55,6 +56,7 @@ mod manage;
 mod mcp;
 mod mcp_workspace;
 mod measure;
+#[cfg(not(target_arch = "wasm32"))]
 mod menu_bar;
 mod menus;
 mod onboarding;
@@ -99,13 +101,14 @@ mod typography;
 mod vector_motion_state;
 mod vector_overlay;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use frame::spawn;
+pub(crate) use host::socket::DocSocket;
 pub(crate) use input::{navigate, on_key};
 pub(crate) use rail::{RailTab, Section};
 pub(crate) use session::Place;
 
 use rune::{App, AppSpec};
-use sync::NativeSocket;
 
 /// The shell's state.
 ///
@@ -159,7 +162,7 @@ struct State {
     /// replaces the transport with a socket to that document's Durable Object.
     /// The editor above it does not know the difference, which is what
     /// local-first means in code rather than in a sentence.
-    doc: client::Live<NativeSocket>,
+    doc: client::Live<DocSocket>,
     /// Who we are talking to, once there is a token to talk with.
     api: Option<api::Api>,
     /// The local asset cache and its upload queue (0045). `default` gets a
@@ -345,7 +348,7 @@ struct State {
     /// **Idle until sign-in**, rather than an `Option` every caller unwraps.
     /// A dashboard with no feed is not broken, it is merely back to the
     /// manual refresh it had before this existed.
-    feed: sync::WorkspaceFeed,
+    feed: host::socket::WorkspaceFeed,
     /// The frame clock, in seconds since the app started.
     ///
     /// Parked here by `poll` because a handler has no other way to know what
@@ -602,6 +605,13 @@ struct State {
     pixel_grid: bool,
     /// Which Layout grid row's part editor is open in the inspector.
     grid_open: Option<usize>,
+    /// Browser file-picker and async export channels (unused on native).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    import_file_rx: Option<std::sync::mpsc::Receiver<Option<(String, Vec<u8>)>>>,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    image_file_rx: Option<std::sync::mpsc::Receiver<Option<(String, Vec<u8>)>>>,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    export_web_rx: Option<std::sync::mpsc::Receiver<Result<(String, usize), String>>>,
     /// Unified multi-mode creative editor state (Design/Vector/Photo/Shaders/Motion/Code).
     pub(crate) creative: creative_state::CreativeState,
     /// Vector path authoring and Motion timeline state.
@@ -630,6 +640,7 @@ impl State {
     fn serving() -> Self {
         let mut state = Self::default();
         state.mcp_http = mcp::serve(&state.agent);
+        state.agent_remote = cfg!(target_arch = "wasm32");
         state.assets = assets::Assets::new();
         // The one process that is a person launching the app is the one process
         // that plays the launch animation.
@@ -658,18 +669,15 @@ pub(crate) enum Handled {
     LiveOnly,
 }
 
-fn main() {
-    // `App::new(..).compositor(..)` rather than `rune::run(..)`: the compositor is
-    // how our own GPU draw gets into Rune's pass, and `rune::run` has no seam for
-    // one. Everything else about the spec is unchanged.
+/// Shared entry point for both native desktop (`apps/desktop`) and browser
+/// wasm32 (`apps/web`) shells (D-105).
+pub fn run() {
     let app = App::new(AppSpec::<State> {
         min_size: Some(shell_view::FLOOR),
         scenes: scenes::SCENES,
         on_key: Some(on_key),
         setup: Some(frame::setup),
         poll: Some(frame::poll),
-        // Exactly the size every artboard is drawn at, so a capture of any
-        // screen can be laid straight over the artboard it came from.
         ..AppSpec::new(
             "Fresh",
             (shell_view::STAGE_W, shell_view::STAGE_H),
@@ -678,11 +686,7 @@ fn main() {
         )
     })
     .compositor(canvas_host::CanvasCompositor::new());
-    // **The menu bar, on the builder.** `AppHandle::set_menu` is for a running
-    // app and quietly left the stock macOS menus in place when called before
-    // `run`; `menu_item` is the path that installs, which is only visible by
-    // opening the Edit menu and finding Cut, Copy and Paste where Duplicate
-    // and Group should have been.
+    #[cfg(not(target_arch = "wasm32"))]
     let app = menu_bar::items()
         .into_iter()
         .fold(app, rune::App::menu_item);

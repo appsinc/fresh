@@ -23,26 +23,30 @@
 //!   carried through. So we register **once** and bind an ephemeral port per
 //!   launch, rather than re-registering every run.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{BufRead, BufReader, Write};
+#[cfg(not(target_arch = "wasm32"))]
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
 
 use base64ct::{Base64UrlUnpadded, Encoding};
 use sha2::{Digest, Sha256};
 
+use crate::host::http::{HttpReq, fetch_raw};
 use crate::signin::Provider;
 
 /// Where the account lives when nobody says otherwise (D-080).
 const PRODUCTION: &str = "https://auth.freshdesign.ai";
 
-/// Keychain accounts. Stable strings — renaming one orphans a live session.
+/// Keychain accounts on native builds.
+#[cfg(not(target_arch = "wasm32"))]
 const ACCOUNT_CLIENT: &str = "oauth-client-id";
+#[cfg(not(target_arch = "wasm32"))]
 const ACCOUNT_REFRESH: &str = "refresh-token";
 
-/// How long to wait for the person to finish in their browser.
-///
-/// Generous on purpose: they may be creating an account, confirming an email,
-/// or finding a password. Too short reads as "the app is broken".
+/// How long to wait for the person to finish in their browser on native builds.
+#[cfg(not(target_arch = "wasm32"))]
 const BROWSER_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// A signed-in session. The refresh token is the part that outlives the process.
@@ -79,17 +83,14 @@ impl std::fmt::Display for AuthError {
 
 /// The auth server this build talks to. Production unless told otherwise.
 pub(crate) fn base_url() -> String {
-    std::env::var("FRESH_AUTH_URL").unwrap_or_else(|_| PRODUCTION.to_owned())
+    crate::host::env_or("FRESH_AUTH_URL", PRODUCTION)
 }
 
 fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    crate::host::now_secs()
 }
 
-fn random_b64(bytes: usize) -> String {
+pub(crate) fn random_b64(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     getrandom::fill(&mut buf).expect("the OS always has randomness");
     Base64UrlUnpadded::encode_string(&buf)
@@ -153,11 +154,7 @@ pub(crate) fn authorize_url(
 }
 
 /// Pull the authorization code out of the browser's callback request line.
-///
-/// **`state` is checked before the code is returned.** A reply that does not
-/// match the request we made is not a slow browser, it is somebody else's
-/// redirect, and spending that code would be the confused-deputy bug the
-/// parameter exists to prevent.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn parse_callback(
     request_line: &str,
     expected_state: &str,
@@ -226,12 +223,8 @@ fn percent_decode(s: &str) -> String {
 }
 
 /// What the browser shows once the code is back, so the tab is not left blank.
+#[cfg(not(target_arch = "wasm32"))]
 fn closing_page() -> String {
-    // The app raises itself the moment this is served (see `raise`), so the
-    // copy says what happened rather than giving the person an instruction.
-    // `window.close()` is attempted and expected to fail — a browser only
-    // honours it for a tab a script opened — which is why the sentence does
-    // not promise it.
     let body = "<!doctype html><meta charset=utf-8><title>Fresh</title>\
 <style>body{font:15px -apple-system,system-ui,sans-serif;background:#0D0D0E;color:#ECEDEE;\
 display:grid;place-items:center;height:100vh;margin:0}p{color:#A1A1AA;font-size:13px}</style>\
@@ -244,12 +237,14 @@ content-length: {}\r\nconnection: close\r\n\r\n{body}",
     )
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn respond(mut stream: TcpStream, page: &str) {
     let _ = stream.write_all(page.as_bytes());
     let _ = stream.flush();
 }
 
 /// Bind an ephemeral loopback port and wait for the browser to come back.
+#[cfg(not(target_arch = "wasm32"))]
 fn wait_for_code(listener: &TcpListener, expected_state: &str) -> Result<String, AuthError> {
     listener
         .set_nonblocking(false)
@@ -268,8 +263,6 @@ fn wait_for_code(listener: &TcpListener, expected_state: &str) -> Result<String,
                 continue;
             }
         }
-        // A browser may fetch /favicon.ico on the same listener. Ignore
-        // anything that is not the callback rather than failing the sign-in.
         if !line.contains("/callback") {
             respond(
                 stream,
@@ -279,46 +272,21 @@ fn wait_for_code(listener: &TcpListener, expected_state: &str) -> Result<String,
         }
         let result = parse_callback(&line, expected_state);
         respond(stream, &closing_page());
-        // The browser is in front and the app is behind it. The page says to
-        // go back to Fresh, which is a sentence asking the person to do what
-        // the computer can do for them — so the app raises itself instead.
         raise();
         return result;
     }
     Err(AuthError::Abandoned)
 }
 
-/// The client id this app is built with (D-089).
-///
-/// **It used to register itself**, once per install, keeping the id in the
-/// keychain. That worked for signing in and made switching workspaces
-/// impossible: an access token may only be re-minted for another workspace by a
-/// **first-party** client, because an agent's consent screen named one
-/// workspace and letting its token move would make that screen a lie. A
-/// dynamically registered client cannot prove it is first-party — a harness can
-/// send the same `client_name`, the same redirects, the same everything.
-///
-/// So the id is a constant, and `apps/auth` marks that one row with a `metadata`
-/// flag no registration body can set (`firstparty.ts`, and `registration.ts`
-/// strips the field). The server provisions the row on `authorize`, so this
-/// needs no registration call at all.
-///
-/// **Public on purpose.** This is a public client: no secret,
-/// `token_endpoint_auth_method: none`, and PKCE is what makes the flow safe
-/// (RFC 8252 §8.5). Shipping the id in the binary is the documented shape for a
-/// native app. Being first-party buys nothing except switching workspace —
-/// every route is still authorized by the person's own role.
-///
-/// Asserted as a literal on both sides. Changing it orphans every installed
-/// copy of the app, so it must not be a value either side can quietly edit.
+/// The first-party native desktop OAuth client id (D-089).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) const CLIENT_ID: &str = "FreshDesktopFirstPartyClient0001";
 
-/// The client id to authorize with, clearing the per-install one if it is left.
-///
-/// The old keychain entry is deleted rather than ignored: it names an
-/// `oauthClient` row that will never be used again, and leaving a stale
-/// credential-shaped value in the keychain is how a future reader concludes
-/// there are two client identities.
+/// The first-party browser web OAuth client id (D-105).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) const FIRST_PARTY_WEB_CLIENT_ID: &str = "FreshWebFirstPartyClient00000001";
+
+#[cfg(not(target_arch = "wasm32"))]
 fn registered_client(_base: &str) -> Result<String, AuthError> {
     if platform::secret::load(ACCOUNT_CLIENT)
         .map_err(local)?
@@ -337,12 +305,9 @@ pub(crate) struct Membership {
     pub(crate) role: String,
 }
 
-/// `GET /workspaces` — every workspace the token's owner belongs to.
-///
-/// `apps/auth` answers this and `apps/api` cannot: `organization` and `member`
-/// are that app's tables and nothing else reads them directly (D-027, D-028).
-pub(crate) fn workspaces(token: &str) -> Result<Vec<Membership>, AuthError> {
-    let json = get(&format!("{}/workspaces", base_url()), token)?;
+/// `GET /workspaces`: every workspace the token's owner belongs to.
+pub(crate) async fn workspaces_async(token: &str) -> Result<Vec<Membership>, AuthError> {
+    let json = get_async(&format!("{}/workspaces", base_url()), token).await?;
     Ok(json
         .get("workspaces")
         .and_then(serde_json::Value::as_array)
@@ -350,84 +315,115 @@ pub(crate) fn workspaces(token: &str) -> Result<Vec<Membership>, AuthError> {
         .unwrap_or_default())
 }
 
-/// `POST /workspaces` — create one, with this person as its owner.
-pub(crate) fn create_workspace(token: &str, name: &str) -> Result<Membership, AuthError> {
-    let mut reply = ureq::post(format!("{}/workspaces", base_url()))
-        .header("authorization", &format!("Bearer {token}"))
-        .send_json(serde_json::json!({ "name": name }))
-        .map_err(server)?;
-    let json: serde_json::Value = reply.body_mut().read_json().map_err(server)?;
+/// `POST /workspaces`: create one, with this person as its owner.
+pub(crate) async fn create_workspace_async(
+    token: &str,
+    name: &str,
+) -> Result<Membership, AuthError> {
+    let json = post_json_async(
+        &format!("{}/workspaces", base_url()),
+        token,
+        &serde_json::json!({ "name": name }),
+    )
+    .await?;
     json.get("workspace")
         .and_then(membership)
         .ok_or_else(|| AuthError::Server("creating a workspace returned no workspace".to_owned()))
 }
 
 /// Switch workspace, and come back with a token for it (D-089).
-///
-/// Two steps, and the second is the one that matters. `activate` writes the
-/// session's active workspace; the **refresh** is what re-mints the access
-/// token, because `grant.ts` resolves the `org` claim on the refresh grant
-/// exactly as it does on the first one. Nothing here signs a token: there is
-/// one function in the system that decides which workspace a token names, and
-/// this is not it.
-pub(crate) fn switch_workspace(token: &str, workspace: &str) -> Result<Session, AuthError> {
-    let base = base_url();
-    ureq::post(format!("{base}/workspaces/{workspace}/activate"))
-        .header("authorization", &format!("Bearer {token}"))
-        .send_empty()
-        .map_err(server)?;
-
-    // The refresh token in the keychain, not the access token above: the
-    // access token is what proves who is asking, and the refresh token is what
-    // buys the new one.
-    let stored = platform::secret::load(ACCOUNT_REFRESH)
-        .map_err(local)?
-        .ok_or_else(|| AuthError::Local("this Mac is not signed in".to_owned()))?;
-    let session = refresh(&base, CLIENT_ID, &stored)?;
-    if let Some(rotated) = session.refresh_token.as_deref().filter(|r| *r != stored) {
-        platform::secret::store(ACCOUNT_REFRESH, rotated).map_err(local)?;
+pub(crate) async fn switch_workspace_async(
+    token: &str,
+    workspace: &str,
+) -> Result<Session, AuthError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let base = base_url();
+        let req =
+            HttpReq::new("POST", format!("{base}/workspaces/{workspace}/activate")).bearer(token);
+        let resp = fetch_raw(req).await.map_err(server)?;
+        if !(200..300).contains(&resp.status) {
+            return Err(AuthError::Server(format!("HTTP {}", resp.status)));
+        }
+        let stored = platform::secret::load(ACCOUNT_REFRESH)
+            .map_err(local)?
+            .ok_or_else(|| AuthError::Local("this Mac is not signed in".to_owned()))?;
+        let session = refresh_async(&base, CLIENT_ID, &stored).await?;
+        if let Some(rotated) = session.refresh_token.as_deref().filter(|r| *r != stored) {
+            platform::secret::store(ACCOUNT_REFRESH, rotated).map_err(local)?;
+        }
+        Ok(session)
     }
-    Ok(session)
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::host::auth_web::switch_workspace_web(token, workspace).await
+    }
 }
 
 /// One authenticated GET against `apps/auth`.
-pub(crate) fn get(url: &str, token: &str) -> Result<serde_json::Value, AuthError> {
-    let mut reply = ureq::get(url)
-        .header("authorization", &format!("Bearer {token}"))
-        .call()
+pub(crate) async fn get_async(url: &str, token: &str) -> Result<serde_json::Value, AuthError> {
+    let resp = fetch_raw(HttpReq::new("GET", url).bearer(token))
+        .await
         .map_err(server)?;
-    reply.body_mut().read_json().map_err(server)
+    if !(200..300).contains(&resp.status) {
+        return Err(AuthError::Server(format!("HTTP {}", resp.status)));
+    }
+    resp.json().map_err(server)
+}
+
+pub(crate) async fn post_json_async(
+    url: &str,
+    token: &str,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, AuthError> {
+    let resp = fetch_raw(HttpReq::new("POST", url).bearer(token).json_body(body))
+        .await
+        .map_err(server)?;
+    if !(200..300).contains(&resp.status) {
+        let msg = resp
+            .json()
+            .ok()
+            .and_then(|v| {
+                v.get("error")
+                    .or_else(|| v.get("message"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(ToOwned::to_owned)
+            })
+            .unwrap_or_else(|| format!("HTTP {}", resp.status));
+        return Err(AuthError::Server(msg));
+    }
+    resp.json().map_err(server)
+}
+
+pub(crate) async fn patch_json_async(
+    url: &str,
+    token: &str,
+    body: &serde_json::Value,
+) -> Result<(), AuthError> {
+    let resp = fetch_raw(HttpReq::new("PATCH", url).bearer(token).json_body(body))
+        .await
+        .map_err(server)?;
+    if !(200..300).contains(&resp.status) {
+        return Err(AuthError::Server(format!("HTTP {}", resp.status)));
+    }
+    Ok(())
+}
+
+pub(crate) async fn delete_async(url: &str, token: &str) -> Result<(), AuthError> {
+    let resp = fetch_raw(HttpReq::new("DELETE", url).bearer(token))
+        .await
+        .map_err(server)?;
+    if !(200..300).contains(&resp.status) {
+        return Err(AuthError::Server(format!("HTTP {}", resp.status)));
+    }
+    Ok(())
 }
 
 /// The bundle identifier `cargo xtask app` writes into `Info.plist`.
-///
-/// Duplicated here rather than shared with `xtask`: `apps/desktop` does not
-/// depend on the build tool, and a dependency in that direction to carry one
-/// string would be the wrong shape. `raises_the_app_it_is_built_as` asserts
-/// they agree.
-///
-/// **`allow(dead_code)` off macOS and it is not decoration.** `raise` below is
-/// the only non-test reader, and its body is `cfg(target_os = "macos")` — so on
-/// Linux this const has no user, `-D warnings` turns that into an error, and CI
-/// fails on a platform nobody ran. That exact shape has reached CI before
-/// (`AGENTS.md`, *Green on your machine is not green*).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) const BUNDLE_ID: &str = "ai.freshdesign.fresh";
 
-/// Bring the app to the front, now that the browser has handed the code back.
-///
-/// **`open -b`, not a window call.** Rune's `focus_window` lives on a `Window`,
-/// and this runs on the listener thread with no handle to one — the same seam
-/// that keeps the compositor unreachable from a handler (D-005's note in
-/// `main.rs`). `open` asks launchd to activate the already-running bundle,
-/// which is what the Dock does, and it needs nothing from the browser.
-///
-/// Best effort on purpose: failing to raise a window must never fail a
-/// sign-in that otherwise worked. Unsigned builds run from
-/// `target/debug/desktop` with no bundle at all, and that is fine too.
-/// **Nothing happens off macOS**, deliberately: `open -b` is a macOS command,
-/// and v1 ships macOS (D-026). Windows and Linux get their own way of doing
-/// this when they get their own bundles.
+#[cfg(not(target_arch = "wasm32"))]
 fn raise() {
     #[cfg(target_os = "macos")]
     {
@@ -439,6 +435,7 @@ fn raise() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn local(e: impl std::fmt::Display) -> AuthError {
     AuthError::Local(e.to_string())
 }
@@ -528,6 +525,7 @@ pub(crate) fn resource() -> String {
     format!("{}/mcp", crate::api::base_url())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn exchange(
     base: &str,
     client_id: &str,
@@ -536,43 +534,50 @@ fn exchange(
     redirect: &str,
 ) -> Result<Session, AuthError> {
     let resource = resource();
-    let mut reply = ureq::post(format!("{base}/api/auth/oauth2/token"))
-        .send_form([
-            ("grant_type", "authorization_code"),
-            ("code", code),
-            ("redirect_uri", redirect),
-            ("client_id", client_id),
-            ("code_verifier", verifier),
-            ("resource", &resource),
-        ])
-        .map_err(server)?;
-    let json: serde_json::Value = reply.body_mut().read_json().map_err(server)?;
+    let req = HttpReq::new("POST", format!("{base}/api/auth/oauth2/token")).form_body(&[
+        ("grant_type", "authorization_code"),
+        ("code", code),
+        ("redirect_uri", redirect),
+        ("client_id", client_id),
+        ("code_verifier", verifier),
+        ("resource", &resource),
+    ]);
+    let resp = crate::host::http::fetch_blocking(req).map_err(server)?;
+    let json = resp.json().map_err(server)?;
+    if !(200..300).contains(&resp.status) {
+        return Err(AuthError::Server(format!("HTTP {}", resp.status)));
+    }
     session_from(&json, None)
 }
 
-fn refresh(base: &str, client_id: &str, refresh_token: &str) -> Result<Session, AuthError> {
+#[cfg(not(target_arch = "wasm32"))]
+async fn refresh_async(
+    base: &str,
+    client_id: &str,
+    refresh_token: &str,
+) -> Result<Session, AuthError> {
     let resource = resource();
-    let mut reply = ureq::post(format!("{base}/api/auth/oauth2/token"))
-        .send_form([
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token),
-            ("client_id", client_id),
-            ("resource", &resource),
-        ])
-        .map_err(server)?;
-    let json: serde_json::Value = reply.body_mut().read_json().map_err(server)?;
+    let req = HttpReq::new("POST", format!("{base}/api/auth/oauth2/token")).form_body(&[
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token),
+        ("client_id", client_id),
+        ("resource", &resource),
+    ]);
+    let resp = fetch_raw(req).await.map_err(server)?;
+    let json = resp.json().map_err(server)?;
+    if !(200..300).contains(&resp.status) {
+        return Err(AuthError::Server(format!("HTTP {}", resp.status)));
+    }
     session_from(&json, Some(refresh_token.to_owned()))
 }
 
-/// Sign in, opening the system browser. **Blocks** until the person finishes
+/// Sign in, opening the system browser. Blocks until the person finishes
 /// or gives up, so callers run it off the UI thread.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn sign_in(provider: Provider) -> Result<Session, AuthError> {
     let base = base_url();
     let client_id = registered_client(&base)?;
 
-    // Port 0 lets the OS choose, and we read back what it chose. Binding
-    // before opening the browser means the listener is already accepting when
-    // the redirect arrives — the other order loses fast redirects.
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).map_err(local)?;
     let port = listener.local_addr().map_err(local)?.port();
     let redirect = format!("http://127.0.0.1:{port}/callback");
@@ -595,20 +600,8 @@ pub(crate) fn sign_in(provider: Provider) -> Result<Session, AuthError> {
 }
 
 /// Resume a session from the keychain without showing a browser.
-///
-/// `Ok(None)` means nobody has signed in on this machine. A refresh token the
-/// server rejects is **discarded**, not retried: a revoked session that keeps
-/// failing at launch is worse than one that asks you to sign in again.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn resume() -> Result<Option<Session>, AuthError> {
-    // Two rounds, because two instances race this. Both read the same
-    // refresh token; the first to refresh rotates it, and the loser's
-    // attempt comes back as a server refusal. Deleting on that refusal —
-    // which the first version did — destroyed the token the winner had
-    // just stored, and the *next* launch of either instance hit the
-    // sign-in gate with a healthy session in the room next door. So a
-    // refusal re-reads the store: a token that changed under us is the
-    // race (retry with the new one), and only a token that is still the
-    // one that failed is a dead session.
     let mut token = match platform::secret::load(ACCOUNT_REFRESH).map_err(local)? {
         Some(token) => token,
         None => return Ok(None),
@@ -617,10 +610,8 @@ pub(crate) fn resume() -> Result<Option<Session>, AuthError> {
     let client_id = registered_client(&base)?;
 
     for _ in 0..2 {
-        match refresh(&base, &client_id, &token) {
+        match crate::host::http::block_on_sync(refresh_async(&base, &client_id, &token)) {
             Ok(session) => {
-                // Rotated tokens must replace the stored one, or the next
-                // launch presents a token the server has already retired.
                 if let Some(rotated) = session.refresh_token.as_deref().filter(|r| *r != token) {
                     platform::secret::store(ACCOUNT_REFRESH, rotated).map_err(local)?;
                 }
@@ -644,19 +635,62 @@ pub(crate) fn resume() -> Result<Option<Session>, AuthError> {
     Ok(None)
 }
 
+/// Cross-platform async session resume (keychain refresh on native,
+/// OAuth callback exchange or localStorage refresh on wasm32).
+pub(crate) fn resume_async(
+    waker: Option<rune::Waker>,
+) -> std::sync::mpsc::Receiver<Result<Session, AuthError>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::spawn(waker, || match resume() {
+            Ok(Some(session)) => Ok(session),
+            Ok(None) => Err(AuthError::Abandoned),
+            Err(e) => Err(e),
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::host::auth_web::resume_async(waker)
+    }
+}
+
+/// Cross-platform interactive sign-in trigger.
+///
+/// On native, spawns the loopback OAuth flow on a worker thread and returns a
+/// receiver. On wasm32, redirects the browser tab to `auth.freshdesign.ai` and
+/// returns `None` (or an immediate error receiver if navigation fails).
+pub(crate) fn begin_sign_in_async(
+    waker: Option<rune::Waker>,
+    provider: Provider,
+) -> Option<std::sync::mpsc::Receiver<Result<Session, AuthError>>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Some(crate::spawn(waker, move || sign_in(provider)))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = waker;
+        match crate::host::auth_web::start_sign_in_web(provider) {
+            Ok(()) => None,
+            Err(err) => {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = tx.send(Err(err));
+                Some(rx)
+            }
+        }
+    }
+}
+
 /// What a refresh refusal means, given what the store holds now.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Refusal {
-    /// Another instance rotated the token between our read and our refresh:
-    /// the race, not a dead session. Try again with theirs.
     RetryWith(String),
-    /// The stored token is the one that failed (or is gone): the session is
-    /// over, and keeping the corpse would present it on every launch.
     Dead,
 }
 
-/// Decide what a server's refusal of `attempted` means. Pure, so the race
-/// the two-instance test found stays pinned without a keychain in the test.
+/// Decide what a server's refusal of `attempted` means.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn after_refusal(attempted: &str, stored: Option<String>) -> Refusal {
     match stored {
         Some(current) if current != attempted => Refusal::RetryWith(current),
@@ -664,10 +698,17 @@ pub(crate) fn after_refusal(attempted: &str, stored: Option<String>) -> Refusal 
     }
 }
 
-/// Forget the session. Keeps the registered client id — it is not a
-/// credential, and re-registering on every sign-out litters `oauthClient`.
+/// Forget the session.
 pub(crate) fn sign_out() -> Result<(), AuthError> {
-    platform::secret::delete(ACCOUNT_REFRESH).map_err(local)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        platform::secret::delete(ACCOUNT_REFRESH).map_err(local)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::host::auth_web::clear_session();
+        Ok(())
+    }
 }
 
 fn membership(value: &serde_json::Value) -> Option<Membership> {

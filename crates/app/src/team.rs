@@ -1,16 +1,12 @@
-//! The team and the bill, over the token the desktop already holds.
+//! The team and the bill, over the token the shell already holds.
 //!
 //! Split from [`crate::auth`] at the 800-line cap. Everything here talks to
 //! the first-party endpoints `apps/auth` serves for a client with no cookie
-//! jar (D-089) — `apps/auth/src/team.ts` says why those exist rather than
-//! better-auth's own organization routes.
-//!
-//! **Paying opens a browser.** Both billing calls answer with a
-//! Stripe-hosted URL rather than anything to render: the card never reaches
-//! this process, which keeps a native app out of PCI scope and gives people
-//! Stripe's invoices and cancellation for free.
+//! jar (D-089), running through `host::http` on both native and wasm32.
 
-use crate::auth::{AuthError, base_url, get, server};
+use crate::auth::{
+    AuthError, base_url, delete_async, get_async, patch_json_async, post_json_async,
+};
 
 /// An invitation that has been sent and not yet accepted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,19 +21,9 @@ pub(crate) struct Invitation {
 }
 
 /// Who may change the team, and which roles they may hand out.
-///
-/// **From the server, not inferred from the caller's own role here.** The
-/// rule lives in `apps/auth/src/team.ts` and a second copy in the client
-/// would be a second answer — one that shows a control the server refuses.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct TeamPermission {
     pub(crate) manage: bool,
-    /// The roles this caller may grant, **with the product's word for each**.
-    ///
-    /// The label comes with the id because the client must not own a second
-    /// copy of the mapping. It did, and disagreed: the app offered "Can edit"
-    /// for `member`, which the server calls "Can comment", so picking it
-    /// granted a role other than the one on screen (D-048).
     pub(crate) grantable: Vec<Role>,
 }
 
@@ -49,14 +35,15 @@ pub(crate) struct Role {
 }
 
 /// `GET /workspaces/:id/invitations`.
-pub(crate) fn invitations(
+pub(crate) async fn invitations(
     token: &str,
     workspace: &str,
 ) -> Result<(Vec<Invitation>, TeamPermission), AuthError> {
-    let json = get(
+    let json = get_async(
         &format!("{}/workspaces/{workspace}/invitations", base_url()),
         token,
-    )?;
+    )
+    .await?;
     let list = json
         .get("invitations")
         .and_then(serde_json::Value::as_array)
@@ -109,24 +96,18 @@ fn invitation(value: &serde_json::Value) -> Option<Invitation> {
 }
 
 /// `POST /workspaces/:id/invitations`.
-///
-/// The server's refusal travels back as its own sentence — "they are already
-/// in this workspace" is something a person can act on and "invite failed"
-/// is not.
-pub(crate) fn invite(
+pub(crate) async fn invite(
     token: &str,
     workspace: &str,
     email: &str,
     role: &str,
 ) -> Result<(Invitation, bool), AuthError> {
-    let json = post(
+    let json = post_json_async(
         &format!("{}/workspaces/{workspace}/invitations", base_url()),
         token,
         &serde_json::json!({ "email": email, "role": role }),
-    )?;
-    // **`emailed` comes back separately from success.** The invitation is
-    // committed either way; whether the person was told is a different fact,
-    // and the only one who can tell them another way is whoever invited them.
+    )
+    .await?;
     let emailed = json
         .get("emailed")
         .and_then(serde_json::Value::as_bool)
@@ -138,40 +119,47 @@ pub(crate) fn invite(
 }
 
 /// `DELETE /workspaces/:id/invitations/:id`.
-pub(crate) fn withdraw(token: &str, workspace: &str, invitation: &str) -> Result<(), AuthError> {
-    delete(
+pub(crate) async fn withdraw(
+    token: &str,
+    workspace: &str,
+    invitation: &str,
+) -> Result<(), AuthError> {
+    delete_async(
         &format!(
             "{}/workspaces/{workspace}/invitations/{invitation}",
             base_url()
         ),
         token,
     )
+    .await
 }
 
 /// `PATCH /workspaces/:id/members/:userId`.
-pub(crate) fn set_role(
+pub(crate) async fn set_role(
     token: &str,
     workspace: &str,
     user: &str,
     role: &str,
 ) -> Result<(), AuthError> {
-    let mut reply = ureq::patch(&format!(
-        "{}/workspaces/{workspace}/members/{user}",
-        base_url()
-    ))
-    .header("authorization", &format!("Bearer {token}"))
-    .send_json(serde_json::json!({ "role": role }))
-    .map_err(server)?;
-    let _ = reply.body_mut().read_to_string();
-    Ok(())
+    patch_json_async(
+        &format!("{}/workspaces/{workspace}/members/{user}", base_url()),
+        token,
+        &serde_json::json!({ "role": role }),
+    )
+    .await
 }
 
 /// `DELETE /workspaces/:id/members/:userId`.
-pub(crate) fn remove_member(token: &str, workspace: &str, user: &str) -> Result<(), AuthError> {
-    delete(
+pub(crate) async fn remove_member(
+    token: &str,
+    workspace: &str,
+    user: &str,
+) -> Result<(), AuthError> {
+    delete_async(
         &format!("{}/workspaces/{workspace}/members/{user}", base_url()),
         token,
     )
+    .await
 }
 
 // ---- paying ----------------------------------------------------------------
@@ -179,25 +167,23 @@ pub(crate) fn remove_member(token: &str, workspace: &str, user: &str) -> Result<
 /// What the Plan section shows.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Billing {
-    /// `free`, `active`, `past_due`, `canceled` — the server's vocabulary.
+    /// `free`, `active`, `past_due`, `canceled`: the server's vocabulary.
     pub(crate) status: String,
     pub(crate) plan: String,
     pub(crate) seats: u32,
-    /// Whether this caller may start or manage a subscription.
     pub(crate) can_manage: bool,
-    /// Per seat per month, in minor units, with its currency.
     pub(crate) unit_amount: Option<u64>,
     pub(crate) currency: Option<String>,
-    /// Why the workspace is read-only, when it is.
     pub(crate) read_only: Option<String>,
 }
 
 /// `GET /workspaces/:id/billing`.
-pub(crate) fn billing(token: &str, workspace: &str) -> Result<Billing, AuthError> {
-    let json = get(
+pub(crate) async fn billing(token: &str, workspace: &str) -> Result<Billing, AuthError> {
+    let json = get_async(
         &format!("{}/workspaces/{workspace}/billing", base_url()),
         token,
-    )?;
+    )
+    .await?;
     let plan = json.get("plan");
     let str_at = |v: Option<&serde_json::Value>, k: &str| {
         v.and_then(|v| v.get(k))
@@ -226,61 +212,41 @@ pub(crate) fn billing(token: &str, workspace: &str) -> Result<Billing, AuthError
     })
 }
 
-/// Start paying, or manage an existing subscription.
-///
-/// Both answer with a **Stripe-hosted URL** that the app opens in the
-/// person's browser. We never see a card number, and the portal carries
-/// invoices and cancellation we would otherwise have to build.
-pub(crate) fn billing_link(token: &str, workspace: &str, what: &str) -> Result<String, AuthError> {
-    let json = post(
+/// Start paying, or manage an existing subscription via a Stripe-hosted URL.
+pub(crate) async fn billing_link(
+    token: &str,
+    workspace: &str,
+    what: &str,
+) -> Result<String, AuthError> {
+    let json = post_json_async(
         &format!("{}/workspaces/{workspace}/billing/{what}", base_url()),
         token,
         &serde_json::json!({}),
-    )?;
+    )
+    .await?;
     json.get("url")
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| AuthError::Server("the server did not return a link".to_owned()))
 }
 
-fn post(url: &str, token: &str, body: &serde_json::Value) -> Result<serde_json::Value, AuthError> {
-    let mut reply = ureq::post(url)
-        .header("authorization", &format!("Bearer {token}"))
-        .send_json(body)
-        .map_err(server)?;
-    reply.body_mut().read_json().map_err(server)
-}
-
-fn delete(url: &str, token: &str) -> Result<(), AuthError> {
-    let mut reply = ureq::delete(url)
-        .header("authorization", &format!("Bearer {token}"))
-        .call()
-        .map_err(server)?;
-    let _ = reply.body_mut().read_to_string();
-    Ok(())
-}
-
 /// Somebody in the workspace, for the Team section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Member {
-    /// The product's word for `role`, from the server.
     pub(crate) role_label: String,
-    /// The user id — what every operation on this person is keyed by, so the
-    /// client never has to hold a second identifier for the same human.
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) email: String,
     pub(crate) role: String,
 }
 
-/// `GET /workspaces/:id/members` — who else is here.
-///
-/// `apps/auth` answers because `member` and `user` are its tables (D-027).
-pub(crate) fn members(token: &str, workspace: &str) -> Result<Vec<Member>, AuthError> {
-    let json = get(
+/// `GET /workspaces/:id/members`: who else is here.
+pub(crate) async fn members(token: &str, workspace: &str) -> Result<Vec<Member>, AuthError> {
+    let json = get_async(
         &format!("{}/workspaces/{workspace}/members", base_url()),
         token,
-    )?;
+    )
+    .await?;
     Ok(json
         .get("members")
         .and_then(serde_json::Value::as_array)
@@ -294,8 +260,6 @@ pub(crate) fn members(token: &str, workspace: &str) -> Result<Vec<Member>, AuthE
                     };
                     Some(Member {
                         id: field("id")?,
-                        // A person with no display name is shown by address,
-                        // which is what they signed up with.
                         name: field("name")
                             .filter(|n| !n.trim().is_empty())
                             .or_else(|| field("email"))?,

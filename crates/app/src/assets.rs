@@ -20,7 +20,10 @@ use std::sync::mpsc::Receiver;
 /// The store: a directory, the queue, and at most one drain in flight.
 #[derive(Debug, Default)]
 pub(crate) struct Assets {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     dir: Option<PathBuf>,
+    #[cfg(target_arch = "wasm32")]
+    mem: core::cell::RefCell<std::collections::HashMap<String, Vec<u8>>>,
     queue: sync::AssetQueue,
     /// The worker thread's report: what did not land, to be re-queued.
     flight: Option<Receiver<Vec<sync::PendingUpload>>>,
@@ -54,16 +57,23 @@ pub(crate) struct Assets {
 
 /// Where the cache lives on this machine.
 pub(crate) fn default_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    let base = if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/Fresh")
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local/share"))
-            .join("fresh")
-    };
-    Some(base.join("assets"))
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        let base = if cfg!(target_os = "macos") {
+            home.join("Library/Application Support/Fresh")
+        } else {
+            std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".local/share"))
+                .join("fresh")
+        };
+        Some(base.join("assets"))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
 }
 
 impl Assets {
@@ -72,11 +82,12 @@ impl Assets {
         Self::at(default_dir())
     }
 
-    /// A store over a chosen directory: what tests use, and what keeps the
-    /// 45 shell tests from writing into the person's real cache.
+    /// A store over a chosen directory.
     pub(crate) fn at(dir: Option<PathBuf>) -> Self {
         Self {
             dir,
+            #[cfg(target_arch = "wasm32")]
+            mem: core::cell::RefCell::new(std::collections::HashMap::new()),
             queue: sync::AssetQueue::new(),
             flight: None,
             wanted: Vec::new(),
@@ -217,24 +228,34 @@ impl Assets {
         Some(name)
     }
 
-    /// Write bytes into the cache without owing an upload: what a fetch of
-    /// somebody else's asset does once it arrives.
+    /// Write bytes into the cache without owing an upload.
     pub(crate) fn cache(&self, name: &str, bytes: &[u8]) -> Option<()> {
-        let path = self.path(name)?;
-        if path.exists() {
-            // Content-addressed: the same name is the same bytes, and a
-            // rewrite would only churn the disk.
-            return Some(());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = self.path(name)?;
+            if path.exists() {
+                return Some(());
+            }
+            let dir = path.parent()?;
+            std::fs::create_dir_all(dir).ok()?;
+            std::fs::write(&path, bytes).ok()
         }
-        let dir = path.parent()?;
-        std::fs::create_dir_all(dir).ok()?;
-        std::fs::write(&path, bytes).ok()
+        #[cfg(target_arch = "wasm32")]
+        {
+            if !doc::assets::is_name(name) {
+                return None;
+            }
+            self.mem
+                .borrow_mut()
+                .entry(name.to_owned())
+                .or_insert_with(|| bytes.to_vec());
+            Some(())
+        }
     }
 
     /// Where a cached asset lives, whether or not it exists yet.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn path(&self, name: &str) -> Option<PathBuf> {
-        // Refuse anything the pipeline could not have minted: the name came
-        // out of a document, and a document is not trusted with a path.
         if !doc::assets::is_name(name) {
             return None;
         }
@@ -243,20 +264,37 @@ impl Assets {
 
     /// The cached bytes, if the cache has them.
     pub(crate) fn read(&self, name: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.path(name)?).ok()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::fs::read(self.path(name)?).ok()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if !doc::assets::is_name(name) {
+                return None;
+            }
+            self.mem.borrow().get(name).cloned()
+        }
     }
 
-    /// Ask for names the document references that the cache cannot serve:
-    /// another machine's uploads. Names already cached, already placed here
-    /// (which caches them), or already asked for are skipped.
+    /// Ask for names the document references that the cache cannot serve.
     pub(crate) fn request(&mut self, file: &str, names: Vec<String>) {
         for name in names {
-            let Some(path) = self.path(&name) else {
-                // Not a mintable name, or a store with no directory: either
-                // way there is nowhere to put the bytes.
-                continue;
+            #[cfg(not(target_arch = "wasm32"))]
+            let already_cached = {
+                let Some(path) = self.path(&name) else {
+                    continue;
+                };
+                path.exists()
             };
-            if path.exists() || self.wanted.iter().any(|(_, n)| *n == name) {
+            #[cfg(target_arch = "wasm32")]
+            let already_cached = {
+                if !doc::assets::is_name(&name) {
+                    continue;
+                }
+                self.mem.borrow().contains_key(&name)
+            };
+            if already_cached || self.wanted.iter().any(|(_, n)| *n == name) {
                 continue;
             }
             self.wanted.push((file.to_owned(), name));
@@ -303,7 +341,9 @@ impl Assets {
         {
             let api = api.clone();
             let owed = self.queue.take();
-            self.flight = Some(crate::spawn(waker.clone(), move || drain(&api, owed)));
+            self.flight = Some(crate::host::http::spawn_async(waker.clone(), async move {
+                drain_async(&api, owed).await
+            }));
             changed = true;
         }
 
@@ -337,46 +377,47 @@ impl Assets {
         {
             let api = api.clone();
             let wanted = core::mem::take(&mut self.wanted);
-            self.fetching = Some(crate::spawn(waker, move || fetch(&api, &wanted)));
+            self.fetching = Some(crate::host::http::spawn_async(waker, async move {
+                fetch_async(&api, &wanted).await
+            }));
             changed = true;
         }
         changed
     }
 }
 
-/// One fetch pass, on the worker thread: the names that answered.
-fn fetch(api: &crate::api::Api, wanted: &[(String, String)]) -> Vec<(String, Vec<u8>)> {
-    wanted
-        .iter()
-        .filter_map(|(file, name)| {
-            api.fetch_asset(file, name)
-                .ok()
-                .map(|bytes| (name.clone(), bytes))
-        })
-        .collect()
+/// One async fetch pass: the names that answered.
+async fn fetch_async(api: &crate::api::Api, wanted: &[(String, String)]) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    for (file, name) in wanted {
+        if let Ok(bytes) = api.fetch_asset_async(file, name).await {
+            out.push((name.clone(), bytes));
+        }
+    }
+    out
 }
 
-/// One drain, on the worker thread: what did not land comes back.
-fn drain(api: &crate::api::Api, owed: Vec<sync::PendingUpload>) -> Vec<sync::PendingUpload> {
-    let mut queue = sync::AssetQueue::new();
-    for upload in owed {
-        queue.record(upload);
-    }
-    let report = queue.drain(|pending| {
-        match api.upload_asset(&pending.file, &pending.bytes, &pending.content_type) {
-            Ok(_) => Ok(()),
-            // The link, or the token: both heal without changing the upload,
-            // so it stays owed. Everything else is the server answering no.
+/// One async drain pass: what did not land comes back to be re-queued.
+async fn drain_async(
+    api: &crate::api::Api,
+    owed: Vec<sync::PendingUpload>,
+) -> Vec<sync::PendingUpload> {
+    let mut kept = Vec::new();
+    for pending in owed {
+        match api
+            .upload_asset_async(&pending.file, pending.bytes.clone(), &pending.content_type)
+            .await
+        {
+            Ok(_) => {}
             Err(crate::api::ApiError::Unreachable(_) | crate::api::ApiError::Unauthorized) => {
-                Err(sync::UploadError::Offline)
+                kept.push(pending);
             }
-            Err(e) => Err(sync::UploadError::Refused(e.to_string())),
+            Err(e) => {
+                crate::host::log_warn(&format!("asset {} refused: {e}", pending.name));
+            }
         }
-    });
-    for (name, reason) in &report.refused {
-        eprintln!("asset {name} refused: {reason}");
     }
-    queue.take()
+    kept
 }
 
 /// The directory a test can point a store at.

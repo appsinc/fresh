@@ -6,8 +6,11 @@
 //! recovers every complete, valid line and truncates any incomplete or corrupt
 //! trailing bytes so later appends continue cleanly.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io;
+#[cfg(not(target_arch = "wasm32"))]
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
 use crdt::{FracIndex, Op, Stamp};
@@ -39,16 +42,44 @@ impl Recovery {
 /// `~/Library/Application Support/Fresh/journals` on macOS and
 /// `$XDG_DATA_HOME/fresh/journals` (or `~/.local/share/fresh/journals`) elsewhere.
 pub(crate) fn default_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    let base = if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/Fresh")
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local/share"))
-            .join("fresh")
-    };
-    Some(base.join("journals"))
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        let base = if cfg!(target_os = "macos") {
+            home.join("Library/Application Support/Fresh")
+        } else {
+            std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".local/share"))
+                .join("fresh")
+        };
+        Some(base.join("journals"))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        Some(PathBuf::from("fresh_journal"))
+    }
+}
+
+/// Whether a journal exists for `path` (disk on native, `localStorage` on wasm32).
+pub(crate) fn exists(path: &Path) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        path.exists()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::host::storage_web::local_get(&storage_key(path)).is_some()
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn storage_key(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("default");
+    format!("fresh_journal_{stem}")
 }
 
 /// Sanitize a file identifier for safe filename use.
@@ -160,12 +191,14 @@ pub(crate) fn decode_op(line: &str) -> Option<Op> {
 }
 
 /// Append-only JSONL op journal for crash recovery.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub(crate) struct OpJournal {
     path: PathBuf,
     file: File,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl OpJournal {
     /// Open (or create) an append-only journal at `path`.
     pub(crate) fn open(path: PathBuf) -> io::Result<Self> {
@@ -310,6 +343,7 @@ impl OpJournal {
 }
 
 /// Write `ops` to a sibling temp file, `sync_data`, and atomically rename into `path`.
+#[cfg(not(target_arch = "wasm32"))]
 fn write_atomic(path: &Path, ops: &[Op]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -340,6 +374,7 @@ fn write_atomic(path: &Path, ops: &[Op]) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn sibling_tmp_path(path: &Path) -> PathBuf {
     let pid = std::process::id();
     let name = path
@@ -347,6 +382,85 @@ fn sibling_tmp_path(path: &Path) -> PathBuf {
         .and_then(|n| n.to_str())
         .unwrap_or("journal");
     path.with_file_name(format!(".{name}.{pid}.tmp"))
+}
+
+/// Browser `localStorage`-backed JSONL op journal matching native semantics.
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug)]
+pub(crate) struct OpJournal {
+    key: String,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl OpJournal {
+    pub(crate) fn open(path: PathBuf) -> io::Result<Self> {
+        Ok(Self {
+            key: storage_key(&path),
+        })
+    }
+
+    pub(crate) fn append_batch(&mut self, ops: &[Op]) -> io::Result<()> {
+        if ops.is_empty() {
+            return Ok(());
+        }
+        let mut buf = crate::host::storage_web::local_get(&self.key).unwrap_or_default();
+        for op in ops {
+            buf.push_str(&encode_op(op));
+            buf.push('\n');
+        }
+        crate::host::storage_web::local_set(&self.key, &buf).map_err(io::Error::other)
+    }
+
+    pub(crate) fn load_and_repair(path: &Path) -> io::Result<Recovery> {
+        let key = storage_key(path);
+        let Some(raw) = crate::host::storage_web::local_get(&key) else {
+            return Ok(Recovery::empty());
+        };
+        let mut ops = Vec::new();
+        let mut valid_bytes: u64 = 0;
+        let mut discarded_tail = false;
+        let mut repaired = String::new();
+        for segment in raw.split_inclusive('\n') {
+            if !segment.ends_with('\n') {
+                discarded_tail = true;
+                break;
+            }
+            let trimmed = segment.trim_end_matches(&['\r', '\n'][..]);
+            match decode_op(trimmed) {
+                Some(op) => {
+                    ops.push(op);
+                    valid_bytes += segment.len() as u64;
+                    repaired.push_str(segment);
+                }
+                None => {
+                    discarded_tail = true;
+                    break;
+                }
+            }
+        }
+        if discarded_tail {
+            let _ = crate::host::storage_web::local_set(&key, &repaired);
+        }
+        Ok(Recovery {
+            ops,
+            discarded_tail,
+            valid_bytes,
+        })
+    }
+
+    pub(crate) fn compact_path(path: &Path, ops: &[Op]) -> io::Result<()> {
+        let key = storage_key(path);
+        if ops.is_empty() {
+            crate::host::storage_web::local_remove(&key);
+            return Ok(());
+        }
+        let mut buf = String::new();
+        for op in ops {
+            buf.push_str(&encode_op(op));
+            buf.push('\n');
+        }
+        crate::host::storage_web::local_set(&key, &buf).map_err(io::Error::other)
+    }
 }
 
 #[cfg(test)]

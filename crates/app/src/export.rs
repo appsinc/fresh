@@ -17,7 +17,7 @@ use rune::Tx;
 use crate::State;
 
 impl State {
-    /// Ask where to save, then render the selection and write the file.
+    /// Ask where to save (native) or render and download (wasm32).
     pub(crate) fn export_selection(&mut self, tx: &mut Tx) {
         let Some(node) = self.doc.editor.selection().key() else {
             return;
@@ -35,52 +35,84 @@ impl State {
         } else {
             String::new()
         };
-        let options = rune::FileDialogOptions {
-            file_name: Some(format!("{name}{suffix}.png")),
-            ..rune::FileDialogOptions::default()
-        }
-        .confirm_label("Export");
-        tx.save_file(options, move |st: &mut State, result, _tx| {
-            // A dismissed dialog is a decision, not an error; a failed one is
-            // reported like a failed write.
-            let path = match result {
-                Ok(Some(path)) => path,
-                Ok(None) => return,
-                Err(error) => {
-                    st.export_status = Some(format!("Export failed: {error}"));
-                    st.edits += 1;
-                    return;
+        let filename = format!("{name}{suffix}.png");
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let options = rune::FileDialogOptions {
+                file_name: Some(filename),
+                ..rune::FileDialogOptions::default()
+            }
+            .confirm_label("Export");
+            tx.save_file(options, move |st: &mut State, result, _tx| {
+                let path = match result {
+                    Ok(Some(path)) => path,
+                    Ok(None) => return,
+                    Err(error) => {
+                        st.export_status = Some(format!("Export failed: {error}"));
+                        st.edits += 1;
+                        return;
+                    }
+                };
+                let outcome = st.write_png(node, scale, &path);
+                match &outcome {
+                    Ok(_) => st.toast(
+                        crate::toast::Tone::Accept,
+                        format!(
+                            "Exported {}",
+                            path.file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default(),
+                        ),
+                        folder_line(&path),
+                    ),
+                    Err(why) => st.toast(crate::toast::Tone::Reject, "Export failed", why.clone()),
                 }
-            };
-            let outcome = st.write_png(node, scale, &path);
-            match &outcome {
-                Ok(_) => st.toast(
-                    crate::toast::Tone::Accept,
-                    format!(
-                        "Exported {}",
+                st.export_status = Some(match outcome {
+                    Ok(bytes) => format!(
+                        "Exported {} \u{00B7} {} KB",
                         path.file_name()
                             .map(|n| n.to_string_lossy().into_owned())
                             .unwrap_or_default(),
+                        bytes.div_ceil(1024),
                     ),
-                    folder_line(&path),
-                ),
-                Err(why) => st.toast(crate::toast::Tone::Reject, "Export failed", why.clone()),
-            }
-            st.export_status = Some(match outcome {
-                Ok(bytes) => format!(
-                    "Exported {} \u{00B7} {} KB",
-                    path.file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                    bytes.div_ceil(1024),
-                ),
-                Err(why) => format!("Export failed: {why}"),
+                    Err(why) => format!("Export failed: {why}"),
+                });
+                st.edits += 1;
             });
-            st.edits += 1;
-        });
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = tx;
+            let mut atlas = typeset::atlas::Atlas::new();
+            let (scene, w, h) =
+                match self.export_scene_with_atlas(node, f32::from(scale), &mut atlas) {
+                    Ok(built) => built,
+                    Err(why) => {
+                        self.toast(crate::toast::Tone::Reject, "Export failed", why.clone());
+                        self.export_status = Some(format!("Export failed: {why}"));
+                        self.edits += 1;
+                        return;
+                    }
+                };
+            let images = self.assets.images();
+            let px_w = (w * f32::from(scale)).ceil() as u32;
+            let px_h = (h * f32::from(scale)).ceil() as u32;
+            self.export_web_rx = Some(crate::host::http::spawn_async(
+                self.waker.clone(),
+                async move {
+                    let png = render_png_async(scene, px_w, px_h, atlas, images).await?;
+                    crate::host::fs_io::trigger_download(&filename, "image/png", &png)?;
+                    Ok((filename, png.len()))
+                },
+            ));
+            self.edits += 1;
+        }
     }
 
     /// Render `node` at `scale` and write the PNG. Returns the byte count.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn write_png(
         &self,
         node: NodeId,
@@ -127,14 +159,21 @@ impl State {
     }
 
     /// The node's subtree as a scene at its own origin, scaled.
-    ///
-    /// # Errors
-    /// When the node is not laid out on its page — an export of something
-    /// that is not on the canvas would be a picture of nothing.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn export_scene(
         &self,
         node: NodeId,
         scale: f32,
+    ) -> Result<(Scene, f32, f32), String> {
+        let mut atlas = self.atlas.borrow_mut();
+        self.export_scene_with_atlas(node, scale, &mut atlas)
+    }
+
+    pub(crate) fn export_scene_with_atlas(
+        &self,
+        node: NodeId,
+        scale: f32,
+        atlas: &mut typeset::atlas::Atlas,
     ) -> Result<(Scene, f32, f32), String> {
         let page = self
             .active_page()
@@ -151,7 +190,6 @@ impl State {
         let library = client::component::library(&self.doc.editor);
         let subtree = collect(&self.doc.editor, node);
         let mut scene = Scene::new();
-        let mut atlas = self.atlas.borrow_mut();
         for rect in boxes.iter().filter(|rect| subtree.contains(&rect.node)) {
             let fill = client::paint::fill_with(
                 &self.doc.editor,
@@ -263,7 +301,7 @@ impl State {
                 let scaled = run.scaled(scale);
                 crate::document_scene::glyphs(
                     &mut scene,
-                    &mut atlas,
+                    atlas,
                     &scaled,
                     [(rect.x - origin_x) * scale, (rect.y - origin_y) * scale],
                     [rect.w * scale, rect.h * scale],
@@ -299,7 +337,8 @@ fn collect(editor: &client::Editor, root: NodeId) -> std::collections::HashSet<N
     out
 }
 
-/// A device for one export.
+/// A device for one export on native builds.
+#[cfg(not(target_arch = "wasm32"))]
 fn acquire() -> Result<canvas::offscreen::Gpu, String> {
     let instance =
         rune::gpu::Instance::new(rune::gpu::InstanceDescriptor::new_without_display_handle());
@@ -323,6 +362,61 @@ fn acquire() -> Result<canvas::offscreen::Gpu, String> {
         queue,
         info,
     })
+}
+
+/// Async offscreen PNG render for browser wasm32.
+#[cfg(target_arch = "wasm32")]
+async fn render_png_async(
+    scene: Scene,
+    width: u32,
+    height: u32,
+    atlas: typeset::atlas::Atlas,
+    images: Vec<crate::canvas_host::ImageAsset>,
+) -> Result<Vec<u8>, String> {
+    rune::gpu::register_wgsl_compiler();
+    let instance =
+        rune::gpu::Instance::new(rune::gpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = instance
+        .request_adapter(&rune::gpu::RequestAdapterOptions {
+            power_preference: rune::gpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        })
+        .await
+        .map_err(|e| format!("no GPU adapter: {e:?}"))?;
+    let (device, queue) = adapter
+        .request_device(&rune::gpu::DeviceDescriptor {
+            label: Some("export"),
+            ..Default::default()
+        })
+        .await
+        .map_err(|e| format!("no GPU device: {e}"))?;
+    let info = rune::gpu::describe_gpu(&device);
+    let gpu = canvas::offscreen::Gpu {
+        device,
+        queue,
+        info,
+    };
+    let uploads: Vec<canvas::ImageUpload<'_>> = images
+        .iter()
+        .map(|asset| canvas::ImageUpload {
+            key: &asset.name,
+            width: asset.width,
+            height: asset.height,
+            pixels: &asset.pixels,
+        })
+        .collect();
+    let image = canvas::offscreen::render_full(
+        &gpu,
+        &scene,
+        width.max(1),
+        height.max(1),
+        [0.0, 0.0, 0.0, 0.0],
+        Some(&atlas),
+        &uploads,
+    )?;
+    Ok(image.to_png())
 }
 
 /// One row of D-56's left pane: a frame, its name, and its laid-out size.
@@ -388,17 +482,24 @@ impl State {
 
     /// Pick where exports land, ahead of exporting (D-56's Destination).
     pub(crate) fn choose_export_dest(&mut self, tx: &mut Tx) {
-        let options = rune::FileDialogOptions {
-            title: "Export to".to_owned(),
-            ..rune::FileDialogOptions::default()
-        }
-        .confirm_label("Choose");
-        tx.open_folder(options, move |st: &mut State, result, _tx| {
-            if let Ok(Some(path)) = result {
-                st.export_dest = Some(path);
-                st.edits += 1;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let options = rune::FileDialogOptions {
+                title: "Export to".to_owned(),
+                ..rune::FileDialogOptions::default()
             }
-        });
+            .confirm_label("Choose");
+            tx.open_folder(options, move |st: &mut State, result, _tx| {
+                if let Ok(Some(path)) = result {
+                    st.export_dest = Some(path);
+                    st.edits += 1;
+                }
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = tx;
+        }
     }
 
     pub(crate) fn open_export(&mut self) {
@@ -428,33 +529,75 @@ impl State {
         let scale = self.export_scale;
         let with_suffix = self.export_suffix;
         self.close_export();
-        // A destination chosen in the dialog skips the panel; without one
-        // the panel is the question, exactly as before.
-        if let Some(folder) = self.export_dest.clone() {
-            self.write_frames(&targets, scale, with_suffix, &folder);
-            return;
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(folder) = self.export_dest.clone() {
+                self.write_frames(&targets, scale, with_suffix, &folder);
+                return;
+            }
+            let options = rune::FileDialogOptions {
+                title: "Export frames".to_owned(),
+                ..rune::FileDialogOptions::default()
+            }
+            .confirm_label("Export");
+            tx.open_folder(options, move |st: &mut State, result, _tx| {
+                let folder = match result {
+                    Ok(Some(path)) => path,
+                    Ok(None) => return,
+                    Err(error) => {
+                        st.export_status = Some(format!("Export failed: {error}"));
+                        st.edits += 1;
+                        return;
+                    }
+                };
+                st.write_frames(&targets, scale, with_suffix, &folder);
+            });
+            self.edits += 1;
         }
-        let options = rune::FileDialogOptions {
-            title: "Export frames".to_owned(),
-            ..rune::FileDialogOptions::default()
-        }
-        .confirm_label("Export");
-        tx.open_folder(options, move |st: &mut State, result, _tx| {
-            let folder = match result {
-                Ok(Some(path)) => path,
-                Ok(None) => return,
-                Err(error) => {
-                    st.export_status = Some(format!("Export failed: {error}"));
-                    st.edits += 1;
-                    return;
-                }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = tx;
+            let suffix = if with_suffix && scale > 1 {
+                format!("@{scale}x")
+            } else {
+                String::new()
             };
-            st.write_frames(&targets, scale, with_suffix, &folder);
-        });
-        self.edits += 1;
+            let mut jobs = Vec::with_capacity(targets.len());
+            for target in &targets {
+                let mut atlas = typeset::atlas::Atlas::new();
+                if let Ok((scene, w, h)) =
+                    self.export_scene_with_atlas(target.node, f32::from(scale), &mut atlas)
+                {
+                    let filename = format!("{}{suffix}.png", target.name);
+                    let px_w = (w * f32::from(scale)).ceil() as u32;
+                    let px_h = (h * f32::from(scale)).ceil() as u32;
+                    jobs.push((filename, scene, px_w, px_h, atlas));
+                }
+            }
+            let images = self.assets.images();
+            self.export_web_rx = Some(crate::host::http::spawn_async(
+                self.waker.clone(),
+                async move {
+                    let mut total_bytes = 0usize;
+                    let count = jobs.len();
+                    for (filename, scene, px_w, px_h, atlas) in jobs {
+                        let png =
+                            render_png_async(scene, px_w, px_h, atlas, images.clone()).await?;
+                        total_bytes += png.len();
+                        crate::host::fs_io::trigger_download(&filename, "image/png", &png)?;
+                    }
+                    let label = format!("{count} frame{}", if count == 1 { "" } else { "s" });
+                    Ok((label, total_bytes))
+                },
+            ));
+            self.edits += 1;
+        }
     }
 
     /// Write one set of frames into one folder, and say how it went.
+    #[cfg(not(target_arch = "wasm32"))]
     fn write_frames(
         &mut self,
         targets: &[ExportTarget],
@@ -516,6 +659,7 @@ impl State {
 }
 
 /// "Saved to Downloads", from the file's own parent.
+#[cfg(not(target_arch = "wasm32"))]
 fn folder_line(path: &std::path::Path) -> String {
     path.parent()
         .and_then(|parent| parent.file_name())

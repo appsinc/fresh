@@ -31,7 +31,7 @@
 //! when the answer arrives, because nothing was ever provisional.
 
 use crate::api::{self, FileRow, Project, Workspace};
-use crate::spawn;
+use crate::host::http::{HostFuture, spawn_async};
 
 /// A request in flight, and the optimistic change waiting on it.
 pub(crate) struct Flight {
@@ -273,11 +273,13 @@ impl crate::State {
     /// **The order is the feature.** The row is on screen before the request
     /// leaves, which is the whole of D-093; everything after this is about
     /// being honest when the request does not come back.
-    pub(crate) fn optimistic(
+    pub(crate) fn optimistic<Fut>(
         &mut self,
         change: crate::optimistic::Change,
-        job: impl FnOnce(api::Api) -> Result<(), api::ApiError> + Send + 'static,
-    ) {
+        job: impl FnOnce(api::Api) -> Fut,
+    ) where
+        Fut: HostFuture<Result<(), api::ApiError>>,
+    {
         let Some(api) = self.api.clone() else {
             return;
         };
@@ -293,7 +295,7 @@ impl crate::State {
         self.flights.push(Flight {
             seq,
             change,
-            rx: spawn(self.waker.clone(), move || job(api)),
+            rx: spawn_async(self.waker.clone(), job(api)),
         });
     }
 

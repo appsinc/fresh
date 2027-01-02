@@ -10,23 +10,12 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# The same engine and the same components the desktop shell uses. Neither shell
-# may fork the other, and this is what that means in the manifest.
-client.workspace = true
-crdt.workspace = true
-doc.workspace = true
-docwire.workspace = true
-sync.workspace = true
-# **Not** `rune.workspace = true`: the workspace entry carries `tooling`, which
-# the desktop needs for `--snap` and a browser never does, and Rune's 64 default
-# features include spellcheck, PDF preview, media and five image codecs. A
-# browser bundle pays for every one of them.
-rune = { workspace = true, default-features = false, features = ["full-runtime"] }
-ui.workspace = true
+# Thin browser shell over the shared `crates/app` crate (D-105). Zero UI
+# duplication: desktop and web run the exact same codebase.
+app.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true
-web-sys = { version = "0.3", features = ["Window", "Location", "UrlSearchParams", "console"] }
 
 [lints]
 workspace = true

@@ -5,8 +5,8 @@
 
 use crate::State;
 use crate::{
-    NativeSocket, Place, RailTab, api, assets, comments, document, importer, manage, mcp,
-    onboarding, settings, signin, splash, theme,
+    Place, RailTab, api, assets, comments, document, host, importer, manage, mcp, onboarding,
+    settings, signin, splash, theme,
 };
 
 impl Default for State {
@@ -40,7 +40,7 @@ impl Default for State {
             // artboard's own layer tree.
             // Offline until a file is opened: the same state as a dropped
             // network, handled by the same queue.
-            doc: client::Live::new(editor, NativeSocket::offline(), "offline"),
+            doc: client::Live::new(editor, host::socket::doc_offline(), "offline"),
             api: None,
             assets: assets::Assets::at(None),
             assets_scanned: u64::MAX,
@@ -113,7 +113,7 @@ impl Default for State {
             invitations: Vec::new(),
             team_permission: None,
             billing: None,
-            feed: sync::WorkspaceFeed::idle(),
+            feed: host::socket::WorkspaceFeed::idle(),
             clock: 0.0,
             copied: None,
             agent_remote: false,
@@ -204,6 +204,9 @@ impl Default for State {
             pixel_grid: true,
             grid_open: None,
             paste_wanted: false,
+            import_file_rx: None,
+            image_file_rx: None,
+            export_web_rx: None,
             creative: crate::creative_state::CreativeState::default(),
             vm: crate::vector_motion_state::VectorMotionState::default(),
         }

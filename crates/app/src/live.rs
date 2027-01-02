@@ -449,7 +449,7 @@ pub(crate) mod fixture {
         let mut s = State {
             doc: client::Live::new(
                 client::Editor::new(1),
-                sync::NativeSocket::offline(),
+                crate::host::socket::doc_offline(),
                 "offline",
             ),
             ..State::default()

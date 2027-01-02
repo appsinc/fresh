@@ -31,7 +31,9 @@
 //! matters in practice — the designer has Fresh open, and the agent should be
 //! able to reach the document they are looking at.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(not(target_arch = "wasm32"))]
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 
@@ -39,16 +41,11 @@ use crdt::{Actor, Op};
 use mcp::{LogHost, Server};
 
 /// The actor a local agent edits as.
-///
-/// Distinct from the GUI's actor (1) and from the room's assignments, which
-/// start at 1 (D-062). Two writers sharing an actor id would tie on every
-/// last-writer-wins comparison and resolve by chance, so the agent gets its own.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) const AGENT_ACTOR: Actor = 2;
 
-/// The port the HTTP transport binds.
-///
-/// Fixed rather than ephemeral: a harness has to find it without being told,
-/// and a port that moves every launch cannot be written in a config file once.
+/// The port the HTTP transport binds on native desktop.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) const PORT: u16 = 7341;
 
 /// The shared document behind both transports.
@@ -79,6 +76,7 @@ struct Shared {
 /// A malformed body plans nothing, and `handle_text` below answers it with
 /// the parse error it deserves — parsing twice is cheaper than threading a
 /// half-parsed request through two layers.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn requested(request: &str) -> mcp::workspace::Load {
     let Ok(body) = serde_json::from_str::<serde_json::Value>(request) else {
         return mcp::workspace::Load::default();
@@ -180,6 +178,7 @@ impl LocalDoc {
     /// The whole transaction is under one lock: replay, dispatch, stage. A
     /// second request interleaving between replay and stage would build its
     /// document from a log that is about to change underneath it.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn handle(&self, request: &str) -> Option<String> {
         // Taken before the document lock, and never while holding it: the UI
         // thread publishes into the workspace and drains the document, so
@@ -255,6 +254,7 @@ impl LocalDoc {
 ///
 /// Blocking, and meant to own the thread it is given: a harness that launched us
 /// as a subprocess has nothing else to say to this process.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn serve_stdio(doc: &LocalDoc) {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
@@ -282,22 +282,21 @@ pub(crate) fn serve_stdio(doc: &LocalDoc) {
 /// # Errors
 /// Whatever binding the port does when it is already taken — usually a second
 /// copy of the editor, which is worth saying rather than panicking over.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn bind(port: u16) -> std::io::Result<TcpListener> {
     TcpListener::bind(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)))
 }
 
 /// Serve HTTP on an already-bound listener, one connection at a time.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn serve_http(listener: &TcpListener, doc: &LocalDoc) {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        // One connection at a time is right for this: a single designer's agent
-        // is the entire client population, and serialising means a tool call
-        // cannot observe another call's half-written log.
         let _ = serve_connection(stream, doc);
     }
 }
 
-/// What a parsed request line and headers told us.
+#[cfg(not(target_arch = "wasm32"))]
 struct Incoming {
     method: String,
     path: String,
@@ -305,7 +304,7 @@ struct Incoming {
     length: usize,
 }
 
-/// Parse the request line and the headers we care about.
+#[cfg(not(target_arch = "wasm32"))]
 fn read_head(reader: &mut BufReader<&TcpStream>) -> std::io::Result<Option<Incoming>> {
     let mut start = String::new();
     if reader.read_line(&mut start)? == 0 {
@@ -356,6 +355,7 @@ fn read_head(reader: &mut BufReader<&TcpStream>) -> std::io::Result<Option<Incom
 /// a request whose `Origin` is a browser page is refused unless that origin is
 /// itself loopback. No cross-origin page can mint an `Origin` header, which is
 /// what makes the check sound rather than advisory.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn origin_allowed(origin: Option<&str>) -> bool {
     let Some(origin) = origin else {
         return true;
@@ -377,6 +377,7 @@ pub(crate) fn origin_allowed(origin: Option<&str>) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn respond(stream: &mut TcpStream, status: &str, body: &str) -> std::io::Result<()> {
     write!(
         stream,
@@ -390,6 +391,7 @@ fn respond(stream: &mut TcpStream, status: &str, body: &str) -> std::io::Result<
     stream.flush()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn serve_connection(mut stream: TcpStream, doc: &LocalDoc) -> std::io::Result<()> {
     let head = {
         let mut reader = BufReader::new(&stream);
@@ -448,6 +450,7 @@ fn serve_connection(mut stream: TcpStream, doc: &LocalDoc) -> std::io::Result<()
 /// HTTP failing to bind is **not** fatal — a second editor already holds the
 /// port, and the right outcome is one working editor without MCP rather than no
 /// editor at all.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn serve(doc: &LocalDoc) -> bool {
     let http = match bind(PORT) {
         Ok(listener) => {
@@ -465,15 +468,26 @@ pub(crate) fn serve(doc: &LocalDoc) -> bool {
         let doc = doc.clone();
         std::thread::spawn(move || serve_stdio(&doc));
     }
-    // **Returned rather than logged only.** The Agent page says whether an
-    // agent on this Mac can reach us, and a page that read the intent rather
-    // than the outcome would claim a connection that does not exist.
     http
 }
 
-/// Where a harness on this Mac points, when the HTTP transport is up.
+/// On wasm32, browsers cannot bind a localhost listener; agents connect to
+/// remote MCP at `api.freshdesign.ai/mcp`.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn serve(_doc: &LocalDoc) -> bool {
+    false
+}
+
+/// Where an agent harness points: localhost on desktop, remote MCP on web.
 pub(crate) fn local_url() -> String {
-    format!("http://127.0.0.1:{PORT}")
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        format!("http://127.0.0.1:{PORT}")
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        format!("{}/mcp", crate::api::base_url())
+    }
 }
 
 #[cfg(test)]

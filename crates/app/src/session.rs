@@ -11,9 +11,9 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-use sync::NativeSocket;
-
-use crate::{State, api, auth, document, signin, spawn};
+use crate::host::http::spawn_async;
+use crate::host::socket::{self, DocSocket, Slice, WorkspaceFeed};
+use crate::{State, api, auth, document, signin};
 
 struct JournalSync {
     path: PathBuf,
@@ -75,7 +75,7 @@ fn record_journal_state(path: &Path, persisted: Vec<crdt::Op>, clean: bool) {
     });
 }
 
-fn pending_ops(doc: &client::Live<NativeSocket>) -> Vec<crdt::Op> {
+fn pending_ops(doc: &client::Live<DocSocket>) -> Vec<crdt::Op> {
     doc.link
         .pending()
         .iter()
@@ -137,7 +137,7 @@ impl State {
             self.agent.record(&recovery.ops);
             record_journal_state(&path, recovery.ops, false);
         } else {
-            record_journal_state(&path, Vec::new(), !path.exists());
+            record_journal_state(&path, Vec::new(), !crate::journal::exists(&path));
         }
         count
     }
@@ -201,7 +201,7 @@ impl State {
                 Some(state) if state.path == path => {
                     !state.persisted.is_empty() || (synced && !state.clean)
                 }
-                _ => synced && path.exists(),
+                _ => synced && crate::journal::exists(&path),
             });
             if needs_clear && synced {
                 self.compact_journal();
@@ -268,24 +268,20 @@ impl State {
         // outliving its sign-out.
         let (editor, seed) = document::seeded_with_ops();
         self.agent.reset(&seed);
-        self.doc = client::Live::new(editor, NativeSocket::offline(), "offline");
+        self.doc = client::Live::new(editor, socket::doc_offline(), "offline");
     }
 
     /// Signed in. Ask where to land, and what the dashboard will need.
-    ///
-    /// Two requests rather than one: the landing is what the person is waiting
-    /// for and the workspace is what they will want *next*, so the file opens
-    /// without waiting on a list it does not need.
     pub(crate) fn signed_in(&mut self, session: &auth::Session) {
         let api = api::Api::new(session.access_token.clone());
         self.trouble = None;
-        self.landing_rx = Some(spawn(self.waker.clone(), {
+        self.landing_rx = Some(spawn_async(self.waker.clone(), {
             let api = api.clone();
-            move || api.start()
+            async move { api.start_async().await }
         }));
-        self.workspace_rx = Some(spawn(self.waker.clone(), {
+        self.workspace_rx = Some(spawn_async(self.waker.clone(), {
             let api = api.clone();
-            move || api.workspace()
+            async move { api.workspace_async().await }
         }));
         // **Listen before the first fetch finishes.** A colleague's change
         // between the two would otherwise be missed by exactly the window
@@ -324,7 +320,7 @@ impl State {
         if self.file.take().is_some() {
             let (editor, seed) = document::seeded_with_ops();
             self.agent.reset(&seed);
-            self.doc = client::Live::new(editor, NativeSocket::offline(), "offline");
+            self.doc = client::Live::new(editor, socket::doc_offline(), "offline");
         }
 
         // The rail's name comes from `/me`, which is workspace-scoped, so it
@@ -340,7 +336,7 @@ impl State {
     /// switching workspace must not leave an ear on the one you left.
     pub(crate) fn listen(&mut self, api: &api::Api) {
         let waker = self.waker.clone();
-        self.feed = sync::WorkspaceFeed::connect(&api.events_url(), Some(api.token()), move || {
+        self.feed = WorkspaceFeed::connect(&api.events_url(), Some(api.token()), move || {
             if let Some(wake) = waker.as_ref() {
                 wake();
             }
@@ -359,22 +355,18 @@ impl State {
         }
         for slice in slices {
             match slice {
-                sync::workspace::Slice::Files => {
+                Slice::Files => {
                     self.refresh();
-                    // The trash is a separate list and goes stale with the
-                    // rest of it, but only when somebody is looking at it.
                     if self.shelf == crate::manage::Shelf::Archive {
                         self.load_archive();
                     }
                 }
-                sync::workspace::Slice::Team => {
+                Slice::Team => {
                     self.load_members();
                     self.load_invitations();
                 }
-                sync::workspace::Slice::Billing => {
+                Slice::Billing => {
                     self.load_billing();
-                    // A plan change moves the rail's chip too, and that comes
-                    // from `/me` rather than from the billing endpoint.
                     self.load_memberships();
                 }
             }
@@ -383,16 +375,13 @@ impl State {
     }
 
     /// Ask again for what the dashboard draws.
-    ///
-    /// Called after opening, because a file that was just created is not in
-    /// the list that was fetched before it existed, and a dashboard missing
-    /// the file you are looking at is the kind of wrong that costs trust in
-    /// everything else on the screen.
     pub(crate) fn refresh(&mut self) {
         let Some(api) = self.api.clone() else {
             return;
         };
-        self.workspace_rx = Some(spawn(self.waker.clone(), move || api.workspace()));
+        self.workspace_rx = Some(spawn_async(self.waker.clone(), async move {
+            api.workspace_async().await
+        }));
     }
 
     /// Make a file and open it.
@@ -436,8 +425,9 @@ impl State {
         // `GET /files/:id`, so connecting before the row exists would be
         // guessing at a room nobody has made. The *list* is instant; opening
         // costs the one round trip it genuinely needs.
-        self.landing_rx = Some(spawn(self.waker.clone(), move || {
-            api.create_file(&id, &name, project.as_deref())
+        self.landing_rx = Some(spawn_async(self.waker.clone(), async move {
+            api.create_file_async(&id, &name, project.as_deref())
+                .await
                 .map(|file| api::Landing {
                     file,
                     created: true,
@@ -448,23 +438,12 @@ impl State {
     /// Open a file: a socket to its Durable Object, and an empty document for
     /// the room to fill, replaying any unacknowledged ops from its local
     /// crash-recovery journal.
-    ///
-    /// **Empty, not seeded.** What is in the file is whatever the room says is
-    /// in it; opening on a local fixture would show the person a document that
-    /// is about to be replaced, and for one frame they would be looking at
-    /// somebody else's artwork.
     pub(crate) fn open(&mut self, file: api::FileRow) {
         let Some(api) = self.api.clone() else {
             return;
         };
         let url = api.document_url(&file.id);
-        let mut socket = NativeSocket::connect(&url, Some(api.token()));
-        // Without this the room's messages sit in the inbox until something
-        // else causes a frame: a document that updates only when you touch it
-        // (`handoff.md`), which reads as a broken network and is not one.
-        if let Some(waker) = self.waker.clone() {
-            socket.on_message(std::sync::Arc::new(move || waker()));
-        }
+        let socket = socket::doc_connect(&url, Some(api.token()), self.waker.clone());
 
         // The room assigns the actor; `LOCAL_ACTOR` is what an optimistic
         // local edit carries until it does (D-062).
@@ -569,9 +548,7 @@ pub(crate) fn workspace(s: &mut State) -> bool {
         Ok(Ok(workspace)) => {
             // One clock reading per fetch, so every row in a redraw measures
             // against the same instant.
-            s.now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
+            s.now = crate::host::now_secs();
             // The editor announces the person by name once there is one.
             if let Some(name) = workspace.me.name.clone() {
                 s.doc.set_name(name);

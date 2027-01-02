@@ -271,7 +271,7 @@ fn learn_row(p: Palette) -> El {
                 .fill(c(p.accent)),
         )
         .on_press(|_st: &mut State| {
-            let _ = std::process::Command::new("open").arg(LEARN_URL).status();
+            crate::host::open_external_url(LEARN_URL);
         })
 }
 
@@ -434,7 +434,7 @@ fn footer(p: Palette) -> El {
                 .font(label_style())
                 .color(c(p.text_faint))
                 .on_press(|_st: &mut State| {
-                    let _ = std::process::Command::new("open").arg(LEARN_URL).status();
+                    crate::host::open_external_url(LEARN_URL);
                 }),
         )
         .child(
@@ -447,9 +447,7 @@ fn footer(p: Palette) -> El {
                 .font(label_style())
                 .color(c(p.text_faint))
                 .on_press(|_st: &mut State| {
-                    let _ = std::process::Command::new("open")
-                        .arg("mailto:hello@freshdesign.ai?subject=Feedback")
-                        .status();
+                    crate::host::open_external_url("mailto:hello@freshdesign.ai?subject=Feedback");
                 }),
         )
 }

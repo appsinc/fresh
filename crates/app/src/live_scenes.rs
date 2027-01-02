@@ -180,9 +180,16 @@ pub(crate) fn scene_dragging(s: &mut State) {
 /// never writes into the person's real cache.
 pub(crate) fn scene_image(s: &mut State) {
     scene_live(s);
-    let dir = std::env::temp_dir().join(format!("fresh-scene-image-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    s.assets = crate::assets::Assets::at(Some(dir));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let dir = std::env::temp_dir().join(format!("fresh-scene-image-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        s.assets = crate::assets::Assets::at(Some(dir));
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        s.assets = crate::assets::Assets::at(None);
+    }
 
     // A tiny two-band png generated on the spot: enough texels to see the
     // crop move, no fixture file to rot.

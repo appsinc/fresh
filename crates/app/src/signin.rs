@@ -412,8 +412,6 @@ impl State {
             return;
         }
         self.auth = SignIn::Waiting;
-        self.auth_rx = Some(crate::spawn(self.waker.clone(), move || {
-            crate::auth::sign_in(provider)
-        }));
+        self.auth_rx = crate::auth::begin_sign_in_async(self.waker.clone(), provider);
     }
 }

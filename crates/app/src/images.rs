@@ -20,6 +20,7 @@
 use crate::State;
 
 /// The dialog's filter: everything the pipeline accepts (`doc::assets`).
+#[cfg(not(target_arch = "wasm32"))]
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "svg", "gif", "webp"];
 
 /// The box a placement this build cannot decode gets. Stated, not derived:
@@ -49,38 +50,64 @@ impl State {
     /// pipeline's closed type list so the dialog refuses what the server
     /// would.
     pub(crate) fn pick_image(&mut self, tx: &mut rune::Tx) {
-        let options = rune::FileDialogOptions {
-            title: "Place image".to_owned(),
-            ..rune::FileDialogOptions::default()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let options = rune::FileDialogOptions {
+                title: "Place image".to_owned(),
+                ..rune::FileDialogOptions::default()
+            }
+            .filter("Images", IMAGE_EXTENSIONS)
+            .confirm_label("Place");
+            tx.open_file(options, move |st: &mut State, result, _tx| {
+                let path = match result {
+                    Ok(Some(path)) => path,
+                    Ok(None) => {
+                        st.tool = crate::tools::Tool::Select;
+                        st.edits += 1;
+                        return;
+                    }
+                    Err(error) => {
+                        st.toast(
+                            crate::toast::Tone::Reject,
+                            "Place failed",
+                            error.to_string(),
+                        );
+                        st.tool = crate::tools::Tool::Select;
+                        st.edits += 1;
+                        return;
+                    }
+                };
+                st.place_image_file(&path);
+            });
         }
-        .filter("Images", IMAGE_EXTENSIONS)
-        .confirm_label("Place");
-        tx.open_file(options, move |st: &mut State, result, _tx| {
-            let path = match result {
-                Ok(Some(path)) => path,
-                // A dismissed dialog is a decision: disarm, like an insert.
-                Ok(None) => {
-                    st.tool = crate::tools::Tool::Select;
-                    st.edits += 1;
-                    return;
-                }
-                Err(error) => {
-                    st.toast(
-                        crate::toast::Tone::Reject,
-                        "Place failed",
-                        error.to_string(),
-                    );
-                    st.tool = crate::tools::Tool::Select;
-                    st.edits += 1;
-                    return;
-                }
-            };
-            st.place_image_file(&path);
-        });
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = tx;
+            self.image_file_rx = Some(crate::host::fs_io::pick_file(
+                ".png,.jpg,.jpeg,.svg,.gif,.webp",
+                self.waker.clone(),
+            ));
+        }
+    }
+
+    /// Place bytes from a browser file picker using its filename extension.
+    pub(crate) fn place_image_named(&mut self, filename: &str, bytes: Vec<u8>) {
+        let Some(content_type) = content_type_for(std::path::Path::new(filename)) else {
+            self.toast(
+                crate::toast::Tone::Reject,
+                "Place failed",
+                "Not an image type the pipeline accepts",
+            );
+            self.tool = crate::tools::Tool::Select;
+            self.edits += 1;
+            return;
+        };
+        self.insert_image_bytes(bytes, content_type);
     }
 
     /// Read a picked file and place it. Split from the dialog callback so a
     /// test can drive it with a real path and no dialog.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn place_image_file(&mut self, path: &std::path::Path) {
         let Some(content_type) = content_type_for(path) else {
             self.toast(

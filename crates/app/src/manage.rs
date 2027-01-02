@@ -23,8 +23,9 @@
 //! These calls are a round trip to a Worker next to its database; the screen
 //! says what it is doing and then says what happened.
 
+use crate::host::http::{HostFuture, spawn_async};
 use crate::optimistic::Change;
-use crate::{State, api, auth, spawn, team};
+use crate::{State, api, auth, team};
 
 /// What a dashboard action came back with.
 ///
@@ -187,36 +188,32 @@ pub(crate) enum Shelf {
 }
 
 impl State {
-    /// Run a dashboard action on a worker thread.
-    ///
-    /// Takes the API client by clone so the closure owns everything it needs;
-    /// does nothing when there is no client, which is the signed-out case and
-    /// not an error.
-    fn task(&mut self, job: impl FnOnce(api::Api) -> Result<Task, api::ApiError> + Send + 'static) {
+    /// Run a dashboard action off the UI thread (worker thread or browser event loop).
+    fn task<Fut>(&mut self, job: impl FnOnce(api::Api) -> Fut)
+    where
+        Fut: HostFuture<Result<Task, api::ApiError>>,
+    {
         let Some(api) = self.api.clone() else {
             return;
         };
         self.busy = true;
         self.trouble = None;
-        self.task_rx = Some(spawn(self.waker.clone(), move || job(api)));
+        self.task_rx = Some(spawn_async(self.waker.clone(), job(api)));
     }
 
-    /// The same, for a call that goes to `apps/auth` rather than `apps/api`.
-    ///
-    /// A separate seam because the token is the only thing the two share: one
-    /// owns identity and the other owns documents, and a helper that blurred
-    /// them would be the first step towards either reading the other's tables.
-    pub(crate) fn auth_task(
-        &mut self,
-        job: impl FnOnce(String) -> Result<Task, auth::AuthError> + Send + 'static,
-    ) {
+    /// Run an `apps/auth` action off the UI thread.
+    pub(crate) fn auth_task<Fut>(&mut self, job: impl FnOnce(String) -> Fut)
+    where
+        Fut: HostFuture<Result<Task, auth::AuthError>>,
+    {
         let Some(token) = self.api.as_ref().map(|a| a.token().to_owned()) else {
             return;
         };
         self.busy = true;
         self.trouble = None;
-        self.task_rx = Some(spawn(self.waker.clone(), move || {
-            job(token).map_err(|e| api::ApiError::Refused(e.to_string()))
+        let fut = job(token);
+        self.task_rx = Some(spawn_async(self.waker.clone(), async move {
+            fut.await.map_err(|e| api::ApiError::Refused(e.to_string()))
         }));
     }
 
@@ -224,29 +221,23 @@ impl State {
 
     pub(crate) fn rename_file(&mut self, id: String, name: String) {
         let (target, new) = (id.clone(), name.clone());
-        self.optimistic(Change::RenameFile { id, name }, move |api| {
-            api.rename_file(&target, &new).map(|_| ())
+        self.optimistic(Change::RenameFile { id, name }, move |api| async move {
+            api.rename_file_async(&target, &new).await.map(|_| ())
         });
     }
 
-    /// Delete a file. **To the trash**, which is why there is no confirmation:
-    /// the undo is a visible place you can go and get it back from, and a
-    /// dialog guarding a reversible action teaches people to dismiss dialogs.
+    /// Delete a file to the trash.
     pub(crate) fn delete_file(&mut self, id: String) {
-        // The open file going to the trash leaves the editor on a document
-        // nothing points at any more.
         if self.file.as_ref().is_some_and(|f| f.id == id) {
             self.file = None;
         }
         let target = id.clone();
-        self.optimistic(Change::DeleteFile { id }, move |api| {
-            api.delete_file(&target).map(|_| ())
+        self.optimistic(Change::DeleteFile { id }, move |api| async move {
+            api.delete_file_async(&target).await.map(|_| ())
         });
     }
 
     pub(crate) fn restore_file(&mut self, id: String) {
-        // The row comes out of the archive we are already showing, so the
-        // file is back in the list before the request is sent.
         let Some(row) = self.archive.iter().find(|f| f.id == id).cloned() else {
             return;
         };
@@ -257,20 +248,22 @@ impl State {
                 id,
                 row: Box::new(row),
             },
-            move |api| api.restore_file(&target).map(|_| ()),
+            move |api| async move { api.restore_file_async(&target).await.map(|_| ()) },
         );
     }
 
     /// Move a file into a project, or out of all of them.
     pub(crate) fn move_file(&mut self, id: String, project: Option<String>) {
         let (target, to) = (id.clone(), project.clone());
-        self.optimistic(Change::MoveFile { id, project }, move |api| {
-            api.move_file(&target, to.as_deref()).map(|_| ())
+        self.optimistic(Change::MoveFile { id, project }, move |api| async move {
+            api.move_file_async(&target, to.as_deref())
+                .await
+                .map(|_| ())
         });
     }
 
     pub(crate) fn load_archive(&mut self) {
-        self.task(move |api| api.archive().map(Task::Archive));
+        self.task(move |api| async move { api.archive_async().await.map(Task::Archive) });
     }
 
     pub(crate) fn search(&mut self, term: String) {
@@ -278,8 +271,9 @@ impl State {
             self.found = None;
             return;
         }
-        self.task(move |api| {
-            api.search(&term)
+        self.task(move |api| async move {
+            api.search_async(&term)
+                .await
                 .map(|files| Task::Found(term.clone(), files))
         });
     }
@@ -287,38 +281,32 @@ impl State {
     // --- projects ------------------------------------------------------
 
     pub(crate) fn create_project(&mut self, name: String) {
-        // Ours, so the project is in the rail now and the server stores the
-        // same id (D-093).
         let id = self.fresh_id(ids::Kind::Folder);
         self.create_project_with(id, name);
     }
 
-    /// Make a project whose id is already decided — an agent's
-    /// `create_project` (D-094), which was told the id before this ran.
     pub(crate) fn create_project_with(&mut self, id: String, name: String) {
         let (mine, label) = (id.clone(), name.clone());
-        self.optimistic(Change::CreateProject { id, name }, move |api| {
-            api.create_folder(&mine, &label).map(|_| ())
+        self.optimistic(Change::CreateProject { id, name }, move |api| async move {
+            api.create_folder_async(&mine, &label).await.map(|_| ())
         });
     }
 
     pub(crate) fn rename_project(&mut self, id: String, name: String) {
         let (target, new) = (id.clone(), name.clone());
-        self.optimistic(Change::RenameProject { id, name }, move |api| {
-            api.rename_folder(&target, &new).map(|_| ())
+        self.optimistic(Change::RenameProject { id, name }, move |api| async move {
+            api.rename_folder_async(&target, &new).await.map(|_| ())
         });
     }
 
     /// Delete a project. The files in it survive, unfiled.
     pub(crate) fn delete_project(&mut self, id: String) {
-        // The filter cannot stay pointed at a project that is gone, or the
-        // grid would be permanently empty with no way to tell why.
         if self.project.as_deref() == Some(id.as_str()) {
             self.project = None;
         }
         let target = id.clone();
-        self.optimistic(Change::DeleteProject { id }, move |api| {
-            api.delete_folder(&target).map(|_| ())
+        self.optimistic(Change::DeleteProject { id }, move |api| async move {
+            api.delete_folder_async(&target).await.map(|_| ())
         });
     }
 
@@ -329,19 +317,23 @@ impl State {
         let Some(id) = self.workspace.me.workspace_id.clone() else {
             return;
         };
-        self.auth_task(move |token| team::members(&token, &id).map(Task::Members));
+        self.auth_task(
+            move |token| async move { team::members(&token, &id).await.map(Task::Members) },
+        );
     }
 
     pub(crate) fn load_memberships(&mut self) {
-        self.auth_task(move |token| auth::workspaces(&token).map(Task::Memberships));
+        self.auth_task(move |token| async move {
+            auth::workspaces_async(&token).await.map(Task::Memberships)
+        });
     }
 
     pub(crate) fn create_workspace(&mut self, name: String) {
-        self.auth_task(move |token| {
-            // Created and then switched into, because a workspace you are not
-            // in is not something a person asked to make.
-            let made = auth::create_workspace(&token, &name)?;
-            auth::switch_workspace(&token, &made.id).map(|s| Task::Switched(Box::new(s)))
+        self.auth_task(move |token| async move {
+            let made = auth::create_workspace_async(&token, &name).await?;
+            auth::switch_workspace_async(&token, &made.id)
+                .await
+                .map(|s| Task::Switched(Box::new(s)))
         });
     }
 
@@ -377,8 +369,10 @@ impl State {
 
     pub(crate) fn switch_workspace(&mut self, id: String) {
         self.menu = None;
-        self.auth_task(move |token| {
-            auth::switch_workspace(&token, &id).map(|s| Task::Switched(Box::new(s)))
+        self.auth_task(move |token| async move {
+            auth::switch_workspace_async(&token, &id)
+                .await
+                .map(|s| Task::Switched(Box::new(s)))
         });
     }
 
@@ -616,7 +610,7 @@ fn collect_task(s: &mut State) -> bool {
                 // A browser raised from a worker thread would open even when
                 // the call that was meant to produce the link had failed.
                 Task::BillingLink(url) => {
-                    let _ = std::process::Command::new("open").arg(&url).status();
+                    crate::host::open_external_url(&url);
                 }
                 Task::Members(list) => s.members = list,
                 Task::Switched(session) => s.switched(&session),

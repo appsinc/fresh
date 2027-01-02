@@ -12,6 +12,7 @@ use crate::State;
 pub(crate) const SHOWN_FOR: f64 = 6.0;
 
 /// What a toast's action link does when pressed.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Action {
     /// Reveal the folder an export landed in.

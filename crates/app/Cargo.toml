@@ -1,0 +1,72 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64ct.workspace = true
+canvas.workspace = true
+client.workspace = true
+codegen.workspace = true
+crdt.workspace = true
+doc.workspace = true
+getrandom.workspace = true
+ids.workspace = true
+import.workspace = true
+mcp.workspace = true
+motion.workspace = true
+photo.workspace = true
+rune.workspace = true
+rune-codecs.workspace = true
+rune-jpeg.workspace = true
+rune-svg = { workspace = true, features = ["svg"] }
+serde_json.workspace = true
+sha2.workspace = true
+shaders.workspace = true
+sync.workspace = true
+typeset.workspace = true
+ui.workspace = true
+vector.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+platform.workspace = true
+ureq.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+docwire.workspace = true
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+    "Blob",
+    "BlobPropertyBag",
+    "Document",
+    "Element",
+    "Event",
+    "File",
+    "FileList",
+    "FileReader",
+    "Headers",
+    "History",
+    "HtmlAnchorElement",
+    "HtmlElement",
+    "HtmlInputElement",
+    "Location",
+    "MessageEvent",
+    "Request",
+    "RequestInit",
+    "RequestMode",
+    "Response",
+    "Storage",
+    "Url",
+    "UrlSearchParams",
+    "WebSocket",
+    "Window",
+    "console",
+] }
+
+[lints]
+workspace = true

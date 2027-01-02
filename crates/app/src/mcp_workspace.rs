@@ -191,7 +191,9 @@ impl LocalWorkspace {
     ///
     /// So the same `plan` the Worker runs against Postgres runs here against
     /// the published rows. Same filters, same page, same `total`.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn view(&self, want: &Load) -> View {
+        #[cfg(not(target_arch = "wasm32"))]
         let (mut view, api) = {
             let shared = self.lock();
             (
@@ -209,10 +211,22 @@ impl LocalWorkspace {
                 shared.api.clone(),
             )
         };
-        // **Comments are read from the server, not from a published copy.**
-        // This runs on the transport thread, where a blocking call is what
-        // the thread is for: and it is outside the lock, so a slow network
-        // cannot stall the UI thread's next publish.
+        #[cfg(target_arch = "wasm32")]
+        let view = {
+            let shared = self.lock();
+            View {
+                workspaces: shared.workspaces.clone(),
+                projects: shared.projects.clone(),
+                files: want
+                    .files
+                    .as_ref()
+                    .map_or_else(Page::default, |q| select(&shared.files.rows, q)),
+                comments: Vec::new(),
+                current: shared.current.clone(),
+                staged: Vec::new(),
+            }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         if let (Some(file), Some(api)) = (want.comments.as_ref(), api)
             && let Ok(rows) = api.list_comments(file)
         {
@@ -227,6 +241,7 @@ impl LocalWorkspace {
     }
 
     /// Hand back what the request staged, for the UI thread to carry out.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn commit(&self, view: View) {
         if view.staged.is_empty() {
             return;
@@ -315,6 +330,7 @@ fn select(rows: &[FileRow], q: &FileQuery) -> Page {
 }
 
 /// A desktop comment row as the tools return one.
+#[cfg(not(target_arch = "wasm32"))]
 fn comment_row(comment: &api::CommentRow) -> mcp::workspace::CommentRow {
     mcp::workspace::CommentRow {
         id: comment.id.clone(),
@@ -337,9 +353,7 @@ fn comment_row(comment: &api::CommentRow) -> mcp::workspace::CommentRow {
 pub(crate) fn mint(kind: Kind) -> String {
     let mut random = [0u8; 10];
     getrandom::fill(&mut random).expect("the os random source");
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
+    let now_ms = crate::host::now_millis();
     ids::resource_id(
         match kind {
             Kind::File => ids::Kind::File,
