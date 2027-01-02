@@ -16,6 +16,16 @@
     { "pattern": "view.freshdesign.ai", "custom_domain": true }
   ],
 
+  // Static assets for `app.freshdesign.ai`, built by `just web`.
+  // `run_worker_first` keeps the Rust Worker in front of every request so
+  // `view.` never touches assets and the apex still redirects cleanly.
+  "assets": {
+    "directory": "../web/public",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "run_worker_first": true
+  },
+
   // Document data comes from apps/api over a service binding, never public
   // HTTPS (D-031). Declared on the caller, which is why it lives here.
   "services": [

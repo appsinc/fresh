@@ -74,7 +74,9 @@
     // then asks for a token against.
     "MCP_RESOURCE": "https://api.freshdesign.ai/mcp",
     // Where that metadata points a harness to authorize.
-    "AUTH_URL": "https://auth.freshdesign.ai"
+    "AUTH_URL": "https://auth.freshdesign.ai",
+    // The browser editor origin allowed by CORS.
+    "APP_URL": "https://app.freshdesign.ai"
   },
 
   "routes": [

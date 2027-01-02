@@ -165,14 +165,23 @@ describe("exchanging a session for an API token", () => {
 describe("the CORS boundary", () => {
   // Through the Worker, not through better-auth's handler: CORS lives in Hono
   // middleware, so calling the handler directly would test a path no browser
-  // takes — and would have passed while the real one was wide open.
-  async function preflight(origin: string) {
+  // takes, and would have passed while the real one was wide open.
+  async function preflight(
+    origin: string,
+    path: string = "/api/auth/token",
+    method: string = "GET",
+    overrideEnv: Env = env,
+  ) {
     return worker.fetch(
-      new Request(`${AUTH_URL}/api/auth/token`, {
+      new Request(`${overrideEnv.BETTER_AUTH_URL}${path}`, {
         method: "OPTIONS",
-        headers: { origin, "access-control-request-method": "GET" },
+        headers: {
+          origin,
+          "access-control-request-method": method,
+          "access-control-request-headers": "authorization, content-type",
+        },
       }),
-      env as unknown as Env,
+      overrideEnv,
       {} as ExecutionContext,
     );
   }
@@ -183,13 +192,64 @@ describe("the CORS boundary", () => {
     expect(response.headers.get("access-control-allow-credentials")).toBe("true");
   });
 
+  it("allows CORS preflight across OAuth, workspace, billing, invitation and agent endpoints", async () => {
+    const cases: [string, string][] = [
+      ["/api/auth/oauth2/token", "POST"],
+      ["/api/auth/oauth2/authorize", "GET"],
+      ["/workspaces", "GET"],
+      ["/workspaces/ws1/activate", "POST"],
+      ["/workspaces/ws1/members/u1", "PATCH"],
+      ["/workspaces/ws1/invitations/inv1", "DELETE"],
+      ["/workspaces/ws1/billing/checkout", "POST"],
+      ["/billing/portal", "POST"],
+      ["/invitations", "GET"],
+      ["/invitations/inv1", "POST"],
+      ["/agent/sign-in", "GET"],
+    ];
+
+    for (const [path, method] of cases) {
+      const response = await preflight(APP_URL, path, method);
+      expect(response.status, `${method} ${path}`).toBe(204);
+      expect(response.headers.get("access-control-allow-origin"), `${method} ${path}`).toBe(APP_URL);
+      expect(response.headers.get("access-control-allow-credentials"), `${method} ${path}`).toBe("true");
+      const allowedMethods = response.headers.get("access-control-allow-methods") ?? "";
+      expect(allowedMethods, `${method} ${path}`).toContain(method);
+    }
+  });
+
+  it("allows local :8800 origins on a local stack and refuses them in production", async () => {
+    for (const local of ["http://127.0.0.1:8800", "http://localhost:8800"]) {
+      const localRes = await preflight(local, "/workspaces", "GET");
+      expect(localRes.headers.get("access-control-allow-origin")).toBe(local);
+    }
+
+    const prodEnv: Env = {
+      ...env,
+      BETTER_AUTH_URL: "https://auth.freshdesign.ai",
+      APP_URL: "https://app.freshdesign.ai",
+      API_URL: "https://api.freshdesign.ai",
+    };
+    const prodAllowed = await preflight("https://app.freshdesign.ai", "/workspaces", "POST", prodEnv);
+    expect(prodAllowed.headers.get("access-control-allow-origin")).toBe("https://app.freshdesign.ai");
+
+    for (const denied of [
+      "http://127.0.0.1:8800",
+      "http://localhost:8800",
+      "https://view.freshdesign.ai",
+      "https://evil.example",
+    ]) {
+      const prodDenied = await preflight(denied, "/workspaces", "GET", prodEnv);
+      expect(prodDenied.headers.get("access-control-allow-origin"), denied).toBeNull();
+    }
+  });
+
   it("does not let view. ask for one", async () => {
     // `view.` renders attacker-controlled artwork. Letting it mint API tokens
     // would undo the same boundary the host-only session cookie draws.
-    const response = await preflight("https://view.fresh.new");
-    expect(response.headers.get("access-control-allow-origin")).not.toBe(
-      "https://view.fresh.new",
-    );
+    for (const viewOrigin of ["https://view.fresh.new", "https://view.freshdesign.ai"]) {
+      const response = await preflight(viewOrigin);
+      expect(response.headers.get("access-control-allow-origin")).not.toBe(viewOrigin);
+    }
   });
 
   it("never answers with a wildcard", async () => {

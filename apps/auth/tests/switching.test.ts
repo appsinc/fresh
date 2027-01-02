@@ -23,7 +23,11 @@ import type { SendResult } from "../src/email/send";
 import { bearerToken, callerFor } from "../src/bearer";
 import { revoke } from "../src/revocations";
 import { inferApplicationType } from "../src/registration";
-import { FIRST_PARTY_CLIENT_ID, ensureFirstPartyClient } from "../src/firstparty";
+import {
+  FIRST_PARTY_CLIENT_ID,
+  FIRST_PARTY_WEB_CLIENT_ID,
+  ensureFirstPartyClient,
+} from "../src/firstparty";
 import { activateWorkspace, insertWorkspace, membershipsFor } from "../src/workspace";
 import worker from "../src/index";
 
@@ -94,11 +98,11 @@ function jar() {
   };
 }
 
-function authorizeUrl(clientId: string): string {
+function authorizeUrl(clientId: string, redirectUri: string = REDIRECT): string {
   const query = new URLSearchParams({
     response_type: "code",
     client_id: clientId,
-    redirect_uri: REDIRECT,
+    redirect_uri: redirectUri,
     scope: "openid profile email offline_access",
     state: "desktop-state",
     code_challenge: CHALLENGE,
@@ -150,10 +154,11 @@ async function registerHarness(overrides: Record<string, unknown> = {}): Promise
 async function connect(
   email: string,
   clientId: string,
+  redirectUri: string = REDIRECT,
 ): Promise<{ access_token: string; refresh_token?: string }> {
   const cookies = jar();
 
-  const authorized = await fetchWorker(new Request(authorizeUrl(clientId)));
+  const authorized = await fetchWorker(new Request(authorizeUrl(clientId, redirectUri)));
   expect(authorized.status).toBe(302);
   const loginUrl = new URL(authorized.headers.get("location")!, AUTH_URL);
 
@@ -193,7 +198,7 @@ async function connect(
       body: new URLSearchParams({
         grant_type: "authorization_code",
         code: code!,
-        redirect_uri: REDIRECT,
+        redirect_uri: redirectUri,
         client_id: clientId,
         code_verifier: VERIFIER,
         resource: RESOURCE,
@@ -257,6 +262,72 @@ describe("the first-party marker", () => {
    */
   it("has the id the app is built with", () => {
     expect(FIRST_PARTY_CLIENT_ID).toBe("FreshDesktopFirstPartyClient0001");
+    expect(FIRST_PARTY_WEB_CLIENT_ID).toBe("FreshWebFirstPartyClient00000001");
+  });
+
+  it("provisions the first-party web client idempotently with expected redirects", async () => {
+    await ensureFirstPartyClient(db.pool, env);
+    await ensureFirstPartyClient(db.pool, env);
+
+    const { rows } = await db.pool.query<{
+      firstParty: boolean | null;
+      name: string;
+      tokenEndpointAuthMethod: string;
+      redirectUris: string[];
+      n: string;
+    }>(
+      `SELECT (metadata->>'firstParty')::boolean AS "firstParty",
+              name,
+              "tokenEndpointAuthMethod",
+              "redirectUris",
+              (SELECT count(*) FROM "oauthClient" WHERE "clientId" = $1) AS n
+         FROM "oauthClient" WHERE "clientId" = $1`,
+      [FIRST_PARTY_WEB_CLIENT_ID],
+    );
+    expect(rows[0]?.firstParty).toBe(true);
+    expect(rows[0]?.name).toBe("Fresh for Web");
+    expect(rows[0]?.tokenEndpointAuthMethod).toBe("none");
+    expect(rows[0]?.redirectUris).toEqual(
+      expect.arrayContaining([
+        APP_URL,
+        `${APP_URL}/`,
+        "http://127.0.0.1:8800/",
+        "http://localhost:8800/",
+      ]),
+    );
+    expect(Number(rows[0]!.n)).toBe(1);
+  });
+
+  it("lets the first-party web client sign in and switch workspaces", async () => {
+    await account("webswitcher@example.test");
+    const webRedirect = "http://localhost:8800/";
+    const session = await connect("webswitcher@example.test", FIRST_PARTY_WEB_CLIENT_ID, webRedirect);
+    const before = claims(session.access_token);
+
+    const made = await fetchWorker(
+      new Request(`${AUTH_URL}/workspaces`, {
+        method: "POST",
+        headers: { ...bearer(session.access_token), "content-type": "application/json" },
+        body: JSON.stringify({ name: "Web team" }),
+      }),
+    );
+    expect(made.status, await made.clone().text()).toBe(201);
+    const { workspace } = (await made.json()) as { workspace: { id: string } };
+
+    const activated = await fetchWorker(
+      new Request(`${AUTH_URL}/workspaces/${workspace.id}/activate`, {
+        method: "POST",
+        headers: bearer(session.access_token),
+      }),
+    );
+    expect(activated.status, await activated.clone().text()).toBe(200);
+
+    const refreshed = await refresh(FIRST_PARTY_WEB_CLIENT_ID, session.refresh_token!);
+    expect(refreshed.status, JSON.stringify(refreshed.body)).toBe(200);
+    const after = claims(refreshed.body.access_token!);
+    expect(after.org).toBe(workspace.id);
+    expect(after.org).not.toBe(before.org);
+    expect(after.role).toBe("owner");
   });
 
   /**

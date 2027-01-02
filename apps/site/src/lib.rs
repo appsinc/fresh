@@ -76,14 +76,54 @@ async fn fetch(
             worker::Url::parse("https://app.freshdesign.ai/")?,
             302,
         ),
-        // `app.` serves the editor bundle. `apps/web` is a build artifact that
-        // is not wired into this Worker yet, so saying so is better than a 404
-        // that looks like a routing bug.
-        Host::App => worker::Response::ok(
-            "The editor is not deployed yet. Share links are served from view.",
-        ),
+        // `app.` serves the unified Fresh wasm editor from Cloudflare Workers
+        // Static Assets (`ASSETS`). `Host::View` and `Host::Marketing` never
+        // reach `ASSETS`.
+        Host::App => app(req, &env, &url).await,
         Host::View => view(req, &env, &url).await,
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn app(
+    req: worker::Request,
+    env: &worker::Env,
+    url: &worker::Url,
+) -> worker::Result<worker::Response> {
+    let Ok(assets) = env.assets("ASSETS") else {
+        return worker::Response::error("Web editor assets not built yet. Run: just web", 503);
+    };
+
+    let target_path = serve::app_asset_path(url.path());
+    let resp = if target_path == url.path() && url.query().is_none() {
+        assets.fetch_request(req).await?
+    } else {
+        let mut asset_url = url.clone();
+        asset_url.set_path(target_path);
+        asset_url.set_query(None);
+        let method = if req.method() == worker::Method::Head {
+            worker::Method::Head
+        } else {
+            worker::Method::Get
+        };
+        let mut init = worker::RequestInit::new();
+        init.with_method(method);
+        let asset_req = worker::Request::new_with_init(asset_url.as_str(), &init)?;
+        assets.fetch_request(asset_req).await?
+    };
+
+    let headers = resp.headers().clone();
+    headers.set("x-content-type-options", "nosniff")?;
+    headers.set("referrer-policy", "strict-origin-when-cross-origin")?;
+    if target_path == "/index.html" && resp.status_code() == 200 {
+        headers.set("content-type", "text/html; charset=utf-8")?;
+    }
+    if resp.status_code() < 400 {
+        headers.set("cache-control", serve::app_cache_control(target_path))?;
+    } else {
+        headers.set("cache-control", "no-store")?;
+    }
+    Ok(resp.with_headers(headers))
 }
 
 #[cfg(target_arch = "wasm32")]

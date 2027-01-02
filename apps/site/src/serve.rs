@@ -52,6 +52,36 @@ impl Host {
     }
 }
 
+/// Map an incoming `app.freshdesign.ai` path to the static asset path in
+/// `ASSETS`.
+///
+/// The root path and any extensionless SPA route (including OAuth callbacks
+/// like `/?code=...&state=...`) serve `/index.html`. Files with an extension
+/// (such as `/dist/web.js` or `/dist/web_bg.wasm`) are served directly.
+#[must_use]
+pub fn app_asset_path(path: &str) -> &str {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return "/index.html";
+    }
+    let last = trimmed.rsplit('/').next().unwrap_or("");
+    if last.contains('.') && !last.starts_with('.') && !last.ends_with('.') {
+        path
+    } else {
+        "/index.html"
+    }
+}
+
+/// Cache policy for static assets served on `app.freshdesign.ai`.
+#[must_use]
+pub fn app_cache_control(asset_path: &str) -> &'static str {
+    if asset_path.starts_with("/dist/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    }
+}
+
 /// What the Worker should send back.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Reply {
@@ -388,5 +418,33 @@ mod tests {
         assert!(opened.has_proto);
         assert!(opened.html.contains("data-proto-frame=\"2\""));
         assert!(opened.html.contains("data-proto-frame=\"5\""));
+    }
+
+    #[test]
+    fn app_asset_path_routes_spa_paths_to_index_and_keeps_files() {
+        assert_eq!(app_asset_path("/"), "/index.html");
+        assert_eq!(app_asset_path(""), "/index.html");
+        assert_eq!(app_asset_path("/index.html"), "/index.html");
+        assert_eq!(app_asset_path("/dashboard"), "/index.html");
+        assert_eq!(app_asset_path("/invite/abc123"), "/index.html");
+        assert_eq!(app_asset_path("/v1.2/editor"), "/index.html");
+        assert_eq!(app_asset_path("/.hidden"), "/index.html");
+        assert_eq!(app_asset_path("/dist/web.js"), "/dist/web.js");
+        assert_eq!(app_asset_path("/dist/web_bg.wasm"), "/dist/web_bg.wasm");
+        assert_eq!(app_asset_path("/favicon.ico"), "/favicon.ico");
+    }
+
+    #[test]
+    fn app_cache_control_sets_immutable_for_dist_and_no_cache_for_html() {
+        assert_eq!(
+            app_cache_control("/dist/web.js"),
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(
+            app_cache_control("/dist/web_bg.wasm"),
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(app_cache_control("/index.html"), "no-cache");
+        assert_eq!(app_cache_control("/favicon.ico"), "no-cache");
     }
 }
