@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.13-pre.1 — 2027-01-01
+
+### Added
+
+- **desktop** — add live Vector tools, Motion keyframe timeline, and showcase scenes
+- **mcp** — add client vector/motion helpers, hex fill fix, and 5 MCP tools
+- **canvas** — add GPU vector triangle mesh pass with shader fill and scissor support
+- **motion** — add portable motion crate with keyframe tracks, springs, and animation export
+- **vector** — add portable vector crate with Bezier paths, tessellator, strokes, and Booleans
 ## 0.1.12-pre.1 — 2027-01-01
 
 ### Added
