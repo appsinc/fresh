@@ -106,9 +106,61 @@ pub(crate) fn scene_presentation(s: &mut State) {
     s.edits += 1;
 }
 
-/// D-04: Connect your agent onboarding modal rendered via `onboarding::connect_agent`.
+/// D-04: Connect your agent onboarding modal rendered via `onboarding::connect_agent_live`.
 pub(crate) fn scene_onboarding_agent(s: &mut State) {
     scene_live(s);
-    s.onboarding_agent = true;
+    s.onboarding = crate::onboarding::OnboardingStep::ConnectAgent;
     s.edits += 1;
+}
+
+/// Live Option-hover distance redlines between the selected button and a sibling.
+pub(crate) fn scene_measure(s: &mut State) {
+    scene_live(s);
+    let selected = s.doc.editor.selection().key();
+    let page = s.active_page();
+    let sibling = selected
+        .and_then(|sel| {
+            let parent = s.parent_of(sel)?;
+            s.doc
+                .editor
+                .children(parent)
+                .into_iter()
+                .find(|&child| child != sel)
+        })
+        .or_else(|| {
+            let page = page?;
+            let rects = crate::document_scene::rects(&s.doc.editor, page, s.active());
+            rects
+                .into_iter()
+                .map(|r| r.node)
+                .find(|&n| Some(n) != selected && n != page)
+        });
+    s.alt_held = true;
+    s.hovered_node = sibling;
+    s.edits += 1;
+}
+
+/// D-02: Create account onboarding view rendered live.
+pub(crate) fn scene_onboarding_create(s: &mut State) {
+    scene_live(s);
+    s.onboarding = crate::onboarding::OnboardingStep::CreateAccount;
+    s.onboarding_email.text = "ada@freshdesign.ai".to_owned();
+    s.edits += 1;
+}
+
+/// D-03: First-run welcome onboarding modal rendered live.
+pub(crate) fn scene_onboarding_welcome(s: &mut State) {
+    scene_live(s);
+    s.onboarding =
+        crate::onboarding::OnboardingStep::Welcome(crate::onboarding::WelcomeStep::DesignIsCode);
+    s.edits += 1;
+}
+
+/// D-04b: Agent connected onboarding modal after live MCP handshake calls.
+pub(crate) fn scene_onboarding_connected(s: &mut State) {
+    scene_live(s);
+    s.onboarding = crate::onboarding::OnboardingStep::ConnectAgent;
+    s.record_agent_handshake("list_frames", "file: Checkout flow", 4);
+    s.record_agent_handshake("get_node", "frame: Checkout", 2);
+    s.record_agent_handshake("set_styles", "node: Pay button", 6);
 }

@@ -120,6 +120,10 @@ pub(crate) fn view(s: &State, p: Palette) -> Option<El> {
         ("Export frames", "⇧⌘E"),
         ("Quick insert", "⇧I"),
         ("Dashboard / Editor", "⇧⌘O"),
+        ("Nudge selection 1px", "←↑↓→"),
+        ("Nudge selection 10px", "⇧←↑↓→"),
+        ("Duplicate while dragging", "⌥ Drag"),
+        ("Measure distance", "⌥ Hover"),
     ] {
         if hit(&query, label) {
             editing = editing.child(pair(label, label, chord, p));

@@ -1,11 +1,10 @@
-#![cfg_attr(not(test), allow(dead_code))]
-
 //! Live onboarding screens matching Paper's `D-02`, `D-03`, `D-04`, and `D-04b`.
 //!
-//! Pure view builders accepting props structs so Stage 2 can wire them directly
-//! into `main.rs`, `signin.rs`, and `home.rs`. Uses neutral chrome from
-//! `ui::control` and `ui::tokens` plus unmodified owner marks from
-//! `ui::brand_marks` and `crate::brand` (D-090, D-095).
+//! Pure view builders plus live `State`-wired overlays for `D-02` Create
+//! account, `D-03` First-run welcome, `D-04` Connect your agent, and `D-04b`
+//! Agent connected. Uses neutral chrome from `ui::control` and `ui::tokens`
+//! plus unmodified owner marks from `ui::brand_marks` and `crate::brand`
+//! (D-090, D-095).
 
 use rune::{El, col, el, row, text};
 use ui::c;
@@ -15,7 +14,27 @@ use ui::control::{
 };
 use ui::tokens::{Palette, radius, space};
 
-/// Props for `D-02` Create account.
+/// Active step in the live onboarding flow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum OnboardingStep {
+    #[default]
+    None,
+    CreateAccount,
+    Welcome(WelcomeStep),
+    ConnectAgent,
+    AgentConnected,
+}
+
+/// Owned tool-call record captured from the live MCP transport for `D-04b`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecordedCall {
+    pub tool: String,
+    pub arg: String,
+    pub elapsed_ms: u32,
+}
+
+/// Props for `D-02` Create account (pure test builder).
+#[cfg(test)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CreateAccountProps<'a> {
     pub email: &'a str,
@@ -192,6 +211,19 @@ pub(crate) fn config_lines(mode: AgentMode, remote_url: Option<&str>) -> Vec<(us
     }
 }
 
+/// Format the JSON configuration snippet as a copyable string for `Tx::copy`.
+#[must_use]
+pub(crate) fn config_snippet(mode: AgentMode, remote_url: Option<&str>) -> String {
+    config_lines(mode, remote_url)
+        .into_iter()
+        .map(|(indent, line)| {
+            let spaces = " ".repeat((indent / 7).min(8));
+            format!("{spaces}{line}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Format the connected footer count cleanly (`1 tool called` vs `3 tools called`).
 #[must_use]
 pub(crate) fn connected_summary(harness_name: &str, call_count: usize) -> String {
@@ -199,17 +231,179 @@ pub(crate) fn connected_summary(harness_name: &str, call_count: usize) -> String
     format!("{harness_name} connected · {call_count} {noun} called")
 }
 
-/// **D-02** Create account.
-/// Stage 2 wires `d02-email` (real `TextEdit`), `d02-continue`, `d02-github`, `d02-google`.
 #[path = "onboarding_intro.rs"]
 mod onboarding_intro;
 #[cfg(test)]
 pub(crate) use onboarding_intro::{create_account, welcome};
+pub(crate) use onboarding_intro::{create_account_live, welcome_live};
 
+impl crate::State {
+    /// Open `D-02` Create account from the sign-in screen.
+    pub(crate) fn open_create_account(&mut self) {
+        self.onboarding = OnboardingStep::CreateAccount;
+        self.onboarding_email_error = None;
+        self.focus_field = Some("input");
+        self.edits += 1;
+    }
+
+    /// Validate email on `D-02` Create account and start the real OAuth flow.
+    pub(crate) fn submit_create_account(&mut self) {
+        let email = self.onboarding_email.text.trim();
+        let valid = email.len() >= 5
+            && email.contains('@')
+            && email
+                .split_once('@')
+                .is_some_and(|(local, domain)| !local.is_empty() && domain.contains('.'));
+        if !valid {
+            self.onboarding_email_error = Some("Enter a valid email address.".to_owned());
+            self.edits += 1;
+            return;
+        }
+        self.onboarding_email_error = None;
+        self.start_sign_in(crate::signin::Provider::Any);
+        self.edits += 1;
+    }
+
+    /// Open `D-03` First-run welcome at step 0.
+    #[cfg(test)]
+    pub(crate) fn start_welcome(&mut self) {
+        self.onboarding = OnboardingStep::Welcome(WelcomeStep::DesignIsCode);
+        self.edits += 1;
+    }
+
+    /// Advance through the three `D-03` steps, then land on `D-04` Connect your agent.
+    pub(crate) fn advance_welcome(&mut self) {
+        self.onboarding = match self.onboarding {
+            OnboardingStep::Welcome(WelcomeStep::DesignIsCode) => {
+                OnboardingStep::Welcome(WelcomeStep::AgentIsTeammate)
+            }
+            OnboardingStep::Welcome(WelcomeStep::AgentIsTeammate) => {
+                OnboardingStep::Welcome(WelcomeStep::EverythingIsVersioned)
+            }
+            OnboardingStep::Welcome(WelcomeStep::EverythingIsVersioned) => {
+                OnboardingStep::ConnectAgent
+            }
+            other => other,
+        };
+        self.edits += 1;
+    }
+
+    /// Dismiss onboarding (`Skip` / `Skip for now` / `Back to sign in` / `Escape`).
+    pub(crate) fn skip_onboarding(&mut self) {
+        self.onboarding = OnboardingStep::None;
+        self.onboarding_email_error = None;
+        self.edits += 1;
+    }
+
+    /// Complete onboarding from `D-04b` (`Done`).
+    pub(crate) fn finish_onboarding(&mut self) {
+        self.onboarding = OnboardingStep::None;
+        self.edits += 1;
+    }
+
+    /// Record an incoming MCP tool call and auto-flip `D-04` to `D-04b`.
+    pub(crate) fn record_agent_handshake(&mut self, tool: &str, arg: &str, elapsed_ms: u32) {
+        self.agent_calls.push(RecordedCall {
+            tool: tool.to_owned(),
+            arg: arg.to_owned(),
+            elapsed_ms,
+        });
+        if self.agent_calls.len() > 8 {
+            self.agent_calls.remove(0);
+        }
+        if self.onboarding == OnboardingStep::ConnectAgent {
+            self.onboarding = OnboardingStep::AgentConnected;
+        }
+        self.edits += 1;
+    }
+}
+
+/// Active onboarding overlay for `live_view` and `home::view`, if any.
 #[must_use]
-/// **D-04** Connect your coding agent.
-/// Stage 2 wires `d04-mode-local`, `d04-mode-remote`, `d04-tab-{claude,cursor,codex,other}`, `d04-copy`, `d04-skip`.
+pub(crate) fn overlay_live(s: &crate::State, p: Palette) -> Option<El> {
+    match s.onboarding {
+        OnboardingStep::None => None,
+        OnboardingStep::CreateAccount => Some(create_account_live(s, p)),
+        OnboardingStep::Welcome(step) => Some(welcome_live(step, p)),
+        OnboardingStep::ConnectAgent => Some(connect_agent_live(s, p)),
+        OnboardingStep::AgentConnected => Some(agent_connected_live(s, p)),
+    }
+}
+
+/// **D-04** Connect your coding agent, wired to live `State`.
+#[must_use]
+pub(crate) fn connect_agent_live(s: &crate::State, p: Palette) -> El {
+    let remote_url = format!("{}/mcp", crate::api::base_url().trim_end_matches('/'));
+    let copied = s.copied.as_ref().is_some_and(|(key, _)| key == "d04-copy");
+    let status_text = match s.onboarding_mode {
+        AgentMode::Local => {
+            if s.mcp_http {
+                "Listening on 127.0.0.1:7341. Waiting for your agent to connect..."
+            } else {
+                "Waiting for your agent to connect..."
+            }
+        }
+        AgentMode::Remote => "Waiting for your remote agent to sign in and connect...",
+    };
+    build_connect_agent(
+        true,
+        ConnectAgentProps {
+            mode: s.onboarding_mode,
+            harness: s.onboarding_harness,
+            copied,
+            status_text,
+            remote_url: Some(&remote_url),
+        },
+        p,
+    )
+}
+
+/// **D-04b** Agent connected, wired to live `State`.
+#[must_use]
+pub(crate) fn agent_connected_live(s: &crate::State, p: Palette) -> El {
+    let endpoint = match s.onboarding_mode {
+        AgentMode::Local => format!("local · 127.0.0.1:{}", crate::mcp::PORT),
+        AgentMode::Remote => format!("{}/mcp", crate::api::base_url().trim_end_matches('/')),
+    };
+    let fallback = [ToolCallEntry {
+        tool: "initialize",
+        arg: "mcp handshake",
+        elapsed_ms: 2,
+    }];
+    let recorded: Vec<ToolCallEntry<'_>> = s
+        .agent_calls
+        .iter()
+        .map(|call| ToolCallEntry {
+            tool: &call.tool,
+            arg: &call.arg,
+            elapsed_ms: call.elapsed_ms,
+        })
+        .collect();
+    let calls = if recorded.is_empty() {
+        &fallback[..]
+    } else {
+        &recorded[..]
+    };
+    build_agent_connected(
+        true,
+        AgentConnectedProps {
+            mode: s.onboarding_mode,
+            harness_name: s.onboarding_harness.label(),
+            endpoint: &endpoint,
+            calls,
+        },
+        p,
+    )
+}
+
+/// **D-04** Connect your coding agent (pure builder for unit tests).
+#[cfg(test)]
+#[must_use]
 pub(crate) fn connect_agent(props: ConnectAgentProps<'_>, p: Palette) -> El {
+    build_connect_agent(false, props, p)
+}
+
+fn build_connect_agent(interactive: bool, props: ConnectAgentProps<'_>, p: Palette) -> El {
     let mut tabs = row().key("d04-tabs").gap(3.0);
     for harness in AgentHarness::ALL {
         let active = harness == props.harness;
@@ -237,6 +431,12 @@ pub(crate) fn connect_agent(props: ConnectAgentProps<'_>, p: Palette) -> El {
         } else {
             p.text_faint
         })));
+        if interactive {
+            tab = tab.on_press(move |st: &mut crate::State| {
+                st.onboarding_harness = harness;
+                st.edits += 1;
+            });
+        }
         tabs = tabs.child(tab);
     }
 
@@ -264,6 +464,16 @@ pub(crate) fn connect_agent(props: ConnectAgentProps<'_>, p: Palette) -> El {
         );
     }
 
+    let mut copy_btn = copy_button("d04-copy", props.copied, p);
+    if interactive {
+        let snippet = config_snippet(props.mode, props.remote_url);
+        copy_btn = copy_btn.on_press(move |st: &mut crate::State, tx: &mut rune::Tx| {
+            tx.copy(snippet.clone());
+            tx.motion(rune::Spring::new(0.22, 0.0));
+            st.copied = Some(("d04-copy".to_owned(), st.clock));
+        });
+    }
+
     let code_box = col()
         .key("d04-code-box")
         .w_full()
@@ -281,26 +491,36 @@ pub(crate) fn connect_agent(props: ConnectAgentProps<'_>, p: Palette) -> El {
                 .border(1.0, c(p.line))
                 .child(tabs)
                 .child(row().key("d04-tab-sp").grow(1.0))
-                .child(copy_button("d04-copy", props.copied, p)),
+                .child(copy_btn),
         )
         .child(code);
 
+    let mut skip = button("d04-skip", "Skip for now", Emphasis::Ghost, p);
+    if interactive {
+        skip = skip.on_press(|st: &mut crate::State| st.skip_onboarding());
+    }
+
     agent_modal(
+        interactive,
         "d04",
         props.mode,
         code_box,
         p.text_faint,
         props.status_text.to_owned(),
         p.text,
-        button("d04-skip", "Skip for now", Emphasis::Ghost, p),
+        skip,
         p,
     )
 }
 
-/// **D-04b** Agent connected.
-/// Stage 2 wires `d04-mode-local`, `d04-mode-remote`, and `d04b-done`.
+/// **D-04b** Agent connected (pure builder for unit tests).
+#[cfg(test)]
 #[must_use]
 pub(crate) fn agent_connected(props: AgentConnectedProps<'_>, p: Palette) -> El {
+    build_agent_connected(false, props, p)
+}
+
+fn build_agent_connected(interactive: bool, props: AgentConnectedProps<'_>, p: Palette) -> El {
     let mut rows = col()
         .key("d04b-rows")
         .w_full()
@@ -379,20 +599,27 @@ pub(crate) fn agent_connected(props: AgentConnectedProps<'_>, p: Palette) -> El 
         )
         .child(rows);
 
+    let mut done = button("d04b-done", "Done", Emphasis::Ghost, p);
+    if interactive {
+        done = done.on_press(|st: &mut crate::State| st.finish_onboarding());
+    }
+
     agent_modal(
+        interactive,
         "d04b",
         props.mode,
         log_box,
         p.accept,
         connected_summary(props.harness_name, props.calls.len()),
         p.text,
-        button("d04b-done", "Done", Emphasis::Ghost, p),
+        done,
         p,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn agent_modal(
+    interactive: bool,
     prefix: &str,
     mode: AgentMode,
     body: El,
@@ -439,7 +666,7 @@ fn agent_modal(
                                 .color(c(p.text_faint)),
                         ),
                 )
-                .child(mode_cards(mode, p))
+                .child(mode_cards(interactive, mode, p))
                 .child(body),
         )
         .child(el().key(format!("{prefix}-flex-sp")).grow(1.0))
@@ -478,52 +705,61 @@ fn agent_modal(
         .child(modal)
 }
 
-fn mode_cards(mode: AgentMode, p: Palette) -> El {
-    let card = |key: &str, title: &str, desc: &str, badge: Option<(&str, bool)>, on: bool| {
-        let mut head = row()
-            .key(format!("{key}-head"))
-            .center_y()
-            .gap(space::S4)
-            .child(text(title.to_owned()).font(ui_style()).color(c(p.text)));
-        if let Some((label, solid)) = badge {
-            head = head.child(if solid {
-                row()
-                    .key(format!("{key}-badge"))
-                    .center()
-                    .h(18.0)
-                    .px(7.0)
-                    .radius(radius::PILL)
-                    .fill(c(p.accent))
-                    .child(
-                        text(label.to_owned())
-                            .font(label_style())
-                            .color(c(p.on_accent)),
-                    )
-            } else {
-                chip(&format!("{key}-badge"), label, p.text_faint, p)
-            });
-        }
-        col()
-            .key(key)
-            .role("button")
-            .label(title)
-            .focusable(true)
-            .grow(1.0)
-            .gap(7.0)
-            .padding(18.0)
-            .radius(radius::CARD)
-            .fill(c(if on { p.well } else { p.panel }))
-            .border(
-                if on { 1.5 } else { 1.0 },
-                c(if on { p.accent } else { p.line_strong }),
-            )
-            .child(head)
-            .child(
-                text(desc.to_owned())
-                    .font(body_style())
-                    .color(c(p.text_dim)),
-            )
-    };
+fn mode_cards(interactive: bool, mode: AgentMode, p: Palette) -> El {
+    let card =
+        |key: &str, title: &str, desc: &str, badge: Option<(&str, bool)>, target: AgentMode| {
+            let on = mode == target;
+            let mut head = row()
+                .key(format!("{key}-head"))
+                .center_y()
+                .gap(space::S4)
+                .child(text(title.to_owned()).font(ui_style()).color(c(p.text)));
+            if let Some((label, solid)) = badge {
+                head = head.child(if solid {
+                    row()
+                        .key(format!("{key}-badge"))
+                        .center()
+                        .h(18.0)
+                        .px(7.0)
+                        .radius(radius::PILL)
+                        .fill(c(p.accent))
+                        .child(
+                            text(label.to_owned())
+                                .font(label_style())
+                                .color(c(p.on_accent)),
+                        )
+                } else {
+                    chip(&format!("{key}-badge"), label, p.text_faint, p)
+                });
+            }
+            let mut card = col()
+                .key(key)
+                .role("button")
+                .label(title)
+                .focusable(true)
+                .grow(1.0)
+                .gap(7.0)
+                .padding(18.0)
+                .radius(radius::CARD)
+                .fill(c(if on { p.well } else { p.panel }))
+                .border(
+                    if on { 1.5 } else { 1.0 },
+                    c(if on { p.accent } else { p.line_strong }),
+                )
+                .child(head)
+                .child(
+                    text(desc.to_owned())
+                        .font(body_style())
+                        .color(c(p.text_dim)),
+                );
+            if interactive {
+                card = card.on_press(move |st: &mut crate::State| {
+                    st.onboarding_mode = target;
+                    st.edits += 1;
+                });
+            }
+            card
+        };
 
     row()
         .key("d04-modes")
@@ -534,14 +770,14 @@ fn mode_cards(mode: AgentMode, p: Palette) -> El {
             "Local",
             "Runs on this Mac. No network, no limits.",
             Some(("Recommended", true)),
-            mode == AgentMode::Local,
+            AgentMode::Local,
         ))
         .child(card(
             "d04-mode-remote",
             "Remote",
             "For CI and cloud agents.",
             Some(("Requires sign-in", false)),
-            mode == AgentMode::Remote,
+            AgentMode::Remote,
         ))
 }
 

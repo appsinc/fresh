@@ -100,10 +100,19 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let agent_ops = s.agent.drain();
     if !agent_ops.is_empty() {
         s.doc.incorporate(&agent_ops);
-        s.edits += 1;
+        s.record_agent_handshake("mcp_write", &format!("{} ops applied", agent_ops.len()), 4);
         s.migrate_pages();
     }
-    let mut changed = synced || !agent_ops.is_empty() || searched || s.doc.tick(now) > 0;
+    // Sync Option-hover measure state from live OS modifiers/pointer without
+    // clobbering headless `--scene` capture fixtures where `auth_auto == false`
+    // and no pointer has entered the window yet.
+    let alt_changed = if s.auth_auto || s.pointer.is_some() {
+        s.set_alt_held(tx.mods().alt) | s.update_hover()
+    } else {
+        false
+    };
+    let mut changed =
+        synced || !agent_ops.is_empty() || searched || alt_changed || s.doc.tick(now) > 0;
     if changed {
         // A collaborator's op is an edit to the same document an agent reads
         // over local MCP, so the mount hears about it too (D-020).
@@ -240,7 +249,10 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // carried out through the same actions the buttons call, so an agent's
     // rename is optimistic on exactly the same terms as a person's; then the
     // fold is republished so the agent's next read sees what it just did.
-    changed |= mcp_workspace::agent_commands(s);
+    if mcp_workspace::agent_commands(s) {
+        s.record_agent_handshake("workspace_command", "live workspace", 3);
+        changed = true;
+    }
     // **Somebody else changed something.** The feed says which slice; the
     // refetch is the same one a manual refresh runs, which is what makes
     // this impossible to drift (D-098).

@@ -85,6 +85,17 @@ pub(crate) fn fitted_frame_size(frame_size: (f32, f32), max_viewport: (f32, f32)
     ((fw * scale).round(), (fh * scale).round())
 }
 
+/// One clickable interactive hotspot placed inside the presentation viewport.
+#[derive(Debug, Clone)]
+pub(crate) struct Hotspot {
+    pub node: crdt::NodeId,
+    pub label: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
 /// Build the full presentation-mode overlay tree.
 ///
 /// Stage 2 attaches callbacks to:
@@ -92,6 +103,7 @@ pub(crate) fn fitted_frame_size(frame_size: (f32, f32), max_viewport: (f32, f32)
 /// - `pres-restart`
 /// - `pres-exit`
 /// - `pres-scrim-{i}` (when overlay `i` closes on outside click)
+/// - `pres-hot-{node_id}` (for every interactive node in the active frame)
 #[cfg_attr(not(test), allow(dead_code))]
 #[must_use]
 pub(crate) fn overlay(
@@ -109,10 +121,59 @@ pub(crate) fn overlay(
         frame_size,
         device_label,
         can_go_back,
+        &[],
         overlays,
         &close_flags,
         p,
     )
+}
+
+/// Compute proportionally positioned hotspots for every node in `frame_id`
+/// that carries `prop:interactions`.
+#[must_use]
+pub(crate) fn collect_hotspots(
+    s: &crate::State,
+    session: &client::proto::Session,
+    frame_id: crdt::NodeId,
+    rects: &[client::layout::Rect],
+    viewport_size: (f32, f32),
+) -> Vec<Hotspot> {
+    let (vw, vh) = viewport_size;
+    let frame_rect = rects.iter().find(|r| r.node == frame_id);
+    let (fx, fy, fw, fh) = frame_rect.map_or((0.0, 0.0, vw, vh), |r| (r.x, r.y, r.w, r.h));
+    let sx = vw / fw.max(1.0);
+    let sy = vh / fh.max(1.0);
+    let mut out = Vec::new();
+    for node_id in session.graph().subtree(frame_id) {
+        if session.graph().interactions(node_id).is_empty() {
+            continue;
+        }
+        let label = s
+            .doc
+            .editor
+            .document()
+            .get(node_id, client::tree::NAME)
+            .unwrap_or("Interactive")
+            .to_owned();
+        let (x, y, w, h) = if let Some(r) = rects.iter().find(|r| r.node == node_id) {
+            let hx = ((r.x - fx) * sx).clamp(0.0, (vw - 24.0).max(0.0));
+            let hy = ((r.y - fy) * sy).clamp(0.0, (vh - 24.0).max(0.0));
+            let hw = (r.w * sx).clamp(24.0, (vw - hx).max(24.0));
+            let hh = (r.h * sy).clamp(24.0, (vh - hy).max(24.0));
+            (hx, hy, hw, hh)
+        } else {
+            (vw * 0.25, vh * 0.65, (vw * 0.5).max(80.0), 36.0)
+        };
+        out.push(Hotspot {
+            node: node_id,
+            label,
+            x,
+            y,
+            w,
+            h,
+        });
+    }
+    out
 }
 
 /// Interactive presentation-mode overlay wired directly to `State`.
@@ -125,16 +186,19 @@ pub(crate) fn overlay_live(s: &crate::State, session: &client::proto::Session, p
         .and_then(|id| s.doc.editor.document().get(id, client::tree::NAME))
         .unwrap_or("Frame")
         .to_owned();
+    let rects = s
+        .active_page()
+        .map(|page| crate::document_scene::rects(&s.doc.editor, page, s.active()))
+        .unwrap_or_default();
     let frame_size = session
         .current()
-        .and_then(|id| {
-            let page = s.active_page()?;
-            crate::document_scene::rects(&s.doc.editor, page, s.active())
-                .into_iter()
-                .find(|r| r.node == id)
-                .map(|r| (r.w, r.h))
-        })
+        .and_then(|id| rects.iter().find(|r| r.node == id).map(|r| (r.w, r.h)))
         .unwrap_or((dw, dh));
+    let viewport_size = fitted_frame_size(frame_size, (1280.0, 760.0));
+    let hotspots = session
+        .current()
+        .map(|id| collect_hotspots(s, session, id, &rects, viewport_size))
+        .unwrap_or_default();
     let can_go_back = !session.back_stack().is_empty() || !session.overlays().is_empty();
     let overlays: Vec<(String, OverlayPos, bool)> = session
         .overlays()
@@ -162,6 +226,7 @@ pub(crate) fn overlay_live(s: &crate::State, session: &client::proto::Session, p
         frame_size,
         &device_label,
         can_go_back,
+        &hotspots,
         &overlays,
         &close_flags,
         p,
@@ -175,6 +240,7 @@ fn build_overlay(
     frame_size: (f32, f32),
     device_label: &str,
     can_go_back: bool,
+    hotspots: &[Hotspot],
     overlays: &[(String, OverlayPos, bool)],
     close_outside: &[bool],
     p: Palette,
@@ -212,6 +278,10 @@ fn build_overlay(
                     .color(c(p.text_faint)),
                 ),
         );
+
+    for spot in hotspots {
+        viewport = viewport.child(hotspot_el(spot, interactive, p));
+    }
 
     let last = overlays.len().saturating_sub(1);
     for (i, (title, pos, scrim)) in overlays.iter().enumerate() {
@@ -261,6 +331,48 @@ fn build_overlay(
                         .color(c(p.text_faint)),
                 ),
         )
+}
+
+fn hotspot_el(spot: &Hotspot, interactive: bool, p: Palette) -> El {
+    let node_id = spot.node;
+    let mut hit = row()
+        .key(format!("pres-hot-{node_id}"))
+        .role("button")
+        .label(spot.label.clone())
+        .focusable(true)
+        .absolute(spot.x, spot.y)
+        .w(spot.w)
+        .h(spot.h)
+        .center()
+        .radius(radius::CONTROL)
+        .fill(c(fade(ui::tokens::fixed::SELECT, 0.14)))
+        .hover(c(fade(ui::tokens::fixed::SELECT, 0.24)))
+        .border(1.5, c(fade(ui::tokens::fixed::SELECT, 0.72)))
+        .child(
+            row()
+                .key(format!("pres-hot-pill-{node_id}"))
+                .center()
+                .px(space::S3)
+                .py(space::S1)
+                .radius(radius::PILL)
+                .fill(c(fade(p.raised, 0.92)))
+                .border(1.0, c(fade(ui::tokens::fixed::SELECT, 0.75)))
+                .child(
+                    text(spot.label.clone())
+                        .font(label_style())
+                        .color(c(p.text)),
+                ),
+        );
+    if interactive {
+        hit = hit.on_press(move |st: &mut crate::State, tx: &mut rune::Tx| {
+            if let Some(client::proto::FireOutcome::OpenUrl(url)) =
+                st.fire_presentation_node(node_id)
+            {
+                let _ = tx.open_url_redacted(&url);
+            }
+        });
+    }
+    hit
 }
 
 fn chrome_bar(

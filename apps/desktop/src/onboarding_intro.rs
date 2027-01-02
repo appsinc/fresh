@@ -1,45 +1,78 @@
 //! `D-02` Create account and `D-03` First-run welcome views (Paper `Pa4`).
-#![cfg_attr(not(test), allow(dead_code))]
 
 use rune::{El, col, el, row, text};
 use ui::c;
 use ui::control::{
-    Emphasis, button, fade, field_static, heading_style, label_style, mono_label_style,
+    Emphasis, button, fade, field_shell, heading_style, input, label_style, mono_label_style,
     title_style, ui_style,
 };
 use ui::tokens::{Palette, radius, space};
 
-use super::{CreateAccountProps, WelcomeProps, WelcomeStep};
+#[cfg(test)]
+use super::CreateAccountProps;
+use super::{OnboardingStep, WelcomeProps, WelcomeStep};
 
+const COL_W: f32 = 320.0;
+
+/// **D-02** Create account, wired to live `State` (`TextEdit`, real OAuth, back to sign in).
+#[must_use]
+pub(crate) fn create_account_live(s: &crate::State, p: Palette) -> El {
+    let busy = matches!(s.auth, crate::signin::SignIn::Waiting);
+    let error = s.onboarding_email_error.as_deref().or(match &s.auth {
+        crate::signin::SignIn::Failed(why) => Some(why.as_str()),
+        _ => None,
+    });
+    let email_field = field_shell(
+        "d02-email",
+        p,
+        input(&s.onboarding_email, "Email address", p)
+            .label("Email address")
+            .on_edit(|st: &mut crate::State| &mut st.onboarding_email)
+            .on_submit(|st: &mut crate::State, _| st.submit_create_account()),
+    )
+    .w(COL_W)
+    .h(40.0);
+    build_create_account(true, email_field, busy, error, p)
+}
+
+/// **D-02** Create account (pure builder for unit tests).
+#[cfg(test)]
 #[must_use]
 pub(crate) fn create_account(props: CreateAccountProps<'_>, p: Palette) -> El {
-    const COL_W: f32 = 320.0;
-    let cta = if props.busy {
-        "Continuing..."
-    } else {
-        "Continue"
-    };
+    let email_field = ui::control::field_static(
+        "d02-email",
+        props.email,
+        "Email address",
+        props.email_focused,
+        p,
+    )
+    .w(COL_W)
+    .h(40.0);
+    build_create_account(false, email_field, props.busy, props.error, p)
+}
+
+fn build_create_account(
+    interactive: bool,
+    email_field: El,
+    busy: bool,
+    error: Option<&str>,
+    p: Palette,
+) -> El {
+    let cta = if busy { "Continuing..." } else { "Continue" };
+    let mut submit = button("d02-continue", cta, Emphasis::Primary, p)
+        .w(COL_W)
+        .h(40.0);
+    if interactive {
+        submit = submit.on_press(|st: &mut crate::State| st.submit_create_account());
+    }
+
     let mut form = col()
         .key("d02-form")
         .w(COL_W)
         .gap(10.0)
-        .child(
-            field_static(
-                "d02-email",
-                props.email,
-                "Email address",
-                props.email_focused,
-                p,
-            )
-            .w(COL_W)
-            .h(40.0),
-        )
-        .child(
-            button("d02-continue", cta, Emphasis::Primary, p)
-                .w(COL_W)
-                .h(40.0),
-        );
-    if let Some(err) = props.error {
+        .child(email_field)
+        .child(submit);
+    if let Some(err) = error {
         form = form.child(
             text(err.to_owned())
                 .font(label_style())
@@ -48,21 +81,37 @@ pub(crate) fn create_account(props: CreateAccountProps<'_>, p: Palette) -> El {
         );
     }
 
-    let oauth = |key: &str, label: &str, icon: &'static rune::Icon| {
-        row()
-            .key(key)
-            .role("button")
-            .label(label)
-            .focusable(true)
-            .w(COL_W)
-            .h(38.0)
-            .center()
-            .gap(9.0)
-            .radius(radius::CONTROL)
-            .border(1.0, c(p.line_strong))
-            .child(rune::icon(icon, 16.0).color(c(p.text)))
-            .child(text(label.to_owned()).font(ui_style()).color(c(p.text)))
-    };
+    let oauth =
+        |key: &str, label: &str, icon: &'static rune::Icon, provider: crate::signin::Provider| {
+            let mut btn = row()
+                .key(key)
+                .role("button")
+                .label(label)
+                .focusable(true)
+                .w(COL_W)
+                .h(38.0)
+                .center()
+                .gap(9.0)
+                .radius(radius::CONTROL)
+                .border(1.0, c(p.line_strong))
+                .child(rune::icon(icon, 16.0).color(c(p.text)))
+                .child(text(label.to_owned()).font(ui_style()).color(c(p.text)));
+            if interactive {
+                btn = btn.on_press(move |st: &mut crate::State| st.start_sign_in(provider));
+            }
+            btn
+        };
+
+    let mut back_link = text("Sign in")
+        .key("d02-back")
+        .role("link")
+        .label("Sign in")
+        .focusable(true)
+        .font(label_style())
+        .color(c(p.text_dim));
+    if interactive {
+        back_link = back_link.on_press(|st: &mut crate::State| st.skip_onboarding());
+    }
 
     col()
         .key("d02-live")
@@ -122,12 +171,26 @@ pub(crate) fn create_account(props: CreateAccountProps<'_>, p: Palette) -> El {
                             "d02-github",
                             "Continue with GitHub",
                             ui::brand_marks::GITHUB.icon,
+                            crate::signin::Provider::GitHub,
                         ))
                         .child(oauth(
                             "d02-google",
                             "Continue with Google",
                             &crate::brand::GOOGLE,
+                            crate::signin::Provider::Google,
                         )),
+                )
+                .child(
+                    row()
+                        .key("d02-login-row")
+                        .center()
+                        .gap(space::S2)
+                        .child(
+                            text("Already have an account?")
+                                .font(label_style())
+                                .color(c(p.text_faint)),
+                        )
+                        .child(back_link),
                 ),
         )
         .child(
@@ -139,10 +202,20 @@ pub(crate) fn create_account(props: CreateAccountProps<'_>, p: Palette) -> El {
         )
 }
 
-/// **D-03** First-run welcome modal.
-/// Stage 2 wires `d03-skip`, `d03-next`, and `d03-step-{0..2}`.
+/// **D-03** First-run welcome modal, wired to live `State`.
+#[must_use]
+pub(crate) fn welcome_live(step: WelcomeStep, p: Palette) -> El {
+    build_welcome(true, WelcomeProps { step }, p)
+}
+
+/// **D-03** First-run welcome modal (pure builder for unit tests).
+#[cfg(test)]
 #[must_use]
 pub(crate) fn welcome(props: WelcomeProps, p: Palette) -> El {
+    build_welcome(false, props, p)
+}
+
+fn build_welcome(interactive: bool, props: WelcomeProps, p: Palette) -> El {
     let mut progress = row()
         .key("d03-steps")
         .w_full()
@@ -152,27 +225,41 @@ pub(crate) fn welcome(props: WelcomeProps, p: Palette) -> El {
     for (idx, step) in WelcomeStep::ALL.iter().copied().enumerate() {
         let active = step as usize <= props.step as usize;
         let current = step == props.step;
-        progress = progress.child(
-            col()
-                .key(format!("d03-step-{idx}"))
-                .role("button")
-                .label(step.segment_label())
-                .focusable(true)
-                .grow(1.0)
-                .gap(9.0)
-                .child(
-                    el().key(format!("d03-bar-{idx}"))
-                        .w_full()
-                        .h(3.0)
-                        .radius(2.0)
-                        .fill(c(if active { p.accent } else { p.line_strong })),
-                )
-                .child(
-                    text(step.segment_label())
-                        .font(label_style())
-                        .color(c(if current { p.text } else { p.text_faint })),
-                ),
-        );
+        let mut seg = col()
+            .key(format!("d03-step-{idx}"))
+            .role("button")
+            .label(step.segment_label())
+            .focusable(true)
+            .grow(1.0)
+            .gap(9.0)
+            .child(
+                el().key(format!("d03-bar-{idx}"))
+                    .w_full()
+                    .h(3.0)
+                    .radius(2.0)
+                    .fill(c(if active { p.accent } else { p.line_strong })),
+            )
+            .child(
+                text(step.segment_label())
+                    .font(label_style())
+                    .color(c(if current { p.text } else { p.text_faint })),
+            );
+        if interactive {
+            seg = seg.on_press(move |st: &mut crate::State| {
+                st.onboarding = OnboardingStep::Welcome(step);
+                st.edits += 1;
+            });
+        }
+        progress = progress.child(seg);
+    }
+
+    let mut skip = button("d03-skip", "Skip", Emphasis::Ghost, p);
+    let mut next = button("d03-next", props.step.next_label(), Emphasis::Primary, p)
+        .h(36.0)
+        .px(space::S7);
+    if interactive {
+        skip = skip.on_press(|st: &mut crate::State| st.skip_onboarding());
+        next = next.on_press(|st: &mut crate::State| st.advance_welcome());
     }
 
     let modal = col()
@@ -221,13 +308,9 @@ pub(crate) fn welcome(props: WelcomeProps, p: Palette) -> El {
                 .px(36.0)
                 .pt(18.0)
                 .pb(22.0)
-                .child(button("d03-skip", "Skip", Emphasis::Ghost, p))
+                .child(skip)
                 .child(row().key("d03-sp").grow(1.0))
-                .child(
-                    button("d03-next", props.step.next_label(), Emphasis::Primary, p)
-                        .h(36.0)
-                        .px(space::S7),
-                ),
+                .child(next),
         );
 
     col()

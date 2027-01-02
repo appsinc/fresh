@@ -34,6 +34,10 @@ const GUIDE_DIM: [f32; 4] = [0.96, 0.29, 0.26, 0.4];
 /// artwork alike, because artwork does not follow the app theme.
 pub(crate) const PIXEL_GRID_INK: [f32; 4] = [0.5, 0.5, 0.5, 0.22];
 
+/// Alt-measure redline ink (`#F54180`, reject-bright).
+pub(crate) const MEASURE_INK: [f32; 4] = [245.0 / 255.0, 65.0 / 255.0, 128.0 / 255.0, 1.0];
+const MEASURE_TEXT: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+
 /// Frame labels' type sizes, in screen points.
 const LABEL_SIZE: f32 = 11.0;
 const CHIP_SIZE: f32 = 9.0;
@@ -115,10 +119,117 @@ pub(crate) fn draw(scene: &mut Scene, s: &crate::State, page: NodeId, p: &ui::to
         &ink,
     );
     guides(scene, s, zoom, (sw, sh));
+    alt_measure(scene, s, &rects, &mut s.atlas.borrow_mut(), zoom);
     if s.pixel_grid && zoom >= PIXEL_GRID_ZOOM {
         pixel_grid(scene, view, zoom, (sw, sh));
     }
     rulers(scene, s, &mut s.atlas.borrow_mut(), zoom, (sw, sh), &ink);
+}
+
+/// Live Option-hover distance redlines between the selected node and the
+/// hovered sibling/target node.
+fn alt_measure(
+    scene: &mut Scene,
+    s: &crate::State,
+    rects: &[client::layout::Rect],
+    atlas: &mut typeset::atlas::Atlas,
+    zoom: f32,
+) {
+    if !s.alt_held {
+        return;
+    }
+    let Some(selected) = s.doc.editor.selection().key() else {
+        return;
+    };
+    let Some(hovered) = s.hovered_node else {
+        return;
+    };
+    if selected == hovered {
+        return;
+    }
+    let rect_of = |id: NodeId| {
+        rects
+            .iter()
+            .find(|r| r.node == id)
+            .map(|r| [r.x + INSET, r.y + INSET, r.w, r.h])
+    };
+    let (Some(sel_rect), Some(hov_rect)) = (rect_of(selected), rect_of(hovered)) else {
+        return;
+    };
+    let hair = 1.0 / zoom;
+    let cap = 5.0 / zoom;
+    // Highlight the hovered target box with a crisp 1px redline outline.
+    scene.push(Node {
+        rect: hov_rect,
+        border_widths: [hair; 4],
+        border: MEASURE_INK,
+        ..Node::default()
+    });
+    let measured = crate::measure::compute(sel_rect, hov_rect);
+    let show_zero = matches!(
+        measured.relation,
+        crate::measure::Relation::Touching | crate::measure::Relation::Nested
+    );
+    for seg in &measured.segments {
+        if seg.distance <= 0.01 && !show_zero {
+            continue;
+        }
+        match seg.axis {
+            crate::measure::Axis::Horizontal => {
+                let w = (seg.end[0] - seg.start[0]).abs().max(hair);
+                scene.push(quad(
+                    [seg.start[0], seg.start[1] - hair * 0.5, w, hair],
+                    MEASURE_INK,
+                    None,
+                ));
+                for x in [seg.start[0], seg.end[0]] {
+                    scene.push(quad(
+                        [x - hair * 0.5, seg.start[1] - cap * 0.5, hair, cap],
+                        MEASURE_INK,
+                        None,
+                    ));
+                }
+            }
+            crate::measure::Axis::Vertical => {
+                let h = (seg.end[1] - seg.start[1]).abs().max(hair);
+                scene.push(quad(
+                    [seg.start[0] - hair * 0.5, seg.start[1], hair, h],
+                    MEASURE_INK,
+                    None,
+                ));
+                for y in [seg.start[1], seg.end[1]] {
+                    scene.push(quad(
+                        [seg.start[0] - cap * 0.5, y - hair * 0.5, cap, hair],
+                        MEASURE_INK,
+                        None,
+                    ));
+                }
+            }
+        }
+        let mid_x = (seg.start[0] + seg.end[0]) * 0.5;
+        let mid_y = (seg.start[1] + seg.end[1]) * 0.5;
+        let label_size = 10.0;
+        let tw = typeset::measure(&seg.label, typeset::Face::Medium, label_size)
+            .map_or(seg.label.len() as f32 * 6.0, |e| e.width);
+        let pw = (tw + 10.0).max(20.0) / zoom;
+        let ph = 16.0 / zoom;
+        scene.push(Node {
+            rect: [mid_x - pw * 0.5, mid_y - ph * 0.5, pw, ph],
+            radii: [4.0 / zoom; 4],
+            fill: MEASURE_INK,
+            ..Node::default()
+        });
+        chrome_text(
+            scene,
+            atlas,
+            &seg.label,
+            typeset::Face::Medium,
+            label_size,
+            [mid_x - (tw * 0.5) / zoom, mid_y - ph * 0.5 + 2.5 / zoom],
+            zoom,
+            MEASURE_TEXT,
+        );
+    }
 }
 
 /// Prototype connection noodles drawn while the Prototype inspector tab is open.

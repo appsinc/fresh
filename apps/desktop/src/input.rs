@@ -43,6 +43,7 @@ pub(crate) fn navigate(s: &mut State, key: &Key) -> Handled {
         || s.palette_open
         || s.insert_open
         || s.import_open
+        || s.onboarding != crate::onboarding::OnboardingStep::None
     {
         return Handled::No;
     }
@@ -201,13 +202,14 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
     // anyway. The cost is that an agent's edit lands on the next interaction
     // rather than instantly — honest for a shell whose redraw is key-driven,
     // and the thing to revisit when live rendering arrives.
+    let alt_changed = s.set_alt_held(k.mods.alt || tx.mods().alt);
     let agent_ops = s.agent.drain();
     let agent_edited = !agent_ops.is_empty();
     if agent_edited {
         // `receive`, not a command: these ops are already stamped and already
         // in the log. Re-running them as commands would mint a second set.
         s.doc.incorporate(&agent_ops);
-        s.edits += 1;
+        s.record_agent_handshake("mcp_write", &format!("{} ops applied", agent_ops.len()), 4);
     }
 
     if let Some(handled) = chords(s, k) {
@@ -216,11 +218,18 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
         // image places as an image fill, svg markup becomes an svg node,
         // anything else is the layer clipboard (0045).
         s.flush_paste(tx);
-        return handled;
+        return handled || agent_edited || alt_changed;
     }
 
     match navigate(s, &k.key) {
-        Handled::No => agent_edited,
+        Handled::No => {
+            if alt_changed && !agent_edited {
+                tx.live_only();
+                true
+            } else {
+                agent_edited || alt_changed
+            }
+        }
         Handled::Commit => true,
         Handled::LiveOnly if !agent_edited => {
             // The canvas is not built from Rune elements (D-005), so a viewport
@@ -305,6 +314,19 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
                 return Some(true);
             }
             _ => {}
+        }
+        return Some(false);
+    }
+
+    // Active onboarding modal owns Escape and blocks canvas chords underneath.
+    if s.onboarding != crate::onboarding::OnboardingStep::None {
+        if matches!(k.key, Key::Escape) {
+            s.skip_onboarding();
+            return Some(true);
+        }
+        if s.onboarding == crate::onboarding::OnboardingStep::CreateAccount {
+            // Let Rune's email TextEdit receive typing and submit keys.
+            return None;
         }
         return Some(false);
     }
@@ -486,6 +508,39 @@ pub(crate) fn chords(s: &mut State, k: &KeyEvent) -> Option<bool> {
                 run_edit(s, edit);
             }
             return Some(true);
+        }
+        // Arrow keys nudge selected absolute nodes by 1px (or 10px with Shift)
+        // when no text field, modal, or canvas-pan mode is active.
+        if !s.signin
+            && !s.canvas
+            && s.place == Place::Editor
+            && !s.export_open
+            && !s.import_open
+            && !s.import_report_open
+            && !s.share_open
+            && !s.shortcuts_open
+            && s.text_editing.is_none()
+            && !s.alt_field.focused
+            && s.composing.is_none()
+            && !s.comment_field.focused
+            && s.field_entry.is_none()
+            && !k.mods.cmd
+            && !k.mods.ctrl
+            && !k.mods.alt
+        {
+            let step = if k.mods.shift { 10.0 } else { 1.0 };
+            let delta = match k.key {
+                Key::Left => Some((-step, 0.0)),
+                Key::Right => Some((step, 0.0)),
+                Key::Up => Some((0.0, -step)),
+                Key::Down => Some((0.0, step)),
+                _ => None,
+            };
+            if let Some((dx, dy)) = delta
+                && s.nudge_selection(dx, dy)
+            {
+                return Some(true);
+            }
         }
         // A bare letter picks a tool. After the chords, so `⌘V` is paste and
         // not the select tool, which is the one pair that would otherwise

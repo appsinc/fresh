@@ -5,8 +5,8 @@
 
 use crate::State;
 use crate::{
-    NativeSocket, Place, RailTab, api, assets, comments, document, importer, manage, mcp, settings,
-    signin, splash, theme,
+    NativeSocket, Place, RailTab, api, assets, comments, document, importer, manage, mcp,
+    onboarding, settings, signin, splash, theme,
 };
 
 impl Default for State {
@@ -160,7 +160,15 @@ impl Default for State {
             inspector_proto: false,
             proto_session: None,
             proto_device: 0,
-            onboarding_agent: false,
+            proto_last_url: None,
+            alt_held: false,
+            hovered_node: None,
+            onboarding: onboarding::OnboardingStep::None,
+            onboarding_email: rune::TextEdit::default(),
+            onboarding_email_error: None,
+            onboarding_mode: onboarding::AgentMode::Local,
+            onboarding_harness: onboarding::AgentHarness::ClaudeCode,
+            agent_calls: Vec::new(),
             component_filter: rune::TextEdit::default(),
             export_scale: 1,
             export_excluded: std::collections::HashSet::new(),

@@ -42,6 +42,7 @@ mod import_scenes;
 mod importer;
 mod input;
 mod inspector;
+mod journal;
 mod keys;
 mod layers;
 mod layout_grid;
@@ -51,7 +52,6 @@ mod live_scenes;
 mod manage;
 mod mcp;
 mod mcp_workspace;
-#[cfg(test)]
 mod measure;
 mod menu_bar;
 mod menus;
@@ -488,8 +488,24 @@ struct State {
     proto_session: Option<client::proto::Session>,
     /// D-39: active device preset index inside presentation mode.
     proto_device: usize,
-    /// D-04: whether the Connect your agent onboarding modal is overlaid.
-    onboarding_agent: bool,
+    /// D-39: last safe external URL activated inside presentation mode.
+    proto_last_url: Option<String>,
+    /// Live Option/Alt modifier state for Alt-measure and Option-drag duplicate.
+    alt_held: bool,
+    /// Node currently hovered under the canvas pointer for Alt-measure.
+    hovered_node: Option<crdt::NodeId>,
+    /// Active onboarding step (`D-02`, `D-03`, `D-04`, `D-04b`, or none).
+    onboarding: onboarding::OnboardingStep,
+    /// Live email input bound on `D-02` Create account.
+    onboarding_email: rune::TextEdit,
+    /// Validation or auth error displayed on `D-02` Create account.
+    onboarding_email_error: Option<String>,
+    /// Local vs Remote mode selected on `D-04` / `D-04b`.
+    onboarding_mode: onboarding::AgentMode,
+    /// Selected agent harness tab on `D-04` / `D-04b`.
+    onboarding_harness: onboarding::AgentHarness,
+    /// Incoming MCP agent calls recorded for `D-04b` Agent connected.
+    agent_calls: Vec<onboarding::RecordedCall>,
     /// What the components library's search field holds.
     component_filter: rune::TextEdit,
     /// The export scale the inspector's Export section has chosen (D-34).
@@ -691,3 +707,6 @@ mod import_tests;
 
 #[cfg(test)]
 mod recovery_tests;
+
+#[cfg(test)]
+mod parity_tests;

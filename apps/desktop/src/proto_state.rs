@@ -204,6 +204,33 @@ impl State {
         }
     }
 
+    /// Fire a click interaction authored on `node` inside presentation mode.
+    pub(crate) fn fire_presentation_node(&mut self, node: NodeId) -> Option<FireOutcome> {
+        let outcome = {
+            let session = self.proto_session.as_mut()?;
+            session.fire_on(node, &Trigger::Click).ok()?
+        };
+        match &outcome {
+            FireOutcome::NoMatch => {}
+            FireOutcome::Navigated { .. }
+            | FireOutcome::OpenedOverlay(_)
+            | FireOutcome::ClosedOverlay { .. }
+            | FireOutcome::WentBack { .. } => {
+                self.edits += 1;
+            }
+            FireOutcome::OpenUrl(url) => {
+                self.proto_last_url = Some(url.clone());
+                self.toast(crate::toast::Tone::Accent, "External link", url.clone());
+                self.edits += 1;
+            }
+            FireOutcome::Exit => {
+                self.proto_session = None;
+                self.edits += 1;
+            }
+        }
+        Some(outcome)
+    }
+
     /// Cycle presentation device preset (`Desktop`, `Tablet`, `Mobile`).
     #[allow(dead_code)]
     pub(crate) fn cycle_proto_device(&mut self) {

@@ -197,6 +197,63 @@ fn nested_segments(inner: Rect, outer: Rect) -> Measurement {
     }
 }
 
+impl crate::State {
+    /// Update `hovered_node` from the current canvas pointer position.
+    pub(crate) fn update_hover(&mut self) -> bool {
+        let next =
+            if self.live && self.place == crate::Place::Editor && self.proto_session.is_none() {
+                self.pointer.and_then(|(x, y)| {
+                    let page = self.active_page()?;
+                    let (cx, cy) = self.to_canvas(x, y);
+                    crate::document_scene::hit(&self.doc.editor, page, self.active(), cx, cy)
+                })
+            } else {
+                None
+            };
+        if self.hovered_node != next {
+            self.hovered_node = next;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Update `alt_held` modifier state; returns true if it changed.
+    pub(crate) fn set_alt_held(&mut self, held: bool) -> bool {
+        if self.alt_held != held {
+            self.alt_held = held;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Option-drag duplicate: clone `node` and switch the active drag to the copy.
+    pub(crate) fn alt_duplicate_move(&mut self, node: crdt::NodeId, at: (f32, f32)) {
+        if !self.doc.editor.selection().contains(node) {
+            self.doc.editor.selection_mut().select(node);
+        }
+        self.duplicate_selection();
+        if let Some(copy) = self.doc.editor.selection().key()
+            && copy != node
+        {
+            self.drag = Some(crate::edit::Drag::Move { node: copy, at });
+        }
+    }
+
+    /// Nudge every selected absolute node by `(dx, dy)` pixels via undoable
+    /// `client::Command::Set` writes. Returns false when no selected node is
+    /// absolutely positioned.
+    pub(crate) fn nudge_selection(&mut self, dx: f32, dy: f32) -> bool {
+        let nodes: Vec<crdt::NodeId> = self.doc.editor.selection().nodes().to_vec();
+        let mut moved = false;
+        for node in nodes {
+            moved |= self.drag_absolute_by(node, dx, dy);
+        }
+        moved
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

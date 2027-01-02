@@ -379,20 +379,8 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
                 .collect::<Vec<_>>(),
         )
         .children(
-            s.onboarding_agent
-                .then(|| {
-                    crate::onboarding::connect_agent(
-                        crate::onboarding::ConnectAgentProps {
-                            mode: crate::onboarding::AgentMode::Local,
-                            harness: crate::onboarding::AgentHarness::ClaudeCode,
-                            copied: false,
-                            status_text: "Waiting for your agent to connect...",
-                            remote_url: None,
-                        },
-                        p,
-                    )
-                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                })
+            crate::onboarding::overlay_live(s, p)
+                .map(|overlay| overlay.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
                 .into_iter()
                 .collect::<Vec<_>>(),
         )

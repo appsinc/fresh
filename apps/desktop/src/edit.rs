@@ -9,15 +9,6 @@
 use crate::State;
 
 impl State {
-    /// The variants in force for the document.
-    /// Select whatever is under the pointer on the canvas.
-    ///
-    /// **The pointer position comes from the last move, not from the press.**
-    /// Rune's press handler carries no coordinates, and a click is always
-    /// preceded by a move over the same element, so the two agree. A press with
-    /// no move before it (a synthetic one in a test) selects nothing rather
-    /// than selecting whatever was last hovered, which is why the field is
-    /// cleared when the pointer leaves.
     /// Choose a tool. Refuses the ones that do not work yet.
     ///
     /// Refusing in one place rather than at each call site is what keeps the
@@ -285,8 +276,6 @@ impl State {
     }
 }
 
-impl State {}
-
 impl State {
     /// The selected node's box in canvas space, if there is one.
     pub(crate) fn selection_rect(&self) -> Option<(f32, f32, f32, f32)> {
@@ -405,6 +394,13 @@ impl State {
                 // Nothing under the press: sweep a marquee from it.
                 .or(Some(Drag::Marquee { from: (cx, cy) }))
         };
+        // Option-drag duplicate: clone the dragged node before the move starts
+        // so the original stays in place and the clone travels with the pointer.
+        if self.alt_held
+            && let Some(Drag::Move { node, at }) = self.drag
+        {
+            self.alt_duplicate_move(node, at);
+        }
     }
 
     /// A point in the canvas slot, in canvas space.
@@ -743,8 +739,6 @@ impl State {
         false
     }
 }
-
-impl State {}
 
 impl State {
     /// Step back one edit.

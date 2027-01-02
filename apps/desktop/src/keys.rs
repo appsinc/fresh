@@ -358,7 +358,7 @@ impl Edit {
             Self::ZoomIn => "⌘+",
             Self::ZoomOut => "⌘-",
             Self::ZoomActual => "⌘0",
-            Self::ZoomFit => "⇧1",
+            Self::ZoomFit => "⌘1 / ⇧1",
             Self::ToggleRail => "⌘\\",
             Self::ToggleLayoutGrids => "⌃G",
             Self::TogglePixelGrid => "⌘'",
@@ -534,6 +534,9 @@ pub(crate) fn editing(k: &KeyEvent) -> Option<Edit> {
     }
     if k.is_command('0') {
         return Some(Edit::ZoomActual);
+    }
+    if k.is_command('1') {
+        return Some(Edit::ZoomFit);
     }
     if k.is_command('=') || k.is_command('+') {
         return Some(Edit::ZoomIn);

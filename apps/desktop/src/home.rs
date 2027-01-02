@@ -242,6 +242,11 @@ fn shell(s: &State, person: &str, workspace: &str, content: El, p: Palette) -> E
         None => screen,
     };
 
+    let screen = match crate::onboarding::overlay_live(s, p) {
+        Some(overlay) => screen.child(overlay.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))),
+        None => screen,
+    };
+
     match s.prompt.as_ref() {
         Some(prompt) if !prompt.live() => {
             screen.child(modal(s, prompt, p).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
