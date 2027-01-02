@@ -321,13 +321,15 @@ worktree-rm branch:
 # Rune creates the canvas itself, so index.html only boots the module.
 web:
     cargo build -p web --target wasm32-unknown-unknown --release
-    wasm-bindgen --target web --no-typescript --out-dir apps/web/dist \
+    mkdir -p apps/web/public/dist
+    cp apps/web/index.html apps/web/public/index.html
+    PATH="$(dirname "$(asdf which cargo 2>/dev/null || command -v cargo)"):$HOME/.cargo/bin:$PATH" wasm-bindgen --target web --no-typescript --out-dir apps/web/public/dist \
         target/wasm32-unknown-unknown/release/web.wasm
 
 # Serve it. Any static server does; python is the one every machine has.
 web-serve: web
     @echo "http://localhost:8800"
-    cd apps/web && python3 -m http.server 8800
+    cd apps/web/public && python3 -m http.server 8800
 
 # A development document room, over a real WebSocket.
 #
@@ -344,11 +346,11 @@ room port="8810":
 # somewhere else, which is the control that makes the convergence mean something.
 web-live: web
     @echo "http://localhost:8800  (two tabs; needs 'just room' alongside)"
-    cd apps/web && python3 -m http.server 8800
+    cd apps/web/public && python3 -m http.server 8800
 
 # What the bundle costs, measured rather than guessed.
 web-size: web
-    @cd apps/web/dist && \
+    @cd apps/web/public/dist && \
       printf 'raw      %s\n' "$(du -h web_bg.wasm | cut -f1)" && \
       printf 'gzipped  %s\n' "$(gzip -9 -c web_bg.wasm | wc -c | awk '{printf "%.1f MB", $1/1048576}')"
 

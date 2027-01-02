@@ -30,7 +30,11 @@ ui = { path = "crates/ui" }
 # accepted and silently do nothing, so the app just opens a window. That is how
 # the screenshot rule and the latency harness both quietly had no floor under
 # them. Discovered by 0005-input-to-photon; see its shipped record.
-rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", features = ["tooling", "native-file-dialog"] }
+# Workspace `rune` keeps only the portable `full-runtime` feature so `crates/ui`,
+# `crates/app`, and `apps/web` compile cleanly to `wasm32-unknown-unknown` (D-105).
+# `apps/desktop` enables `default-features = true` plus `tooling` and
+# `native-file-dialog` on native builds.
+rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", default-features = false, features = ["full-runtime"] }
 # crates/canvas takes these and never `rune` itself (D-006). Same rev. Verified
 # rune-free by reading each Cargo.toml at the pinned rev: rune-gpu needs
 # rune-core, rune-alloc, procwatch, raw-window-handle and bytemuck; rune-paint
@@ -43,7 +47,7 @@ rune-gpu = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac
 rune-paint = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
 rune-codecs = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
 rune-jpeg = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
-rune-svg = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
+rune-svg = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", features = ["svg"] }
 bytemuck = { version = "1", features = ["derive"] }
 # The layout engine. Zero-dependency and `forbid(unsafe_code)` at the pinned
 # rev — verified by reading its Cargo.toml, which has an empty [dependencies].
@@ -71,12 +75,16 @@ proptest = "1"
 # target they claim" — without this, the three-target rule only proves they
 # compile, not that they behave the same. Needs `cargo install wasm-bindgen-cli`.
 wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
 wasm-bindgen-test = "0.3"
+js-sys = "0.3"
+web-sys = "0.3"
 
 # JWT verification in apps/api. "Auth issues, Rust verifies" (D-045) is a
 # signature check on the hot path, so this must work on wasm32 without the
 # Node or OpenSSL backends: `jsonwebtoken` 10 verifies with `ring`/`aws-lc` and
 # pulls C, so we use `jwt-compact`, which is pure Rust over `ed25519-dalek`.
+app = { path = "crates/app" }
 authz = { path = "crates/authz" }
 client = { path = "crates/client" }
 codegen = { path = "crates/codegen" }

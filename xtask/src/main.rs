@@ -543,7 +543,11 @@ fn check_local_mcp_uncounted(root: &Path) -> Result<(), Vec<String>> {
         "usage_count",
     ];
 
-    let path = root.join("apps/desktop/src/mcp.rs");
+    let path = if root.join("crates/app/src/mcp.rs").exists() {
+        root.join("crates/app/src/mcp.rs")
+    } else {
+        root.join("apps/desktop/src/mcp.rs")
+    };
     let Ok(source) = std::fs::read_to_string(&path) else {
         // Not yet written, or renamed. Either way there is nothing to check,
         // and failing here would block a rename rather than metering.
