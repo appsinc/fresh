@@ -29,18 +29,21 @@
 
 mod document;
 mod peers;
+mod present;
+mod present_view;
 mod view;
 
 use rune::AppSpec;
 
 /// The shell's state: one document, live.
 ///
-/// The `Editor` is the document — selection, history and command validation
-/// attached — and `sync::Link` owns the queue and the socket without a document
+/// The `Editor` is the document (selection, history and command validation
+/// attached) and `sync::Link` owns the queue and the socket without a document
 /// of its own. Two documents in one app is a divergence a user finds for you.
 #[derive(Debug)]
 pub struct State {
     pub live: client::Live<Wire>,
+    pub presentation: Option<present::Presentation>,
 }
 
 /// The transport this build uses.
@@ -61,6 +64,7 @@ impl Default for State {
     fn default() -> Self {
         let mut state = Self {
             live: client::Live::new(document::seeded(), wire(), room()),
+            presentation: None,
         };
         state.live.set_name(name());
         state.live.connect();
@@ -156,6 +160,13 @@ fn alloc_wake(waker: rune::Waker) -> sync::Wake {
 /// the frame is dropped before it paints.
 const TICK: core::time::Duration = core::time::Duration::from_millis(33);
 
+fn on_key(s: &mut State, k: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    if let Some(handled) = present::on_key(s, k) {
+        return handled;
+    }
+    view::on_key(s, k, tx)
+}
+
 /// The browser entry point.
 ///
 /// `rune::run` is the same call `apps/desktop` makes. That is the point: the
@@ -163,7 +174,7 @@ const TICK: core::time::Duration = core::time::Duration::from_millis(33);
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen(start))]
 pub fn start() {
     rune::run(AppSpec::<State> {
-        on_key: Some(view::on_key),
+        on_key: Some(on_key),
         // **The socket wakes the host.** Rune hands `setup` a waker for
         // exactly this: data arriving somewhere that is not a frame. Without
         // it the editor drains its socket only when something *else* causes a
