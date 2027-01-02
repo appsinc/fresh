@@ -18,6 +18,7 @@ use crate::blur_pass::BlurPhase;
 use crate::extras::{bind_group, bind_group_layout, combined_wgsl, extras_buffer, sync_extras};
 use crate::images::{ImageStore, Upload};
 use crate::scene::{Blend, DrawList, PaintRec, Run};
+use crate::vector_mesh::VectorPass;
 use crate::view::{Placement, View, ViewUniform};
 
 /// How many instances a fresh buffer holds before it has to grow.
@@ -87,6 +88,8 @@ pub struct Renderer {
     /// Their GPU half: offscreen textures, the Gaussian passes, the
     /// composite pipelines. `blur_pass.rs` owns the plumbing.
     blur: BlurPhase,
+    /// GPU triangle mesh pass for tessellated vector shapes and strokes.
+    vectors: VectorPass,
     stats: Stats,
 }
 
@@ -167,6 +170,7 @@ impl Renderer {
             &image_view,
             &extras,
         );
+        let vectors = VectorPass::new(device, &uniform, &extras);
         Self {
             module,
             layout,
@@ -192,6 +196,7 @@ impl Renderer {
             runs: Vec::new(),
             blur_jobs: Vec::new(),
             blur: BlurPhase::new(device),
+            vectors,
             stats: Stats::default(),
         }
     }
@@ -242,13 +247,14 @@ impl Renderer {
             self.capacity = capacity;
             rebind = true;
         }
-        if sync_extras(
+        let extras_rebuilt = sync_extras(
             device,
             queue,
             &mut self.extras,
             &mut self.extras_capacity,
             &list.extras,
-        ) {
+        );
+        if extras_rebuilt {
             rebind = true;
         }
         if rebind {
@@ -265,7 +271,9 @@ impl Renderer {
                 &self.extras,
             );
         }
-        queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&list.instances));
+        if !list.instances.is_empty() {
+            queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&list.instances));
+        }
         // The image rows resolve here, because only the renderer knows
         // where (and whether) each key's bytes landed in the atlas: rows 2
         // (atlas rect) and 4 (natural size) are written for every ref whose
@@ -290,6 +298,15 @@ impl Renderer {
         if !paint.is_empty() {
             queue.write_buffer(&self.paint, 0, bytemuck::cast_slice(paint));
         }
+        self.vectors.upload(
+            device,
+            queue,
+            &list.mesh_vertices,
+            &list.mesh_indices,
+            &self.uniform,
+            &self.extras,
+            extras_rebuilt,
+        );
         self.count = list.instances.len() as u32;
         self.runs.clear();
         self.runs.extend_from_slice(&list.runs);
@@ -486,6 +503,7 @@ impl Renderer {
     ) {
         if self.count == 0 {
             self.stats.drawn = 0;
+            self.vectors.draw(device, pass, format);
             return;
         }
         for i in 0..self.runs.len() {
@@ -546,6 +564,7 @@ impl Renderer {
             }
         }
         self.stats.drawn = drawn;
+        self.vectors.draw(device, pass, format);
     }
 
     fn ensure_pipeline(&mut self, device: &gpu::Device, format: gpu::TextureFormat, blend: Blend) {

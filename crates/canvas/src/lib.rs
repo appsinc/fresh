@@ -44,6 +44,7 @@ pub mod photon;
 mod render;
 pub mod scene;
 pub mod shadow;
+mod vector_mesh;
 pub mod view;
 
 pub use blur::BlurJob;
@@ -53,7 +54,10 @@ pub use images::{Fit, ImageFill, ImageKey, ImageUpload};
 pub use photo;
 pub use photon::{Frame as TraceFrame, Missing, Report as PhotonReport};
 pub use render::{Renderer, Stats};
-pub use scene::{Blend, DrawList, ExtraRec, KIND_SHADER, Node, Run, Scene, ShaderFill};
+pub use scene::{
+    Blend, DrawList, ExtraRec, KIND_SHADER, MeshDraw, MeshVertex, Node, Run, Scene, ShaderFill,
+};
 pub use shaders;
 pub use shadow::{InnerShadow, Shadow};
+pub use vector;
 pub use view::{Placement, View, ViewUniform};

@@ -16,6 +16,7 @@ typeset.workspace = true
 # Portable live GPU shader presets and non-destructive photo grading (D-104).
 shaders.workspace = true
 photo.workspace = true
+vector.workspace = true
 
 
 [lints]
