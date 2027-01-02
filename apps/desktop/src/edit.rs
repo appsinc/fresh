@@ -314,6 +314,12 @@ impl State {
         // Kept because `on_drag`'s deltas are totals from the press, and a
         // move needs the press point to add them to.
         self.drag_start = (start_x, start_y);
+        if self.creative.mode == crate::creative_state::EditorMode::Vector
+            && self.vm.vector_tool == crate::vector_motion_state::VectorTool::Pen
+        {
+            self.drag = None;
+            return;
+        }
         self.drag = if self.tool == crate::tools::Tool::Hand {
             Some(Drag::Pan {
                 from: self.view.pan,

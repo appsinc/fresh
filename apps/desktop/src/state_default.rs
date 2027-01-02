@@ -205,6 +205,7 @@ impl Default for State {
             grid_open: None,
             paste_wanted: false,
             creative: crate::creative_state::CreativeState::default(),
+            vm: crate::vector_motion_state::VectorMotionState::default(),
         }
     }
 }

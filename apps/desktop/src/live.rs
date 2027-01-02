@@ -290,7 +290,8 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             active: s.selection_active(),
             file: s.file.as_ref().map_or("Untitled", |f| f.name.as_str()),
             status: &status(s, p, &size, breakpoint, uploads.as_deref()),
-            dock: crate::tools::dock(s.tool, s.shape, p),
+            dock: (s.creative.mode != crate::creative_state::EditorMode::Motion)
+                .then(|| crate::tools::dock(s.tool, s.shape, p)),
             rail: s.rail_open,
             zoom: s.view.zoom,
             rows: s.visible_rows(),
@@ -349,18 +350,24 @@ pub(crate) fn live_view(s: &State, p: Palette, _dark: bool) -> El {
             creative_panel: match s.creative.mode {
                 crate::creative_state::EditorMode::Design => None,
                 crate::creative_state::EditorMode::Vector => {
-                    Some(screens::mode_bar::vector_wave2_panel(p))
+                    Some(screens::vector_panel::view(s, p))
                 }
                 crate::creative_state::EditorMode::Photo => Some(screens::photo_panel::view(s, p)),
                 crate::creative_state::EditorMode::Shaders => {
                     Some(screens::shader_panel::view(s, p))
                 }
                 crate::creative_state::EditorMode::Motion => {
-                    Some(screens::mode_bar::motion_wave2_panel(p))
+                    Some(screens::motion_panel::view(s, p))
                 }
                 crate::creative_state::EditorMode::Code => Some(screens::code_panel::view(s, p)),
             },
         }))
+        .children(
+            (s.creative.mode == crate::creative_state::EditorMode::Motion)
+                .then(|| screens::motion_timeline::dock(s, p))
+                .into_iter()
+                .collect::<Vec<_>>(),
+        )
         // D-54, after the editor: a pinned overlay is positioned, not
         // lifted — z-order is sibling order, and the first cut of this sat
         // behind the editor and never showed.

@@ -178,6 +178,14 @@ impl State {
         {
             return;
         }
+        if self.creative.mode == crate::creative_state::EditorMode::Vector
+            && self.vm.vector_tool == crate::vector_motion_state::VectorTool::Pen
+            && let Some((x, y)) = self.pointer
+        {
+            let (cx, cy) = self.to_canvas(x, y);
+            self.pen_plot_point(cx, cy);
+            return;
+        }
         if self.tool.inserts() {
             self.insert_here();
         } else if self.tool == crate::tools::Tool::Image {

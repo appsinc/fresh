@@ -208,12 +208,29 @@ pub(crate) fn scene(
     let spins = crate::rotate::spins(editor, &solved, &library, &theme, overlay.spin);
     let solved = crate::stacking::stacked(editor, solved, active, &library, &theme);
     for rect in &solved {
-        let spin = spins.get(&rect.node).copied().unwrap_or_else(|| {
+        let mut spin = spins.get(&rect.node).copied().unwrap_or_else(|| {
             crate::rotate::Spin::flat([
                 rect.x + INSET + rect.w / 2.0,
                 rect.y + INSET + rect.h / 2.0,
             ])
         });
+        let motion_pose = overlay
+            .motion_time_ms
+            .and_then(|t| client::vector_motion::evaluate_motion(editor, rect.node, t));
+        let (mut node_w, mut node_h) = (rect.w, rect.h);
+        if let Some(pose) = motion_pose {
+            if let Some(w) = pose.width {
+                node_w = w.max(1.0);
+            }
+            if let Some(h) = pose.height {
+                node_h = h.max(1.0);
+            }
+            node_w = (node_w * pose.scale).max(1.0);
+            node_h = (node_h * pose.scale).max(1.0);
+            spin.centre[0] += pose.dx;
+            spin.centre[1] += pose.dy;
+            spin.angle += pose.rotation_deg.to_radians();
+        }
         // What this node is cut to and dimmed by: whatever its parent hands
         // its content.
         let (clip, outer_alpha) = editor
@@ -245,8 +262,13 @@ pub(crate) fn scene(
         // offscreen once and fades the *result*, while this double-blends the
         // overlap. The exact answer needs offscreen compositing; until the
         // renderer has layers, this is the approximation the fast path ships.
-        let alpha = outer_alpha
+        let mut alpha = outer_alpha
             * client::paint::opacity_with(editor, rect.node, rect.active, &library, &theme);
+        if let Some(pose) = motion_pose
+            && let Some(op) = pose.opacity
+        {
+            alpha *= op.clamp(0.0, 1.0);
+        }
         inherited.insert(rect.node, (content_clip, alpha));
         // A node whose clip has no area is entirely cut away, and so is
         // everything under it: the shader's "no clip" encoding is the empty
@@ -317,139 +339,155 @@ pub(crate) fn scene(
         // not inherited: CSS blends an element against what is beneath it,
         // and its children blend for themselves.
         let blend = blend_of(editor, rect.node, rect.active, &library, &theme);
-        // The document's own corners (0004's `rounded-*` family), resolved
-        // the same way its fill is: through the classes in force and the
-        // file's own theme. Once, because the shadow quads below share them.
-        let radii = client::radius::radii_with(editor, rect.node, rect.active, &library, &theme);
+        let mut radii =
+            client::radius::radii_with(editor, rect.node, rect.active, &library, &theme);
+        if let Some(pose) = motion_pose
+            && let Some(r) = pose.radius
+        {
+            radii = [r.max(0.0); 4];
+        }
+        let vector_path = client::vector_motion::read_path(editor, rect.node);
+        let node_rect = [
+            spin.centre[0] - node_w / 2.0,
+            spin.centre[1] - node_h / 2.0,
+            node_w,
+            node_h,
+        ];
         // The node's drop shadows, as quads under it: emitted first so they
         // sit beneath the node and over everything painted earlier. Cut by
         // the same clip the node is, faded by the same group opacity.
-        crate::shadow_scene::drop_shadows(
-            &mut scene,
-            editor,
-            rect.node,
-            rect.active,
-            &library,
-            &theme,
-            &spin,
-            (rect.w, rect.h),
-            radii,
-            clip,
-            alpha,
-        );
-        scene.push(Node {
-            // Centred where the composition put it; the shader turns the quad
-            // about this very centre, so the two agree by construction.
-            rect: [
-                spin.centre[0] - rect.w / 2.0,
-                spin.centre[1] - rect.h / 2.0,
-                rect.w,
-                rect.h,
-            ],
-            radii,
-            angle: spin.angle,
-            // A gradient or image node's fill word stays unfaded: it is the
-            // layer under the background-image, and the composite fades once
-            // by the record's opacity word, in the shader.
-            fill: if gradient.is_some() || image.is_some() || shader.is_some() {
-                fill
-            } else {
-                [fill[0], fill[1], fill[2], fill[3] * alpha]
-            },
-            gradient,
-            // The selected node gets a ring, which is the only thing on the
-            // canvas that follows the *editor* rather than the artwork.
-            border_widths: if selected {
-                [2.0; 4]
-            } else if edge {
-                [1.0; 4]
-            } else {
-                stroke.map_or([0.0; 4], |(_, widths)| widths)
-            },
-            // The opacity fades the document's own stroke and never the
-            // editor's: a selection ring on a faded node still has to read.
-            border: if selected {
-                SELECTION_RING
-            } else if edge {
-                chrome_line
-            } else {
-                stroke.map_or(chrome_line, |(c, _)| [c[0], c[1], c[2], c[3] * alpha])
-            },
-            clip,
-            glyph: None,
-            blend,
-            // Inner shadows shade the node's own fragment, resolved like its
-            // fill; the editor's chrome below never sets this.
-            shadow: crate::shadow_scene::inner_of(
+        if vector_path.is_none() {
+            crate::shadow_scene::drop_shadows(
+                &mut scene,
                 editor,
                 rect.node,
                 rect.active,
                 &library,
                 &theme,
+                &spin,
+                (node_w, node_h),
+                radii,
+                clip,
                 alpha,
-            ),
-            // The border's line style, document stroke only: the selection
-            // ring and the chrome edge are the editor speaking and stay
-            // solid whatever the node's classes say.
-            stroke_style: if selected || edge || stroke.is_none() {
-                canvas::StrokeStyle::Solid
-            } else {
-                match client::paint::stroke_style_with(
+            );
+        }
+        if let Some(ref vpath) = vector_path {
+            crate::vector_overlay::push_vector_meshes(
+                &mut scene,
+                editor,
+                rect.node,
+                vpath,
+                [node_rect[0], node_rect[1]],
+                fill,
+                alpha,
+                shader,
+                stroke,
+                clip,
+            );
+            if selected {
+                scene.push(Node {
+                    rect: node_rect,
+                    angle: spin.angle,
+                    fill: [0.0; 4],
+                    border_widths: [1.5; 4],
+                    border: SELECTION_RING,
+                    clip,
+                    ..Node::default()
+                });
+            }
+        } else {
+            scene.push(Node {
+                rect: node_rect,
+                radii,
+                angle: spin.angle,
+                fill: if gradient.is_some() || image.is_some() || shader.is_some() {
+                    fill
+                } else {
+                    [fill[0], fill[1], fill[2], fill[3] * alpha]
+                },
+                gradient,
+                border_widths: if selected {
+                    [2.0; 4]
+                } else if edge {
+                    [1.0; 4]
+                } else {
+                    stroke.map_or([0.0; 4], |(_, widths)| widths)
+                },
+                border: if selected {
+                    SELECTION_RING
+                } else if edge {
+                    chrome_line
+                } else {
+                    stroke.map_or(chrome_line, |(c, _)| [c[0], c[1], c[2], c[3] * alpha])
+                },
+                clip,
+                glyph: None,
+                blend,
+                shadow: crate::shadow_scene::inner_of(
                     editor,
                     rect.node,
                     rect.active,
                     &library,
                     &theme,
-                ) {
-                    client::paint::StrokeStyle::Solid => canvas::StrokeStyle::Solid,
-                    client::paint::StrokeStyle::Dashed => canvas::StrokeStyle::Dashed,
-                    client::paint::StrokeStyle::Dotted => canvas::StrokeStyle::Dotted,
-                }
-            },
-            // The document's blurs (0004's `blur-*` and `backdrop-blur-*`),
-            // resolved like its fill. The value is CSS's own `filter`
-            // parameter, already a standard deviation (`client::blur`), so
-            // it crosses to the GPU unhalved; the editor's chrome below
-            // never blurs.
-            blur: client::blur::layer_with(editor, rect.node, rect.active, &library, &theme),
-            image,
-            flip,
-            backdrop_blur: client::blur::backdrop_with(
-                editor,
-                rect.node,
-                rect.active,
-                &library,
-                &theme,
-            ),
-            shader,
-            photo_grade,
-        });
-        // The node's text, laid out along its own box. Cut by the node's own
-        // content clip rather than the inherited one: text is this node's
-        // content, so its own `overflow-hidden` applies to it.
+                    alpha,
+                ),
+                stroke_style: if selected || edge || stroke.is_none() {
+                    canvas::StrokeStyle::Solid
+                } else {
+                    match client::paint::stroke_style_with(
+                        editor,
+                        rect.node,
+                        rect.active,
+                        &library,
+                        &theme,
+                    ) {
+                        client::paint::StrokeStyle::Solid => canvas::StrokeStyle::Solid,
+                        client::paint::StrokeStyle::Dashed => canvas::StrokeStyle::Dashed,
+                        client::paint::StrokeStyle::Dotted => canvas::StrokeStyle::Dotted,
+                    }
+                },
+                blur: motion_pose
+                    .and_then(|pose| pose.blur)
+                    .filter(|b| *b > 0.01)
+                    .or_else(|| {
+                        client::blur::layer_with(editor, rect.node, rect.active, &library, &theme)
+                    }),
+                image,
+                flip,
+                backdrop_blur: client::blur::backdrop_with(
+                    editor,
+                    rect.node,
+                    rect.active,
+                    &library,
+                    &theme,
+                ),
+                shader,
+                photo_grade,
+            });
+        }
         if overlay.editing != Some(rect.node)
             && let Some(run) =
                 client::layout::text_of(editor, rect.node, rect.active, &library, &theme)
         {
             let ink = client::paint::text_colour(editor, rect.node, rect.active, &library, &theme);
+            let text_origin = [
+                rect.x + INSET + motion_pose.map_or(0.0, |p| p.dx),
+                rect.y + INSET + motion_pose.map_or(0.0, |p| p.dy),
+            ];
             glyphs(
                 &mut scene,
                 atlas,
                 &run,
-                [rect.x + INSET, rect.y + INSET],
-                [rect.w, rect.h],
+                text_origin,
+                [node_w, node_h],
                 [ink[0], ink[1], ink[2], ink[3] * alpha],
                 content_clip,
                 &spin,
                 blend,
             );
         }
-        // **Handles on one selection only.** Eight grips around each of five
-        // nodes is forty squares and no way to tell which belongs to what; a
-        // multi-selection shows its ring and nothing to grab, which is also
-        // the truth, since resizing several at once is not built.
-        if selected && single {
-            handles(&mut scene, &spin, rect.w, rect.h);
+        if selected && single && vector_path.is_none() {
+            handles(&mut scene, &spin, node_w, node_h);
         }
     }
     if let Some((x, y, w, h)) = overlay.marquee {
@@ -525,6 +563,8 @@ pub(crate) struct Overlay {
     /// The text node being edited in place (D-18): its glyphs stay out of
     /// the scene so the overlay's field is the only copy on screen.
     pub editing: Option<NodeId>,
+    /// Active Motion timeline playhead in milliseconds, when evaluating poses.
+    pub motion_time_ms: Option<f32>,
 }
 
 /// The line that says where a drop will land, in canvas space.

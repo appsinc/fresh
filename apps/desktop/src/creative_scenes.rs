@@ -130,3 +130,117 @@ pub(crate) fn scene_mode_code(s: &mut State) {
     s.set_code_target(codegen::CodeTarget::SwiftUI);
     s.set_editor_mode(EditorMode::Code);
 }
+
+/// Live Vector Mode: side-by-side Boolean Subtracted Ring (rounded square minus
+/// centered 5-point star hole) and GPU-tessellated Heart filled with the live
+/// `aurora` WGSL shader, with Bezier anchor handles drawn over the Heart.
+pub(crate) fn scene_mode_vector(s: &mut State) {
+    scene_live(s);
+    if let Some(page) = s.active_page()
+        && let Some(frame) = s.doc.editor.children(page).first().copied()
+        && let Ok(row_applied) = s.doc.run(client::Command::Insert {
+            parent: frame,
+            place: client::Place::First,
+            props: vec![
+                (client::tree::NAME.to_owned(), "Vector Showcase".to_owned()),
+                (client::tree::TAG.to_owned(), "div".to_owned()),
+                (
+                    client::layout::CLASS.to_owned(),
+                    "flex flex-row items-center justify-center gap-8 p-6 rounded-xl bg-surface"
+                        .to_owned(),
+                ),
+            ],
+        })
+    {
+        s.agent.record(&row_applied.ops);
+        if let Some(stage) = row_applied.ops.iter().find_map(|op| match op {
+            crdt::Op::InsertNode { node, .. } => Some(*node),
+            _ => None,
+        }) {
+            let outer = vector::VectorPath::rect(140.0, 140.0, 20.0);
+            let mut inner_star = vector::VectorPath::star(5, 76.0, 76.0, 0.42);
+            inner_star.translate(32.0, 32.0);
+            let ring = vector::boolean_op(
+                &outer,
+                &inner_star,
+                vector::BoolOp::Subtract,
+                vector::DEFAULT_TOLERANCE,
+            );
+            if let Ok(ring_applied) = s.doc.run(client::Command::Insert {
+                parent: stage,
+                place: client::Place::Last,
+                props: vec![
+                    (client::tree::NAME.to_owned(), "Boolean Ring".to_owned()),
+                    (client::tree::TAG.to_owned(), "div".to_owned()),
+                    (
+                        client::layout::CLASS.to_owned(),
+                        "w-[140px] h-[140px] bg-[#2563EB]".to_owned(),
+                    ),
+                    (vector::PROP_KEY.to_owned(), ring.encode()),
+                ],
+            }) {
+                s.agent.record(&ring_applied.ops);
+            }
+
+            let heart = vector::VectorPath::heart(148.0, 140.0);
+            if let Ok(heart_applied) = s.doc.run(client::Command::Insert {
+                parent: stage,
+                place: client::Place::Last,
+                props: vec![
+                    (client::tree::NAME.to_owned(), "Aurora Heart".to_owned()),
+                    (client::tree::TAG.to_owned(), "div".to_owned()),
+                    (
+                        client::layout::CLASS.to_owned(),
+                        "w-[148px] h-[140px] bg-[#EC4899]".to_owned(),
+                    ),
+                    (vector::PROP_KEY.to_owned(), heart.encode()),
+                ],
+            }) {
+                s.agent.record(&heart_applied.ops);
+                if let Some(heart_node) = heart_applied.ops.iter().find_map(|op| match op {
+                    crdt::Op::InsertNode { node, .. } => Some(*node),
+                    _ => None,
+                }) {
+                    s.doc.editor.selection_mut().select(heart_node);
+                    s.apply_shader_preset("aurora");
+                }
+            }
+        }
+    }
+    s.set_vector_tool(crate::vector_motion_state::VectorTool::NodeEdit);
+    s.vm.active_anchor = Some((0, 0));
+    s.set_editor_mode(EditorMode::Vector);
+}
+
+/// Live Motion Mode: hero card animated with combined `spring_pop` and
+/// `float_loop` keyframes scrubbed to 360ms, showing live pose transform,
+/// SwiftUI export preview, and dockable bottom keyframe timeline.
+pub(crate) fn scene_mode_motion(s: &mut State) {
+    scene_live(s);
+    if let Some(hero) = pick_hero_node(s) {
+        s.doc.editor.selection_mut().select(hero);
+        let mut clip = (motion::find_preset("spring_pop").expect("spring_pop").build)();
+        clip.name = "Spring Pop".to_owned();
+        clip.duration_ms = 1200;
+        clip.looping = true;
+        let float_clip = (motion::find_preset("float_loop").expect("float_loop").build)();
+        for track in float_clip.tracks {
+            for kf in track.keyframes {
+                let scaled_time = (kf.time_ms / 2).min(clip.duration_ms);
+                clip.upsert_keyframe(
+                    track.prop,
+                    motion::Keyframe::new(scaled_time, kf.value, kf.easing),
+                );
+            }
+        }
+        if let Ok(cmd) = client::vector_motion::set_motion(&s.doc.editor, hero, &clip)
+            && let Ok(applied) = s.doc.run(cmd)
+        {
+            s.agent.record(&applied.ops);
+            s.edits += 1;
+        }
+    }
+    s.set_motion_export_target(motion::MotionExportTarget::SwiftUI);
+    s.scrub_motion_ms(360.0);
+    s.set_editor_mode(EditorMode::Motion);
+}

@@ -96,6 +96,8 @@ mod toast;
 mod tokens;
 mod tools;
 mod typography;
+mod vector_motion_state;
+mod vector_overlay;
 
 pub(crate) use frame::spawn;
 pub(crate) use input::{navigate, on_key};
@@ -602,6 +604,8 @@ struct State {
     grid_open: Option<usize>,
     /// Unified multi-mode creative editor state (Design/Vector/Photo/Shaders/Motion/Code).
     pub(crate) creative: creative_state::CreativeState,
+    /// Vector path authoring and Motion timeline state.
+    pub(crate) vm: vector_motion_state::VectorMotionState,
 }
 
 impl State {
@@ -717,3 +721,6 @@ mod parity_tests;
 
 #[cfg(test)]
 mod creative_tests;
+
+#[cfg(test)]
+mod vector_motion_tests;

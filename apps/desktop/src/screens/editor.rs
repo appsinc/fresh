@@ -384,7 +384,7 @@ fn empty_canvas(p: Palette) -> El {
         .child(sizes)
 }
 
-pub(super) fn live_canvas(p: Palette, dock: El, states: Option<El>, empty: bool) -> El {
+pub(super) fn live_canvas(p: Palette, dock: Option<El>, states: Option<El>, empty: bool) -> El {
     if empty {
         // The GPU slot is left out rather than drawn empty: there is nothing
         // to put in it, and the compositor already draws the UI alone when the
@@ -395,16 +395,16 @@ pub(super) fn live_canvas(p: Palette, dock: El, states: Option<El>, empty: bool)
             .h_full()
             .fill(c(p.canvas))
             .child(empty_canvas(p))
-            .child(
+            .children(dock.map(|d| {
                 row()
                     .key("dock")
                     .w_full()
                     .center_y()
                     .pb(DOCK_FOOT)
                     .child(row().key("dl").grow(1.0))
-                    .child(dock)
-                    .child(row().key("dr").grow(1.0)),
-            );
+                    .child(d)
+                    .child(row().key("dr").grow(1.0))
+            }));
     }
     col()
         .key("canvas")
@@ -502,7 +502,7 @@ pub(super) fn live_canvas(p: Palette, dock: El, states: Option<El>, empty: bool)
                 .child(row().key("sr").grow(1.0))
                 .pin(Some(0.0), Some(14.0), Some(0.0), None)
         }))
-        .child(
+        .children(dock.map(|d| {
             row()
                 .key("dock")
                 .w_full()
@@ -513,9 +513,9 @@ pub(super) fn live_canvas(p: Palette, dock: El, states: Option<El>, empty: bool)
                 // and rounding to either moves the dock visibly.
                 .pb(DOCK_FOOT)
                 .child(row().key("dl").grow(1.0))
-                .child(dock)
-                .child(row().key("dr").grow(1.0)),
-        )
+                .child(d)
+                .child(row().key("dr").grow(1.0))
+        }))
 }
 
 /// The editor, on a named file.
@@ -536,7 +536,7 @@ pub(crate) struct Live<'a> {
     pub active: doc::Active,
     pub file: &'a str,
     pub status: &'a ui::chrome::Status<'a>,
-    pub dock: El,
+    pub dock: Option<El>,
     pub rail: bool,
     pub zoom: f32,
     pub rows: Vec<client::tree::Row>,

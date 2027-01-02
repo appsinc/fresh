@@ -37,6 +37,8 @@ pub(crate) mod instance_panel;
 pub(crate) mod jsx_panel;
 pub(crate) mod layout_grid_panel;
 pub(crate) mod mode_bar;
+pub(crate) mod motion_panel;
+pub(crate) mod motion_timeline;
 pub(crate) mod paint_panel;
 pub(crate) mod palette;
 pub(crate) mod photo_panel;
@@ -52,6 +54,7 @@ pub(crate) mod stroke_panel;
 pub(crate) mod theme_panel;
 pub(crate) mod toasts;
 pub(crate) mod typography_panel;
+pub(crate) mod vector_panel;
 
 /// One designed screen: its scene key, its caption, and how to draw it.
 ///
