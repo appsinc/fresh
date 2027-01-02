@@ -53,7 +53,8 @@ pub struct ViewUniform {
     pub transform: [f32; 4],
     /// Target size in pixels, then the slot's own size.
     pub viewport: [f32; 4],
-    /// `[0]` is 1.0 when the target encodes sRGB on write; the rest is padding.
+    /// `[0]` is 1.0 when the target encodes sRGB on write; `[1]` is animation
+    /// time in seconds for live GPU shaders; `[2..4]` are padding.
     pub flags: [f32; 4],
 }
 

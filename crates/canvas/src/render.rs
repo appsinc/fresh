@@ -15,14 +15,10 @@ use rune_paint::Instance;
 
 use crate::blur::BlurJob;
 use crate::blur_pass::BlurPhase;
+use crate::extras::{bind_group, bind_group_layout, combined_wgsl, extras_buffer, sync_extras};
 use crate::images::{ImageStore, Upload};
 use crate::scene::{Blend, DrawList, PaintRec, Run};
 use crate::view::{Placement, View, ViewUniform};
-
-/// The canvas shader, with the image-fill half appended: WGSL module-scope
-/// declarations are order-independent, so `shade` in the first file can call
-/// `image_at` from the second, and the split keeps both under the line cap.
-const SHADER: &str = concat!(include_str!("canvas.wgsl"), include_str!("image_fill.wgsl"));
 
 /// How many instances a fresh buffer holds before it has to grow.
 const INITIAL_CAPACITY: u64 = 4096;
@@ -63,6 +59,11 @@ pub struct Renderer {
     /// doc table owns the layout). A storage buffer because the words do
     /// not fit the fixed 128-byte vertex ABI.
     paint: gpu::Buffer,
+    /// Sparse 256-byte shader parameter and photo grade records (`@binding(5)`).
+    extras: gpu::Buffer,
+    extras_capacity: u64,
+    /// Animation clock in seconds, forwarded in `ViewUniform.flags[1]`.
+    time: f32,
     /// Kept so the bind group can be rebuilt when the paint buffer grows:
     /// a bind group holds the *old* buffer by reference, so growth without
     /// a rebind would draw stale paint.
@@ -107,70 +108,12 @@ impl Renderer {
     /// device key changes.
     #[must_use]
     pub fn new(device: &gpu::Device) -> Self {
+        let wgsl = combined_wgsl();
         let module = device.create_shader_module(gpu::ShaderModuleDescriptor {
             label: Some("canvas"),
-            source: gpu::ShaderSource::Wgsl(SHADER.into()),
+            source: gpu::ShaderSource::Wgsl(wgsl.into()),
         });
-        let bind_layout = device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
-            label: Some("canvas view"),
-            entries: &[
-                gpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: gpu::ShaderStages::VERTEX_FRAGMENT,
-                    count: None,
-                    ty: gpu::BindingType::Buffer {
-                        ty: gpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                },
-                // **Bound whether or not the scene has text.** A pipeline's
-                // bind group layout is fixed, so a conditional binding would
-                // mean a second pipeline and a second draw call for text that
-                // has to interleave with the boxes it sits in.
-                gpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: gpu::ShaderStages::FRAGMENT,
-                    count: None,
-                    ty: gpu::BindingType::Texture {
-                        sample_type: gpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: gpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                },
-                gpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: gpu::ShaderStages::FRAGMENT,
-                    count: None,
-                    ty: gpu::BindingType::Sampler(gpu::SamplerBindingType::Filtering),
-                },
-                // The paint records: everything the 128-byte ABI has no room
-                // for, indexed by instance_index in the fragment stage.
-                gpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: gpu::ShaderStages::FRAGMENT,
-                    count: None,
-                    ty: gpu::BindingType::Buffer {
-                        ty: gpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                },
-                // The image atlas, bound whether or not the scene has image
-                // fills, for the same reason the glyph atlas above is: a
-                // pipeline's bind group layout is fixed.
-                gpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: gpu::ShaderStages::FRAGMENT,
-                    count: None,
-                    ty: gpu::BindingType::Texture {
-                        sample_type: gpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: gpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                },
-            ],
-        });
+        let bind_layout = bind_group_layout(device);
         let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
             label: Some("canvas"),
             bind_group_layouts: &[Some(&bind_layout)],
@@ -210,9 +153,11 @@ impl Renderer {
         });
         let instances = Self::instance_buffer(device, INITIAL_CAPACITY);
         let paint = Self::paint_buffer(device, INITIAL_CAPACITY);
+        let extras_capacity = 1;
+        let extras = extras_buffer(device, extras_capacity);
         let images = ImageStore::new();
         let (image_texture, image_view) = crate::images::texture(device, images.side());
-        let bind = Self::bind_group(
+        let bind = bind_group(
             device,
             &bind_layout,
             &uniform,
@@ -220,6 +165,7 @@ impl Renderer {
             &sampler,
             &paint,
             &image_view,
+            &extras,
         );
         Self {
             module,
@@ -232,6 +178,9 @@ impl Renderer {
             atlas_revision: 0,
             instances,
             paint,
+            extras,
+            extras_capacity,
+            time: 0.0,
             atlas_view,
             sampler,
             images,
@@ -265,43 +214,6 @@ impl Renderer {
         })
     }
 
-    fn bind_group(
-        device: &gpu::Device,
-        layout: &gpu::BindGroupLayout,
-        uniform: &gpu::Buffer,
-        atlas_view: &gpu::TextureView,
-        sampler: &gpu::Sampler,
-        paint: &gpu::Buffer,
-        image_view: &gpu::TextureView,
-    ) -> gpu::BindGroup {
-        device.create_bind_group(&gpu::BindGroupDescriptor {
-            label: Some("canvas view"),
-            layout,
-            entries: &[
-                gpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                gpu::BindGroupEntry {
-                    binding: 1,
-                    resource: gpu::BindingResource::TextureView(atlas_view),
-                },
-                gpu::BindGroupEntry {
-                    binding: 2,
-                    resource: gpu::BindingResource::Sampler(sampler),
-                },
-                gpu::BindGroupEntry {
-                    binding: 3,
-                    resource: paint.as_entire_binding(),
-                },
-                gpu::BindGroupEntry {
-                    binding: 4,
-                    resource: gpu::BindingResource::TextureView(image_view),
-                },
-            ],
-        })
-    }
-
     /// Replace the instance buffer's contents. **Stages one to four** — this is
     /// the edit path, and a pan must never reach it.
     ///
@@ -318,6 +230,7 @@ impl Renderer {
             "paint records ride row-for-row beside the instances",
         );
         let needed = list.instances.len() as u64;
+        let mut rebind = false;
         if needed > self.capacity {
             // Double until it fits, so a growing file does not reallocate per frame.
             let mut capacity = self.capacity.max(1);
@@ -326,9 +239,22 @@ impl Renderer {
             }
             self.instances = Self::instance_buffer(device, capacity);
             self.paint = Self::paint_buffer(device, capacity);
-            // The bind group holds the old paint buffer by reference, so
-            // growth without a rebind would draw stale paint words.
-            self.bind = Self::bind_group(
+            self.capacity = capacity;
+            rebind = true;
+        }
+        if sync_extras(
+            device,
+            queue,
+            &mut self.extras,
+            &mut self.extras_capacity,
+            &list.extras,
+        ) {
+            rebind = true;
+        }
+        if rebind {
+            // The bind group holds the old paint/extras buffers by reference,
+            // so growth without a rebind would draw stale uniform words.
+            self.bind = bind_group(
                 device,
                 &self.bind_layout,
                 &self.uniform,
@@ -336,8 +262,8 @@ impl Renderer {
                 &self.sampler,
                 &self.paint,
                 &self.image_view,
+                &self.extras,
             );
-            self.capacity = capacity;
         }
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&list.instances));
         // The image rows resolve here, because only the renderer knows
@@ -412,7 +338,7 @@ impl Renderer {
                 for (rect, bytes) in self.images.regions() {
                     crate::images::write_region(queue, &self.image_texture, rect, bytes);
                 }
-                self.bind = Self::bind_group(
+                self.bind = bind_group(
                     device,
                     &self.bind_layout,
                     &self.uniform,
@@ -420,6 +346,7 @@ impl Renderer {
                     &self.sampler,
                     &self.paint,
                     &self.image_view,
+                    &self.extras,
                 );
                 true
             }
@@ -464,6 +391,7 @@ impl Renderer {
         let sampler = &self.sampler;
         let paint = &self.paint;
         let image_view = &self.image_view;
+        let extras = &self.extras;
         self.blur.rebuild(
             device,
             queue,
@@ -472,7 +400,7 @@ impl Renderer {
             self.stats.uploads,
             &self.uniform,
             &|job_uniform| {
-                Self::bind_group(
+                bind_group(
                     device,
                     bind_layout,
                     job_uniform,
@@ -480,6 +408,7 @@ impl Renderer {
                     sampler,
                     paint,
                     image_view,
+                    extras,
                 )
             },
         );
@@ -527,8 +456,20 @@ impl Renderer {
         );
     }
 
+    /// Set the animation clock in seconds for live GPU shader fills.
+    pub fn set_time(&mut self, time: f32) {
+        self.time = time;
+    }
+
+    /// Current animation clock in seconds.
+    #[must_use]
+    pub const fn time(&self) -> f32 {
+        self.time
+    }
+
     pub fn set_view(&mut self, queue: &gpu::Queue, view: &View, at: Placement) {
-        let uniform = view.uniform(at);
+        let mut uniform = view.uniform(at);
+        uniform.flags[1] = self.time;
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
         self.stats.view_writes += 1;
     }

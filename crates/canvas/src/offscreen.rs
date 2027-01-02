@@ -90,6 +90,24 @@ pub fn render_full(
     atlas: Option<&typeset::atlas::Atlas>,
     images: &[crate::images::ImageUpload<'_>],
 ) -> Result<Image, String> {
+    render_full_at_time(
+        gpu_ctx, scene, width, height, background, atlas, images, 0.0,
+    )
+}
+
+/// [`render_full`], with an explicit animation clock in seconds for live GPU
+/// shader fills (`ViewUniform.flags[1]`).
+#[allow(clippy::too_many_arguments)]
+pub fn render_full_at_time(
+    gpu_ctx: &Gpu,
+    scene: &Scene,
+    width: u32,
+    height: u32,
+    background: [f32; 4],
+    atlas: Option<&typeset::atlas::Atlas>,
+    images: &[crate::images::ImageUpload<'_>],
+    time: f32,
+) -> Result<Image, String> {
     let Gpu { device, queue, .. } = gpu_ctx;
 
     let texture = device.create_texture(&gpu::TextureDescriptor {
@@ -137,6 +155,7 @@ pub fn render_full(
         // reproduce the original bug, which is why the golden catches it.
         srgb_blend: true,
     };
+    renderer.set_time(time);
     renderer.set_view(queue, &View::default(), placement);
 
     // Row padding: a copy's bytes-per-row must be a multiple of 256.

@@ -115,6 +115,8 @@ pub fn scene_of(count: usize) -> Scene {
             stroke_style: crate::dash::StrokeStyle::Solid,
             image: None,
             flip: [false; 2],
+            shader: None,
+            photo_grade: None,
         });
     }
     scene
